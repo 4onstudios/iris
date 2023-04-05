@@ -1,0 +1,80 @@
+{
+  "name": "iris",
+  "version": "0.0.1",
+  "private": true,
+  "engines": {
+    "node": ">=14.18.2"
+  },
+  "dependencies": {
+    "@auth0/auth0-react": "^2.0.0",
+    "@stripe/react-stripe-js": "^1.16.5",
+    "codemirror": "^5.65.10",
+    "diff": "^5.1.0",
+    "framer-motion": "^5.3.3",
+    "mixpanel-browser": "^2.45.0",
+    "react": "^16.13.0",
+    "react-codemirror2": "^7.2.1",
+    "react-dom": "^16.13.0",
+    "react-router-dom": "^6.6.1",
+    "react-scripts": "5.0.1",
+    "react-select": "^5.7.0",
+    "react-syntax-highlighter": "^15.5.0",
+    "web-vitals": "^2.1.4"
+  },
+  "scripts": {
+    "local": "webpack serve --config ./webpack.config.js --mode development --open",
+    "lint": "eslint",
+    "pretty": "prettier --write \"./**/*.{js,jsx,json}\"",
+    "start": "node server.js",
+    "heroku-postbuild": "webpack",
+    "build": "webpack --mode production",
+    "test": "jest --env=jsdom"
+  },
+  "eslintConfig": {
+    "extends": [
+      "react-app",
+      "react-app/jest"
+    ]
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  },
+  "description": "Iris is a chat interface for debugging and optimising your code. It's powered by vector search and large language models.",
+  "main": "index.js",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/osimuka/iris.git"
+  },
+  "author": "uka osim",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/osimuka/iris/issues"
+  },
+  "homepage": "https://github.com/osimuka/iris#readme",
+  "devDependencies": {
+    "@babel/core": "^7.21.0",
+    "@babel/preset-env": "^7.20.2",
+    "@babel/preset-react": "^7.18.6",
+    "babel-loader": "^9.1.2",
+    "eslint": "^7.18.0",
+    "eslint-plugin-react": "^7.22.0",
+    "prettier": "^2.5.1",
+    "react-hot-loader": "^4.13.0",
+    "webpack": "^5.76.1",
+    "webpack-cli": "^5.0.1",
+    "webpack-dev-server": "^4.11.1",
+    "webpack-manifest-plugin": "^5.0.0",
+    "webpack-nano": "^1.1.1",
+    "copy-webpack-plugin": "^7.0.0",
+    "dotenv": "^8.2.0"
+  }
+}
