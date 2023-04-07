@@ -1,5 +1,6 @@
 import React, { Component } from "react";
-import { withAuth0 } from "@auth0/auth0-react";
+
+import withAuth from "../auth/withAuth";
 
 import Header from "../containers/Header";
 import CodeEditor from "../containers/CodeEditor";
@@ -31,7 +32,6 @@ class App extends Component {
 
     this.state = {
       language: DEFAULT_LANGUAGE,
-      // code: DEMO_CODE,
       code: ["# Paste your code here"],
       errorMessage: "",
       diffs: [],
@@ -165,7 +165,7 @@ class App extends Component {
 
   onSuggestChanges(message) {
     const { isAuthenticated, loginWithRedirect, getAccessTokenSilently, user } =
-      this.props.auth0;
+      this.props.auth;
     const { code, diffs } = this.state;
 
     if (diffs.length != 0) {
@@ -233,7 +233,7 @@ class App extends Component {
   /* Lifecycle Methods */
 
   componentDidMount() {
-    const { user, isAuthenticated } = this.props.auth0;
+    const { user, isAuthenticated } = this.props.auth;
   }
 
   render() {
@@ -289,4 +289,4 @@ class App extends Component {
   }
 }
 
-export default withRouter(withAuth0(App));
+export default withRouter(withAuth(App));

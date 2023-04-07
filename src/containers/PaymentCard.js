@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useAuth0 } from "@auth0/auth0-react";
+import useAuth from "../auth/useAuth";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 const API = process.env.APP_API || "";
@@ -21,7 +21,7 @@ const MONTH = [
 
 const PaymentCard = () => {
   const { user, isLoading, isAuthenticated, getAccessTokenSilently } =
-    useAuth0();
+    useAuth();
   const [paymentList, setPaymentList] = useState(null);
   const [selectedPayment, setSelectedPayment] = useState(null);
   const [isListLoading, setIsListLoading] = useState(true);

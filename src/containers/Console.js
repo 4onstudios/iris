@@ -1,8 +1,7 @@
 import React, { Component } from "react";
-import { withAuth0 } from "@auth0/auth0-react";
 
+import withAuth from "../auth/withAuth";
 import Button from "../components/Button";
-import Mixpanel from "../library/mixpanel";
 
 import "../styles/Console.css";
 
@@ -24,7 +23,7 @@ class Console extends Component {
   }
 
   async getOutput(submissionId) {
-    const { getAccessTokenSilently, user } = this.props.auth0;
+    const { getAccessTokenSilently, user } = this.props.auth;
 
     return await getAccessTokenSilently().then(async (token) => {
       return await fetch(
@@ -64,7 +63,7 @@ class Console extends Component {
   onRun() {
     const { code, compilerId, onRunFailure, onError } = this.props;
     const { isAuthenticated, loginWithRedirect, getAccessTokenSilently, user } =
-      this.props.auth0;
+      this.props.auth;
 
     if (code.trim() === "" || code.trim() === "# Paste your code here") {
       onRunFailure("Please enter code into the editor before executing it.");
@@ -172,4 +171,4 @@ class Console extends Component {
   }
 }
 
-export default withAuth0(Console);
+export default withAuth(Console);

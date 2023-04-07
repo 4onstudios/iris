@@ -1,6 +1,6 @@
 import React, { Component } from "react";
-import { withAuth0 } from "@auth0/auth0-react";
 
+import withAuth from "../auth/withAuth";
 import InputField from "./InputField";
 import ChatMessage from "./ChatMessage";
 import { DEMO_CODE } from "../library/constants";
@@ -61,7 +61,7 @@ class ChatBot extends Component {
   /* Event Handlers */
 
   onSendMessage(message, isRegeneration = false, isSuggested = false) {
-    const { isAuthenticated, getAccessTokenSilently, user } = this.props.auth0;
+    const { isAuthenticated, getAccessTokenSilently, user } = this.props.auth;
     const { code, clearSuggestedMessages, errorMessage, shouldUpdateContext } =
       this.props;
     const { messages } = this.state;
@@ -245,4 +245,4 @@ class ChatBot extends Component {
   }
 }
 
-export default withAuth0(ChatBot);
+export default withAuth(ChatBot);

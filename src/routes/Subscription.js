@@ -1,9 +1,7 @@
 import React, { useEffect, useState } from "react";
-import {
-  useAuth0,
-  withAuth0,
-  withAuthenticationRequired,
-} from "@auth0/auth0-react";
+import withAuth from "../auth/withAuth";
+import withAuthenticationRequired from "../auth/withAuthenticationRequired";
+import useAuth from "../auth/useAuth";
 import Spinner from "../components/Spinner";
 import Header from "../containers/Header";
 import Button from "../components/Button";
@@ -182,7 +180,7 @@ const CreateCustomer = ({
   updateBilling,
   setUpdateBilling,
 }) => {
-  const { user, getAccessTokenSilently } = useAuth0();
+  const { user, getAccessTokenSilently } = useAuth();
 
   const [firstName, setFirstName] = useState();
   const [lastName, setLastName] = useState();
@@ -452,7 +450,7 @@ const Subscription = () => {
     user,
     getAccessTokenSilently,
     loginWithRedirect,
-  } = useAuth0();
+  } = useAuth();
   let navigate = useNavigate();
   const [step, setStep] = useState(STEPS[0]);
   const [secret, setSecret] = useState(null);
@@ -757,4 +755,4 @@ const Subscription = () => {
   );
 };
 
-export default withRouter(withAuth0(withAuthenticationRequired(Subscription)));
+export default withRouter(withAuth(withAuthenticationRequired(Subscription)));

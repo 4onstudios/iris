@@ -1,5 +1,4 @@
 import React, { Component } from "react";
-import { withAuth0 } from "@auth0/auth0-react";
 
 import Button from "../components/Button";
 import Header from "../containers/Header";
@@ -18,13 +17,13 @@ class Landing extends Component {
   }
 
   onGetStarted() {
-    const { isAuthenticated } = this.props.auth0;
+    const { isAuthenticated } = this.props.auth;
     const { navigate } = this.props.router;
     navigate("/playground");
   }
 
   componentDidMount() {
-    const { user, isAuthenticated } = this.props.auth0;
+    const { user, isAuthenticated } = this.props.auth;
 
     if (isAuthenticated) {
       Mixpanel.identify(user.sub);
@@ -34,7 +33,7 @@ class Landing extends Component {
 
   render() {
     const { navigate } = this.props.router;
-    const { isAuthenticated } = this.props.auth0;
+    const { isAuthenticated } = this.props.auth;
 
     return (
       <>
@@ -142,4 +141,4 @@ class Landing extends Component {
   }
 }
 
-export default withRouter(withAuth0(Landing));
+export default withRouter(Landing);

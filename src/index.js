@@ -4,7 +4,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import "./index.css";
 
-import Auth0ProviderWithHistory from "./auth/Auth0ProviderWithHistory";
+import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import Landing from "./routes/Landing";
 import App from "./routes/App";
 import Subscription from "./routes/Subscription";
@@ -12,13 +12,13 @@ import Subscription from "./routes/Subscription";
 ReactDOM.render(
   <React.StrictMode>
     <BrowserRouter>
-      <Auth0ProviderWithHistory>
+      <AuthProviderWithHistory>
         <Routes>
           {/* <Route path="/" exact element={<Landing />} /> */}
           <Route path="/" element={<App />} />
           <Route path="/subscription" element={<Subscription />} />
         </Routes>
-      </Auth0ProviderWithHistory>
+      </AuthProviderWithHistory>
     </BrowserRouter>
   </React.StrictMode>,
   document.getElementById("root")

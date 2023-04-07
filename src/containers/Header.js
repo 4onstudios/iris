@@ -1,14 +1,13 @@
 import React from "react";
 import { Link } from "react-router-dom";
-import { useAuth0 } from "@auth0/auth0-react";
+import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
-import Mixpanel from "../library/mixpanel";
 
 import "../styles/Header.css";
 
-function Header({ onClick, isTransparent }) {
-  const { isAuthenticated, loginWithRedirect, logout } = useAuth0();
+const Header = ({ isTransparent }) => {
+  const { isAuthenticated, loginWithRedirect, logout } = useAuth();
 
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
@@ -40,18 +39,11 @@ function Header({ onClick, isTransparent }) {
       <div className="buttons">
         <div className="linkButtons">
           <a
-            className="discordIcon"
-            href="https://discord.gg/jPaJY4Uffb"
-            target="_blank"
-          >
-            Discord
-          </a>
-          <a
             className="githubIcon"
             href="https://github.com/osimuka/iris/"
             target="_blank"
           >
-            Github
+            Source
           </a>
         </div>
         <div className="ctaButtons">
@@ -86,6 +78,6 @@ function Header({ onClick, isTransparent }) {
       </div>
     </div>
   );
-}
+};
 
 export default Header;
