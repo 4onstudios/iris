@@ -20,7 +20,7 @@ const AuthProvider = ({
   onRedirectCallback = defaultOnRedirectCallback,
   authorizationParams,
 }) => {
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(true);
   const [user, setUser] = useState({
     email: "4onstudios@gmail.com",
     isAuthenticated: true,
