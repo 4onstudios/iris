@@ -1,4 +1,4 @@
-import React, { Component } from "react";
+import React, { useState, useRef, useEffect } from "react";
 
 import withAuth from "../auth/withAuth";
 import InputField from "./InputField";
@@ -6,40 +6,37 @@ import ChatMessage from "./ChatMessage";
 import { DEMO_CODE } from "../library/constants";
 
 import "../styles/ChatBot.css";
+import chatgpt from "../api/chatgpt";
 
-class ChatBot extends Component {
-  constructor(props) {
-    super(props);
+const ChatBot = ({
+  auth,
+  code,
+  clearSuggestedMessages,
+  errorMessage,
+  shouldUpdateContext,
+  setCachedDocumentIds,
+  suggestedMessages,
+  onSuggestChanges,
+  waitingForSuggestedChanges,
+}) => {
+  const [messages, setMessages] = useState([
+    {
+      message:
+        "I'm an AI assistant that can help debug your code. What seems to be the problem?",
+      isUserSubmitted: false,
+      isComplete: false,
+      isBlocked: false,
+      isLoading: false,
+    },
+  ]);
 
-    this.consolidateChatHistory = this.consolidateChatHistory.bind(this);
-    this.onSendMessage = this.onSendMessage.bind(this);
-    this.onSendSuggestedMessage = this.onSendSuggestedMessage.bind(this);
-    this.renderChatMessages = this.renderChatMessages.bind(this);
-    this.onRegenerateResponse = this.onRegenerateResponse.bind(this);
+  const messagesEnd = useRef(null);
 
-    this.state = {
-      messages: [
-        {
-          message:
-            "I'm an AI assistant that can help debug your code. What seems to be the problem?",
-          isUserSubmitted: false,
-          isComplete: false,
-          isBlocked: false,
-          isLoading: false,
-        },
-      ],
-    };
-  }
-
-  /* Utilities */
-
-  scrollToBottom = () => {
-    this.messagesEnd.scrollIntoView({ behavior: "smooth" });
+  const scrollToBottom = () => {
+    messagesEnd.current.scrollIntoView({ behavior: "smooth" });
   };
 
-  consolidateChatHistory() {
-    const { messages } = this.state;
-
+  const consolidateChatHistory = () => {
     if (messages.length <= 1) {
       return [];
     }
@@ -56,148 +53,80 @@ class ChatBot extends Component {
     }, []);
 
     return chatHistory;
-  }
+  };
 
-  /* Event Handlers */
-
-  onSendMessage(message, isRegeneration = false, isSuggested = false) {
-    const { isAuthenticated, getAccessTokenSilently, user } = this.props.auth;
-    const { code, clearSuggestedMessages, errorMessage, shouldUpdateContext } =
-      this.props;
-    const { messages } = this.state;
+  const onSendMessage = async (
+    message,
+    isRegeneration = false,
+    isSuggested = false
+  ) => {
+    const { isAuthenticated, user } = auth;
     const cachedDocumentIds = localStorage.getItem("cachedDocumentIds");
 
     clearSuggestedMessages();
 
     if (!isAuthenticated) {
-      this.setState({
-        messages: [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: true },
-          {
-            message: "You must be logged in to use the chatbot.",
-            isUserSubmitted: false,
-            isComplete: false,
-          },
-        ],
-      });
+      setMessages([
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: true },
+        {
+          message: "You must be logged in to use the chatbot.",
+          isUserSubmitted: false,
+          isComplete: false,
+        },
+      ]);
     } else if (!isRegeneration) {
-      this.setState({
-        messages: [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: true },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ],
-      });
+      setMessages([
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: true },
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]);
     }
 
-    if (window.location.protocol === "https:") {
-      this.ws = new WebSocket(
-        `wss://rubrick-api-production.up.railway.app/generate_chat_response`
-      );
-    } else {
-      this.ws = new WebSocket(
-        `ws://rubrick-api-production.up.railway.app/generate_chat_response`
-      );
+    const apiKey = process.env.OPENAI_API_KEY;
+
+    const payload = [{ role: "user", content: message }];
+
+    const response = await chatgpt(payload, apiKey);
+
+    if (response.status === "success") {
+      setMessages([...messages.splice(0, messages.length - 1), response.data]);
     }
+  };
 
-    this.ws.onopen = (event) => {
-      localStorage.removeItem("cachedDocumentIds");
+  const onSendSuggestedMessage = (message) => {
+    onSendMessage(message.prompt, false, true);
+  };
 
-      // Send message
-      getAccessTokenSilently().then((token) => {
-        this.ws.send(
-          JSON.stringify({
-            is_init: false, // TODO: Remove
-            token,
-            user_id: user.sub,
-            email: user.email,
-            query: message,
-            chat_history: this.consolidateChatHistory(),
-            error_message: errorMessage,
-            code,
-            cached_document_ids: JSON.parse(cachedDocumentIds) ?? [],
-            should_update_context: shouldUpdateContext,
-            is_demo_code: code == DEMO_CODE.join("\n"),
-          })
-        );
-      });
-    };
-    this.ws.onmessage = (event) => {
-      const { message, document_ids, is_rate_limit_error } = JSON.parse(
-        event.data
-      );
-      const { messages } = this.state;
-      const { shouldUpdateContext, setCachedDocumentIds } = this.props;
-
-      let response = messages[messages.length - 1];
-      response.isLoading = false;
-      response.isBlocked = is_rate_limit_error;
-
-      if (message !== "STOP") {
-        response.message += message;
-      } else {
-        response.isComplete = true;
-
-        if (shouldUpdateContext) {
-          setCachedDocumentIds(document_ids);
-        }
-
-        this.ws.close();
-      }
-
-      this.setState({
-        messages: [...messages.splice(0, messages.length - 1), response],
-      });
-    };
-    this.ws.onerror = (event) => {
-      console.log(event);
-
-      // TODO: Tell user via message
-    };
-  }
-
-  onSendSuggestedMessage(message) {
-    this.onSendMessage(message.prompt, false, true);
-  }
-
-  onRegenerateResponse() {
+  const onRegenerateResponse = () => {
     // NOTE: Only available for the latest response
 
-    const { messages } = this.state;
     const lastQuery = messages[messages.length - 2].message;
 
-    this.setState({
-      messages: [
-        ...messages.slice(0, messages.length - 1),
-        { message: "", isUserSubmitted: false, isLoading: true },
-      ],
-    });
-    this.onSendMessage(lastQuery, true);
-  }
+    setMessages([
+      ...messages.slice(0, messages.length - 1),
+      { message: "", isUserSubmitted: false, isLoading: true },
+    ]);
+    onSendMessage(lastQuery, true);
+  };
 
-  renderChatMessages() {
-    const { messages } = this.state;
-    const {
-      onSuggestChanges,
-      waitingForSuggestedChanges, // TODO: This is being applied to every chat message, need to restrict to just the one clicked
-    } = this.props;
-
+  const renderChatMessages = () => {
     return messages.map((messagePayload, index) => {
       const { isUserSubmitted, message, isComplete, isBlocked, isLoading } =
         messagePayload;
 
       return (
         <ChatMessage
+          key={index}
           isUserSubmitted={isUserSubmitted}
           onSuggestChanges={onSuggestChanges}
           waitingForSuggestedChanges={waitingForSuggestedChanges}
-          onRegenerateResponse={this.onRegenerateResponse}
+          onRegenerateResponse={onRegenerateResponse}
           isComplete={isComplete}
           isLastMessage={index == messages.length - 1}
           isBlocked={isBlocked}
@@ -207,42 +136,27 @@ class ChatBot extends Component {
         </ChatMessage>
       );
     });
-  }
+  };
 
-  /* Lifecycle Methods */
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
 
-  componentDidMount() {
-    this.scrollToBottom();
-  }
-
-  componentDidUpdate() {
-    this.scrollToBottom();
-  }
-
-  render() {
-    const { suggestedMessages } = this.props;
-
-    return (
-      <div id="chatBot">
-        <div id="messages">
-          {this.renderChatMessages()}
-          <div
-            style={{ float: "left", clear: "both" }}
-            ref={(el) => {
-              this.messagesEnd = el;
-            }}
-          ></div>
-        </div>
-        <InputField
-          onSubmit={this.onSendMessage}
-          onSubmitSuggested={this.onSendSuggestedMessage}
-          suggestedMessages={suggestedMessages}
-          placeholder="Ask a question"
-          submitLabel="Ask"
-        />
+  return (
+    <div id="chatBot">
+      <div id="messages">
+        {renderChatMessages()}
+        <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
       </div>
-    );
-  }
-}
+      <InputField
+        onSubmit={onSendMessage}
+        onSubmitSuggested={onSendSuggestedMessage}
+        suggestedMessages={suggestedMessages}
+        placeholder="Ask a question"
+        submitLabel="Ask"
+      />
+    </div>
+  );
+};
 
 export default withAuth(ChatBot);

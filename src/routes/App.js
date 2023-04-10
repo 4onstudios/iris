@@ -1,4 +1,4 @@
-import React, { Component } from "react";
+import React, { useState, useEffect } from "react";
 
 import withAuth from "../auth/withAuth";
 
@@ -16,85 +16,62 @@ import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
 
 import "../styles/App.css";
 
-class App extends Component {
-  constructor(props) {
-    super(props);
+const App = (props) => {
+  const [state, setState] = useState({
+    language: DEFAULT_LANGUAGE,
+    code: ["# Paste your code here"],
+    errorMessage: "",
+    diffs: [],
+    waitingForDebug: false,
+    waitingForSuggestedChanges: false,
+    suggestedMessages: [],
+    waitingForDiffResolution: false,
+    shouldUpdateContext: true,
+    isRateLimited: false,
+  });
 
-    this.setCachedDocumentIds = this.setCachedDocumentIds.bind(this);
-    this.onUpdateErrorMessage = this.onUpdateErrorMessage.bind(this);
-    this.handleRateLimitErrors = this.handleRateLimitErrors.bind(this);
-    this.onCodeChange = this.onCodeChange.bind(this);
-    this.onResolveDiff = this.onResolveDiff.bind(this);
-    this.onResolveAllDiffs = this.onResolveAllDiffs.bind(this);
-    this.onSelectLanguage = this.onSelectLanguage.bind(this);
-    this.onSuggestChanges = this.onSuggestChanges.bind(this);
-    this.onError = this.onError.bind(this);
-
-    this.state = {
-      language: DEFAULT_LANGUAGE,
-      code: ["# Paste your code here"],
-      errorMessage: "",
-      diffs: [],
-      waitingForDebug: false,
-      waitingForSuggestedChanges: false,
-      suggestedMessages: [],
-      waitingForDiffResolution: false,
-      shouldUpdateContext: true,
-      isRateLimited: false,
-    };
-  }
+  // All utility and event handler functions can be defined here
+  // with necessary changes to access and update state variables
 
   /* Utilities */
 
-  setCachedDocumentIds(documentIds) {
-    if (documentIds.length != 0) {
-      localStorage.setItem("cachedDocumentIds", JSON.stringify(documentIds));
-    }
+  const onSelectLanguage = (language) => {
+    setState({ language });
+  };
 
-    this.setState({ shouldUpdateContext: false });
-  }
+  const onResolveAllDiffs = (accept = true) => {
+    const { diffs, code } = state;
 
-  handleRateLimitErrors(res) {
-    if (!res.ok) {
-      if (res.status === 429) {
-        // Rate limit
-        this.setState({ isRateLimited: true });
+    let linesToDelete = [];
+    diffs.forEach((diff) => {
+      const { oldLines, newLines, mergeLine } = diff;
+
+      let indicatorLineNum;
+      if (accept) {
+        linesToDelete.push(...oldLines);
+        indicatorLineNum = newLines.at(-1);
+      } else {
+        linesToDelete.push(...newLines);
+        indicatorLineNum = oldLines.at(0);
       }
 
-      throw new Error(`HTTP status ${res.status}`);
-    }
+      linesToDelete.push(mergeLine);
 
-    return res.json();
-  }
+      if (indicatorLineNum !== undefined) {
+        let line = code[indicatorLineNum];
 
-  /* Event Handlers */
-
-  onError(errorMessage) {
-    this.setState({
-      suggestedMessages: [
-        {
-          preview: "What's causing my code to fail?",
-          prompt: `What's causing this error:\n${errorMessage}`,
-        },
-      ],
+        if (line === OLD_CODE_LABEL || line === NEW_CODE_LABEL) {
+          linesToDelete.push(indicatorLineNum);
+        }
+      }
     });
-  }
 
-  onCodeChange(editor, data, newCode) {
-    const { code, diffs } = this.state;
-    newCode = newCode.split("\n");
+    let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
+    setState({ code: updatedCode, diffs: [] });
+  };
 
-    // Lines were either inserted or deleted, requiring an update in diff indexing
-    if (code.length !== newCode.length) {
-      updateDiffIndexing(diffs, data);
-    }
-
-    // TODO: Find a more intelligent way to determine whether we should update context (e.g. threshold for % of code changed?)
-    this.setState({ code: newCode, diffs, shouldUpdateContext: true });
-  }
-
-  onResolveDiff(diff, linesToDelete, indicatorLineNum) {
-    const { code, diffs } = this.state;
+  const onResolveDiff = (diff, linesToDelete, indicatorLineNum) => {
+    const { code, diffs } = state;
     const { id: diffId, oldCodeWidget, newCodeWidget } = diff;
 
     if (indicatorLineNum !== undefined) {
@@ -129,47 +106,16 @@ class App extends Component {
       .filter((otherDiff) => otherDiff.id != diffId);
     let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
 
-    this.setState({ code: updatedCode, diffs: updatedDiffs });
-  }
+    setState({ code: updatedCode, diffs: updatedDiffs });
+  };
 
-  onResolveAllDiffs(accept = true) {
-    const { diffs, code } = this.state;
-
-    let linesToDelete = [];
-    diffs.forEach((diff) => {
-      const { oldLines, newLines, mergeLine } = diff;
-
-      let indicatorLineNum;
-      if (accept) {
-        linesToDelete.push(...oldLines);
-        indicatorLineNum = newLines.at(-1);
-      } else {
-        linesToDelete.push(...newLines);
-        indicatorLineNum = oldLines.at(0);
-      }
-
-      linesToDelete.push(mergeLine);
-
-      if (indicatorLineNum !== undefined) {
-        let line = code[indicatorLineNum];
-
-        if (line === OLD_CODE_LABEL || line === NEW_CODE_LABEL) {
-          linesToDelete.push(indicatorLineNum);
-        }
-      }
-    });
-
-    let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
-    this.setState({ code: updatedCode, diffs: [] });
-  }
-
-  onSuggestChanges(message) {
+  const onSuggestChanges = (message) => {
     const { isAuthenticated, loginWithRedirect, getAccessTokenSilently, user } =
-      this.props.auth;
-    const { code, diffs } = this.state;
+      props.auth;
+    const { code, diffs } = state;
 
     if (diffs.length != 0) {
-      this.setState({ waitingForDiffResolution: true });
+      setState({ waitingForDiffResolution: true });
       return;
     }
 
@@ -181,7 +127,7 @@ class App extends Component {
       });
       return;
     } else {
-      this.setState({ waitingForSuggestedChanges: true });
+      setState({ waitingForSuggestedChanges: true });
     }
 
     getAccessTokenSilently().then((token) => {
@@ -220,73 +166,98 @@ class App extends Component {
           console.log(error);
         });
     });
-  }
+  };
 
-  onSelectLanguage(language) {
-    this.setState({ language });
-  }
+  const onError = (errorMessage) => {
+    setState({
+      suggestedMessages: [
+        {
+          preview: "What's causing my code to fail?",
+          prompt: `What's causing this error:\n${errorMessage}`,
+        },
+      ],
+    });
+  };
 
-  onUpdateErrorMessage(errorMessage) {
-    this.setState({ errorMessage, shouldUpdateContext: true });
-  }
+  const onCodeChange = (editor, data, newCode) => {
+    const { code, diffs } = state;
+    newCode = newCode.split("\n");
 
-  /* Lifecycle Methods */
+    // Lines were either inserted or deleted, requiring an update in diff indexing
+    if (code.length !== newCode.length) {
+      updateDiffIndexing(diffs, data);
+    }
 
-  componentDidMount() {
-    const { user, isAuthenticated } = this.props.auth;
-  }
+    // TODO: Find a more intelligent way to determine whether we should update context (e.g. threshold for % of code changed?)
+    this.setState({ code: newCode, diffs, shouldUpdateContext: true });
+  };
 
-  render() {
-    const {
-      language,
-      code,
-      diffs,
-      waitingForDiffResolution,
-      waitingForSuggestedChanges,
-      suggestedMessages,
-      errorMessage,
-      shouldUpdateContext,
-      isRateLimited,
-    } = this.state;
+  const setCachedDocumentIds = (documentIds) => {
+    if (documentIds.length !== 0) {
+      localStorage.setItem("cachedDocumentIds", JSON.stringify(documentIds));
+    }
 
-    return (
-      <>
-        <div className="app">
-          <Header />
+    setState((prevState) => ({ ...prevState, shouldUpdateContext: false }));
+  };
 
-          <div className="body">
-            <ChatBot
-              suggestedMessages={suggestedMessages}
-              clearSuggestedMessages={() =>
-                this.setState({ suggestedMessages: [] })
-              }
-              errorMessage={errorMessage}
-              code={code.join("\n")}
-              shouldUpdateContext={shouldUpdateContext}
-              setCachedDocumentIds={this.setCachedDocumentIds}
-              onSuggestChanges={this.onSuggestChanges}
-              waitingForSuggestedChanges={waitingForSuggestedChanges}
-            />
-            <CodeEditor
-              code={code}
-              diffs={diffs}
-              onResolveDiff={this.onResolveDiff}
-              onResolveAllDiffs={this.onResolveAllDiffs}
-              onChange={this.onCodeChange}
-              language={language}
-              onSelectLanguage={this.onSelectLanguage}
-              isRateLimited={isRateLimited}
-              waitingForDiffResolution={waitingForDiffResolution}
-              onCloseDiffAlert={() =>
-                this.setState({ waitingForDiffResolution: false })
-              }
-              onError={this.onError}
-            />
-          </div>
+  // Lifecycle methods equivalent in functional components using useEffect
+  useEffect(() => {
+    const { user, isAuthenticated } = props.auth;
+    // Any other code that needs to run on componentDidMount
+  }, []);
+
+  const {
+    language,
+    code,
+    diffs,
+    waitingForDiffResolution,
+    waitingForSuggestedChanges,
+    suggestedMessages,
+    errorMessage,
+    shouldUpdateContext,
+    isRateLimited,
+  } = state;
+
+  return (
+    <>
+      <div className="app">
+        <Header />
+
+        <div className="body">
+          <ChatBot
+            suggestedMessages={suggestedMessages}
+            clearSuggestedMessages={() =>
+              setState((prevState) => ({ ...prevState, suggestedMessages: [] }))
+            }
+            errorMessage={errorMessage}
+            code={code.join("\n")}
+            shouldUpdateContext={shouldUpdateContext}
+            setCachedDocumentIds={setCachedDocumentIds}
+            onSuggestChanges={onSuggestChanges}
+            waitingForSuggestedChanges={waitingForSuggestedChanges}
+          />
+          <CodeEditor
+            code={code}
+            diffs={diffs}
+            onResolveDiff={onResolveDiff}
+            onResolveAllDiffs={onResolveAllDiffs}
+            onChange={onCodeChange}
+            language={language}
+            onSelectLanguage={onSelectLanguage}
+            isRateLimited={isRateLimited}
+            waitingForDiffResolution={waitingForDiffResolution}
+            onCloseDiffAlert={() =>
+              setState((prevState) => ({
+                ...prevState,
+                waitingForDiffResolution: false,
+              }))
+            }
+            onError={onError}
+          />
         </div>
-      </>
-    );
-  }
-}
+      </div>
+    </>
+  );
+};
 
 export default withRouter(withAuth(App));

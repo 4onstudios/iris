@@ -1,4 +1,4 @@
-import React, { Component, Fragment } from "react";
+import React, { Fragment } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
@@ -8,75 +8,72 @@ import RateLimitMessage from "./RateLimitMessage";
 
 import "../styles/ChatMessage.css";
 
-export default class ChatMessage extends Component {
-  constructor(props) {
-    super(props);
-
-    this.renderMessage = this.renderMessage.bind(this);
-    this.renderSuggestChangesButton =
-      this.renderSuggestChangesButton.bind(this);
-    this.renderRegenerateButton = this.renderRegenerateButton.bind(this);
-  }
-
+const ChatMessage = ({
+  isLoading,
+  children,
+  isUserSubmitted,
+  onSuggestChanges,
+  waitingForSuggestedChanges,
+  isComplete,
+  isLastMessage,
+  isBlocked,
+  onRegenerateResponse,
+}) => {
   /* Utilities */
 
-  renderMessage() {
-    const { isLoading, children } = this.props;
-
+  const renderMessage = () => {
     if (isLoading) {
       return <Spinner />;
     }
 
-    const messageContent = children.split("```").map((text, index) => {
-      // TODO: Remove trailing newlines
-      // TODO: Language is hardcoded as Python right now –– pass it in from parent component
+    const messageContent = children
+      ? children.split("```").map((text, index) => {
+          // TODO: Remove trailing newlines
+          // TODO: Language is hardcoded as Python right now –– pass it in from parent component
 
-      if (index % 2) {
-        // Code block
-        return (
-          <SyntaxHighlighter
-            className="codeBlock"
-            language="python"
-            style={dracula}
-          >
-            {text.trim()}
-          </SyntaxHighlighter>
-        );
-      }
+          if (index % 2) {
+            // Code block
+            return (
+              <SyntaxHighlighter
+                key={index}
+                className="codeBlock"
+                language="python"
+                style={dracula}
+              >
+                {text.trim()}
+              </SyntaxHighlighter>
+            );
+          }
 
-      return text.split("`").map((otherText, otherIndex) => {
-        if (otherIndex % 2) {
-          // In-line code
-          return <b>{`\`${otherText}\``}</b>;
-        }
+          return text.split("`").map((otherText, otherIndex) => {
+            if (otherIndex % 2) {
+              // In-line code
+              return <b key={otherIndex}>{`\`${otherText}\``}</b>;
+            }
 
-        return (
-          <pre className="regularText">
-            {otherText.split("\n").map((line, index) => (
-              <Fragment key={index}>
-                {line}
-                <br />
-              </Fragment>
-            ))}
-          </pre>
-        );
-      });
-    });
+            return (
+              <pre className="regularText" key={index}>
+                {otherText.split("\n").map((line, fragmentIndex) => (
+                  <Fragment key={fragmentIndex}>
+                    {line}
+                    <br />
+                  </Fragment>
+                ))}
+              </pre>
+            );
+          });
+        })
+      : "";
 
     return <div className="messageContent">{messageContent}</div>;
-  }
+  };
 
-  renderSuggestChangesButton() {
-    const {
-      isUserSubmitted,
-      onSuggestChanges,
-      waitingForSuggestedChanges,
-      children,
-      isComplete,
-    } = this.props;
-    const containsCode = children.includes("```"); // QUESTION: What about in-line code?
+  const containsCode = children ? children.includes("```") : false;
+  const shouldRenderSuggestChanges =
+    !isUserSubmitted && isComplete && containsCode;
 
-    if (!isUserSubmitted && isComplete && containsCode) {
+  const renderSuggestChangesButton = () => {
+    if (shouldRenderSuggestChanges) {
       return (
         <Button
           className="suggestChangesButton"
@@ -89,12 +86,9 @@ export default class ChatMessage extends Component {
         </Button>
       );
     }
-  }
+  };
 
-  renderRegenerateButton() {
-    const { isComplete, isLastMessage, isUserSubmitted, onRegenerateResponse } =
-      this.props;
-
+  const renderRegenerateButton = () => {
     if (!isUserSubmitted && isComplete && isLastMessage) {
       return (
         <div id="regenerateResponse" onClick={onRegenerateResponse}>
@@ -102,43 +96,36 @@ export default class ChatMessage extends Component {
         </div>
       );
     }
-  }
+  };
 
-  renderPaywall() {
-    const { isBlocked, isComplete } = this.props;
-
+  const renderPaywall = () => {
     if (isBlocked && isComplete) {
       return <RateLimitMessage />;
     }
-  }
+  };
 
   /* Lifecycle Methods */
 
-  render() {
-    const { isUserSubmitted, isComplete, isBlocked, children } = this.props;
-    const containsCode = children.includes("```");
-    const shouldRenderSuggestChanges =
-      !isUserSubmitted && isComplete && containsCode;
-
-    return (
-      <div
-        className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""} ${
-          isBlocked ? "blockedMessage" : ""
-        }`}
-      >
-        {this.renderPaywall()}
-        <div className={`messageContainer ${isBlocked ? "blocked" : ""}`}>
-          {this.renderMessage()}
-          {shouldRenderSuggestChanges ? (
-            <div className="chatMessageOptions">
-              {this.renderSuggestChangesButton()}
-              {this.renderRegenerateButton()}
-            </div>
-          ) : (
-            this.renderRegenerateButton()
-          )}
-        </div>
+  return (
+    <div
+      className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""} ${
+        isBlocked ? "blockedMessage" : ""
+      }`}
+    >
+      {renderPaywall()}
+      <div className={`messageContainer ${isBlocked ? "blocked" : ""}`}>
+        {renderMessage()}
+        {shouldRenderSuggestChanges ? (
+          <div className="chatMessageOptions">
+            {renderSuggestChangesButton()}
+            {renderRegenerateButton()}
+          </div>
+        ) : (
+          renderRegenerateButton()
+        )}
       </div>
-    );
-  }
-}
+    </div>
+  );
+};
+
+export default ChatMessage;
