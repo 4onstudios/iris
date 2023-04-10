@@ -36,6 +36,7 @@ module.exports = {
       "process.env.MIXPANEL_TOKENT": JSON.stringify(process.env.MIXPANEL_TOKEN),
       "process.env.APP_API": JSON.stringify(process.env.APP_API),
       "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK),
+      "process.env.OPENAI_API_KEY": JSON.stringify(process.env.OPENAI_API_KEY),
     }),
   ],
   devServer: {
