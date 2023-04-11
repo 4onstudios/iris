@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 
 import withAuth from "../auth/withAuth";
-import InputField from "./InputField";
+import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 import { DEMO_CODE } from "../library/constants";
 
@@ -148,7 +148,7 @@ const ChatBot = ({
         {renderChatMessages()}
         <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
       </div>
-      <InputField
+      <TextField
         onSubmit={onSendMessage}
         onSubmitSuggested={onSendSuggestedMessage}
         suggestedMessages={suggestedMessages}

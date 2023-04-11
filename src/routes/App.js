@@ -36,7 +36,7 @@ const App = (props) => {
   /* Utilities */
 
   const onSelectLanguage = (language) => {
-    setState({ language });
+    setState((prevState) => ({ ...prevState, language: language }));
   };
 
   const onResolveAllDiffs = (accept = true) => {
@@ -67,7 +67,11 @@ const App = (props) => {
     });
 
     let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
-    setState({ code: updatedCode, diffs: [] });
+    setState((prevState) => ({
+      ...prevState,
+      code: updatedCode,
+      diffs: [],
+    }));
   };
 
   const onResolveDiff = (diff, linesToDelete, indicatorLineNum) => {
@@ -106,7 +110,11 @@ const App = (props) => {
       .filter((otherDiff) => otherDiff.id != diffId);
     let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
 
-    setState({ code: updatedCode, diffs: updatedDiffs });
+    setState((prevState) => ({
+      ...prevState,
+      code: updatedCode,
+      diffs: updatedDiffs,
+    }));
   };
 
   const onSuggestChanges = (message) => {
@@ -115,7 +123,10 @@ const App = (props) => {
     const { code, diffs } = state;
 
     if (diffs.length != 0) {
-      setState({ waitingForDiffResolution: true });
+      setState((prevState) => ({
+        ...prevState,
+        waitingForDiffResolution: true,
+      }));
       return;
     }
 
@@ -127,7 +138,10 @@ const App = (props) => {
       });
       return;
     } else {
-      setState({ waitingForSuggestedChanges: true });
+      setState((prevState) => ({
+        ...prevState,
+        waitingForDiffResolution: true,
+      }));
     }
 
     getAccessTokenSilently().then((token) => {
@@ -154,14 +168,18 @@ const App = (props) => {
           let newCode = new_code.split("\n");
           let { mergedCode, diffs } = diffCode(code, newCode);
 
-          this.setState({
+          setState((prevState) => ({
+            ...prevState,
             waitingForSuggestedChanges: false,
             code: mergedCode,
             diffs,
-          });
+          }));
         })
         .catch((error) => {
-          this.setState({ waitingForSuggestedChanges: false });
+          setState((prevState) => ({
+            ...prevState,
+            waitingForSuggestedChanges: false,
+          }));
 
           console.log(error);
         });
@@ -170,6 +188,7 @@ const App = (props) => {
 
   const onError = (errorMessage) => {
     setState({
+      ...state,
       suggestedMessages: [
         {
           preview: "What's causing my code to fail?",
@@ -189,7 +208,12 @@ const App = (props) => {
     }
 
     // TODO: Find a more intelligent way to determine whether we should update context (e.g. threshold for % of code changed?)
-    this.setState({ code: newCode, diffs, shouldUpdateContext: true });
+    setState((prevState) => ({
+      ...prevState,
+      code: newCode,
+      diffs,
+      shouldUpdateContext: true,
+    }));
   };
 
   const setCachedDocumentIds = (documentIds) => {

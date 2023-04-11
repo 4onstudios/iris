@@ -5,7 +5,6 @@ import Select from "react-select";
 import Button from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
-import Console from "../containers/Console";
 
 import "../styles/CodeEditor.css";
 import "codemirror/lib/codemirror.css";
