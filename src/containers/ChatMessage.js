@@ -18,6 +18,7 @@ const ChatMessage = ({
   isLastMessage,
   isBlocked,
   onRegenerateResponse,
+  language,
 }) => {
   /* Utilities */
 
@@ -37,7 +38,7 @@ const ChatMessage = ({
               <SyntaxHighlighter
                 key={index}
                 className="codeBlock"
-                language="python"
+                language={language.value}
                 style={dracula}
               >
                 {text.trim()}

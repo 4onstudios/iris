@@ -18,6 +18,7 @@ const ChatBot = ({
   suggestedMessages,
   onSuggestChanges,
   waitingForSuggestedChanges,
+  language,
 }) => {
   const [messages, setMessages] = useState([
     {
@@ -131,6 +132,7 @@ const ChatBot = ({
           isLastMessage={index == messages.length - 1}
           isBlocked={isBlocked}
           isLoading={isLoading}
+          language={language}
         >
           {message}
         </ChatMessage>

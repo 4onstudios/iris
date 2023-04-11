@@ -259,6 +259,7 @@ const App = (props) => {
             setCachedDocumentIds={setCachedDocumentIds}
             onSuggestChanges={onSuggestChanges}
             waitingForSuggestedChanges={waitingForSuggestedChanges}
+            language={language}
           />
           <CodeEditor
             code={code}
