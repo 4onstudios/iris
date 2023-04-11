@@ -52,7 +52,7 @@ const ChatMessage = ({
             }
 
             return (
-              <pre className="regularText" key={index}>
+              <pre className="regularText" key={otherIndex}>
                 {otherText.split("\n").map((line, fragmentIndex) => (
                   <Fragment key={fragmentIndex}>
                     {line}
