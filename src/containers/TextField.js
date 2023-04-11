@@ -31,8 +31,11 @@ const TextField = ({
     (event) => {
       const code = event.keyCode || event.which;
 
-      if (code === 13) {
+      if (code === 13 && !event.shiftKey) {
         onSubmitInput();
+      } else if (code === 13 && event.shiftKey) {
+        e.preventDefault();
+        setValue(`${value}\n`);
       }
     },
     [onSubmitInput]
