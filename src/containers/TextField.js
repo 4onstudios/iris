@@ -79,6 +79,7 @@ const TextField = ({
       <div id="inputFieldArea">
         <textarea
           id="inputFieldValue"
+          rows={1}
           placeholder={placeholder}
           onChange={onChange}
           value={value}
