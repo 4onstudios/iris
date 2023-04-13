@@ -9,3 +9,19 @@ code {
   font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
     monospace;
 }
+
+.svg-color-stroke-primary{
+  stroke: #ffffff
+}
+
+.svg-color-stroke-secondary{
+  stroke: #0077BE
+}
+
+.svg-color-fill-primary{
+  fill: #ffffff
+}
+
+.svg-color-fill-secondary{
+  fill: #ffffff
+}

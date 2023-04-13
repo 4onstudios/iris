@@ -3,10 +3,12 @@ import React, { useState, useRef, useEffect } from "react";
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
+import chatgpt from "../api/chatgpt";
 import { DEMO_CODE } from "../library/constants";
 
+import { Send } from "../components/icons";
+
 import "../styles/ChatBot.css";
-import chatgpt from "../api/chatgpt";
 
 const ChatBot = ({
   auth,
@@ -96,11 +98,16 @@ const ChatBot = ({
     const response = await chatgpt(payload, apiKey);
 
     if (response.status === "success") {
-      setMessages([...messages.splice(0, messages.length - 1), response.data]);
+      setMessages([
+        ...messages.splice(0, messages.length - 2),
+        { message, isUserSubmitted: true, isComplete: true },
+        response.data,
+      ]);
     }
   };
 
   const onSendSuggestedMessage = (message) => {
+    console.log("on suggested.....");
     onSendMessage(message.prompt, false, true);
   };
 
@@ -155,7 +162,7 @@ const ChatBot = ({
         onSubmitSuggested={onSendSuggestedMessage}
         suggestedMessages={suggestedMessages}
         placeholder="Ask a question"
-        submitLabel="Ask"
+        submitLabel={<Send className="svg-color-stroke-primary" />}
       />
     </div>
   );

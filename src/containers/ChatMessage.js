@@ -6,6 +6,9 @@ import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import RateLimitMessage from "./RateLimitMessage";
 
+import { Refresh } from "../components/icons";
+import { Integrate } from "../components/icons";
+
 import "../styles/ChatMessage.css";
 
 const ChatMessage = ({
@@ -82,7 +85,9 @@ const ChatMessage = ({
           isLoading={waitingForSuggestedChanges}
           isPrimary
         >
-          <img src="./integrate_icon.png" />
+          <div style={{ padding: "4px" }}>
+            <Integrate className="svg-color-fill-primary" />
+          </div>
           Suggest changes
         </Button>
       );
@@ -93,7 +98,7 @@ const ChatMessage = ({
     if (!isUserSubmitted && isComplete && isLastMessage) {
       return (
         <div id="regenerateResponse" onClick={onRegenerateResponse}>
-          <img src="./regenerate_icon.png" />
+          <Refresh className="svg-color-fill-primary" />
         </div>
       );
     }

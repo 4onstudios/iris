@@ -7,7 +7,6 @@ import "./index.css";
 import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import Landing from "./routes/Landing";
 import App from "./routes/App";
-import Subscription from "./routes/Subscription";
 
 ReactDOM.render(
   <React.StrictMode>
@@ -16,7 +15,6 @@ ReactDOM.render(
         <Routes>
           {/* <Route path="/" exact element={<Landing />} /> */}
           <Route path="/" element={<App />} />
-          <Route path="/subscription" element={<Subscription />} />
         </Routes>
       </AuthProviderWithHistory>
     </BrowserRouter>

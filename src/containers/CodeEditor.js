@@ -326,16 +326,7 @@ export default class CodeEditor extends Component {
             </Alert>
           ) : null}
         </div>
-
-        {/* <Console
-          code={code.join("\n")}
-          compilerId={language.compilerId}
-          onError={onError}
-          onRunFailure={(alertMessage) => this.setState({ alertMessage })}
-        /> */}
       </div>
     );
   }
 }
-
-// TODO: Implement onError to create a suggested message (implement in parent comp)
