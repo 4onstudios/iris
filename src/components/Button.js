@@ -38,3 +38,19 @@ export default class Button extends Component {
     );
   }
 }
+
+export class IconButton extends Button {
+  render() {
+    const { id, className, children, isLoading, isDisabled } = this.props;
+
+    return (
+      <div
+        id={id}
+        className={`${className} ${isDisabled ? "disabled" : ""}`}
+        onClick={this.onClickButton}
+      >
+        {isLoading ? <Spinner /> : children}
+      </div>
+    );
+  }
+}

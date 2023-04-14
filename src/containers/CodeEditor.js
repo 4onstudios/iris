@@ -2,9 +2,11 @@ import React, { Component } from "react";
 import { Controlled as CodeMirror } from "react-codemirror2";
 import Select from "react-select";
 
-import Button from "../components/Button";
+import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
+
+import { Support } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 import "codemirror/lib/codemirror.css";
@@ -286,9 +288,9 @@ export default class CodeEditor extends Component {
                 </div>
               ) : null}
               <div>
-                <Button id="runButton" isPrimary onClick={() => {}}>
-                  Add
-                </Button>
+                <IconButton id="runButton" onClick={() => {}}>
+                  <Support className="svg-color-fill-primary" />
+                </IconButton>
               </div>
             </div>
             <div
