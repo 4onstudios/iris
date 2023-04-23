@@ -32,9 +32,10 @@ const TextField = ({
       const code = event.keyCode || event.which;
 
       if (code === 13 && !event.shiftKey) {
+        event.preventDefault();
         onSubmitInput();
       } else if (code === 13 && event.shiftKey) {
-        e.preventDefault();
+        event.preventDefault();
         setValue(`${value}\n`);
       }
     },
@@ -79,6 +80,7 @@ const TextField = ({
       <div id="inputFieldArea">
         <textarea
           id="inputFieldValue"
+          tabIndex={0}
           rows={1}
           placeholder={placeholder}
           onChange={onChange}

@@ -4,7 +4,6 @@ import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 import chatgpt from "../api/chatgpt";
-import { DEMO_CODE } from "../library/constants";
 
 import { Send } from "../components/icons";
 
@@ -91,11 +90,9 @@ const ChatBot = ({
       ]);
     }
 
-    const apiKey = process.env.OPENAI_API_KEY;
-
     const payload = [{ role: "user", content: message }];
 
-    const response = await chatgpt(payload, apiKey);
+    const response = await chatgpt(payload);
 
     if (response.status === "success") {
       setMessages([

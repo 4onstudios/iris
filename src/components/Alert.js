@@ -1,4 +1,6 @@
 import React, { Component } from "react";
+import { Exit } from "./icons";
+import { IconButton } from "./Button";
 import { motion } from "framer-motion";
 
 import "../styles/Alert.css";
@@ -15,7 +17,11 @@ export default class Alert extends Component {
         id="alert"
       >
         <span>{children}</span>
-        <img src="./exit_icon.png" id="exitButton" onClick={onClose} />
+        <div>
+          <IconButton id="exitButton" onClick={onClose}>
+            <Exit className="svg-color-fill-primary" />
+          </IconButton>
+        </div>
       </motion.div>
     );
   }

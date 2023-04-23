@@ -14,6 +14,8 @@ import {
 } from "../library/constants";
 import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
 
+import { codeEditOpenAI } from "../api/chatgpt";
+
 import "../styles/App.css";
 
 const App = (props) => {
@@ -117,7 +119,7 @@ const App = (props) => {
     }));
   };
 
-  const onSuggestChanges = (message) => {
+  const onSuggestChanges = async (message) => {
     const { isAuthenticated, loginWithRedirect, getAccessTokenSilently, user } =
       props.auth;
     const { code, diffs } = state;
@@ -144,46 +146,65 @@ const App = (props) => {
       }));
     }
 
-    getAccessTokenSilently().then((token) => {
-      fetch(
-        "https://rubrick-api-production.up.railway.app/api/suggest_changes",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            user_id: user.sub,
-            email: user.email,
-            code: code.join("\n"),
-            message,
-            is_demo_code: code == DEMO_CODE,
-          }),
-        }
-      )
-        .then(this.handleRateLimitErrors)
-        .then((data) => {
-          const { new_code } = data;
-          let newCode = new_code.split("\n");
-          let { mergedCode, diffs } = diffCode(code, newCode);
+    const response = await codeEditOpenAI(code.join("\n"), message);
 
-          setState((prevState) => ({
-            ...prevState,
-            waitingForSuggestedChanges: false,
-            code: mergedCode,
-            diffs,
-          }));
-        })
-        .catch((error) => {
-          setState((prevState) => ({
-            ...prevState,
-            waitingForSuggestedChanges: false,
-          }));
+    if (response.status === "success") {
+      const new_code = response.data.message;
+      let newCode = new_code.split("\n");
+      let { mergedCode, diffs } = diffCode(code, newCode);
+      setState((prevState) => ({
+        ...prevState,
+        waitingForSuggestedChanges: false,
+        code: mergedCode,
+        diffs,
+      }));
+    } else {
+      setState((prevState) => ({
+        ...prevState,
+        waitingForSuggestedChanges: false,
+      }));
+    }
 
-          console.log(error);
-        });
-    });
+    // getAccessTokenSilently().then((token) => {
+    //   fetch(
+    //     "https://rubrick-api-production.up.railway.app/api/suggest_changes",
+    //     {
+    //       method: "POST",
+    //       headers: {
+    //         "Content-Type": "application/json",
+    //         Authorization: `Bearer ${token}`,
+    //       },
+    //       body: JSON.stringify({
+    //         user_id: user.sub,
+    //         email: user.email,
+    //         code: code.join("\n"),
+    //         message,
+    //         is_demo_code: code == DEMO_CODE,
+    //       }),
+    //     }
+    //   )
+    //     .then(this.handleRateLimitErrors)
+    //     .then((data) => {
+    //       const { new_code } = data;
+    //       let newCode = new_code.split("\n");
+    //       let { mergedCode, diffs } = diffCode(code, newCode);
+
+    //       setState((prevState) => ({
+    //         ...prevState,
+    //         waitingForSuggestedChanges: false,
+    //         code: mergedCode,
+    //         diffs,
+    //       }));
+    //     })
+    //     .catch((error) => {
+    //       setState((prevState) => ({
+    //         ...prevState,
+    //         waitingForSuggestedChanges: false,
+    //       }));
+
+    //       console.log(error);
+    //     });
+    // });
   };
 
   const onError = (errorMessage) => {
@@ -223,12 +244,6 @@ const App = (props) => {
 
     setState((prevState) => ({ ...prevState, shouldUpdateContext: false }));
   };
-
-  // Lifecycle methods equivalent in functional components using useEffect
-  useEffect(() => {
-    const { user, isAuthenticated } = props.auth;
-    // Any other code that needs to run on componentDidMount
-  }, []);
 
   const {
     language,
