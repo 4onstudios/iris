@@ -1,4 +1,4 @@
-import React, { Component } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Controlled as CodeMirror } from "react-codemirror2";
 import Select from "react-select";
 
@@ -6,7 +6,7 @@ import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 
-import { Support } from "../components/icons";
+import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 import "codemirror/lib/codemirror.css";
@@ -38,26 +38,26 @@ const LANGUAGES = [
   { label: "Swift", value: "swift", compilerId: 85 },
 ];
 
-export default class CodeEditor extends Component {
-  constructor(props) {
-    super(props);
-
-    this.createWidget = this.createWidget.bind(this);
-    this.addDiffWidgets = this.addDiffWidgets.bind(this);
-    this.deleteDiffWidgets = this.deleteDiffWidgets.bind(this);
-    this.addLineHighlights = this.addLineHighlights.bind(this);
-    this.deleteLineHighlights = this.deleteLineHighlights.bind(this);
-    this.addDiffsToEditor = this.addDiffsToEditor.bind(this);
-    this.deleteDiffsFromEditor = this.deleteDiffsFromEditor.bind(this);
-    this.renderPaywall = this.renderPaywall.bind(this);
-    this.onFocus = this.onFocus.bind(this);
-
-    this.state = { alertMessage: "" };
-  }
+const CodeEditor = ({
+  language,
+  code,
+  onChange,
+  onSelectLanguage,
+  isRateLimited,
+  diffs,
+  onResolveAllDiffs,
+  waitingForDiffResolution,
+  onCloseDiffAlert,
+  onResolveDiff,
+  onSuggestChanges,
+}) => {
+  const [alertMessage, setAlertMessage] = useState("");
+  const codeMirrorRef = useRef(null);
 
   /* Utilities */
+  // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
 
-  createWidget(insertLineNum, isAboveLine, onClickUseMe) {
+  const createWidget = (insertLineNum, isAboveLine, onClickUseMe) => {
     let widget = document.createElement("div");
     widget.className = isAboveLine
       ? "useMeHeader oldCodeHeader"
@@ -77,12 +77,12 @@ export default class CodeEditor extends Component {
     widget.appendChild(useMeButton);
     widget.appendChild(label);
 
-    return this.codeMirrorRef.addLineWidget(insertLineNum, widget, {
+    return codeMirrorRef.current.addLineWidget(insertLineNum, widget, {
       above: isAboveLine,
     });
-  }
+  };
 
-  addDiffWidgets(diff, onResolveDiff) {
+  const addDiffWidgets = (diff, onResolveDiff) => {
     const { oldLines, newLines, mergeLine } = diff;
 
     const oldCodeStart = oldLines.at(0);
@@ -106,33 +106,33 @@ export default class CodeEditor extends Component {
     const newCodeWidgetInsertLine =
       newLines.length === 0 ? mergeLine : newCodeEnd;
 
-    diff.oldCodeWidget = this.createWidget(
+    diff.oldCodeWidget = createWidget(
       oldCodeWidgetInsertLine,
       true,
       onUseOldCode
     );
-    diff.newCodeWidget = this.createWidget(
+    diff.newCodeWidget = createWidget(
       newCodeWidgetInsertLine,
       false,
       onUseNewCode
     );
-  }
+  };
 
-  deleteDiffWidgets(diff) {
+  const deleteDiffWidgets = (diff) => {
     diff.oldCodeWidget?.clear();
     diff.newCodeWidget?.clear();
-  }
+  };
 
-  addLineHighlights(diff) {
+  const addLineHighlights = (diff) => {
     const { oldLines, newLines, mergeLine } = diff;
 
     oldLines.forEach((lineNum, index) => {
       let className = index === 0 ? "firstOldLine" : "oldLine";
-      this.codeMirrorRef.addLineClass(lineNum, "wrap", className);
+      codeMirrorRef.current.addLineClass(lineNum, "wrap", className);
     });
     newLines.forEach((lineNum, index) => {
       let className = index === newLines.length - 1 ? "lastNewLine" : "newLine";
-      this.codeMirrorRef.addLineClass(lineNum, "wrap", className);
+      codeMirrorRef.current.addLineClass(lineNum, "wrap", className);
     });
 
     if (mergeLine !== -1) {
@@ -145,20 +145,20 @@ export default class CodeEditor extends Component {
         className += " last";
       }
 
-      this.codeMirrorRef.addLineClass(mergeLine, "wrap", className);
+      codeMirrorRef.current.addLineClass(mergeLine, "wrap", className);
     }
-  }
+  };
 
-  deleteLineHighlights(diff) {
+  const deleteLineHighlights = (diff) => {
     const { oldLines, newLines, mergeLine } = diff;
 
     oldLines.forEach((oldLine, index) => {
-      this.codeMirrorRef.removeLineClass(oldLine, "wrap", "oldLine");
-      this.codeMirrorRef.removeLineClass(oldLine, "wrap", "firstOldLine");
+      codeMirrorRef.current.removeLineClass(oldLine, "wrap", "oldLine");
+      codeMirrorRef.current.removeLineClass(oldLine, "wrap", "firstOldLine");
     });
     newLines.forEach((newLine, index) => {
-      this.codeMirrorRef.removeLineClass(newLine, "wrap", "newLine");
-      this.codeMirrorRef.removeLineClass(newLine, "wrap", "lastNewLine");
+      codeMirrorRef.current.removeLineClass(newLine, "wrap", "newLine");
+      codeMirrorRef.current.removeLineClass(newLine, "wrap", "lastNewLine");
     });
 
     if (mergeLine !== -1) {
@@ -171,164 +171,138 @@ export default class CodeEditor extends Component {
         className += " last";
       }
 
-      this.codeMirrorRef.removeLineClass(mergeLine, "wrap", className);
+      codeMirrorRef.current.removeLineClass(mergeLine, "wrap", className);
     }
-  }
+  };
 
-  addDiffsToEditor(diffs, onResolveDiff) {
+  const addDiffsToEditor = (diffs, onResolveDiff) => {
     diffs.forEach((diff, index) => {
-      this.addLineHighlights(diff);
-      this.addDiffWidgets(diff, onResolveDiff);
+      addLineHighlights(diff);
+      addDiffWidgets(diff, onResolveDiff);
     });
-  }
+  };
 
-  deleteDiffsFromEditor(diffs) {
+  const deleteDiffsFromEditor = (diffs) => {
     diffs.forEach((diff, index) => {
-      this.deleteLineHighlights(diff);
-      this.deleteDiffWidgets(diff);
+      deleteLineHighlights(diff);
+      deleteDiffWidgets(diff);
     });
-  }
+  };
 
-  renderPaywall() {
-    const { isRateLimited } = this.props;
-
+  const renderPaywall = () => {
     if (isRateLimited) {
       return <RateLimitMessage className="debugPaywall" />;
     }
-  }
+  };
 
   /* Event Handlers */
 
-  onFocus() {
-    this.codeMirrorRef.focus();
-  }
+  const onFocus = () => {
+    codeMirrorRef.current.focus();
+  };
 
   /* Lifecycle Methods */
+  useEffect(() => {
+    deleteDiffsFromEditor(diffs);
+    addDiffsToEditor(diffs, onResolveDiff);
+  }, [diffs, onResolveDiff]);
 
-  componentDidUpdate(prevProps) {
-    const { diffs: prevDiffs } = prevProps;
-    const { diffs, onResolveDiff } = this.props;
-
-    this.deleteDiffsFromEditor(prevDiffs);
-    this.addDiffsToEditor(diffs, onResolveDiff);
-  }
-
-  componentDidMount() {
-    const { diffs, onResolveDiff } = this.props;
-
-    this.deleteDiffsFromEditor(diffs);
-    this.addDiffsToEditor(diffs, onResolveDiff);
-  }
-
-  render() {
-    const {
-      language,
-      code,
-      onChange,
-      onSelectLanguage,
-      isRateLimited,
-      diffs,
-      onResolveAllDiffs,
-      waitingForDiffResolution,
-      onCloseDiffAlert,
-      onError,
-    } = this.props;
-    const { alertMessage } = this.state;
-
-    return (
-      <div className="codeEditorContainer">
-        <div id="codeEditorContainerWithAlert">
-          <div id="codeEditorSubContainer">
-            <div className="codeEditorHeader">
-              <Select
-                classNamePrefix="languageDropdown"
-                isClearable={false}
-                options={LANGUAGES}
-                onChange={onSelectLanguage}
-                defaultValue={language}
-                styles={{
-                  control: (provided, state) => ({
-                    ...provided,
-                    boxShadow: "none",
-                    cursor: "pointer",
-                    borderRadius: "5px !important",
-                  }),
-                  menu: (provided, state) => ({
-                    ...provided,
-                    backgroundColor: "#202030",
-                  }),
-                  option: (provided, state) => ({
-                    ...provided,
-                    fontFamily: "Helvetica Neue",
-                    fontSize: "16px",
-                    fontWeight: "500",
-                    backgroundColor: state.isFocused
-                      ? "#279AF1"
-                      : "transparent",
-                    cursor: "pointer",
-                  }),
-                }}
-              />
-              {diffs.length != 0 ? (
-                <div id="diffOptions">
-                  <Button
-                    isPrimary
-                    id="acceptAllButton"
-                    onClick={onResolveAllDiffs}
-                  >
-                    Accept All
-                  </Button>
-                  <Button
-                    isPrimary
-                    id="rejectAllButton"
-                    onClick={() => onResolveAllDiffs(false)}
-                  >
-                    Reject All
-                  </Button>
-                </div>
-              ) : null}
-              <div>
-                <IconButton id="runButton" onClick={() => {}}>
-                  <Support className="svg-color-fill-primary" />
-                </IconButton>
+  return (
+    <div className="codeEditorContainer">
+      <div id="codeEditorContainerWithAlert">
+        <div id="codeEditorSubContainer">
+          <div className="codeEditorHeader">
+            <Select
+              classNamePrefix="languageDropdown"
+              isClearable={false}
+              options={LANGUAGES}
+              onChange={onSelectLanguage}
+              defaultValue={language}
+              styles={{
+                control: (provided, state) => ({
+                  ...provided,
+                  boxShadow: "none",
+                  cursor: "pointer",
+                  borderRadius: "5px !important",
+                }),
+                menu: (provided, state) => ({
+                  ...provided,
+                  backgroundColor: "#202030",
+                }),
+                option: (provided, state) => ({
+                  ...provided,
+                  fontFamily: "Helvetica Neue",
+                  fontSize: "16px",
+                  fontWeight: "500",
+                  backgroundColor: state.isFocused ? "#279AF1" : "transparent",
+                  cursor: "pointer",
+                }),
+              }}
+            />
+            {diffs.length != 0 ? (
+              <div id="diffOptions">
+                <Button
+                  isPrimary
+                  id="acceptAllButton"
+                  onClick={onResolveAllDiffs}
+                >
+                  Accept All
+                </Button>
+                <Button
+                  isPrimary
+                  id="rejectAllButton"
+                  onClick={() => onResolveAllDiffs(false)}
+                >
+                  Reject All
+                </Button>
               </div>
-            </div>
-            <div
-              id={
-                !isRateLimited
-                  ? "codeMirrorContainer"
-                  : "rateLimitedCodeMirrorContainer"
-              }
-              onClick={this.onFocus}
-            >
-              {this.renderPaywall()}
-              <CodeMirror
-                className={`codeEditor ${isRateLimited ? "blocked" : ""}`}
-                value={code.join("\n")}
-                options={{
-                  mode: language.value,
-                  theme: "dracula",
-                  lineNumbers: true,
+            ) : null}
+            <div>
+              <IconButton
+                id="runButton"
+                onClick={() => {
+                  onSuggestChanges("fix bug and optimise the code");
                 }}
-                onBeforeChange={onChange}
-                onChange={onChange}
-                editorDidMount={(editor) => (this.codeMirrorRef = editor)}
-              />
+              >
+                <PullRequest className="svg-color-stroke-primary" />
+              </IconButton>
             </div>
           </div>
-
-          {alertMessage === "" ? null : (
-            <Alert onClose={() => this.setState({ alertMessage: "" })}>
-              {alertMessage}
-            </Alert>
-          )}
-          {waitingForDiffResolution ? (
-            <Alert onClose={onCloseDiffAlert}>
-              Please resolve all changes before debugging.
-            </Alert>
-          ) : null}
+          <div
+            id={
+              !isRateLimited
+                ? "codeMirrorContainer"
+                : "rateLimitedCodeMirrorContainer"
+            }
+            onClick={onFocus}
+          >
+            {renderPaywall()}
+            <CodeMirror
+              className={`codeEditor ${isRateLimited ? "blocked" : ""}`}
+              value={code.join("\n")}
+              options={{
+                mode: language.value,
+                theme: "dracula",
+                lineNumbers: true,
+              }}
+              onBeforeChange={onChange}
+              onChange={onChange}
+              editorDidMount={(editor) => (codeMirrorRef.current = editor)}
+            />
+          </div>
         </div>
+
+        {alertMessage === "" ? null : (
+          <Alert onClose={() => setAlertMessage("")}>{alertMessage}</Alert>
+        )}
+        {waitingForDiffResolution ? (
+          <Alert onClose={onCloseDiffAlert}>
+            Please resolve all changes before debugging.
+          </Alert>
+        ) : null}
       </div>
-    );
-  }
-}
+    </div>
+  );
+};
+
+export default CodeEditor;

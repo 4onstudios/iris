@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 
 import withAuth from "../auth/withAuth";
 
@@ -9,7 +9,6 @@ import ChatBot from "../containers/ChatBot";
 import {
   OLD_CODE_LABEL,
   NEW_CODE_LABEL,
-  DEMO_CODE,
   DEFAULT_LANGUAGE,
 } from "../library/constants";
 import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
@@ -164,59 +163,6 @@ const App = (props) => {
         waitingForSuggestedChanges: false,
       }));
     }
-
-    // getAccessTokenSilently().then((token) => {
-    //   fetch(
-    //     "https://rubrick-api-production.up.railway.app/api/suggest_changes",
-    //     {
-    //       method: "POST",
-    //       headers: {
-    //         "Content-Type": "application/json",
-    //         Authorization: `Bearer ${token}`,
-    //       },
-    //       body: JSON.stringify({
-    //         user_id: user.sub,
-    //         email: user.email,
-    //         code: code.join("\n"),
-    //         message,
-    //         is_demo_code: code == DEMO_CODE,
-    //       }),
-    //     }
-    //   )
-    //     .then(this.handleRateLimitErrors)
-    //     .then((data) => {
-    //       const { new_code } = data;
-    //       let newCode = new_code.split("\n");
-    //       let { mergedCode, diffs } = diffCode(code, newCode);
-
-    //       setState((prevState) => ({
-    //         ...prevState,
-    //         waitingForSuggestedChanges: false,
-    //         code: mergedCode,
-    //         diffs,
-    //       }));
-    //     })
-    //     .catch((error) => {
-    //       setState((prevState) => ({
-    //         ...prevState,
-    //         waitingForSuggestedChanges: false,
-    //       }));
-
-    //       console.log(error);
-    //     });
-    // });
-  };
-
-  const onError = (errorMessage) => {
-    setState({
-      ...state,
-      suggestedMessages: [
-        {
-          preview: "What's causing my code to fail?",
-          prompt: `What's causing this error:\n${errorMessage}`,
-        },
-      ],
-    });
   };
 
   const onCodeChange = (editor, data, newCode) => {
@@ -286,13 +232,13 @@ const App = (props) => {
             onSelectLanguage={onSelectLanguage}
             isRateLimited={isRateLimited}
             waitingForDiffResolution={waitingForDiffResolution}
+            onSuggestChanges={onSuggestChanges}
             onCloseDiffAlert={() =>
               setState((prevState) => ({
                 ...prevState,
                 waitingForDiffResolution: false,
               }))
             }
-            onError={onError}
           />
         </div>
       </div>

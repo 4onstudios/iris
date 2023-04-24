@@ -5,3 +5,4 @@ export { default as Integrate } from "./Integrate";
 export { default as Support } from "./Support";
 export { default as Exit } from "./Exit";
 export { default as Edit } from "./Edit";
+export { default as PullRequest } from "./PullRequest";
