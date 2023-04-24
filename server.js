@@ -1,6 +1,6 @@
 const express = require("express");
 const path = require("path");
-const port = process.env.PORT || 8880;
+const port = process.env.PORT || 5000;
 const app = express();
 
 if (process.env.NODE_ENV === "production") {
