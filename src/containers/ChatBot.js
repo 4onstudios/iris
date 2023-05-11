@@ -1,9 +1,11 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 import chatgpt from "../api/chatgpt";
+
+import AIWriter from "../library/AIWriter";
 
 import { Send } from "../components/icons";
 
@@ -31,6 +33,8 @@ const ChatBot = ({
       isLoading: false,
     },
   ]);
+
+  const [responseFinished, setResponseFinished] = useState(false);
 
   const messagesEnd = useRef(null);
 
@@ -80,7 +84,7 @@ const ChatBot = ({
     } else if (!isRegeneration) {
       setMessages([
         ...messages,
-        { message, isUserSubmitted: true, isComplete: true },
+        { message, isUserSubmitted: true, isComplete: false },
         {
           message: "",
           isUserSubmitted: false,
@@ -97,7 +101,7 @@ const ChatBot = ({
     if (response.status === "success") {
       setMessages([
         ...messages.splice(0, messages.length - 2),
-        { message, isUserSubmitted: true, isComplete: true },
+        { message, isUserSubmitted: true, isComplete: false },
         response.data,
       ]);
     }
@@ -118,12 +122,45 @@ const ChatBot = ({
       { message: "", isUserSubmitted: false, isLoading: true },
     ]);
     onSendMessage(lastQuery, true);
+    setResponseFinished(false);
   };
 
-  const renderChatMessages = () => {
+  const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
       const { isUserSubmitted, message, isComplete, isBlocked, isLoading } =
         messagePayload;
+
+      if (isComplete) {
+        return (
+          <AIWriter
+            delay={100}
+            onFinish={() => {
+              setMessages((prevMessages) =>
+                prevMessages.map((message) => ({
+                  ...message,
+                  isComplete: false,
+                }))
+              );
+              setResponseFinished(true);
+            }}
+          >
+            <ChatMessage
+              key={index}
+              isUserSubmitted={isUserSubmitted}
+              onSuggestChanges={onSuggestChanges}
+              waitingForSuggestedChanges={waitingForSuggestedChanges}
+              onRegenerateResponse={onRegenerateResponse}
+              isComplete={responseFinished}
+              isLastMessage={index == messages.length - 1}
+              isBlocked={isBlocked}
+              isLoading={isLoading}
+              language={language}
+            >
+              {message}
+            </ChatMessage>
+          </AIWriter>
+        );
+      }
 
       return (
         <ChatMessage
@@ -132,7 +169,7 @@ const ChatBot = ({
           onSuggestChanges={onSuggestChanges}
           waitingForSuggestedChanges={waitingForSuggestedChanges}
           onRegenerateResponse={onRegenerateResponse}
-          isComplete={isComplete}
+          isComplete={responseFinished}
           isLastMessage={index == messages.length - 1}
           isBlocked={isBlocked}
           isLoading={isLoading}
@@ -142,7 +179,7 @@ const ChatBot = ({
         </ChatMessage>
       );
     });
-  };
+  });
 
   useEffect(() => {
     scrollToBottom();

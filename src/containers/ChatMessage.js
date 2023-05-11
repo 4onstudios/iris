@@ -1,4 +1,4 @@
-import React, { Fragment } from "react";
+import React from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
@@ -33,10 +33,16 @@ const ChatMessage = ({
     const messageContent = children
       ? children.split("```").map((text, index) => {
           // TODO: Remove trailing newlines
-          // TODO: Language is hardcoded as Python right now –– pass it in from parent component
 
           if (index % 2) {
             // Code block
+            let codeLines = text.split("\n");
+            let programmingLanguage = "text";
+
+            if (codeLines[0].match(/^[a-zA-Z]+$/)) {
+              programmingLanguage = codeLines.shift();
+            }
+            codeLines = codeLines.join("\n");
             return (
               <SyntaxHighlighter
                 key={index}
@@ -44,28 +50,23 @@ const ChatMessage = ({
                 language={language.value}
                 style={dracula}
               >
-                {text.trim()}
+                {codeLines.trim()}
               </SyntaxHighlighter>
             );
           }
 
-          return text.split("`").map((otherText, otherIndex) => {
-            if (otherIndex % 2) {
-              // In-line code
-              return <b key={otherIndex}>{`\`${otherText}\``}</b>;
-            }
+          return (
+            <pre className={"regularText"}>
+              {text.split("`").map((otherText, otherIndex) => {
+                if (otherIndex % 2) {
+                  // In-line code
+                  return <b>{`\`${otherText}\``}</b>;
+                }
 
-            return (
-              <pre className="regularText" key={otherIndex}>
-                {otherText.split("\n").map((line, fragmentIndex) => (
-                  <Fragment key={fragmentIndex}>
-                    {line}
-                    <br />
-                  </Fragment>
-                ))}
-              </pre>
-            );
-          });
+                return otherText.replace(/^\n/, "");
+              })}
+            </pre>
+          );
         })
       : "";
 
