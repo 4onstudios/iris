@@ -37,7 +37,7 @@ const ChatMessage = ({
           if (index % 2) {
             // Code block
             let codeLines = text.split("\n");
-            let programmingLanguage = "text";
+            let programmingLanguage = language.value;
 
             if (codeLines[0].match(/^[a-zA-Z]+$/)) {
               programmingLanguage = codeLines.shift();
@@ -47,7 +47,7 @@ const ChatMessage = ({
               <SyntaxHighlighter
                 key={index}
                 className="codeBlock"
-                language={language.value}
+                language={programmingLanguage}
                 style={dracula}
               >
                 {codeLines.trim()}
