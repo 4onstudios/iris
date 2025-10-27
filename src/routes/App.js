@@ -16,6 +16,7 @@ import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
 import { codeEditOpenAI } from "../api/chatgpt";
 
 import "../styles/App.css";
+import Sidebar from "../containers/SideBar";
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -240,6 +241,7 @@ const App = (props) => {
               }))
             }
           />
+          <Sidebar />
         </div>
       </div>
     </>
