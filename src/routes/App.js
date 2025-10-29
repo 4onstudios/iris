@@ -204,25 +204,16 @@ const App = (props) => {
     isRateLimited,
   } = state;
 
+  const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+
   return (
     <>
       <div className="app">
-        <Header />
+        <Header onClick={() => setIsChatBotVisible(!isChatBotVisible)} />
 
         <div className="body">
-          <ChatBot
-            suggestedMessages={suggestedMessages}
-            clearSuggestedMessages={() =>
-              setState((prevState) => ({ ...prevState, suggestedMessages: [] }))
-            }
-            errorMessage={errorMessage}
-            code={code.join("\n")}
-            shouldUpdateContext={shouldUpdateContext}
-            setCachedDocumentIds={setCachedDocumentIds}
-            onSuggestChanges={onSuggestChanges}
-            waitingForSuggestedChanges={waitingForSuggestedChanges}
-            language={language}
-          />
+          <Sidebar />
+
           <CodeEditor
             code={code}
             diffs={diffs}
@@ -241,7 +232,24 @@ const App = (props) => {
               }))
             }
           />
-          <Sidebar />
+
+          {/* Conditionally render ChatBot */}
+          {isChatBotVisible && (
+            <ChatBot
+              suggestedMessages={suggestedMessages}
+              clearSuggestedMessages={() =>
+                setState((prevState) => ({ ...prevState, suggestedMessages: [] }))
+              }
+              errorMessage={errorMessage}
+              code={code.join("\n")}
+              shouldUpdateContext={shouldUpdateContext}
+              setCachedDocumentIds={setCachedDocumentIds}
+              onSuggestChanges={onSuggestChanges}
+              waitingForSuggestedChanges={waitingForSuggestedChanges}
+              language={language}
+              isExpanded={isChatBotVisible}
+            />
+          )}
         </div>
       </div>
     </>

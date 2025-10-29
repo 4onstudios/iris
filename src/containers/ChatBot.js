@@ -22,6 +22,7 @@ const ChatBot = ({
   onSuggestChanges,
   waitingForSuggestedChanges,
   language,
+  isExpanded
 }) => {
   const [messages, setMessages] = useState([
     {
@@ -186,7 +187,7 @@ const ChatBot = ({
   }, [messages]);
 
   return (
-    <div id="chatBot">
+    <div className={`chatBot ${isExpanded ? 'expanded' : 'collapsed'}`}>
       <div id="messages">
         {renderChatMessages()}
         <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>

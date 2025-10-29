@@ -4,7 +4,8 @@
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background-color: #373751;  /* #140C58 */
+  background-color: #373751;
+  /* #140C58 */
 
   /* font-family: "Helvetica Neue"; */
   font-size: 16px;
@@ -16,6 +17,42 @@
   flex-direction: row;
   height: calc(100% - 55px);
   overflow: auto;
+}
+
+.chatbot-toggle-btn {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  padding: 12px 20px;
+  background-color: #5865F2;
+  color: white;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  transition: all 0.3s ease;
+  z-index: 1000;
+}
+
+.chatbot-toggle-btn:hover {
+  background-color: #4752C4;
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+.chatbot-toggle-btn:active {
+  transform: translateY(0);
+}
+
+@media (max-width: 700px) {
+  .chatbot-toggle-btn {
+    bottom: 10px;
+    right: 10px;
+    padding: 10px 16px;
+    font-size: 13px;
+  }
 }
 
 @media (max-width: 700px) {

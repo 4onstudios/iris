@@ -5,8 +5,9 @@ import useAuth from "../auth/useAuth";
 import Button from "../components/Button";
 
 import "../styles/Header.css";
+import AiAgent from '../components/icons/AiAgent'
 
-const Header = ({ isTransparent }) => {
+const Header = ({ isTransparent, onClick }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
 
   const onLogout = () => {
@@ -45,6 +46,9 @@ const Header = ({ isTransparent }) => {
           >
             Source
           </a>
+        </div>
+        <div className="code-agent-btn" onClick={onClick}>
+          <AiAgent />
         </div>
         <div className="ctaButtons">
           {isAuthenticated ? (

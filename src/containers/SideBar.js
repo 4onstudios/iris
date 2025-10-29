@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
 import "../styles/SideBar.css";
-import { PullRequest, Edit, Integrate, Refresh, Settings, Send } from "../components/icons";
+import { PullRequest, Edit, Integrate, Settings, Send, } from "../components/icons";
+import Menu from "../components/icons/Menu.js"
+import Search from "../components/icons/Search.js"
 
 const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState('files');
 
   const tabs = [
-    { id: 'files', icon: Integrate, label: 'Explorer' },
-    { id: 'search', icon: Integrate, label: 'Search' },
-    { id: 'source', icon: Refresh, label: 'Source Control' },
+    { id: 'files', icon: Menu, label: 'Menu' },
+    { id: 'search', icon: Search, label: 'Search' },
+    { id: 'source', icon: PullRequest, label: 'Source Control' },
     { id: 'extensions', icon: Integrate, label: 'Extensions' },
-    { id: 'settings', icon: Integrate, label: 'Settings' }
+    { id: 'settings', icon: Settings, label: 'Settings' }
   ];
 
   const renderContent = () => {
@@ -19,7 +21,7 @@ const Sidebar = () => {
       case 'files':
         return (
           <div className="sidebar-content">
-            <div className="sidebar-title">EXPLORER</div>
+            <div className="sidebar-title">MENU</div>
             <div className="file-list">
               <div className="file-item">
                 <PullRequest className="icon-sm" />
@@ -85,10 +87,6 @@ const Sidebar = () => {
   return (
     <div className="sidebar-container">
       <div className="sidebar-wrapper">
-        <div className={`sidebar-panel ${isExpanded ? 'expanded' : 'collapsed'}`}>
-          {renderContent()}
-        </div>
-
         <div className="sidebar-icons">
           {tabs.map((tab) => {
             const Icon = tab.icon;
@@ -110,6 +108,9 @@ const Sidebar = () => {
               </button>
             );
           })}
+        </div>
+        <div className={`sidebar-panel ${isExpanded ? 'expanded' : 'collapsed'}`}>
+          {renderContent()}
         </div>
       </div>
     </div>
