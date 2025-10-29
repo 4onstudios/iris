@@ -1,0 +1,185 @@
+/* Welcome Backdrop - Shows when no chat session exists */
+.welcome-backdrop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(
+    135deg,
+    var(--color-bg-primary) 0%,
+    var(--color-bg-secondary) 100%
+  );
+  border-left: 2px solid var(--color-border);
+}
+
+.welcome-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  padding: 40px;
+  text-align: center;
+  max-width: 100%;
+}
+
+/* AI Icon Container */
+.welcome-icon-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 80px;
+  border-radius: 12px;
+  background-color: var(--color-bg-tertiary);
+  border: 2px solid var(--color-border);
+  animation: float 3s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.welcome-ai-icon {
+  width: 48px;
+  height: 48px;
+  color: var(--color-primary);
+}
+
+/* Welcome Text */
+.welcome-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.welcome-text h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--color-text-primary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.welcome-text p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--color-text-secondary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+/* Features Grid */
+.welcome-features {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 280px;
+  margin-top: 8px;
+}
+
+.feature {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  background-color: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  transition: all 0.3s ease;
+}
+
+.feature:hover {
+  background-color: var(--color-bg-hover);
+  border-color: var(--color-primary);
+  transform: translateX(4px);
+}
+
+.feature-icon {
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.feature-text {
+  font-size: 13px;
+  color: var(--color-text-primary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-weight: 500;
+  text-align: left;
+}
+
+/* Welcome Hint */
+.welcome-hint {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 8px;
+  background-color: var(--color-bg-tertiary);
+  border-left: 3px solid var(--color-primary);
+}
+
+.welcome-hint p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+/* Dark Mode Adjustments */
+[data-theme="dark"] .welcome-backdrop {
+  background: linear-gradient(
+    135deg,
+    #1E1E1E 0%,
+    #252526 100%
+  );
+}
+
+/* Light Mode Adjustments */
+[data-theme="light"] .welcome-backdrop {
+  background: linear-gradient(
+    135deg,
+    #FFFFFF 0%,
+    #F3F3F3 100%
+  );
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 700px) {
+  .welcome-backdrop {
+    border-left: none;
+    border-bottom: 2px solid var(--color-border);
+  }
+
+  .welcome-content {
+    padding: 30px 20px;
+    gap: 20px;
+  }
+
+  .welcome-text h2 {
+    font-size: 24px;
+  }
+
+  .welcome-icon-container {
+    width: 70px;
+    height: 70px;
+  }
+
+  .welcome-ai-icon {
+    width: 40px;
+    height: 40px;
+  }
+
+  .welcome-features {
+    max-width: 100%;
+  }
+}

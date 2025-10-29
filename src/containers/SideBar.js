@@ -1,24 +1,35 @@
-import React, { useState } from 'react';
+import React, { useState } from "react";
 import "../styles/SideBar.css";
-import { PullRequest, Edit, Integrate, Settings, Send, } from "../components/icons";
-import Menu from "../components/icons/Menu.js"
-import Search from "../components/icons/Search.js"
+import {
+  Files,
+  PullRequest,
+  Edit,
+  Integrate,
+  Settings,
+  Send,
+} from "../components/icons";
+import Menu from "../components/icons/Menu.js";
+import Search from "../components/icons/Search.js";
+import FileExplorer from "../components/FileExplorer";
 
 const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
-  const [activeTab, setActiveTab] = useState('files');
+  const [activeTab, setActiveTab] = useState("files");
 
   const tabs = [
-    { id: 'files', icon: Menu, label: 'Menu' },
-    { id: 'search', icon: Search, label: 'Search' },
-    { id: 'source', icon: PullRequest, label: 'Source Control' },
-    { id: 'extensions', icon: Integrate, label: 'Extensions' },
-    { id: 'settings', icon: Settings, label: 'Settings' }
+    { id: "files", icon: Files, label: "Files" },
+    { id: "menu", icon: Menu, label: "Menu" },
+    { id: "search", icon: Search, label: "Search" },
+    { id: "source", icon: PullRequest, label: "Source Control" },
+    { id: "extensions", icon: Integrate, label: "Extensions" },
+    { id: "settings", icon: Settings, label: "Settings" },
   ];
 
   const renderContent = () => {
     switch (activeTab) {
-      case 'files':
+      case "files":
+        return <FileExplorer />;
+      case "menu":
         return (
           <div className="sidebar-content">
             <div className="sidebar-title">MENU</div>
@@ -43,7 +54,7 @@ const Sidebar = () => {
             </div>
           </div>
         );
-      case 'search':
+      case "search":
         return (
           <div className="sidebar-content">
             <div className="sidebar-title">SEARCH</div>
@@ -54,21 +65,21 @@ const Sidebar = () => {
             />
           </div>
         );
-      case 'source':
+      case "source":
         return (
           <div className="sidebar-content">
             <div className="sidebar-title">SOURCE CONTROL</div>
             <div className="empty-state">No changes</div>
           </div>
         );
-      case 'extensions':
+      case "extensions":
         return (
           <div className="sidebar-content">
             <div className="sidebar-title">EXTENSIONS</div>
             <div className="empty-state">No extensions installed</div>
           </div>
         );
-      case 'settings':
+      case "settings":
         return (
           <div className="sidebar-content">
             <div className="sidebar-title">SETTINGS</div>
@@ -101,7 +112,9 @@ const Sidebar = () => {
                     setIsExpanded(true);
                   }
                 }}
-                className={`icon-button ${activeTab === tab.id && isExpanded ? 'active' : ''}`}
+                className={`icon-button ${
+                  activeTab === tab.id && isExpanded ? "active" : ""
+                }`}
                 title={tab.label}
               >
                 <Icon className="icon-lg" />
@@ -109,7 +122,9 @@ const Sidebar = () => {
             );
           })}
         </div>
-        <div className={`sidebar-panel ${isExpanded ? 'expanded' : 'collapsed'}`}>
+        <div
+          className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}
+        >
           {renderContent()}
         </div>
       </div>

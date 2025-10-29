@@ -4,9 +4,9 @@ import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
+import { AiAgent } from "../components/icons";
 
 import "../styles/Header.css";
-import AiAgent from "../components/icons/AiAgent";
 
 const Header = ({ isTransparent, onClick }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();

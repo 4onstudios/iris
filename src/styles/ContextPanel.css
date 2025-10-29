@@ -1,0 +1,185 @@
+.context-panel {
+  border-top: 1px solid var(--color-border);
+  background-color: var(--color-bg-primary);
+}
+
+.context-panel-toggle {
+  width: 100%;
+  padding: 10px 12px;
+  background-color: var(--color-bg-primary);
+  border: none;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.context-panel-toggle:hover {
+  background-color: var(--color-bg-secondary);
+}
+
+.context-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.context-icon {
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.context-panel-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  flex: 1;
+  text-align: left;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.context-chevron {
+  color: var(--color-text-tertiary);
+  transition: transform 0.2s ease;
+  flex-shrink: 0;
+}
+
+.context-chevron.expanded {
+  transform: rotate(180deg);
+}
+
+.context-panel-content {
+  padding: 8px 12px 12px;
+  animation: slideDown 0.2s ease;
+  background-color: var(--color-bg-primary);
+}
+
+.context-empty {
+  text-align: center;
+  padding: 20px;
+}
+
+.context-empty p {
+  margin: 0 0 4px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.context-hint {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.context-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.context-file-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  transition: all 0.15s ease;
+}
+
+.context-file-item:hover {
+  background-color: var(--color-bg-tertiary);
+  border-color: var(--color-border-hover);
+}
+
+.file-icon {
+  color: var(--color-primary);
+  flex-shrink: 0;
+}
+
+.file-name {
+  font-size: 12px;
+  color: var(--color-text-primary);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.remove-file-btn {
+  padding: 2px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--color-text-tertiary);
+  transition: color 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.remove-file-btn:hover {
+  color: var(--color-error);
+}
+
+.add-context-btn {
+  width: 100%;
+  padding: 8px 12px;
+  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.add-context-btn:hover {
+  background-color: var(--color-bg-tertiary);
+  border-color: var(--color-border-hover);
+  color: var(--color-text-primary);
+}
+
+.add-context-btn svg {
+  flex-shrink: 0;
+}
+
+/* Scrollbar styling */
+.context-files-list::-webkit-scrollbar {
+  width: 6px;
+}
+
+.context-files-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.context-files-list::-webkit-scrollbar-thumb {
+  background-color: var(--color-border);
+  border-radius: 3px;
+}
+
+.context-files-list::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-text-tertiary);
+}
+
+@keyframes slideDown {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

@@ -4,11 +4,9 @@ import { responseHandler } from "./utils";
 
 const apiKey = process.env.OPENAI_API_KEY;
 
-const model = "gpt-3.5-turbo";
-
 axios.defaults.headers.post["Content-Type"] = "application/json";
 
-const chatgpt = async (messageList, dev = false) => {
+const chatgpt = async (messageList, dev = false, model = "gpt-3.5-turbo") => {
   const endpoint = dev
     ? "http://localhost:8003/v1/chat/completions"
     : "https://api.openai.com/v1/chat/completions";

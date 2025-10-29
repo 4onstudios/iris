@@ -1,32 +1,30 @@
 import React from "react";
 
-const PullRequest = (props) => {
-  const { className } = props;
+const PullRequest = ({
+  className = "",
+  width = 24,
+  height = 24,
+  color = "currentColor",
+  ...props
+}) => {
   return (
     <svg
       className={className}
-      width="24"
-      height="24"
+      width={width}
+      height={height}
       viewBox="0 0 24 24"
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
-      stroke="#fff"
+      stroke={color}
       strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
+      {...props}
     >
-      <g id="SVGRepo_bgCarrier" strokeWidth="0"></g>
-      <g
-        id="SVGRepo_tracerCarrier"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      ></g>
-      <g id="SVGRepo_iconCarrier">
-        <circle cx="18" cy="18" r="3"></circle>
-        <circle cx="6" cy="6" r="3"></circle>
-        <path d="M13 6h3a2 2 0 0 1 2 2v7"></path>
-        <line x1="6" y1="9" x2="6" y2="21"></line>
-      </g>
+      <circle cx="18" cy="18" r="3"></circle>
+      <circle cx="6" cy="6" r="3"></circle>
+      <path d="M13 6h3a2 2 0 0 1 2 2v7"></path>
+      <line x1="6" y1="9" x2="6" y2="21"></line>
     </svg>
   );
 };

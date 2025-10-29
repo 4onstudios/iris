@@ -1,5 +1,6 @@
 #inputField {
-    margin-bottom: 20px;
+    margin-top: 12px;
+    margin-bottom: 0;
     display: flex;
     flex-direction: column;
     /* align-items: center; */
@@ -16,6 +17,12 @@
     padding-left: 15px;
     padding-right: 15px;
     border-radius: 7px;
+    border: 1px solid var(--color-border);
+    transition: border-color 0.2s ease;
+}
+
+#inputFieldArea:focus-within {
+    border-color: var(--color-primary);
 }
 
 #inputFieldValue {
@@ -43,6 +50,10 @@
 
 #suggestedHeader {
     padding-bottom: 15px;
+}
+
+#suggestedMessages {
+    margin-bottom: 12px;
 }
 
 .suggestedMessage {

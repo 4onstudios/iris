@@ -4,10 +4,13 @@ import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 import chatgpt from "../api/chatgpt";
+import ModelSelector from "../components/ModelSelector";
+import ContextPanel from "../components/ContextPanel";
 
 import AIWriter from "../library/AIWriter";
 
-import { Send } from "../components/icons";
+import { Send, AiAgent } from "../components/icons";
+import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
 
@@ -22,7 +25,7 @@ const ChatBot = ({
   onSuggestChanges,
   waitingForSuggestedChanges,
   language,
-  isExpanded
+  isExpanded,
 }) => {
   const [messages, setMessages] = useState([
     {
@@ -36,11 +39,21 @@ const ChatBot = ({
   ]);
 
   const [responseFinished, setResponseFinished] = useState(false);
+  const [selectedModel, setSelectedModel] = useState("gpt-3.5-turbo");
+  const [filesInContext, setFilesInContext] = useState([
+    { name: "server.js", path: "/Users/uka.osim/iris/server.js" },
+    {
+      name: "ChatBot.js",
+      path: "/Users/uka.osim/iris/src/containers/ChatBot.js",
+    },
+  ]);
 
   const messagesEnd = useRef(null);
 
   const scrollToBottom = () => {
-    messagesEnd.current.scrollIntoView({ behavior: "smooth" });
+    if (messagesEnd.current) {
+      messagesEnd.current.scrollIntoView({ behavior: "smooth" });
+    }
   };
 
   const consolidateChatHistory = () => {
@@ -97,7 +110,7 @@ const ChatBot = ({
 
     const payload = [{ role: "user", content: message }];
 
-    const response = await chatgpt(payload);
+    const response = await chatgpt(payload, false, selectedModel);
 
     if (response.status === "success") {
       setMessages([
@@ -182,23 +195,65 @@ const ChatBot = ({
     });
   });
 
+  const handleRemoveFile = useCallback((index) => {
+    setFilesInContext((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleAddFile = useCallback(() => {
+    // In a real implementation, this would open a file picker
+    // For now, we'll just show a placeholder
+    const newFile = {
+      name: "example.js",
+      path: "/path/to/example.js",
+    };
+    setFilesInContext((prev) => [...prev, newFile]);
+  }, []);
+
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
 
   return (
-    <div className={`chatBot ${isExpanded ? 'expanded' : 'collapsed'}`}>
-      <div id="messages">
-        {renderChatMessages()}
-        <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+    <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
+      <div className="chatbot-header">
+        <AiAgent className="chatbot-ai-icon" width={32} height={32} />
+        <div className="chatbot-header-text">
+          <h3>AI Assistant</h3>
+          <p>Agentic coding assistance</p>
+        </div>
       </div>
-      <TextField
-        onSubmit={onSendMessage}
-        onSubmitSuggested={onSendSuggestedMessage}
-        suggestedMessages={suggestedMessages}
-        placeholder="Ask a question"
-        submitLabel={<Send className="svg-color-stroke-primary" />}
-      />
+
+      {messages.length === 1 && !messages[0].isUserSubmitted ? (
+        <WelcomeBackdrop />
+      ) : (
+        <div id="messages">
+          {renderChatMessages()}
+          <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+        </div>
+      )}
+
+      <div className="chatbot-sticky-footer">
+        <div className="chatbot-model-selector-container">
+          <ModelSelector
+            selectedModel={selectedModel}
+            onModelChange={setSelectedModel}
+          />
+        </div>
+
+        <ContextPanel
+          filesInContext={filesInContext}
+          onRemoveFile={handleRemoveFile}
+          onAddFile={handleAddFile}
+        />
+
+        <TextField
+          onSubmit={onSendMessage}
+          onSubmitSuggested={onSendSuggestedMessage}
+          suggestedMessages={suggestedMessages}
+          placeholder="Ask a question"
+          submitLabel={<Send className="svg-color-stroke-primary" />}
+        />
+      </div>
     </div>
   );
 };

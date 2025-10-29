@@ -3,7 +3,7 @@
         height: 50%;
         width: calc(100% - 30px - 30px) !important;
         border-right: none !important;
-        border-bottom: 2px solid #54546A !important;
+        border-bottom: 2px solid var(--color-border) !important;
     }
 }
 
@@ -12,11 +12,12 @@
     height: 90vh;
     padding-left: 30px;
     padding-right: 30px;
-    border-left: 2px solid #54546A;
+    border-left: 2px solid var(--color-border);
     display: flex;
     flex-direction: column;
     justify-content: space-between;
     transition: width 0.3s ease;
+    position: relative;
 }
 
 .chatBot.expanded {
@@ -27,12 +28,77 @@
     width: 0;
 }
 
+/* AI Assistant Header */
+.chatbot-header {
+    display: flex;
+    align-items: center;
+    padding: 20px 0;
+    border-bottom: 1px solid var(--color-border);
+    margin-bottom: 20px;
+    gap: 12px;
+}
+
+.chatbot-ai-icon {
+    width: 32px;
+    height: 32px;
+    color: var(--color-primary);
+    flex-shrink: 0;
+}
+
+.chatbot-header-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.chatbot-header-text h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-text-primary);
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+.chatbot-header-text p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--color-text-tertiary);
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+}
+
+/* Sticky Footer Container */
+.chatbot-sticky-footer {
+    position: sticky;
+    bottom: 0;
+    background-color: var(--color-bg-primary);
+    border-top: 1px solid var(--color-border);
+    margin-left: -30px;
+    margin-right: -30px;
+    padding-left: 30px;
+    padding-right: 30px;
+    padding-top: 0;
+    padding-bottom: 20px;
+    z-index: 100;
+    box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.1);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+}
+
+/* Model Selector Container */
+.chatbot-model-selector-container {
+    padding: 12px 0;
+    padding-top: 16px;
+    border-bottom: 1px solid var(--color-border);
+    background-color: var(--color-bg-primary);
+}
+
 #messages {
     margin-top: calc(20px - 15px);
     display: flex;
     flex-direction: column;
-    overflow-y: scroll;
-    margin-bottom: 30px;
+    overflow-y: auto;
+    margin-bottom: 20px;
+    flex: 1;
     -ms-overflow-style: none;
     /* IE and Edge */
     scrollbar-width: none;

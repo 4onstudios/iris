@@ -209,7 +209,6 @@ const App = (props) => {
 
   return (
     <>
-      <ThemeToggle />
       <div className="app">
         <Header onClick={() => setIsChatBotVisible(!isChatBotVisible)} />
 
