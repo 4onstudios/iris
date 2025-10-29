@@ -7,14 +7,24 @@
     }
 }
 
-#chatBot {
-    width: 50%;
+.chatBot {
+    width: auto;
+    height: 90vh;
     padding-left: 30px;
     padding-right: 30px;
-    border-right: 2px solid #54546A;
+    border-left: 2px solid #54546A;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
+    transition: width 0.3s ease;
+}
+
+.chatBot.expanded {
+    width: 40%;
+}
+
+.chatBot.collapsed {
+    width: 0;
 }
 
 #messages {
@@ -23,8 +33,10 @@
     flex-direction: column;
     overflow-y: scroll;
     margin-bottom: 30px;
-    -ms-overflow-style: none;  /* IE and Edge */
-    scrollbar-width: none;  /* Firefox */
+    -ms-overflow-style: none;
+    /* IE and Edge */
+    scrollbar-width: none;
+    /* Firefox */
 }
 
 #messages::-webkit-scrollbar {

@@ -6,13 +6,14 @@
     padding-left: 20px;
     padding-right: 20px;
     padding-top: 30px;
-    color: white;
-    border: 2px solid #54546A;
+    color: var(--color-text-primary);
+    border: 2px solid var(--color-border);
+    background-color: var(--color-bg-secondary);
 }
 
 .paymentPlan.isSelected {
-    background-color: #0077BE;
-    color: #020309;
+    background-color: var(--color-primary);
+    color: var(--color-text-inverse);
     border: none;
 }
 
@@ -33,8 +34,9 @@
 }
 
 .selectPlanPrimary {
-    background-color: #020309;
-    color: white;
+    background-color: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    border: none;
     height: 45px;
     margin-top: 25px;
     opacity: 1.0;
@@ -47,13 +49,14 @@
 .selectPlan {
     height: 45px;
     margin-top: 25px;
-    border: 2px solid #0077BE;
-    color: #0077BE;
+    border: 2px solid var(--color-primary);
+    color: var(--color-primary);
+    background-color: transparent;
 }
 
 .selectPlan:hover {
     opacity: 0.75;
-    border: 2px solid #0077BE;
+    border: 2px solid var(--color-primary);
 }
 
 .planFeatures {

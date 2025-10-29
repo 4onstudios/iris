@@ -5,6 +5,7 @@ import withAuth from "../auth/withAuth";
 import Header from "../containers/Header";
 import CodeEditor from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
+import ThemeToggle from "../components/ThemeToggle";
 
 import {
   OLD_CODE_LABEL,
@@ -16,6 +17,7 @@ import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
 import { codeEditOpenAI } from "../api/chatgpt";
 
 import "../styles/App.css";
+import Sidebar from "../containers/SideBar";
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -203,25 +205,17 @@ const App = (props) => {
     isRateLimited,
   } = state;
 
+  const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+
   return (
     <>
+      <ThemeToggle />
       <div className="app">
-        <Header />
+        <Header onClick={() => setIsChatBotVisible(!isChatBotVisible)} />
 
         <div className="body">
-          <ChatBot
-            suggestedMessages={suggestedMessages}
-            clearSuggestedMessages={() =>
-              setState((prevState) => ({ ...prevState, suggestedMessages: [] }))
-            }
-            errorMessage={errorMessage}
-            code={code.join("\n")}
-            shouldUpdateContext={shouldUpdateContext}
-            setCachedDocumentIds={setCachedDocumentIds}
-            onSuggestChanges={onSuggestChanges}
-            waitingForSuggestedChanges={waitingForSuggestedChanges}
-            language={language}
-          />
+          <Sidebar />
+
           <CodeEditor
             code={code}
             diffs={diffs}
@@ -240,6 +234,27 @@ const App = (props) => {
               }))
             }
           />
+
+          {/* Conditionally render ChatBot */}
+          {isChatBotVisible && (
+            <ChatBot
+              suggestedMessages={suggestedMessages}
+              clearSuggestedMessages={() =>
+                setState((prevState) => ({
+                  ...prevState,
+                  suggestedMessages: [],
+                }))
+              }
+              errorMessage={errorMessage}
+              code={code.join("\n")}
+              shouldUpdateContext={shouldUpdateContext}
+              setCachedDocumentIds={setCachedDocumentIds}
+              onSuggestChanges={onSuggestChanges}
+              waitingForSuggestedChanges={waitingForSuggestedChanges}
+              language={language}
+              isExpanded={isChatBotVisible}
+            />
+          )}
         </div>
       </div>
     </>

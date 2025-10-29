@@ -1,43 +1,123 @@
-.cm-s-dracula.CodeMirror, .cm-s-dracula .CodeMirror-gutters {
-  background-color: #373751 !important; /* #140C58 !important; */
-  color: #E5FCFF !important;
+.cm-s-dracula.CodeMirror,
+.cm-s-dracula .CodeMirror-gutters {
+  background-color: var(--color-bg-primary) !important;
+  color: var(--color-syntax-variable) !important;
   border: none;
 }
-.cm-s-dracula .CodeMirror-gutters { color: #140C58; }
-.cm-s-dracula .CodeMirror-cursor { border-left: solid thin #E5FCFF; }
-.cm-s-dracula .CodeMirror-linenumber { color: #8985AB; }
-.cm-s-dracula .CodeMirror-selected { background: rgba(255, 255, 255, 0.10); }
-.cm-s-dracula .CodeMirror-line::selection, .cm-s-dracula .CodeMirror-line > span::selection, .cm-s-dracula .CodeMirror-line > span > span::selection { background: rgba(255, 255, 255, 0.10); }
-.cm-s-dracula .CodeMirror-line::-moz-selection, .cm-s-dracula .CodeMirror-line > span::-moz-selection, .cm-s-dracula .CodeMirror-line > span > span::-moz-selection { background: rgba(255, 255, 255, 0.10); }
-.cm-s-dracula span.cm-comment { color: #6272a4; } /* OLD */
-.cm-s-dracula span.cm-string, .cm-s-dracula span.cm-string-2 { color: #f1fa8c; }
-.cm-s-dracula span.cm-number { color: #bd93f9; }
-.cm-s-dracula span.cm-variable { color: #FFF; }
-.cm-s-dracula span.cm-variable-2 { color: #FFF; }
-.cm-s-dracula span.cm-def { color: #279AF1; }
-.cm-s-dracula span.cm-operator { color: #0077BE; }
-.cm-s-dracula span.cm-keyword { color: #0077BE; }
-.cm-s-dracula span.cm-atom { color: #bd93f9; }
-.cm-s-dracula span.cm-meta { color: #f8f8f2; }
-.cm-s-dracula span.cm-tag { color: #0077BE; }
-.cm-s-dracula span.cm-attribute { color: #50fa7b; }
-.cm-s-dracula span.cm-qualifier { color: #50fa7b; }
-.cm-s-dracula span.cm-property { color: #66d9ef; }
-.cm-s-dracula span.cm-builtin { color: #45F0DF; }
-.cm-s-dracula span.cm-variable-3, .cm-s-dracula span.cm-type { color: #FFF; }
 
-.cm-s-dracula .CodeMirror-activeline-background { background: rgba(255,255,255,0.1); }
-.cm-s-dracula .CodeMirror-matchingbracket { text-decoration: underline; color: white !important; }
+.cm-s-dracula .CodeMirror-gutters {
+  color: var(--color-text-tertiary);
+}
+
+.cm-s-dracula .CodeMirror-cursor {
+  border-left: solid thin var(--color-text-primary);
+}
+
+.cm-s-dracula .CodeMirror-linenumber {
+  color: var(--color-text-tertiary);
+}
+
+.cm-s-dracula .CodeMirror-selected {
+  background: var(--color-bg-selected);
+}
+
+.cm-s-dracula .CodeMirror-line::selection,
+.cm-s-dracula .CodeMirror-line>span::selection,
+.cm-s-dracula .CodeMirror-line>span>span::selection {
+  background: var(--color-bg-selected);
+}
+
+.cm-s-dracula .CodeMirror-line::-moz-selection,
+.cm-s-dracula .CodeMirror-line>span::-moz-selection,
+.cm-s-dracula .CodeMirror-line>span>span::-moz-selection {
+  background: var(--color-bg-selected);
+}
+
+.cm-s-dracula span.cm-comment {
+  color: var(--color-syntax-comment);
+}
+
+/* OLD */
+.cm-s-dracula span.cm-string,
+.cm-s-dracula span.cm-string-2 {
+  color: var(--color-syntax-string);
+}
+
+.cm-s-dracula span.cm-number {
+  color: var(--color-syntax-number);
+}
+
+.cm-s-dracula span.cm-variable {
+  color: var(--color-syntax-variable);
+}
+
+.cm-s-dracula span.cm-variable-2 {
+  color: var(--color-syntax-variable);
+}
+
+.cm-s-dracula span.cm-def {
+  color: var(--color-primary);
+}
+
+.cm-s-dracula span.cm-operator {
+  color: var(--color-primary);
+}
+
+.cm-s-dracula span.cm-keyword {
+  color: var(--color-primary);
+}
+
+.cm-s-dracula span.cm-atom {
+  color: var(--color-syntax-number);
+}
+
+.cm-s-dracula span.cm-meta {
+  color: var(--color-text-primary);
+}
+
+.cm-s-dracula span.cm-tag {
+  color: var(--color-primary);
+}
+
+.cm-s-dracula span.cm-attribute {
+  color: var(--color-syntax-property);
+}
+
+.cm-s-dracula span.cm-qualifier {
+  color: var(--color-syntax-property);
+}
+
+.cm-s-dracula span.cm-property {
+  color: var(--color-syntax-property);
+}
+
+.cm-s-dracula span.cm-builtin {
+  color: var(--color-syntax-function);
+}
+
+.cm-s-dracula span.cm-variable-3,
+.cm-s-dracula span.cm-type {
+  color: var(--color-syntax-variable);
+}
+
+.cm-s-dracula .CodeMirror-activeline-background {
+  background: var(--color-bg-hover);
+}
+
+.cm-s-dracula .CodeMirror-matchingbracket {
+  text-decoration: underline;
+  color: var(--color-text-primary) !important;
+}
 
 .codeEditorContainer {
   display: flex;
   flex-direction: column;
   height: 100%;
-  width: 50%;
+  width: 100%;
   overflow: auto;
   /* padding-left: 11px; */
   /* padding-right: 24px; */
-  font-family: "Monaco" !important;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
   font-size: 14px;
   /* border-bottom: 2px solid #54546A; #4E4881 */
 
@@ -57,7 +137,7 @@
 
 .languageDropdown__control {
   background-color: transparent !important;
-  border-color: #9B9BA8 !important;
+  border-color: var(--color-border) !important;
   border-radius: 5px !important;
   border-width: 2px !important;
   min-height: 35px !important;
@@ -65,8 +145,8 @@
 }
 
 .languageDropdown__single-value {
-  color: white !important;
-  font-family: "Helvetica Neue";
+  color: var(--color-text-primary) !important;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   font-size: 16px;
   font-weight: 500;
   margin-top: -5px !important;
@@ -77,21 +157,21 @@
 }
 
 .languageDropdown__indicator-separator {
-  background-color: #9B9BA8 !important;
+  background-color: var(--color-border) !important;
   width: 2px !important;
   margin-top: 11px !important;
   margin-bottom: 11px !important;
 }
 
 .languageDropdown__dropdown-indicator {
-  color: #9B9BA8 !important;
+  color: var(--color-border) !important;
 }
 
 .lintButton {
   font-weight: 500;
-  font-family: "Helvetica Neue", "Helvetica", "Arial", sans-serif !important;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
   font-size: 16px;
-  background-color: #279AF1;
+  background-color: var(--color-primary);
   width: 45px !important;
   margin-right: 6px;
 }
@@ -138,25 +218,26 @@
   margin-left: -20px;
 }
 
-.CodeMirror-code > div {
-  padding-bottom: 2px; /* Line spacing */
+.CodeMirror-code>div {
+  padding-bottom: 2px;
+  /* Line spacing */
 }
 
 .oldLine {
-  background-color: rgba(39, 154, 241, 0.25);
+  background-color: var(--color-diff-removedBg);
 }
 
 .firstOldLine {
-  background-color: rgba(39, 154, 241, 0.25);
+  background-color: var(--color-diff-removedBg);
   border-radius: 7px 7px 0px 0px;
 }
 
 .newLine {
-  background-color: rgb(217, 60, 255, 0.25);
+  background-color: var(--color-diff-addedBg);
 }
 
 .lastNewLine {
-  background-color: rgb(217, 60, 255, 0.25);
+  background-color: var(--color-diff-addedBg);
   border-radius: 0px 0px 7px 7px;
 }
 
@@ -175,24 +256,22 @@
   height: 40px;
   padding: 0px 5px 0px 5px;
   align-items: center;
-  font-family: "Helvetica Neue", "Helvetica", "Arial", sans-serif !important;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
   font-size: 12px;
   font-weight: 900;
   /* letter-spacing: 0.75px; */
 }
 
 .oldCodeHeader {
-  /* background-color: rgba(39, 154, 241, 0.33) !important; */
-  background-color: #2F68A1 !important;
+  background-color: var(--color-diff-removed) !important;
   border-radius: 7px 7px 0px 0px !important;
 }
 
 .newCodeHeader {
-  /* background-color: rgb(217, 60, 255, 0.325); */
-  background-color: #8839A8 !important;
+  background-color: var(--color-diff-added) !important;
   border-radius: 0px 0px 7px 7px;
   position: relative;
-  top: 2px; /* Equal to line spacing */
+  top: 2px;
 }
 
 .useMeButton {
@@ -211,11 +290,11 @@
 }
 
 .newCodeButton {
-  background-color: rgb(217, 60, 255, 1.0);
+  background-color: var(--color-diff-added);
 }
 
 .oldCodeButton {
-  background-color: #279AF1;
+  background-color: var(--color-diff-removed);
 }
 
 .useMeLabel {
@@ -227,13 +306,13 @@
 #diffOptions {
   display: flex;
   flex-direction: row;
-  font-family: "Helvetica Neue";
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   font-size: 16px;
 }
 
 #rejectAllButton {
   margin-left: 15px;
-  background-color: #279AF1;
+  background-color: var(--color-primary);
 }
 
 #codeEditorSubContainer {

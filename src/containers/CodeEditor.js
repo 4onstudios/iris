@@ -231,7 +231,8 @@ const CodeEditor = ({
                 }),
                 option: (provided, state) => ({
                   ...provided,
-                  fontFamily: "Helvetica Neue",
+                  fontFamily:
+                    "'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace",
                   fontSize: "16px",
                   fontWeight: "500",
                   backgroundColor: state.isFocused ? "#279AF1" : "transparent",

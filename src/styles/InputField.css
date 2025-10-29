@@ -12,7 +12,7 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    background-color: #29293D;
+    background-color: var(--color-bg-input);
     padding-left: 15px;
     padding-right: 15px;
     border-radius: 7px;
@@ -22,16 +22,12 @@
     border: 0;
     box-sizing: border-box;
     outline: none;
-    color: white;
+    color: var(--color-text-primary);
     background: none;
-    /* padding-left: 20px;
-    padding-top: 15px;
-    padding-bottom: 15px;
-    padding-right: 15px; */
     width: 100%;
     resize: none;
     font-size: 16px;
-    font-family: "Helvetica Neue", "Helvetica", "Arial", sans-serif !important;
+    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
     display: flex;
     flex-direction: row;
     align-items: center;
@@ -58,23 +54,15 @@
     padding-top: 15px;
     padding-bottom: 15px;
     border-radius: 7px;
-    color: white;
-    /* margin-top: 15px; */
-    background-color: #535379;
-    /* align-self: flex-end; */
-    /* max-width: 75%; */
-    /* width: fit-content; */
+    color: var(--color-text-primary);
+    background-color: var(--color-bg-secondary);
     margin-bottom: 15px;
-    box-shadow: 0px 1px 6px #101018b8;
+    box-shadow: 0px 1px 6px var(--color-shadow);
     cursor: pointer;
     display: flex;
     flex-direction: row;
     justify-content: space-between;
     align-items: center;
-
-    /* -webkit-animation: breathing 5s ease-out infinite normal; */
-    /* animation: breathing 5s ease-out infinite normal; */
-    /* -webkit-font-smoothing: antialiased; */
 }
 
 .suggestedMessage:hover {
@@ -87,7 +75,7 @@
 
 .sendMessageIcon {
     height: 20px;
-    fill: #FFFFFF;
+    fill: var(--color-text-primary);
 }
 
 @-webkit-keyframes breathing {
