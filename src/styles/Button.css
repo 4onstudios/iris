@@ -2,20 +2,21 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background-color: #0077be;
+  background-color: var(--color-primary);
   border-radius: 5px;
   cursor: pointer;
   font-weight: 500;
-  /* height: 40px; */
   height: 35px;
   padding-left: 15px;
   padding-right: 15px;
   text-align: center;
   opacity: 0.9;
+  color: var(--color-text-inverse);
 }
 
 .primaryButton:hover {
   opacity: 1.0;
+  background-color: var(--color-primary-hover);
 }
 
 .secondaryButton {
@@ -25,19 +26,20 @@
   align-items: center;
   justify-content: center;
   background-color: transparent;
-  border: solid 2px rgba(255, 255, 255, 0.25);
+  border: solid 2px var(--color-border);
   border-radius: 5px;
   cursor: pointer;
   padding-left: 15px;
   padding-right: 15px;
   height: 35px;
-  color: white;
+  color: var(--color-text-primary);
   box-sizing: border-box;
   text-align: center;
 }
 
 .secondaryButton:hover {
-  border: solid 2px rgba(255, 255, 255, 1.0);
+  border: solid 2px var(--color-text-primary);
+  background-color: var(--color-bg-hover);
 }
 
 .disabled {

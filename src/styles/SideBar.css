@@ -2,9 +2,9 @@
     .sidebar-container {
       display: flex;
       height: 100vh;
-      background-color: #373751;
-      color: #ffffff;
-      border-right: 1px solid #2d2d30;
+      background-color: var(--color-bg-secondary);
+      color: var(--color-text-primary);
+      border-right: 1px solid var(--color-border);
     }
 
     /* Sidebar Wrapper */
@@ -14,8 +14,8 @@
 
     /* Expandable Panel */
     .sidebar-panel {
-      background-color: #373751;
-      border-left: 1px solid #2d2d30;
+      background-color: var(--color-bg-secondary);
+      border-left: 1px solid var(--color-border);
       transition: width 0.3s ease;
       overflow: hidden;
     }
@@ -36,7 +36,7 @@
     .sidebar-title {
       font-size: 11px;
       font-weight: 600;
-      color: #999999;
+      color: var(--color-text-tertiary);
       text-transform: uppercase;
       letter-spacing: 0.5px;
       margin-bottom: 12px;
@@ -60,7 +60,7 @@
     }
 
     .file-item:hover {
-      background-color: #0077BE;
+      background-color: var(--color-primary);
     }
 
     .file-item-nested {
@@ -91,27 +91,27 @@
     /* Search Input */
     .search-input {
       width: 90%;
-      background-color: #3c3c3c;
-      border: 1px solid #3c3c3c;
+      background-color: var(--color-bg-tertiary);
+      border: 1px solid var(--color-border);
       border-radius: 4px;
       padding: 8px 12px;
       font-size: 13px;
-      color: #ffffff;
+      color: var(--color-text-primary);
       outline: none;
     }
 
     .search-input::placeholder {
-      color: #999999;
+      color: var(--color-text-tertiary);
     }
 
     .search-input:focus {
-      border-color: #007acc;
+      border-color: var(--color-primary);
     }
 
     /* Empty State */
     .empty-state {
       font-size: 13px;
-      color: #999999;
+      color: var(--color-text-tertiary);
     }
 
     /* Settings List */
@@ -129,14 +129,14 @@
     }
 
     .settings-item:hover {
-      background-color: #0077BE;
+      background-color: var(--color-primary);
     }
 
     /* Icon Bar */
     .sidebar-icons {
       width: 48px;
-      background-color: #373751;
-      border-left: 1px solid #2d2d30;
+      background-color: var(--color-bg-secondary);
+      border-left: 1px solid var(--color-border);
       display: flex;
       flex-direction: column;
     }
@@ -146,7 +146,7 @@
       background: none;
       border: none;
       border-left: 2px solid transparent;
-      color: #ffffff;
+      color: var(--color-text-primary);
       cursor: pointer;
       transition: background-color 0.2s ease;
       display: flex;
@@ -155,10 +155,10 @@
     }
 
     .icon-button:hover {
-      background-color: #0077BE;
+      background-color: var(--color-primary);
     }
 
     .icon-button.active {
-      background-color: #0077BE;
-      border-left-color: #007acc;
+      background-color: var(--color-primary);
+      border-left-color: var(--color-primary);
     }

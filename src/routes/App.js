@@ -5,6 +5,7 @@ import withAuth from "../auth/withAuth";
 import Header from "../containers/Header";
 import CodeEditor from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
+import ThemeToggle from "../components/ThemeToggle";
 
 import {
   OLD_CODE_LABEL,
@@ -208,6 +209,7 @@ const App = (props) => {
 
   return (
     <>
+      <ThemeToggle />
       <div className="app">
         <Header onClick={() => setIsChatBotVisible(!isChatBotVisible)} />
 
@@ -238,7 +240,10 @@ const App = (props) => {
             <ChatBot
               suggestedMessages={suggestedMessages}
               clearSuggestedMessages={() =>
-                setState((prevState) => ({ ...prevState, suggestedMessages: [] }))
+                setState((prevState) => ({
+                  ...prevState,
+                  suggestedMessages: [],
+                }))
               }
               errorMessage={errorMessage}
               code={code.join("\n")}

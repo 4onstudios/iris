@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
+import ThemeToggle from "../components/ThemeToggle";
 
 import "../styles/Header.css";
-import AiAgent from '../components/icons/AiAgent'
+import AiAgent from "../components/icons/AiAgent";
 
 const Header = ({ isTransparent, onClick }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
@@ -39,13 +40,7 @@ const Header = ({ isTransparent, onClick }) => {
       </div>
       <div className="buttons">
         <div className="linkButtons">
-          <a
-            className="githubIcon"
-            href="https://github.com/osimuka/iris/"
-            target="_blank"
-          >
-            Source
-          </a>
+          <ThemeToggle />
         </div>
         <div className="code-agent-btn" onClick={onClick}>
           <AiAgent />

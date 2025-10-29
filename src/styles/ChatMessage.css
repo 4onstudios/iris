@@ -1,25 +1,23 @@
 .chatMessage {
-    /* display: flex;
-    flex-direction: column;
-    justify-content: flex-start; */
     position: relative;
     padding-left: 15px;
     padding-right: 15px;
     padding-top: 15px;
     padding-bottom: 15px;
     border-radius: 7px;
-    color: white;
+    color: var(--color-text-inverse);
     margin-top: 15px;
-    background-color: #0077BE;
+    background-color: var(--color-primary);
     align-self: flex-end;
     width: fit-content;
     overflow-wrap: break-word;
 }
 
 .chatMessage > pre {
-    background-color: #29293d !important;
+    background-color: var(--color-bg-input) !important;
     font-size: 14px !important;
     margin-top: 15px !important;
+    color: var(--color-text-primary) !important;
 }
 
 .regularText {
@@ -27,18 +25,18 @@
 }
 
 .aiResponse {
-    background-color: #535379 !important;
+    background-color: var(--color-bg-secondary) !important;
     align-self: flex-start !important;
+    color: var(--color-text-primary) !important;
 }
 
 .aiSenderId {
-    background-color: #FFFFFF !important;
-    color: #101018 !important;
+    background-color: var(--color-text-inverse) !important;
+    color: var(--color-bg-primary) !important;
 }
 
 .messageContent {
     font-weight: 400;
-    /* padding-left: 15px; */
 }
 
 .suggestChangesButton {
@@ -48,7 +46,7 @@
     font-weight: 600;
     font-size: 14px;
     justify-content: center;
-    background-color: #0077be;
+    background-color: var(--color-primary);
     height: 35px;
     border-radius: 7px;
     margin-top: 15px;
@@ -97,7 +95,7 @@
 }
 
 .blockedMessage {
-    background-color: #202030 !important;
+    background-color: var(--color-bg-tertiary) !important;
 }
 
 .blocked {

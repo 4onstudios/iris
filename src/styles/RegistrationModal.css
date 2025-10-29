@@ -14,11 +14,11 @@
 }
 
 #emailField {
-    border: 2px solid rgba(255, 255, 255, 0.65);
+    border: 2px solid var(--color-border);
     box-sizing: border-box;
     outline: none;
-    color: white;
-    background-color: transparent;
+    color: var(--color-text-primary);
+    background-color: var(--color-bg-input);
     border-radius: 7px;
     resize: none;
     height: 45px;
@@ -38,17 +38,16 @@
     height: 45px;
     padding-top: 0px;
     align-items: center;
-    border: 2px solid rgba(255, 255, 255, 0.65);
+    border: 2px solid var(--color-border);
     box-sizing: border-box;
     outline: none;
-    color: white;
-    background-color: transparent;
+    color: var(--color-text-primary);
+    background-color: var(--color-bg-input);
     border-radius: 7px;
     resize: none;
     height: 45px;
     width: 100%;
     font-size: 18px;
-    /* font-family: "Helvetica Neue"; */
     padding-left: 15px;
     white-space: nowrap;
     overflow: hidden;
@@ -56,7 +55,7 @@
 }
 
 .passwordField:placeholder {
-    color: rgba(255, 255, 255, 0.35);
+    color: var(--color-text-tertiary);
 }
 
 .loginButton {
@@ -70,6 +69,6 @@
 
 #registrationError {
     padding-top: 10px;
-    color: #FB4D3D;
+    color: var(--color-status-error);
     font-size: 14px;
 }

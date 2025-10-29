@@ -1,0 +1,144 @@
+/**
+ * Theme System CSS Variables
+ * Provides light and dark mode support with WCAG AA accessibility
+ * Professional IDE styling for agentic coding
+ */
+
+:root {
+  /* Dark mode defaults */
+  /* Primary Colors */
+  --color-primary: #0084FF;
+  --color-primary-hover: #0066CC;
+  --color-primary-active: #0052A3;
+  --color-secondary: #7C3AED;
+  --color-secondary-hover: #6D28D9;
+  
+  /* Background Colors */
+  --color-bg-primary: #1E1E1E;
+  --color-bg-secondary: #252526;
+  --color-bg-tertiary: #2D2D30;
+  --color-bg-input: #3C3C3C;
+  --color-bg-hover: #2D2D30;
+  --color-bg-selected: #094771;
+  
+  /* Text Colors */
+  --color-text-primary: #E0E0E0;
+  --color-text-secondary: #B4B4B4;
+  --color-text-tertiary: #858585;
+  --color-text-inverse: #1E1E1E;
+  
+  /* Syntax Colors */
+  --color-syntax-keyword: #569CD6;
+  --color-syntax-string: #CE9178;
+  --color-syntax-number: #B5CEA8;
+  --color-syntax-function: #DCDCAA;
+  --color-syntax-comment: #6A9955;
+  --color-syntax-variable: #9CDCFE;
+  --color-syntax-operator: #D4D4D4;
+  --color-syntax-property: #9CDCFE;
+  --color-syntax-tag: #569CD6;
+  --color-syntax-attribute: #9CDCFE;
+  
+  /* Status Colors */
+  --color-status-error: #F14C4C;
+  --color-status-warning: #CCA700;
+  --color-status-success: #4EC9B0;
+  --color-status-info: #3B8EEA;
+  
+  /* Diff Colors */
+  --color-diff-added: #4EC9B0;
+  --color-diff-added-bg: rgba(78, 201, 176, 0.15);
+  --color-diff-removed: #F14C4C;
+  --color-diff-removed-bg: rgba(241, 76, 76, 0.15);
+  --color-diff-modified: #569CD6;
+  --color-diff-modified-bg: rgba(86, 156, 214, 0.15);
+  
+  /* UI Elements */
+  --color-border: #3C3C3C;
+  --color-border-light: #454545;
+  --color-shadow: rgba(0, 0, 0, 0.4);
+  
+  /* Button Colors */
+  --color-button-primary: #0084FF;
+  --color-button-primary-hover: #0066CC;
+  --color-button-secondary: #3C3C3C;
+  --color-button-secondary-hover: #454545;
+}
+
+/* Light mode variables */
+[data-theme="light"] {
+  /* Primary Colors */
+  --color-primary: #0066CC;
+  --color-primary-hover: #0052A3;
+  --color-primary-active: #003D80;
+  --color-secondary: #7C3AED;
+  --color-secondary-hover: #6D28D9;
+  
+  /* Background Colors */
+  --color-bg-primary: #FFFFFF;
+  --color-bg-secondary: #F3F3F3;
+  --color-bg-tertiary: #EBEBEB;
+  --color-bg-input: #FFFFFF;
+  --color-bg-hover: #F0F0F0;
+  --color-bg-selected: #E3F2FD;
+  
+  /* Text Colors */
+  --color-text-primary: #1E1E1E;
+  --color-text-secondary: #424242;
+  --color-text-tertiary: #757575;
+  --color-text-inverse: #FFFFFF;
+  
+  /* Syntax Colors */
+  --color-syntax-keyword: #0000FF;
+  --color-syntax-string: #A31515;
+  --color-syntax-number: #098658;
+  --color-syntax-function: #795E26;
+  --color-syntax-comment: #008000;
+  --color-syntax-variable: #001080;
+  --color-syntax-operator: #000000;
+  --color-syntax-property: #001080;
+  --color-syntax-tag: #800000;
+  --color-syntax-attribute: #0000FF;
+  
+  /* Status Colors */
+  --color-status-error: #E81123;
+  --color-status-warning: #FFB900;
+  --color-status-success: #107C10;
+  --color-status-info: #0078D4;
+  
+  /* Diff Colors */
+  --color-diff-added: #107C10;
+  --color-diff-added-bg: rgba(16, 124, 16, 0.1);
+  --color-diff-removed: #E81123;
+  --color-diff-removed-bg: rgba(232, 17, 35, 0.1);
+  --color-diff-modified: #0078D4;
+  --color-diff-modified-bg: rgba(0, 120, 212, 0.1);
+  
+  /* UI Elements */
+  --color-border: #D0D0D0;
+  --color-border-light: #E8E8E8;
+  --color-shadow: rgba(0, 0, 0, 0.1);
+  
+  /* Button Colors */
+  --color-button-primary: #0066CC;
+  --color-button-primary-hover: #0052A3;
+  --color-button-secondary: #F3F3F3;
+  --color-button-secondary-hover: #EBEBEB;
+}
+
+/* Apply theme colors to all elements */
+body {
+  background-color: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Ensure smooth transitions when switching themes */
+* {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+/* Disable transitions on theme toggle for better UX */
+html.theme-transition * {
+  transition: none !important;
+}
