@@ -4,13 +4,14 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 100%;
+  flex: 1;
   background: linear-gradient(
     135deg,
     var(--color-bg-primary) 0%,
     var(--color-bg-secondary) 100%
   );
-  border-left: 2px solid var(--color-border);
+  overflow-y: auto;
+  padding: 20px 30px;
 }
 
 .welcome-content {

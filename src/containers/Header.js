@@ -4,11 +4,11 @@ import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
-import { AiAgent } from "../components/icons";
+import { AiAgent, Menu } from "../components/icons";
 
 import "../styles/Header.css";
 
-const Header = ({ isTransparent, onClick }) => {
+const Header = ({ isTransparent, onToggleChatBot, onToggleSidebar }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
 
   const onLogout = () => {
@@ -33,18 +33,35 @@ const Header = ({ isTransparent, onClick }) => {
 
   return (
     <div className={isTransparent ? "header transparent" : "header"}>
-      <div className="logo">
-        <Link to="/">
-          <img src="./images/logo.png" />
-        </Link>
+      <div className="header-left">
+        {onToggleSidebar && (
+          <button
+            className="toggle-sidebar-btn"
+            onClick={onToggleSidebar}
+            title="Toggle Sidebar (⌘B / Ctrl+B)"
+          >
+            <Menu width={20} height={20} />
+          </button>
+        )}
+        <div className="logo">
+          <Link to="/">
+            <img src="./images/logo.png" />
+          </Link>
+        </div>
       </div>
       <div className="buttons">
         <div className="linkButtons">
           <ThemeToggle />
         </div>
-        <div className="code-agent-btn" onClick={onClick}>
-          <AiAgent />
-        </div>
+        {onToggleChatBot && (
+          <div
+            className="code-agent-btn"
+            onClick={onToggleChatBot}
+            title="Toggle AI Assistant (⌘J / Ctrl+J)"
+          >
+            <AiAgent />
+          </div>
+        )}
         <div className="ctaButtons">
           {isAuthenticated ? (
             <Button isPrimary onClick={onLogout}>

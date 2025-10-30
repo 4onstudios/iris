@@ -114,7 +114,7 @@
   flex-direction: column;
   height: 100%;
   width: 100%;
-  overflow: auto;
+  overflow: hidden;
   /* padding-left: 11px; */
   /* padding-right: 24px; */
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;

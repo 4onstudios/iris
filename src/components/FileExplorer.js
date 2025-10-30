@@ -1,10 +1,12 @@
-import React, { useState } from "react";
+import React, { useState, useContext } from "react";
 import { Files, Folder, FolderOpen, ChevronRight } from "./icons";
+import { FileContext } from "../routes/App";
 import "../styles/FileExplorer.css";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set(["root"]));
   const [selectedFile, setSelectedFile] = useState(null);
+  const { openFile } = useContext(FileContext);
 
   // Mock file structure - replace with actual file system data
   const fileStructure = {
@@ -118,10 +120,8 @@ const FileExplorer = () => {
 
   const handleFileClick = (file) => {
     setSelectedFile(file.path);
-    // TODO: Implement file opening logic
-    console.log("Open file:", file.path);
+    openFile(file);
   };
-
   const renderFileTree = (node, level = 0) => {
     if (node.type === "file") {
       return (
