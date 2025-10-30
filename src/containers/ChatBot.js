@@ -199,14 +199,18 @@ const ChatBot = ({
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
-  const handleAddFile = useCallback(() => {
-    // In a real implementation, this would open a file picker
-    // For now, we'll just show a placeholder
-    const newFile = {
-      name: "example.js",
-      path: "/path/to/example.js",
-    };
-    setFilesInContext((prev) => [...prev, newFile]);
+  const handleAddFile = useCallback((file) => {
+    if (file) {
+      // File was dropped or pasted
+      setFilesInContext((prev) => [...prev, file]);
+    } else {
+      // Manual add - open file picker or show placeholder
+      const newFile = {
+        name: "example.js",
+        path: "/path/to/example.js",
+      };
+      setFilesInContext((prev) => [...prev, newFile]);
+    }
   }, []);
 
   useEffect(() => {

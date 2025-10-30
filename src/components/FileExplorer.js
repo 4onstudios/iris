@@ -122,6 +122,13 @@ const FileExplorer = () => {
     setSelectedFile(file.path);
     openFile(file);
   };
+
+  const handleDragStart = (e, file) => {
+    e.dataTransfer.effectAllowed = "copy";
+    e.dataTransfer.setData("application/json", JSON.stringify(file));
+    e.dataTransfer.setData("text/plain", file.path);
+  };
+
   const renderFileTree = (node, level = 0) => {
     if (node.type === "file") {
       return (
@@ -132,6 +139,8 @@ const FileExplorer = () => {
           }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => handleFileClick(node)}
+          draggable="true"
+          onDragStart={(e) => handleDragStart(e, node)}
         >
           <Files className="file-icon" width={16} height={16} />
           <span className="file-name">{node.name}</span>

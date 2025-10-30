@@ -1,16 +1,123 @@
-import React, { useState } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import "../styles/ContextPanel.css";
 
 const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
   const [isExpanded, setIsExpanded] = useState(false);
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isGlobalDragging, setIsGlobalDragging] = useState(false);
+  const dropZoneRef = useRef(null);
+
+  // Track global drag events
+  useEffect(() => {
+    const handleGlobalDragStart = () => setIsGlobalDragging(true);
+    const handleGlobalDragEnd = () => setIsGlobalDragging(false);
+
+    document.addEventListener("dragstart", handleGlobalDragStart);
+    document.addEventListener("dragend", handleGlobalDragEnd);
+    document.addEventListener("drop", handleGlobalDragEnd);
+
+    return () => {
+      document.removeEventListener("dragstart", handleGlobalDragStart);
+      document.removeEventListener("dragend", handleGlobalDragEnd);
+      document.removeEventListener("drop", handleGlobalDragEnd);
+    };
+  }, []);
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingOver(true);
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingOver(false);
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingOver(false);
+
+    // Handle file drop from file explorer
+    const fileData = e.dataTransfer.getData("application/json");
+    if (fileData) {
+      try {
+        const file = JSON.parse(fileData);
+        // Check if file is already in context
+        const alreadyExists = filesInContext.some((f) => f.path === file.path);
+        if (!alreadyExists) {
+          onAddFile(file);
+        }
+      } catch (error) {
+        console.error("Error parsing dropped file:", error);
+      }
+    }
+
+    // Handle image paste/drop
+    const files = e.dataTransfer.files;
+    if (files.length > 0) {
+      Array.from(files).forEach((file) => {
+        if (file.type.startsWith("image/")) {
+          const imageFile = {
+            name: file.name,
+            path: URL.createObjectURL(file),
+            type: "image",
+            size: file.size,
+          };
+          onAddFile(imageFile);
+        }
+      });
+    }
+  };
+
+  const handlePaste = (e) => {
+    const items = e.clipboardData.items;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") !== -1) {
+        const blob = items[i].getAsFile();
+        const imageFile = {
+          name: `pasted-image-${Date.now()}.png`,
+          path: URL.createObjectURL(blob),
+          type: "image",
+          size: blob.size,
+        };
+        onAddFile(imageFile);
+      }
+    }
+  };
+
+  useEffect(() => {
+    // Add paste event listener to document when panel is expanded
+    if (isExpanded) {
+      document.addEventListener("paste", handlePaste);
+      return () => document.removeEventListener("paste", handlePaste);
+    }
+  }, [isExpanded]);
 
   return (
-    <div className="context-panel">
+    <div
+      className={`context-panel ${isGlobalDragging ? "dragging-active" : ""}`}
+    >
       <button
         className="context-panel-toggle"
         onClick={() => setIsExpanded(!isExpanded)}
       >
         <div className="context-panel-header">
+          {isGlobalDragging && !isExpanded && (
+            <div className="drag-indicator">
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <circle cx="8" cy="8" r="6" fill="currentColor" />
+              </svg>
+            </div>
+          )}
           <svg
             className="context-icon"
             width="16"
@@ -55,39 +162,74 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
       </button>
 
       {isExpanded && (
-        <div className="context-panel-content">
+        <div
+          ref={dropZoneRef}
+          className={`context-panel-content ${
+            isDraggingOver ? "drag-over" : ""
+          }`}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+        >
+          {isDraggingOver && (
+            <div className="drop-overlay">
+              <svg
+                width="48"
+                height="48"
+                viewBox="0 0 24 24"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
+              >
+                <path
+                  d="M12 5V19M5 12H19"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <span>Drop file here</span>
+            </div>
+          )}
           {filesInContext.length === 0 ? (
             <div className="context-empty">
               <p>No files in context</p>
               <span className="context-hint">
-                Files you reference will appear here
+                Drag files here or paste images (Ctrl/Cmd+V)
               </span>
             </div>
           ) : (
             <div className="context-files-list">
               {filesInContext.map((file, index) => (
                 <div key={index} className="context-file-item">
-                  <svg
-                    className="file-icon"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path
-                      d="M9.5 1H3.5C2.67157 1 2 1.67157 2 2.5V13.5C2 14.3284 2.67157 15 3.5 15H12.5C13.3284 15 14 14.3284 14 13.5V5.5L9.5 1Z"
-                      stroke="currentColor"
-                      strokeWidth="1"
-                      fill="none"
+                  {file.type === "image" ? (
+                    <img
+                      src={file.path}
+                      alt={file.name}
+                      className="context-image-preview"
                     />
-                    <path
-                      d="M9.5 1V5.5H14"
-                      stroke="currentColor"
-                      strokeWidth="1"
+                  ) : (
+                    <svg
+                      className="file-icon"
+                      width="14"
+                      height="14"
+                      viewBox="0 0 16 16"
                       fill="none"
-                    />
-                  </svg>
+                      xmlns="http://www.w3.org/2000/svg"
+                    >
+                      <path
+                        d="M9.5 1H3.5C2.67157 1 2 1.67157 2 2.5V13.5C2 14.3284 2.67157 15 3.5 15H12.5C13.3284 15 14 14.3284 14 13.5V5.5L9.5 1Z"
+                        stroke="currentColor"
+                        strokeWidth="1"
+                        fill="none"
+                      />
+                      <path
+                        d="M9.5 1V5.5H14"
+                        stroke="currentColor"
+                        strokeWidth="1"
+                        fill="none"
+                      />
+                    </svg>
+                  )}
                   <span className="file-name" title={file.path}>
                     {file.name}
                   </span>

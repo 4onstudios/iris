@@ -47,6 +47,15 @@
   min-height: 22px;
 }
 
+.file-item[draggable="true"] {
+  cursor: grab;
+}
+
+.file-item[draggable="true"]:active {
+  cursor: grabbing;
+  opacity: 0.6;
+}
+
 .folder-item:hover,
 .file-item:hover {
   background-color: var(--color-bg-hover);
