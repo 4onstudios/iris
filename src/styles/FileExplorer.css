@@ -19,6 +19,7 @@
   color: var(--color-text-tertiary);
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   letter-spacing: 0.5px;
+  margin-right: 10px;
 }
 
 .file-tree {
@@ -117,10 +118,40 @@
   .file-explorer-header {
     padding: 6px 12px;
   }
-  
+
   .folder-item,
   .file-item {
     font-size: 12px;
     padding: 3px 6px;
   }
+}
+
+.empty-folder-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  text-align: center;
+  color: var(--color-text-tertiary);
+}
+
+.empty-folder-state p {
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+
+.open-folder-link {
+  background-color: var(--color-primary);
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: opacity 0.2s ease;
+}
+
+.open-folder-link:hover {
+  opacity: 0.85;
 }

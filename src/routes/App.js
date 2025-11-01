@@ -43,6 +43,7 @@ const App = (props) => {
   const [fileContents, setFileContents] = useState({});
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [currentFile, setCurrentFile] = useState(null)
 
   // All utility and event handler functions can be defined here
   // with necessary changes to access and update state variables
@@ -55,7 +56,7 @@ const App = (props) => {
 
   // File management functions
   const openFile = async (file) => {
-    const { name, path } = file;
+    const { name, path, content } = file;
 
     // Check if tab is already open
     const existingTab = openTabs.find((tab) => tab.path === path);
@@ -70,18 +71,58 @@ const App = (props) => {
       return;
     }
 
+    //checking which file type
+    const fileType = getFileType(name)
+
     // Fetch file content (mock for now - replace with actual file reading)
-    let content = await fetchFileContent(path);
+    let fileContent;
+
+    // Handle different file types
+    if (fileType === 'image') {
+      // For images, store the URL or base64
+      if (file instanceof File) {
+        // Create object URL for uploaded files
+        fileContent = URL.createObjectURL(file);
+      } else {
+        // For project files, use the path
+        fileContent = path;
+      }
+    } else {
+      // For text files, fetch content normally
+      fileContent = content || await fetchFileContent(path);
+    }
 
     // Add to open tabs
-    setOpenTabs([...openTabs, { name, path }]);
+    setOpenTabs([...openTabs, { name, path, type: fileType }]);
     setActiveTab(path);
-    setFileContents({ ...fileContents, [path]: content });
-    setState((prevState) => ({
-      ...prevState,
-      code: content.split("\n"),
-    }));
+    setFileContents({ ...fileContents, [path]: fileContent });
+
+    if (fileType === 'code') {
+      setState((prevState) => ({
+        ...prevState,
+        code: fileContent.split("\n"),
+      }));
+    }
+    setCurrentFile({ ...file, type: fileType });
   };
+
+  const getFileType = (filename) => {
+    if (!filename) return 'code';
+
+    const extension = filename.split('.').pop().toLowerCase();
+
+    const imageExtensions = ['png', 'jpg', 'jpeg', 'gif', 'svg', 'webp', 'bmp'];
+    const videoExtensions = ['mp4', 'webm', 'ogg', 'mov'];
+    const audioExtensions = ['mp3', 'wav', 'ogg', 'aac'];
+    const pdfExtensions = ['pdf'];
+
+    if (imageExtensions.includes(extension)) return 'image';
+    if (videoExtensions.includes(extension)) return 'video';
+    if (audioExtensions.includes(extension)) return 'audio';
+    if (pdfExtensions.includes(extension)) return 'pdf';
+
+    return 'code'
+  }
 
   const closeTab = (path) => {
     const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
@@ -98,6 +139,7 @@ const App = (props) => {
         }));
       } else {
         setActiveTab(null);
+        setCurrentFile(null)
         setState((prevState) => ({
           ...prevState,
           code: ["# Paste your code here"],
@@ -118,11 +160,21 @@ const App = (props) => {
         ...prevState,
         code: fileContents[path].split("\n"),
       }));
+
+      const tab = openTabs.find((t) => t.path === path);
+      if (tab) {
+        setCurrentFile(tab)
+      }
     }
   };
 
   // Mock function to fetch file content - replace with actual file reading
   const fetchFileContent = async (path) => {
+
+    if (path instanceof File) {
+      return await path.text();
+    }
+
     // This is a mock - in a real app, you'd fetch from your backend or file system
     const mockContents = {
       "/src/components/Alert.js":
@@ -172,6 +224,14 @@ const App = (props) => {
       code: updatedCode,
       diffs: [],
     }));
+
+    //to update files for active tab
+    if (activeTab) {
+      setFileContents({
+        ...fileContents,
+        [activeTab]: updatedCode.join("\n"),
+      });
+    }
   };
 
   const onResolveDiff = (diff, linesToDelete, indicatorLineNum) => {
@@ -330,7 +390,7 @@ const App = (props) => {
   }, []);
 
   return (
-    <FileContext.Provider value={{ openFile }}>
+    <FileContext.Provider value={{ openFile, currentFile }}>
       <div className="app">
         <Header
           onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
@@ -374,6 +434,7 @@ const App = (props) => {
                   waitingForDiffResolution: false,
                 }))
               }
+              currentFile={currentFile}
             />
           </div>
 
