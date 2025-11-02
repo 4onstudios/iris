@@ -1,109 +1,124 @@
-import React, { useState, useContext, useRef } from "react";
+import React, { useState, useContext, useRef, useEffect } from "react";
 import { Files, Folder, FolderOpen, ChevronRight } from "./icons";
 import { FileContext } from "../routes/App";
 import "../styles/FileExplorer.css";
+import { saveDirectoryHandle, loadDirectoryHandle, saveFileHandle } from "../library/fileSystemDB";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileStructure, setFileStructure] = useState(null);
+  const [fileHandles, setFileHandles] = useState({});
   const { openFile } = useContext(FileContext);
   const folderInputRef = useRef(null);
 
-  const handleFolderSelect = async (e) => {
-    const files = Array.from(e.target.files);
-    if (files.length === 0) return;
+  useEffect(() => {
+    const loadPreviousFolder = async () => {
+      const directoryHandle = await loadDirectoryHandle();
 
-    // Get the root folder name from the first file's path
-    const firstPath = files[0].webkitRelativePath;
-    const rootFolderName = firstPath.split('/')[0];
+      if (!directoryHandle) {
+        console.log('No previous folder found');
+        return;
+      }
 
-    const tree = {};
+      try {
+        const permission = await directoryHandle.queryPermission({ mode: 'readwrite' });
 
-    for (const file of files) {
-      const pathParts = file.webkitRelativePath.split('/');
-      let current = tree;
+        if (permission === 'granted' ||
+          await directoryHandle.requestPermission({ mode: 'readwrite' }) === 'granted') {
 
-      for (let i = 0; i < pathParts.length; i++) {
-        const part = pathParts[i];
-
-        if (i === pathParts.length - 1) {
-          // It's a file
-          if (!current._files) current._files = [];
-          current._files.push({
-            name: part,
-            path: file.webkitRelativePath,
-            type: "file",
-            fileObject: file
-          });
+          console.log('Restoring previous folder:', directoryHandle.name);
+          await loadFolderFromHandle(directoryHandle);
         } else {
-          // It's a folder
-          if (!current[part]) {
-            current[part] = {};
-          }
-          current = current[part];
+          console.log('Permission denied for previous folder');
         }
+      } catch (err) {
+        console.error('Error loading previous folder:', err);
       }
-    }
-
-    // Convert tree object to array structure
-    const convertToArray = (obj, parentPath = '') => {
-      const result = [];
-
-      for (const key in obj) {
-        if (key === '_files') continue;
-
-        const folderPath = parentPath ? `${parentPath}/${key}` : key;
-        const item = obj[key];
-
-        const folder = {
-          name: key,
-          path: folderPath,
-          type: "folder",
-          children: []
-        };
-
-        // Add subfolders
-        const subfolders = convertToArray(item, folderPath);
-        folder.children.push(...subfolders);
-
-        // Add files
-        if (item._files) {
-          folder.children.push(...item._files);
-        }
-
-        // Sort: folders first, then files, alphabetically
-        folder.children.sort((a, b) => {
-          if (a.type === b.type) return a.name.localeCompare(b.name);
-          return a.type === "folder" ? -1 : 1;
-        });
-
-        result.push(folder);
-      }
-
-      return result;
     };
 
-    const rootItems = convertToArray(tree);
+    loadPreviousFolder();
+  }, []);
 
-    // If there's only one root folder, use it directly
-    let finalStructure;
-    if (rootItems.length === 1) {
-      finalStructure = rootItems[0];
-    } else {
-      // Multiple root items, wrap in a container
-      finalStructure = {
-        name: rootFolderName,
-        path: rootFolderName,
-        type: "folder",
-        children: rootItems
-      };
-    }
+  const loadFolderFromHandle = async (directoryHandle) => {
+    const handles = {};
 
-    setFileStructure(finalStructure);
-    // Auto-expand the root folder
-    setExpandedFolders(new Set([finalStructure.path]));
+    const readDirectory = async (dirHandle, parentPath = "") => {
+      const entries = [];
+
+      for await (const entry of dirHandle.values()) {
+        const fullPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
+
+        if (entry.kind === 'directory') {
+          const subEntries = await readDirectory(entry, fullPath);
+          entries.push({
+            name: entry.name,
+            path: fullPath,
+            type: 'folder',
+            handle: entry,
+            children: subEntries
+          });
+        } else if (entry.kind === "file") {
+          handles[fullPath] = entry;
+          // Save each file handle to IndexedDB as we discover it
+          // UsING fullPath (not entry.name)
+          if (fullPath && entry) {
+            await saveFileHandle(fullPath, entry);
+          }
+
+          entries.push({
+            name: entry.name,
+            path: fullPath,
+            type: 'file',
+            handle: entry
+          });
+        }
+      }
+      return entries.sort((a, b) => {
+        if (a.type === b.type) return a.name.localeCompare(b.name);
+        return a.type === 'folder' ? -1 : 1;
+      });
+    };
+
+    const rootItems = await readDirectory(directoryHandle);
+
+    const rootStructure = {
+      name: directoryHandle.name,
+      path: directoryHandle.name,
+      type: 'folder',
+      handle: directoryHandle,
+      children: rootItems
+    };
+
+    setFileStructure(rootStructure);
+    setFileHandles(handles);
+    setExpandedFolders(new Set([rootStructure.path]));
+
+    console.log(`Loaded ${Object.keys(handles).length} files`);
   };
+
+  const handleFolderSelect = async () => {
+    try {
+      const directoryHandle = await window.showDirectoryPicker({
+        mode: 'readwrite'
+      });
+
+      // Save directory handle to IndexedDB
+      await saveDirectoryHandle(directoryHandle);
+
+      await loadFolderFromHandle(directoryHandle);
+
+      console.log('Folder opened successfully:', directoryHandle.name);
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        console.log('User cancelled folder selection');
+      } else {
+        console.error('Error opening folder:', err);
+      }
+    }
+  };
+
+  const isFileSystemAccessSupported = 'showDirectoryPicker' in window;
 
   const toggleFolder = (path) => {
     const newExpanded = new Set(expandedFolders);
@@ -118,22 +133,33 @@ const FileExplorer = () => {
   const handleFileClick = async (file) => {
     setSelectedFile(file.path);
 
-    if (file.fileObject) {
-      try {
-        const content = await file.fileObject.text();
-        openFile({
-          ...file,
-          content: content
-        });
-      } catch (err) {
-        console.error("Error reading file:", err);
-        openFile({
-          ...file,
-          content: `// Error reading file: ${err.message}`
-        });
+    try {
+      // Check if we have permission to read the file
+      const permission = await file.handle.queryPermission({ mode: 'read' });
+
+      if (permission !== 'granted') {
+        const newPermission = await file.handle.requestPermission({ mode: 'read' });
+        if (newPermission !== 'granted') {
+          alert('Permission denied to read file');
+          return;
+        }
       }
-    } else {
-      openFile(file);
+
+      const fileData = await file.handle.getFile();
+      const content = await fileData.text();
+
+      console.log('File read successfully:', file.path, `(${content.length} bytes)`);
+
+      openFile({
+        name: file.name,
+        path: file.path,
+        content: content,
+        handle: file.handle
+      });
+
+    } catch (err) {
+      console.error("Error reading file:", file.path, err);
+      alert(`Error reading file ${file.name}: ${err.message}`);
     }
   };
 
@@ -148,8 +174,7 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""
-            }`}
+          className={`file-item ${selectedFile === node.path ? "selected" : ""}`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => handleFileClick(node)}
           draggable="true"
@@ -194,7 +219,7 @@ const FileExplorer = () => {
         <span className="file-explorer-title">EXPLORER</span>
         <button
           className="open-folder-btn"
-          onClick={() => folderInputRef.current?.click()}
+          onClick={handleFolderSelect}
           title="Open Folder"
         >
           <Folder width={16} height={16} />
@@ -217,7 +242,7 @@ const FileExplorer = () => {
             <p>No folder opened</p>
             <button
               className="open-folder-link"
-              onClick={() => folderInputRef.current?.click()}
+              onClick={handleFolderSelect}
             >
               Open Folder
             </button>

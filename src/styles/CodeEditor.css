@@ -340,3 +340,8 @@
     width: 100% !important;
   }
 }
+
+.save-button {
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  margin-left: 20px;
+}

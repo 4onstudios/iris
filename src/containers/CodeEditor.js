@@ -50,7 +50,8 @@ const CodeEditor = ({
   onCloseDiffAlert,
   onResolveDiff,
   onSuggestChanges,
-  currentFile
+  currentFile,
+  onSaveFile,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const codeMirrorRef = useRef(null);
@@ -267,6 +268,13 @@ const CodeEditor = ({
             {currentFile && (
               <div className="current-file-info">
                 <span className="file-path">{currentFile.path}</span>
+                <button
+                  className="save-button"
+                  onClick={onSaveFile}
+                  title="Save File (Ctrl+S)"
+                >
+                  💾 Save
+                </button>
               </div>
             )}
             <Select
