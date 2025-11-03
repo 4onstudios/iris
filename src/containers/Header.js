@@ -8,7 +8,12 @@ import { AiAgent, Menu } from "../components/icons";
 
 import "../styles/Header.css";
 
-const Header = ({ isTransparent, onToggleChatBot, onToggleSidebar }) => {
+const Header = ({
+  isTransparent,
+  onToggleChatBot,
+  onToggleSidebar,
+  onToggleObservability,
+}) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
 
   const onLogout = () => {
@@ -52,6 +57,15 @@ const Header = ({ isTransparent, onToggleChatBot, onToggleSidebar }) => {
       <div className="buttons">
         <div className="linkButtons">
           <ThemeToggle />
+          {onToggleObservability && (
+            <button
+              className="observability-toggle-btn"
+              onClick={onToggleObservability}
+              title="Observability Dashboard (⌘K / Ctrl+K)"
+            >
+              🔍
+            </button>
+          )}
         </div>
         {onToggleChatBot && (
           <div
