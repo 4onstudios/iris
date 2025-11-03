@@ -2,7 +2,11 @@ import React, { useState, useContext, useRef, useEffect } from "react";
 import { Files, Folder, FolderOpen, ChevronRight } from "./icons";
 import { FileContext } from "../routes/App";
 import "../styles/FileExplorer.css";
-import { saveDirectoryHandle, loadDirectoryHandle, saveFileHandle } from "../library/fileSystemDB";
+import {
+  saveDirectoryHandle,
+  loadDirectoryHandle,
+  saveFileHandle,
+} from "../library/fileSystemDB";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());
@@ -17,23 +21,27 @@ const FileExplorer = () => {
       const directoryHandle = await loadDirectoryHandle();
 
       if (!directoryHandle) {
-        console.log('No previous folder found');
+        console.log("No previous folder found");
         return;
       }
 
       try {
-        const permission = await directoryHandle.queryPermission({ mode: 'readwrite' });
+        const permission = await directoryHandle.queryPermission({
+          mode: "readwrite",
+        });
 
-        if (permission === 'granted' ||
-          await directoryHandle.requestPermission({ mode: 'readwrite' }) === 'granted') {
-
-          console.log('Restoring previous folder:', directoryHandle.name);
+        if (
+          permission === "granted" ||
+          (await directoryHandle.requestPermission({ mode: "readwrite" })) ===
+            "granted"
+        ) {
+          console.log("Restoring previous folder:", directoryHandle.name);
           await loadFolderFromHandle(directoryHandle);
         } else {
-          console.log('Permission denied for previous folder');
+          console.log("Permission denied for previous folder");
         }
       } catch (err) {
-        console.error('Error loading previous folder:', err);
+        console.error("Error loading previous folder:", err);
       }
     };
 
@@ -47,16 +55,18 @@ const FileExplorer = () => {
       const entries = [];
 
       for await (const entry of dirHandle.values()) {
-        const fullPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
+        const fullPath = parentPath
+          ? `${parentPath}/${entry.name}`
+          : entry.name;
 
-        if (entry.kind === 'directory') {
+        if (entry.kind === "directory") {
           const subEntries = await readDirectory(entry, fullPath);
           entries.push({
             name: entry.name,
             path: fullPath,
-            type: 'folder',
+            type: "folder",
             handle: entry,
-            children: subEntries
+            children: subEntries,
           });
         } else if (entry.kind === "file") {
           handles[fullPath] = entry;
@@ -69,14 +79,14 @@ const FileExplorer = () => {
           entries.push({
             name: entry.name,
             path: fullPath,
-            type: 'file',
-            handle: entry
+            type: "file",
+            handle: entry,
           });
         }
       }
       return entries.sort((a, b) => {
         if (a.type === b.type) return a.name.localeCompare(b.name);
-        return a.type === 'folder' ? -1 : 1;
+        return a.type === "folder" ? -1 : 1;
       });
     };
 
@@ -85,9 +95,9 @@ const FileExplorer = () => {
     const rootStructure = {
       name: directoryHandle.name,
       path: directoryHandle.name,
-      type: 'folder',
+      type: "folder",
       handle: directoryHandle,
-      children: rootItems
+      children: rootItems,
     };
 
     setFileStructure(rootStructure);
@@ -97,10 +107,25 @@ const FileExplorer = () => {
     console.log(`Loaded ${Object.keys(handles).length} files`);
   };
 
-  const handleFolderSelect = async () => {
+  const handleFolderSelect = async (event) => {
+    // Check if this is from the file input (Safari/fallback)
+    if (event && event.target && event.target.files) {
+      const files = Array.from(event.target.files);
+
+      if (files.length === 0) {
+        console.log("No files selected");
+        return;
+      }
+
+      console.log("Using fallback folder loading for Safari");
+      await loadFolderFromFiles(files);
+      return;
+    }
+
+    // Modern File System Access API (Chrome, Edge)
     try {
       const directoryHandle = await window.showDirectoryPicker({
-        mode: 'readwrite'
+        mode: "readwrite",
       });
 
       // Save directory handle to IndexedDB
@@ -108,17 +133,124 @@ const FileExplorer = () => {
 
       await loadFolderFromHandle(directoryHandle);
 
-      console.log('Folder opened successfully:', directoryHandle.name);
+      console.log("Folder opened successfully:", directoryHandle.name);
     } catch (err) {
-      if (err.name === 'AbortError') {
-        console.log('User cancelled folder selection');
+      if (err.name === "AbortError") {
+        console.log("User cancelled folder selection");
       } else {
-        console.error('Error opening folder:', err);
+        console.error("Error opening folder:", err);
+        // Fallback to input method for Safari
+        if (folderInputRef.current) {
+          folderInputRef.current.click();
+        }
       }
     }
   };
 
-  const isFileSystemAccessSupported = 'showDirectoryPicker' in window;
+  const loadFolderFromFiles = async (files) => {
+    const fileMap = {};
+    const folderStructure = {};
+
+    // Group files by their folder structure
+    files.forEach((file) => {
+      const pathParts = file.webkitRelativePath.split("/");
+      const folderName = pathParts[0];
+      const relativePath = pathParts.slice(1).join("/");
+
+      if (!folderStructure[folderName]) {
+        folderStructure[folderName] = [];
+      }
+
+      folderStructure[folderName].push({
+        file,
+        relativePath,
+        fullPath: file.webkitRelativePath,
+      });
+    });
+
+    const rootFolderName = Object.keys(folderStructure)[0];
+
+    if (!rootFolderName) {
+      console.error("No folder found");
+      return;
+    }
+
+    // Build nested structure
+    const buildTree = (items, basePath = "") => {
+      const tree = [];
+      const folders = {};
+      const fileItems = [];
+
+      items.forEach(({ file, relativePath, fullPath }) => {
+        if (!relativePath) return;
+
+        const parts = relativePath.split("/");
+
+        if (parts.length === 1) {
+          // It's a file in current directory
+          fileItems.push({
+            name: file.name,
+            path: fullPath,
+            type: "file",
+            handle: file,
+          });
+          fileMap[fullPath] = file;
+        } else {
+          // It's in a subfolder
+          const folderName = parts[0];
+          if (!folders[folderName]) {
+            folders[folderName] = [];
+          }
+          folders[folderName].push({
+            file,
+            relativePath: parts.slice(1).join("/"),
+            fullPath,
+          });
+        }
+      });
+
+      // Add folders
+      Object.keys(folders)
+        .sort()
+        .forEach((folderName) => {
+          const folderPath = basePath
+            ? `${basePath}/${folderName}`
+            : `${rootFolderName}/${folderName}`;
+          tree.push({
+            name: folderName,
+            path: folderPath,
+            type: "folder",
+            children: buildTree(folders[folderName], folderPath),
+          });
+        });
+
+      // Add files
+      fileItems
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .forEach((file) => {
+          tree.push(file);
+        });
+
+      return tree;
+    };
+
+    const rootStructure = {
+      name: rootFolderName,
+      path: rootFolderName,
+      type: "folder",
+      children: buildTree(folderStructure[rootFolderName], rootFolderName),
+    };
+
+    setFileStructure(rootStructure);
+    setFileHandles(fileMap);
+    setExpandedFolders(new Set([rootStructure.path]));
+
+    console.log(
+      `Loaded ${Object.keys(fileMap).length} files (Safari fallback mode)`
+    );
+  };
+
+  const isFileSystemAccessSupported = "showDirectoryPicker" in window;
 
   const toggleFolder = (path) => {
     const newExpanded = new Set(expandedFolders);
@@ -134,29 +266,48 @@ const FileExplorer = () => {
     setSelectedFile(file.path);
 
     try {
-      // Check if we have permission to read the file
-      const permission = await file.handle.queryPermission({ mode: 'read' });
+      let content;
 
-      if (permission !== 'granted') {
-        const newPermission = await file.handle.requestPermission({ mode: 'read' });
-        if (newPermission !== 'granted') {
-          alert('Permission denied to read file');
-          return;
+      // Check if it's a File object (Safari fallback) or FileSystemFileHandle
+      if (file.handle instanceof File) {
+        // Safari/fallback: handle is actually a File object
+        content = await file.handle.text();
+        console.log(
+          "File read successfully (Safari):",
+          file.path,
+          `(${content.length} bytes)`
+        );
+      } else if (file.handle && file.handle.getFile) {
+        // Modern API: handle is a FileSystemFileHandle
+        const permission = await file.handle.queryPermission({ mode: "read" });
+
+        if (permission !== "granted") {
+          const newPermission = await file.handle.requestPermission({
+            mode: "read",
+          });
+          if (newPermission !== "granted") {
+            alert("Permission denied to read file");
+            return;
+          }
         }
+
+        const fileData = await file.handle.getFile();
+        content = await fileData.text();
+        console.log(
+          "File read successfully:",
+          file.path,
+          `(${content.length} bytes)`
+        );
+      } else {
+        throw new Error("Invalid file handle");
       }
-
-      const fileData = await file.handle.getFile();
-      const content = await fileData.text();
-
-      console.log('File read successfully:', file.path, `(${content.length} bytes)`);
 
       openFile({
         name: file.name,
         path: file.path,
         content: content,
-        handle: file.handle
+        handle: file.handle,
       });
-
     } catch (err) {
       console.error("Error reading file:", file.path, err);
       alert(`Error reading file ${file.name}: ${err.message}`);
@@ -174,7 +325,9 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""}`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => handleFileClick(node)}
           draggable="true"
@@ -219,7 +372,14 @@ const FileExplorer = () => {
         <span className="file-explorer-title">EXPLORER</span>
         <button
           className="open-folder-btn"
-          onClick={handleFolderSelect}
+          onClick={() => {
+            if (isFileSystemAccessSupported) {
+              handleFolderSelect();
+            } else {
+              // Safari fallback - click the hidden input
+              folderInputRef.current?.click();
+            }
+          }}
           title="Open Folder"
         >
           <Folder width={16} height={16} />
@@ -227,8 +387,8 @@ const FileExplorer = () => {
         <input
           ref={folderInputRef}
           type="file"
-          webkitdirectory="true"
-          directory="true"
+          webkitdirectory=""
+          directory=""
           multiple
           onChange={handleFolderSelect}
           style={{ display: "none" }}
@@ -242,7 +402,14 @@ const FileExplorer = () => {
             <p>No folder opened</p>
             <button
               className="open-folder-link"
-              onClick={handleFolderSelect}
+              onClick={() => {
+                if (isFileSystemAccessSupported) {
+                  handleFolderSelect();
+                } else {
+                  // Safari fallback - click the hidden input
+                  folderInputRef.current?.click();
+                }
+              }}
             >
               Open Folder
             </button>

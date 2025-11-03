@@ -3,23 +3,22 @@ import "../styles/SideBar.css";
 import {
   Files,
   PullRequest,
-  Edit,
   Integrate,
   Settings,
-  Send,
+  Activity,
 } from "../components/icons";
-import Menu from "../components/icons/Menu.js";
 import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
+import ObservabilityPanel from "../components/ObservabilityPanel";
 
-const Sidebar = ({ isOpen }) => {
+const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState("files");
 
   const tabs = [
     { id: "files", icon: Files, label: "Files" },
-    { id: "menu", icon: Menu, label: "Menu" },
     { id: "search", icon: Search, label: "Search" },
+    { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Integrate, label: "Extensions" },
     { id: "settings", icon: Settings, label: "Settings" },
@@ -42,8 +41,9 @@ const Sidebar = ({ isOpen }) => {
                     setIsExpanded(true);
                   }
                 }}
-                className={`icon-button ${activeTab === tab.id && isExpanded ? "active" : ""
-                  }`}
+                className={`icon-button ${
+                  activeTab === tab.id && isExpanded ? "active" : ""
+                }`}
                 title={tab.label}
               >
                 <Icon className="icon-lg" />
@@ -52,36 +52,27 @@ const Sidebar = ({ isOpen }) => {
           })}
         </div>
 
-        <div className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}>
+        <div
+          className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}
+        >
           {/* Keep ALL content mounted, just hide what's not active */}
 
-          <div style={{ display: activeTab === "files" ? "block" : "none" }}>
+          <div
+            style={{
+              display: activeTab === "files" ? "block" : "none",
+              height: "100%",
+            }}
+          >
             <FileExplorer />
           </div>
 
-          <div style={{ display: activeTab === "menu" ? "block" : "none" }}>
-            <div className="sidebar-content">
-              <div className="sidebar-title">MENU</div>
-              <div className="file-list">
-                <div className="file-item">
-                  <PullRequest className="icon-sm" />
-                  <Edit className="icon-md" />
-                  <span className="file-name">src</span>
-                </div>
-                <div className="file-item file-item-nested">
-                  <Integrate className="icon-md" />
-                  <span className="file-name">App.js</span>
-                </div>
-                <div className="file-item file-item-nested">
-                  <Send className="icon-md" />
-                  <span className="file-name">index.js</span>
-                </div>
-                <div className="file-item">
-                  <Settings className="icon-md" />
-                  <span className="file-name">package.json</span>
-                </div>
-              </div>
-            </div>
+          <div
+            style={{
+              display: activeTab === "observability" ? "block" : "none",
+              height: "100%",
+            }}
+          >
+            <ObservabilityPanel />
           </div>
 
           <div style={{ display: activeTab === "search" ? "block" : "none" }}>
@@ -102,7 +93,9 @@ const Sidebar = ({ isOpen }) => {
             </div>
           </div>
 
-          <div style={{ display: activeTab === "extensions" ? "block" : "none" }}>
+          <div
+            style={{ display: activeTab === "extensions" ? "block" : "none" }}
+          >
             <div className="sidebar-content">
               <div className="sidebar-title">EXTENSIONS</div>
               <div className="empty-state">No extensions installed</div>

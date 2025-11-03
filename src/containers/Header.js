@@ -4,11 +4,17 @@ import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
-import { AiAgent, Menu } from "../components/icons";
+import { AiAgent, Menu, Terminal } from "../components/icons";
 
 import "../styles/Header.css";
 
-const Header = ({ isTransparent, onToggleChatBot, onToggleSidebar }) => {
+const Header = ({
+  isTransparent,
+  onToggleChatBot,
+  onToggleSidebar,
+  onToggleObservability,
+  onToggleTerminal,
+}) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
 
   const onLogout = () => {
@@ -59,6 +65,24 @@ const Header = ({ isTransparent, onToggleChatBot, onToggleSidebar }) => {
       <div className="buttons">
         <div className="linkButtons">
           <ThemeToggle />
+          {onToggleTerminal && (
+            <button
+              className="terminal-toggle-btn"
+              onClick={onToggleTerminal}
+              title="Toggle Terminal (⌘` / Ctrl+`)"
+            >
+              <Terminal width={18} height={18} />
+            </button>
+          )}
+          {onToggleObservability && (
+            <button
+              className="observability-toggle-btn"
+              onClick={onToggleObservability}
+              title="Observability Dashboard (⌘K / Ctrl+K)"
+            >
+              🔍
+            </button>
+          )}
         </div>
         {onToggleChatBot && (
           <div
