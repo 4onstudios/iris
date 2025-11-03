@@ -7,10 +7,12 @@ import {
   Integrate,
   Settings,
   Send,
+  Activity,
 } from "../components/icons";
 import Menu from "../components/icons/Menu.js";
 import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
+import ObservabilityPanel from "../components/ObservabilityPanel";
 
 const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
@@ -20,6 +22,7 @@ const Sidebar = () => {
     { id: "files", icon: Files, label: "Files" },
     { id: "menu", icon: Menu, label: "Menu" },
     { id: "search", icon: Search, label: "Search" },
+    { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Integrate, label: "Extensions" },
     { id: "settings", icon: Settings, label: "Settings" },
@@ -29,6 +32,8 @@ const Sidebar = () => {
     switch (activeTab) {
       case "files":
         return <FileExplorer />;
+      case "observability":
+        return <ObservabilityPanel />;
       case "menu":
         return (
           <div className="sidebar-content">
