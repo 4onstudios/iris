@@ -15,3 +15,4 @@ export { default as Folder } from "./Folder";
 export { default as FolderOpen } from "./FolderOpen";
 export { default as ChevronRight } from "./ChevronRight";
 export { default as Activity } from "./Activity";
+export { default as Terminal } from "./Terminal";

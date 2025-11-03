@@ -9,6 +9,7 @@ import ThemeToggle from "../components/ThemeToggle";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
+import TerminalPanel from "../components/TerminalPanel";
 
 import {
   OLD_CODE_LABEL,
@@ -53,6 +54,8 @@ const App = (props) => {
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
+  const [isTerminalOpen, setIsTerminalOpen] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(250);
 
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
@@ -351,6 +354,11 @@ const App = (props) => {
         e.preventDefault();
         setIsObservabilityOpen((prev) => !prev);
       }
+      // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
+      if ((e.metaKey || e.ctrlKey) && e.key === "`") {
+        e.preventDefault();
+        setIsTerminalOpen((prev) => !prev);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -368,75 +376,124 @@ const App = (props) => {
               onToggleObservability={() =>
                 setIsObservabilityOpen(!isObservabilityOpen)
               }
+              onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
             />
 
             <div className="body">
-              {isSidebarVisible && (
-                <ResizablePanel
-                  defaultWidth={300}
-                  minWidth={200}
-                  maxWidth={600}
-                  side="left"
-                  storageKey="sidebar"
-                >
-                  <Sidebar />
-                </ResizablePanel>
-              )}
+              <div
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
+              >
+                {isSidebarVisible && (
+                  <ResizablePanel
+                    defaultWidth={300}
+                    minWidth={200}
+                    maxWidth={600}
+                    side="left"
+                    storageKey="sidebar"
+                  >
+                    <Sidebar />
+                  </ResizablePanel>
+                )}
 
-              <div className="editor-container">
-                <TabBar
-                  openTabs={openTabs}
-                  activeTab={activeTab}
-                  onTabClick={switchTab}
-                  onTabClose={closeTab}
-                />
-                <CodeEditor
-                  code={code}
-                  diffs={diffs}
-                  onResolveDiff={onResolveDiff}
-                  onResolveAllDiffs={onResolveAllDiffs}
-                  onChange={onCodeChange}
-                  language={language}
-                  onSelectLanguage={onSelectLanguage}
-                  isRateLimited={isRateLimited}
-                  waitingForDiffResolution={waitingForDiffResolution}
-                  onSuggestChanges={onSuggestChanges}
-                  onCloseDiffAlert={() =>
-                    setState((prevState) => ({
-                      ...prevState,
-                      waitingForDiffResolution: false,
-                    }))
-                  }
-                />
-              </div>
-
-              {/* Conditionally render ChatBot */}
-              {isChatBotVisible && (
-                <ResizablePanel
-                  defaultWidth={400}
-                  minWidth={300}
-                  maxWidth={800}
-                  side="right"
-                  storageKey="chatbot"
-                >
-                  <ChatBot
-                    suggestedMessages={suggestedMessages}
-                    clearSuggestedMessages={() =>
+                <div className="editor-container">
+                  <TabBar
+                    openTabs={openTabs}
+                    activeTab={activeTab}
+                    onTabClick={switchTab}
+                    onTabClose={closeTab}
+                  />
+                  <CodeEditor
+                    code={code}
+                    diffs={diffs}
+                    onResolveDiff={onResolveDiff}
+                    onResolveAllDiffs={onResolveAllDiffs}
+                    onChange={onCodeChange}
+                    language={language}
+                    onSelectLanguage={onSelectLanguage}
+                    isRateLimited={isRateLimited}
+                    waitingForDiffResolution={waitingForDiffResolution}
+                    onSuggestChanges={onSuggestChanges}
+                    onCloseDiffAlert={() =>
                       setState((prevState) => ({
                         ...prevState,
-                        suggestedMessages: [],
+                        waitingForDiffResolution: false,
                       }))
                     }
-                    errorMessage={errorMessage}
-                    code={code.join("\n")}
-                    shouldUpdateContext={shouldUpdateContext}
-                    setCachedDocumentIds={setCachedDocumentIds}
-                    onSuggestChanges={onSuggestChanges}
-                    waitingForSuggestedChanges={waitingForSuggestedChanges}
-                    language={language}
-                    isExpanded={isChatBotVisible}
                   />
-                </ResizablePanel>
+                </div>
+
+                {/* Conditionally render ChatBot */}
+                {isChatBotVisible && (
+                  <ResizablePanel
+                    defaultWidth={400}
+                    minWidth={300}
+                    maxWidth={800}
+                    side="right"
+                    storageKey="chatbot"
+                  >
+                    <ChatBot
+                      suggestedMessages={suggestedMessages}
+                      clearSuggestedMessages={() =>
+                        setState((prevState) => ({
+                          ...prevState,
+                          suggestedMessages: [],
+                        }))
+                      }
+                      errorMessage={errorMessage}
+                      code={code.join("\n")}
+                      shouldUpdateContext={shouldUpdateContext}
+                      setCachedDocumentIds={setCachedDocumentIds}
+                      onSuggestChanges={onSuggestChanges}
+                      waitingForSuggestedChanges={waitingForSuggestedChanges}
+                      language={language}
+                      isExpanded={isChatBotVisible}
+                    />
+                  </ResizablePanel>
+                )}
+              </div>
+
+              {/* Terminal Panel at Bottom */}
+              {isTerminalOpen && (
+                <div
+                  className="terminal-container"
+                  style={{ height: `${terminalHeight}px` }}
+                >
+                  <div
+                    className="terminal-resize-handle"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startY = e.clientY;
+                      const startHeight = terminalHeight;
+
+                      const handleMouseMove = (e) => {
+                        const deltaY = startY - e.clientY;
+                        const newHeight = Math.min(
+                          Math.max(startHeight + deltaY, 100),
+                          600
+                        );
+                        setTerminalHeight(newHeight);
+                      };
+
+                      const handleMouseUp = () => {
+                        document.removeEventListener(
+                          "mousemove",
+                          handleMouseMove
+                        );
+                        document.removeEventListener("mouseup", handleMouseUp);
+                      };
+
+                      document.addEventListener("mousemove", handleMouseMove);
+                      document.addEventListener("mouseup", handleMouseUp);
+                    }}
+                  />
+                  <TerminalPanel
+                    isOpen={isTerminalOpen}
+                    onClose={() => setIsTerminalOpen(false)}
+                    onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                  />
+                </div>
               )}
             </div>
 
