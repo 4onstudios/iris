@@ -7,10 +7,11 @@ import {
   Integrate,
   Settings,
   Send,
+  Activity,
 } from "../components/icons";
-import Menu from "../components/icons/Menu.js";
 import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
+import ObservabilityPanel from "../components/ObservabilityPanel";
 
 const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
@@ -18,8 +19,8 @@ const Sidebar = () => {
 
   const tabs = [
     { id: "files", icon: Files, label: "Files" },
-    { id: "menu", icon: Menu, label: "Menu" },
     { id: "search", icon: Search, label: "Search" },
+    { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Integrate, label: "Extensions" },
     { id: "settings", icon: Settings, label: "Settings" },
@@ -29,31 +30,8 @@ const Sidebar = () => {
     switch (activeTab) {
       case "files":
         return <FileExplorer />;
-      case "menu":
-        return (
-          <div className="sidebar-content">
-            <div className="sidebar-title">MENU</div>
-            <div className="file-list">
-              <div className="file-item">
-                <PullRequest className="icon-sm" />
-                <Edit className="icon-md" />
-                <span className="file-name">src</span>
-              </div>
-              <div className="file-item file-item-nested">
-                <Integrate className="icon-md" />
-                <span className="file-name">App.js</span>
-              </div>
-              <div className="file-item file-item-nested">
-                <Send className="icon-md" />
-                <span className="file-name">index.js</span>
-              </div>
-              <div className="file-item">
-                <Settings className="icon-md" />
-                <span className="file-name">package.json</span>
-              </div>
-            </div>
-          </div>
-        );
+      case "observability":
+        return <ObservabilityPanel />;
       case "search":
         return (
           <div className="sidebar-content">

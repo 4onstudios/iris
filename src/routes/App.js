@@ -8,6 +8,8 @@ import ChatBot from "../containers/ChatBot";
 import ThemeToggle from "../components/ThemeToggle";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
+import ObservabilityDashboard from "../components/ObservabilityDashboard";
+import TerminalPanel from "../components/TerminalPanel";
 
 import {
   OLD_CODE_LABEL,
@@ -17,6 +19,14 @@ import {
 import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
 
 import { codeEditOpenAI } from "../api/chatgpt";
+
+import { ObservabilityProvider } from "../contexts/ObservabilityContext";
+import { AgentProvider } from "../contexts/AgentContext";
+import {
+  useFileTracking,
+  useSmartContext,
+} from "../library/observabilityHooks";
+import { eventBus, Events } from "../library/eventBus";
 
 import "../styles/App.css";
 import Sidebar from "../containers/SideBar";
@@ -43,6 +53,13 @@ const App = (props) => {
   const [fileContents, setFileContents] = useState({});
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
+  const [isTerminalOpen, setIsTerminalOpen] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(250);
+
+  // Observability hooks
+  const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
+  const { queryContext } = useSmartContext();
 
   // All utility and event handler functions can be defined here
   // with necessary changes to access and update state variables
@@ -73,6 +90,9 @@ const App = (props) => {
     // Fetch file content (mock for now - replace with actual file reading)
     let content = await fetchFileContent(path);
 
+    // Track file open event
+    trackFileOpen({ name, path, content });
+
     // Add to open tabs
     setOpenTabs([...openTabs, { name, path }]);
     setActiveTab(path);
@@ -86,6 +106,9 @@ const App = (props) => {
   const closeTab = (path) => {
     const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
     setOpenTabs(newOpenTabs);
+
+    // Track file close event
+    trackFileClose(path);
 
     // If closing active tab, switch to another tab
     if (activeTab === path) {
@@ -279,6 +302,9 @@ const App = (props) => {
         ...fileContents,
         [activeTab]: newCode.join("\n"),
       });
+
+      // Track code change event
+      trackCodeChange(activeTab, newCode.join("\n"));
     }
 
     // TODO: Find a more intelligent way to determine whether we should update context (e.g. threshold for % of code changed?)
@@ -323,6 +349,16 @@ const App = (props) => {
         e.preventDefault();
         setIsChatBotVisible((prev) => !prev);
       }
+      // Cmd+K (Mac) or Ctrl+K (Windows/Linux) - Toggle Observability Dashboard
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault();
+        setIsObservabilityOpen((prev) => !prev);
+      }
+      // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
+      if ((e.metaKey || e.ctrlKey) && e.key === "`") {
+        e.preventDefault();
+        setIsTerminalOpen((prev) => !prev);
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
@@ -330,84 +366,146 @@ const App = (props) => {
   }, []);
 
   return (
-    <FileContext.Provider value={{ openFile }}>
-      <div className="app">
-        <Header
-          onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
-          onToggleSidebar={() => setIsSidebarVisible(!isSidebarVisible)}
-        />
-
-        <div className="body">
-          {isSidebarVisible && (
-            <ResizablePanel
-              defaultWidth={300}
-              minWidth={200}
-              maxWidth={600}
-              side="left"
-              storageKey="sidebar"
-            >
-              <Sidebar />
-            </ResizablePanel>
-          )}
-
-          <div className="editor-container">
-            <TabBar
-              openTabs={openTabs}
-              activeTab={activeTab}
-              onTabClick={switchTab}
-              onTabClose={closeTab}
-            />
-            <CodeEditor
-              code={code}
-              diffs={diffs}
-              onResolveDiff={onResolveDiff}
-              onResolveAllDiffs={onResolveAllDiffs}
-              onChange={onCodeChange}
-              language={language}
-              onSelectLanguage={onSelectLanguage}
-              isRateLimited={isRateLimited}
-              waitingForDiffResolution={waitingForDiffResolution}
-              onSuggestChanges={onSuggestChanges}
-              onCloseDiffAlert={() =>
-                setState((prevState) => ({
-                  ...prevState,
-                  waitingForDiffResolution: false,
-                }))
+    <ObservabilityProvider>
+      <AgentProvider>
+        <FileContext.Provider value={{ openFile }}>
+          <div className="app">
+            <Header
+              onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
+              onToggleSidebar={() => setIsSidebarVisible(!isSidebarVisible)}
+              onToggleObservability={() =>
+                setIsObservabilityOpen(!isObservabilityOpen)
               }
+              onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
+            />
+
+            <div className="body">
+              <div
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
+              >
+                {isSidebarVisible && (
+                  <ResizablePanel
+                    defaultWidth={300}
+                    minWidth={200}
+                    maxWidth={600}
+                    side="left"
+                    storageKey="sidebar"
+                  >
+                    <Sidebar />
+                  </ResizablePanel>
+                )}
+
+                <div className="editor-container">
+                  <TabBar
+                    openTabs={openTabs}
+                    activeTab={activeTab}
+                    onTabClick={switchTab}
+                    onTabClose={closeTab}
+                  />
+                  <CodeEditor
+                    code={code}
+                    diffs={diffs}
+                    onResolveDiff={onResolveDiff}
+                    onResolveAllDiffs={onResolveAllDiffs}
+                    onChange={onCodeChange}
+                    language={language}
+                    onSelectLanguage={onSelectLanguage}
+                    isRateLimited={isRateLimited}
+                    waitingForDiffResolution={waitingForDiffResolution}
+                    onSuggestChanges={onSuggestChanges}
+                    onCloseDiffAlert={() =>
+                      setState((prevState) => ({
+                        ...prevState,
+                        waitingForDiffResolution: false,
+                      }))
+                    }
+                  />
+                </div>
+
+                {/* Conditionally render ChatBot */}
+                {isChatBotVisible && (
+                  <ResizablePanel
+                    defaultWidth={400}
+                    minWidth={300}
+                    maxWidth={800}
+                    side="right"
+                    storageKey="chatbot"
+                  >
+                    <ChatBot
+                      suggestedMessages={suggestedMessages}
+                      clearSuggestedMessages={() =>
+                        setState((prevState) => ({
+                          ...prevState,
+                          suggestedMessages: [],
+                        }))
+                      }
+                      errorMessage={errorMessage}
+                      code={code.join("\n")}
+                      shouldUpdateContext={shouldUpdateContext}
+                      setCachedDocumentIds={setCachedDocumentIds}
+                      onSuggestChanges={onSuggestChanges}
+                      waitingForSuggestedChanges={waitingForSuggestedChanges}
+                      language={language}
+                      isExpanded={isChatBotVisible}
+                    />
+                  </ResizablePanel>
+                )}
+              </div>
+
+              {/* Terminal Panel at Bottom */}
+              {isTerminalOpen && (
+                <div
+                  className="terminal-container"
+                  style={{ height: `${terminalHeight}px` }}
+                >
+                  <div
+                    className="terminal-resize-handle"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startY = e.clientY;
+                      const startHeight = terminalHeight;
+
+                      const handleMouseMove = (e) => {
+                        const deltaY = startY - e.clientY;
+                        const newHeight = Math.min(
+                          Math.max(startHeight + deltaY, 100),
+                          600
+                        );
+                        setTerminalHeight(newHeight);
+                      };
+
+                      const handleMouseUp = () => {
+                        document.removeEventListener(
+                          "mousemove",
+                          handleMouseMove
+                        );
+                        document.removeEventListener("mouseup", handleMouseUp);
+                      };
+
+                      document.addEventListener("mousemove", handleMouseMove);
+                      document.addEventListener("mouseup", handleMouseUp);
+                    }}
+                  />
+                  <TerminalPanel
+                    isOpen={isTerminalOpen}
+                    onClose={() => setIsTerminalOpen(false)}
+                    onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Observability Dashboard */}
+            <ObservabilityDashboard
+              isOpen={isObservabilityOpen}
+              onClose={() => setIsObservabilityOpen(false)}
             />
           </div>
-
-          {/* Conditionally render ChatBot */}
-          {isChatBotVisible && (
-            <ResizablePanel
-              defaultWidth={400}
-              minWidth={300}
-              maxWidth={800}
-              side="right"
-              storageKey="chatbot"
-            >
-              <ChatBot
-                suggestedMessages={suggestedMessages}
-                clearSuggestedMessages={() =>
-                  setState((prevState) => ({
-                    ...prevState,
-                    suggestedMessages: [],
-                  }))
-                }
-                errorMessage={errorMessage}
-                code={code.join("\n")}
-                shouldUpdateContext={shouldUpdateContext}
-                setCachedDocumentIds={setCachedDocumentIds}
-                onSuggestChanges={onSuggestChanges}
-                waitingForSuggestedChanges={waitingForSuggestedChanges}
-                language={language}
-                isExpanded={isChatBotVisible}
-              />
-            </ResizablePanel>
-          )}
-        </div>
-      </div>
-    </FileContext.Provider>
+        </FileContext.Provider>
+      </AgentProvider>
+    </ObservabilityProvider>
   );
 };
 

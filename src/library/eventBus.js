@@ -1,0 +1,156 @@
+/**
+ * Event Bus - Core Event Emitter with Buffering
+ * Reusable event system for decoupled component communication
+ */
+
+class EventBus {
+  constructor() {
+    this.listeners = new Map(); // event -> Set of listeners
+    this.buffer = new Map(); // event -> buffered data
+    this.eventHistory = []; // For observability
+    this.maxHistorySize = 100;
+  }
+
+  /**
+   * Subscribe to an event
+   * @param {string} event - Event name
+   * @param {Function} listener - Callback function
+   * @returns {Function} Unsubscribe function
+   */
+  subscribe(event, listener) {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set());
+    }
+
+    this.listeners.get(event).add(listener);
+
+    // Deliver buffered event if exists
+    if (this.buffer.has(event)) {
+      try {
+        listener(this.buffer.get(event));
+      } catch (error) {
+        console.error(`Error in buffered event delivery for ${event}:`, error);
+      }
+    }
+
+    // Return cleanup function
+    return () => {
+      const listeners = this.listeners.get(event);
+      if (listeners) {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          this.listeners.delete(event);
+        }
+      }
+    };
+  }
+
+  /**
+   * Emit an event
+   * @param {string} event - Event name
+   * @param {*} data - Event data
+   */
+  emit(event, data) {
+    // Track for observability
+    this.trackEvent(event, data);
+
+    const listeners = this.listeners.get(event);
+
+    if (!listeners || listeners.size === 0) {
+      // Buffer event for late subscribers
+      this.buffer.set(event, data);
+      return;
+    }
+
+    // Clear buffer after successful delivery
+    this.buffer.delete(event);
+
+    // Broadcast to all listeners
+    listeners.forEach((listener) => {
+      try {
+        listener(data);
+      } catch (error) {
+        console.error(`Error in listener for event ${event}:`, error);
+      }
+    });
+  }
+
+  /**
+   * Track events for observability
+   */
+  trackEvent(event, data) {
+    const timestamp = Date.now();
+    this.eventHistory.push({
+      event,
+      timestamp,
+      dataSize: JSON.stringify(data).length,
+    });
+
+    // Keep history bounded
+    if (this.eventHistory.length > this.maxHistorySize) {
+      this.eventHistory.shift();
+    }
+  }
+
+  /**
+   * Get event statistics for observability
+   */
+  getStatistics() {
+    const stats = {};
+    this.eventHistory.forEach(({ event }) => {
+      stats[event] = (stats[event] || 0) + 1;
+    });
+    return stats;
+  }
+
+  /**
+   * Clear all listeners and buffers
+   */
+  clear() {
+    this.listeners.clear();
+    this.buffer.clear();
+  }
+}
+
+// Singleton instance
+export const eventBus = new EventBus();
+
+// Event constants for type safety
+export const Events = {
+  // Code events
+  CODE_CHANGE: "code:change",
+  CODE_SUGGEST: "code:suggest",
+  CODE_APPLY: "code:apply",
+  CODE_REVERT: "code:revert",
+
+  // File events
+  FILE_OPEN: "file:open",
+  FILE_CLOSE: "file:close",
+  FILE_SAVE: "file:save",
+  FILE_SCAN: "file:scan",
+
+  // Chat events
+  CHAT_MESSAGE: "chat:message",
+  CHAT_RESPONSE: "chat:response",
+  CHAT_ERROR: "chat:error",
+
+  // Knowledge Graph events
+  CONTEXT_UPDATE: "kg:context:update",
+  CONTEXT_QUERY: "kg:context:query",
+  TOKEN_USAGE: "kg:token:usage",
+  CACHE_HIT: "kg:cache:hit",
+  CACHE_MISS: "kg:cache:miss",
+
+  // UI events
+  THEME_CHANGE: "ui:theme:change",
+  PANEL_TOGGLE: "ui:panel:toggle",
+  TAB_SWITCH: "ui:tab:switch",
+
+  // Agent events
+  AGENT_START: "agent:start",
+  AGENT_COMPLETE: "agent:complete",
+  AGENT_ERROR: "agent:error",
+  AGENT_STEP: "agent:step",
+};
+
+export default EventBus;
