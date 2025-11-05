@@ -111,15 +111,15 @@ const FileExplorer = () => {
             });
           }
 
-          // Update progress
-          if (folderCount % 100 === 0) {
+          // Update progress at a consistent interval for both folders and files
+          if ((folderCount + fileCount) % 500 === 0) {
             setLoadingMessage(`Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`);
           }
         } else if (entry.kind === "file") {
           fileCount++;
 
-          // Update progress every 2000 files for better performance
-          if (fileCount % 2000 === 0) {
+          // Update progress at a consistent interval for both folders and files
+          if ((folderCount + fileCount) % 500 === 0) {
             setLoadingMessage(`Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`);
           }
 
@@ -175,11 +175,6 @@ const FileExplorer = () => {
       console.error('Error saving file handle:', err);
     }
   };
-
-  // Expose this function via context or props if needed
-  useEffect(() => {
-    window.saveFileHandleForTab = saveFileHandleForTab;
-  }, []);
 
   // Get file handle by walking the directory tree
   const getFileHandleFromPath = async (rootHandle, filePath) => {

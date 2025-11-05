@@ -54,8 +54,7 @@ const App = (props) => {
     isRateLimited: false,
   });
 
-  const persistedData = loadOpenTabs();
-
+  const [persistedData] = useState(() => loadOpenTabs());
   const [openTabs, setOpenTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
   const [fileContents, setFileContents] = useState({});
@@ -774,10 +773,10 @@ const App = (props) => {
       await writable.write(content);
       await writable.close();
 
-      setFileContents({
-        ...fileContents,
+      setFileContents((prev) => ({
+        ...prev,
         [currentFile.path]: content,
-      });
+      }));
 
       console.log("File saved successfully:", currentFile.path);
       alert("✅ File saved successfully!");
@@ -819,6 +818,11 @@ const App = (props) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "`") {
         e.preventDefault();
         setIsTerminalOpen((prev) => !prev);
+      }
+      // Ctrl+s - To save current file
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+        e.preventDefault();
+        saveCurrentFile()
       }
     };
 
