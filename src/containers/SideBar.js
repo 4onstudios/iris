@@ -3,10 +3,8 @@ import "../styles/SideBar.css";
 import {
   Files,
   PullRequest,
-  Edit,
   Integrate,
   Settings,
-  Send,
   Activity,
 } from "../components/icons";
 import Search from "../components/icons/Search.js";
@@ -26,53 +24,6 @@ const Sidebar = () => {
     { id: "settings", icon: Settings, label: "Settings" },
   ];
 
-  const renderContent = () => {
-    switch (activeTab) {
-      case "files":
-        return <FileExplorer />;
-      case "observability":
-        return <ObservabilityPanel />;
-      case "search":
-        return (
-          <div className="sidebar-content">
-            <div className="sidebar-title">SEARCH</div>
-            <input
-              type="text"
-              placeholder="Search files..."
-              className="search-input"
-            />
-          </div>
-        );
-      case "source":
-        return (
-          <div className="sidebar-content">
-            <div className="sidebar-title">SOURCE CONTROL</div>
-            <div className="empty-state">No changes</div>
-          </div>
-        );
-      case "extensions":
-        return (
-          <div className="sidebar-content">
-            <div className="sidebar-title">EXTENSIONS</div>
-            <div className="empty-state">No extensions installed</div>
-          </div>
-        );
-      case "settings":
-        return (
-          <div className="sidebar-content">
-            <div className="sidebar-title">SETTINGS</div>
-            <div className="settings-list">
-              <div className="settings-item">Theme</div>
-              <div className="settings-item">Font Size</div>
-              <div className="settings-item">Key Bindings</div>
-            </div>
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
-
   return (
     <div className="sidebar-container">
       <div className="sidebar-wrapper">
@@ -90,9 +41,8 @@ const Sidebar = () => {
                     setIsExpanded(true);
                   }
                 }}
-                className={`icon-button ${
-                  activeTab === tab.id && isExpanded ? "active" : ""
-                }`}
+                className={`icon-button ${activeTab === tab.id && isExpanded ? "active" : ""
+                  }`}
                 title={tab.label}
               >
                 <Icon className="icon-lg" />
@@ -100,10 +50,67 @@ const Sidebar = () => {
             );
           })}
         </div>
+
         <div
           className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}
         >
-          {renderContent()}
+          {/* Keep ALL content mounted, just hide what's not active */}
+
+          <div
+            style={{
+              display: activeTab === "files" ? "block" : "none",
+              height: "100%",
+            }}
+          >
+            <FileExplorer />
+          </div>
+
+          <div
+            style={{
+              display: activeTab === "observability" ? "block" : "none",
+              height: "100%",
+            }}
+          >
+            <ObservabilityPanel />
+          </div>
+
+          <div style={{ display: activeTab === "search" ? "block" : "none" }}>
+            <div className="sidebar-content">
+              <div className="sidebar-title">SEARCH</div>
+              <input
+                type="text"
+                placeholder="Search files..."
+                className="search-input"
+              />
+            </div>
+          </div>
+
+          <div style={{ display: activeTab === "source" ? "block" : "none" }}>
+            <div className="sidebar-content">
+              <div className="sidebar-title">SOURCE CONTROL</div>
+              <div className="empty-state">No changes</div>
+            </div>
+          </div>
+
+          <div
+            style={{ display: activeTab === "extensions" ? "block" : "none" }}
+          >
+            <div className="sidebar-content">
+              <div className="sidebar-title">EXTENSIONS</div>
+              <div className="empty-state">No extensions installed</div>
+            </div>
+          </div>
+
+          <div style={{ display: activeTab === "settings" ? "block" : "none" }}>
+            <div className="sidebar-content">
+              <div className="sidebar-title">SETTINGS</div>
+              <div className="settings-list">
+                <div className="settings-item">Theme</div>
+                <div className="settings-item">Font Size</div>
+                <div className="settings-item">Key Bindings</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>

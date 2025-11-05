@@ -50,6 +50,8 @@ const CodeEditor = ({
   onCloseDiffAlert,
   onResolveDiff,
   onSuggestChanges,
+  currentFile,
+  onSaveFile,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const codeMirrorRef = useRef(null);
@@ -207,11 +209,74 @@ const CodeEditor = ({
     addDiffsToEditor(diffs, onResolveDiff);
   }, [diffs, onResolveDiff]);
 
+  // If current file is an image, show image viewer
+  if (currentFile?.type === 'image') {
+    return (
+      <div className="file-viewer">
+        <div className="image-viewer">
+          <img
+            src={currentFile.content || currentFile.path}
+            alt={currentFile.name}
+            style={{
+              maxWidth: '100%',
+              maxHeight: '100%',
+              objectFit: 'contain'
+            }}
+          />
+          <div className="image-info">
+            <p>{currentFile.name}</p>
+            <p>Image file</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // If video
+  if (currentFile?.type === 'video') {
+    return (
+      <div className="file-viewer">
+        <div className="video-viewer">
+          <video controls style={{ maxWidth: '100%', maxHeight: '100%' }}>
+            <source src={currentFile.content || currentFile.path} />
+            Your browser does not support video playback.
+          </video>
+        </div>
+      </div>
+    );
+  }
+
+  // If PDF
+  if (currentFile?.type === 'pdf') {
+    return (
+      <div className="file-viewer">
+        <iframe
+          src={currentFile.content || currentFile.path}
+          style={{ width: '100%', height: '100%', border: 'none' }}
+          title={currentFile.name}
+        />
+      </div>
+    );
+  }
+
+
   return (
     <div className="codeEditorContainer">
       <div id="codeEditorContainerWithAlert">
         <div id="codeEditorSubContainer">
           <div className="codeEditorHeader">
+            {currentFile && (
+              <div className="current-file-info">
+                <span className="file-path">{currentFile.path}</span>
+                <button
+                  className="save-button"
+                  onClick={onSaveFile}
+                  title="Save File (Ctrl+S)"
+                >
+                  💾 Save
+                </button>
+              </div>
+            )}
             <Select
               classNamePrefix="languageDropdown"
               isClearable={false}

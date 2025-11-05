@@ -207,3 +207,7 @@
   background-color: var(--color-bg-hover);
   color: var(--color-accent);
 }
+
+.head-links {
+  cursor: pointer;
+}

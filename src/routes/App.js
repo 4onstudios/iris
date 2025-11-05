@@ -5,9 +5,15 @@ import withAuth from "../auth/withAuth";
 import Header from "../containers/Header";
 import CodeEditor from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
-import ThemeToggle from "../components/ThemeToggle";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
+import {
+  saveOpenTabs,
+  loadOpenTabs,
+  loadAllFileHandles,
+  saveFileHandle,
+  loadDirectoryHandle
+} from "../library/fileSystemDB";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
 import TerminalPanel from "../components/TerminalPanel";
 
@@ -48,11 +54,15 @@ const App = (props) => {
     isRateLimited: false,
   });
 
+  const [persistedData] = useState(() => loadOpenTabs());
   const [openTabs, setOpenTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
   const [fileContents, setFileContents] = useState({});
+  const [fileHandles, setFileHandles] = useState({});
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [currentFile, setCurrentFile] = useState(null);
+  const [isRestoringFiles, setIsRestoringFiles] = useState(true);
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
@@ -61,10 +71,172 @@ const App = (props) => {
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
   const { queryContext } = useSmartContext();
 
-  // All utility and event handler functions can be defined here
-  // with necessary changes to access and update state variables
+  /* Save tabs when they change */
+  useEffect(() => {
+    if (openTabs.length > 0) {
+      saveOpenTabs(openTabs, activeTab);
+    }
+  }, [openTabs, activeTab]);
 
-  /* Utilities */
+
+  /* Restore file handles and contents on mount */
+  useEffect(() => {
+    const restoreSession = async () => {
+      if (persistedData.openTabs.length === 0) {
+        setIsRestoringFiles(false);
+        return;
+      }
+
+      console.log("🔄 Restoring", persistedData.openTabs.length, "tabs...");
+
+      try {
+        // CRITICAL: Wait for directory handle to be loaded
+        let directoryHandle = await loadDirectoryHandle();
+
+        // If no directory, wait a bit and retry (FileExplorer might be loading it)
+        if (!directoryHandle) {
+          console.log("⏳ Waiting for directory handle...");
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          directoryHandle = await loadDirectoryHandle();
+        }
+
+        if (!directoryHandle) {
+          console.warn("No directory handle - can't restore files");
+          // Show tabs anyway so user can see them
+          setOpenTabs(persistedData.openTabs);
+          setActiveTab(persistedData.activeTab);
+          setIsRestoringFiles(false);
+          return;
+        }
+
+        console.log("✅ Directory handle loaded:", directoryHandle.name);
+
+        // Verify permission
+        let permission = await directoryHandle.queryPermission({ mode: "readwrite" });
+        if (permission !== "granted") {
+          permission = await directoryHandle.requestPermission({ mode: "readwrite" });
+          if (permission !== "granted") {
+            console.warn("Permission denied for directory");
+            setOpenTabs(persistedData.openTabs);
+            setActiveTab(persistedData.activeTab);
+            setIsRestoringFiles(false);
+            return;
+          }
+        }
+
+        // Load saved file handles (only for open tabs)
+        const savedHandles = await loadAllFileHandles();
+        console.log("📂 Found", Object.keys(savedHandles).length, "saved handles");
+
+        const restoredContents = {};
+        const restoredHandles = {};
+        const updatedTabs = [];
+        const failedTabs = [];
+
+        // Helper function to get file handle from directory
+        const getFileHandleFromPath = async (rootHandle, filePath) => {
+          const parts = filePath.split('/');
+          let currentHandle = rootHandle;
+
+          try {
+            // Navigate through folders
+            for (let i = 0; i < parts.length - 1; i++) {
+              currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+            }
+
+            // Get the file handle
+            const fileName = parts[parts.length - 1];
+            return await currentHandle.getFileHandle(fileName);
+          } catch (err) {
+            console.error("Failed to get handle for:", filePath, err);
+            throw err;
+          }
+        };
+
+        for (const tab of persistedData.openTabs) {
+          try {
+            let handle = savedHandles[tab.path];
+
+            // If no saved handle, get it from directory (fallback)
+            if (!handle) {
+              console.log("⚠️ No saved handle for", tab.path, "- getting from directory");
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              // Save it for next time
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Verify handle is still valid
+            try {
+              await handle.getFile();
+            } catch (err) {
+              console.log("⚠️ Handle invalid, re-fetching:", tab.path);
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Request permission
+            const permission = await handle.queryPermission({ mode: "read" });
+            if (permission !== "granted") {
+              const newPermission = await handle.requestPermission({ mode: "read" });
+              if (newPermission !== "granted") {
+                console.warn("Permission denied for:", tab.path);
+                failedTabs.push(tab);
+                continue;
+              }
+            }
+
+            // Read file content
+            const fileData = await handle.getFile();
+            const content = await fileData.text();
+
+            restoredContents[tab.path] = content;
+            restoredHandles[tab.path] = handle;
+            updatedTabs.push({ ...tab, handle });
+
+            console.log("Restored file:", tab.path);
+
+            // If this is the active tab, set it in the editor
+            if (tab.path === persistedData.activeTab) {
+              setState((prev) => ({
+                ...prev,
+                code: content.split("\n"),
+              }));
+              setCurrentFile({ ...tab, handle });
+              setActiveTab(tab.path);
+            }
+          } catch (err) {
+            console.error("Error restoring file:", tab.path, err);
+            failedTabs.push(tab);
+          }
+        }
+
+        setFileContents(restoredContents);
+        setFileHandles(restoredHandles);
+
+        // Show all tabs (including failed ones - they can be re-opened)
+        const allTabs = [...updatedTabs, ...failedTabs];
+        if (allTabs.length > 0) {
+          setOpenTabs(allTabs);
+          console.log(`Restored ${updatedTabs.length}/${allTabs.length} files`);
+
+          if (persistedData.activeTab && !activeTab) {
+            setActiveTab(persistedData.activeTab);
+          }
+        }
+      } catch (err) {
+        console.error("Error restoring session:", err);
+        // Still show tabs so user can manually reopen them
+        setOpenTabs(persistedData.openTabs);
+        setActiveTab(persistedData.activeTab);
+      } finally {
+        setIsRestoringFiles(false);
+      }
+    };
+
+    // Small delay to let FileExplorer restore the folder first
+    const timer = setTimeout(restoreSession, 500);
+    return () => clearTimeout(timer);
+  }, []);
 
   const onSelectLanguage = (language) => {
     setState((prevState) => ({ ...prevState, language: language }));
@@ -72,35 +244,172 @@ const App = (props) => {
 
   // File management functions
   const openFile = async (file) => {
-    const { name, path } = file;
+    const { name, path, content, handle } = file;
+
+    console.log("===== OPENFILE CALLED =====");
+    console.log("Path:", path);
+    console.log("Has handle:", !!handle);
+    console.log("Has content:", !!content);
+    console.log(
+      "Current openTabs:",
+      openTabs.map((t) => t.path)
+    );
 
     // Check if tab is already open
     const existingTab = openTabs.find((tab) => tab.path === path);
+
     if (existingTab) {
+      console.log("Tab already exists:", path);
+      console.log("Has fileContents for this path:", !!fileContents[path]);
+
+      // If tab exists but has no content, reload it
+      if (!fileContents[path] && handle) {
+        console.log("🔄 RELOADING FILE - Tab exists but no content");
+
+        try {
+          const permission = await handle.queryPermission({ mode: "read" });
+          console.log("Permission status:", permission);
+
+          if (permission !== "granted") {
+            console.log("Requesting permission...");
+            const newPermission = await handle.requestPermission({
+              mode: "read",
+            });
+            console.log("New permission:", newPermission);
+
+            if (newPermission !== "granted") {
+              alert("Permission denied to read file");
+              return;
+            }
+          }
+
+          console.log("Reading file...");
+          const fileData = await handle.getFile();
+          const fileContent = await fileData.text();
+          console.log("File read successfully, length:", fileContent.length);
+
+          // Update the tab with the handle
+          const updatedTabs = openTabs.map((tab) =>
+            tab.path === path ? { ...tab, handle } : tab
+          );
+          setOpenTabs(updatedTabs);
+
+          // Save to IndexedDB
+          await saveFileHandle(path, handle);
+          setFileHandles((prev) => ({ ...prev, [path]: handle }));
+
+          // Set content
+          setFileContents((prev) => {
+            console.log("Updating fileContents for:", path);
+            return { ...prev, [path]: fileContent };
+          });
+
+          setActiveTab(path);
+
+          const fileType = getFileType(name);
+          const updatedTab = { ...existingTab, handle, type: fileType };
+          setCurrentFile(updatedTab);
+
+          if (fileType === "code") {
+            console.log(
+              "Setting code in editor, lines:",
+              fileContent.split("\n").length
+            );
+            setState((prevState) => ({
+              ...prevState,
+              code: fileContent.split("\n"),
+            }));
+          }
+
+          console.log("✅ File reloaded successfully!");
+          return;
+        } catch (err) {
+          console.error("❌ Error reloading file:", err);
+          alert(`Error loading file: ${err.message}`);
+          return;
+        }
+      }
+
+      // Tab exists with content - just switch to it
+      console.log("Tab has content, just switching");
       setActiveTab(path);
+      setCurrentFile(existingTab);
+
       if (fileContents[path]) {
-        setState((prevState) => ({
-          ...prevState,
-          code: fileContents[path].split("\n"),
-        }));
+        const fileType = getFileType(name);
+        if (fileType === "code") {
+          setState((prevState) => ({
+            ...prevState,
+            code: fileContents[path].split("\n"),
+          }));
+        }
       }
       return;
     }
 
-    // Fetch file content (mock for now - replace with actual file reading)
-    let content = await fetchFileContent(path);
+    console.log("🆕 Creating new tab");
+
+    // Checking which file type
+    const fileType = getFileType(name);
+
+    // Fetch file content
+    let fileContent;
+
+    if (fileType === "image") {
+      if (file instanceof File) {
+        fileContent = URL.createObjectURL(file);
+      } else {
+        fileContent = path;
+      }
+    } else {
+      fileContent = content || (await fetchFileContent(path));
+    }
+
+    console.log("File content loaded, length:", fileContent.length);
+
+    // Save file handle to IndexedDB for persistence
+    if (handle) {
+      await saveFileHandle(path, handle);
+      setFileHandles((prev) => ({ ...prev, [path]: handle }));
+      console.log("Saved file handle to IndexedDB:", path);
+    }
 
     // Track file open event
     trackFileOpen({ name, path, content });
 
     // Add to open tabs
-    setOpenTabs([...openTabs, { name, path }]);
+    const newTab = { name, path, type: fileType, handle };
+    setOpenTabs([...openTabs, newTab]);
     setActiveTab(path);
-    setFileContents({ ...fileContents, [path]: content });
-    setState((prevState) => ({
-      ...prevState,
-      code: content.split("\n"),
-    }));
+    setFileContents((prev) => ({ ...prev, [path]: fileContent }));
+
+    if (fileType === "code") {
+      setState((prevState) => ({
+        ...prevState,
+        code: fileContent.split("\n"),
+      }));
+    }
+    setCurrentFile(newTab);
+
+    console.log("✅ New tab created successfully");
+  };
+
+  const getFileType = (filename) => {
+    if (!filename) return "code";
+
+    const extension = filename.split(".").pop().toLowerCase();
+
+    const imageExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"];
+    const videoExtensions = ["mp4", "webm", "ogg", "mov"];
+    const audioExtensions = ["mp3", "wav", "ogg", "aac"];
+    const pdfExtensions = ["pdf"];
+
+    if (imageExtensions.includes(extension)) return "image";
+    if (videoExtensions.includes(extension)) return "video";
+    if (audioExtensions.includes(extension)) return "audio";
+    if (pdfExtensions.includes(extension)) return "pdf";
+
+    return "code";
   };
 
   const closeTab = (path) => {
@@ -115,12 +424,18 @@ const App = (props) => {
       if (newOpenTabs.length > 0) {
         const newActiveTab = newOpenTabs[newOpenTabs.length - 1].path;
         setActiveTab(newActiveTab);
-        setState((prevState) => ({
-          ...prevState,
-          code: fileContents[newActiveTab]?.split("\n") || [""],
-        }));
+        const newActiveFile = newOpenTabs[newOpenTabs.length - 1];
+
+        if (fileContents[newActiveTab] && newActiveFile.type === "code") {
+          setState((prevState) => ({
+            ...prevState,
+            code: fileContents[newActiveTab].split("\n"),
+          }));
+        }
+        setCurrentFile(newActiveFile);
       } else {
         setActiveTab(null);
+        setCurrentFile(null);
         setState((prevState) => ({
           ...prevState,
           code: ["# Paste your code here"],
@@ -134,19 +449,122 @@ const App = (props) => {
     setFileContents(newFileContents);
   };
 
-  const switchTab = (path) => {
+  const switchTab = async (path) => {
     setActiveTab(path);
-    if (fileContents[path]) {
+
+    const tab = openTabs.find((t) => t.path === path);
+    if (!tab) return;
+
+    setCurrentFile(tab);
+
+    // If we already have content, use it
+    if (fileContents[path] && tab.type === "code") {
       setState((prevState) => ({
         ...prevState,
         code: fileContents[path].split("\n"),
       }));
+      return;
+    }
+
+    // If we don't have content but have a handle, try to load it
+    if (tab.handle) {
+      try {
+        console.log("Loading content for tab:", path);
+
+        const permission = await tab.handle.queryPermission({ mode: "read" });
+        if (permission !== "granted") {
+          await tab.handle.requestPermission({ mode: "read" });
+        }
+
+        const fileData = await tab.handle.getFile();
+        const content = await fileData.text();
+
+        // Update file contents
+        setFileContents((prev) => ({
+          ...prev,
+          [path]: content,
+        }));
+
+        if (tab.type === "code") {
+          setState((prevState) => ({
+            ...prevState,
+            code: content.split("\n"),
+          }));
+        }
+
+        console.log("Successfully loaded content for:", path);
+      } catch (err) {
+        console.error("Error loading file content:", err);
+
+        // TRY TO RE-GET HANDLE FROM DIRECTORY
+        try {
+          console.log("🔄 Attempting to re-fetch file handle from directory...");
+          const directoryHandle = await loadDirectoryHandle();
+
+          if (directoryHandle) {
+            // Get handle from directory structure
+            const parts = path.split('/');
+            let currentHandle = directoryHandle;
+
+            for (let i = 0; i < parts.length - 1; i++) {
+              currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+            }
+
+            const fileName = parts[parts.length - 1];
+            const fileHandle = await currentHandle.getFileHandle(fileName);
+
+            // Read file
+            const fileData = await fileHandle.getFile();
+            const content = await fileData.text();
+
+            // Update tab with new handle
+            const updatedTabs = openTabs.map(t =>
+              t.path === path ? { ...t, handle: fileHandle } : t
+            );
+            setOpenTabs(updatedTabs);
+
+            // Save handle
+            await saveFileHandle(path, fileHandle);
+            setFileHandles(prev => ({ ...prev, [path]: fileHandle }));
+
+            // Set content
+            setFileContents(prev => ({ ...prev, [path]: content }));
+
+            if (tab.type === "code") {
+              setState(prevState => ({
+                ...prevState,
+                code: content.split("\n"),
+              }));
+            }
+
+            console.log("✅ Successfully re-fetched and loaded file!");
+            return;
+          }
+        } catch (refetchErr) {
+          console.error("Failed to re-fetch file:", refetchErr);
+        }
+
+        alert(
+          `Could not load file: ${err.message}. Try clicking it from the sidebar.`
+        );
+      }
+    } else {
+      // No handle available - user needs to click from sidebar
+      console.warn("No handle for tab:", path);
+      setState((prevState) => ({
+        ...prevState,
+        code: [
+          `// File not loaded. Click "${tab.name}" from the sidebar to reload it.`,
+        ],
+      }));
     }
   };
-
-  // Mock function to fetch file content - replace with actual file reading
+  // Mock function to fetch file content
   const fetchFileContent = async (path) => {
-    // This is a mock - in a real app, you'd fetch from your backend or file system
+    if (path instanceof File) {
+      return await path.text();
+    }
+
     const mockContents = {
       "/src/components/Alert.js":
         "import React from 'react';\n\nconst Alert = () => {\n  return <div>Alert Component</div>;\n};\n\nexport default Alert;",
@@ -195,6 +613,13 @@ const App = (props) => {
       code: updatedCode,
       diffs: [],
     }));
+
+    if (activeTab) {
+      setFileContents({
+        ...fileContents,
+        [activeTab]: updatedCode.join("\n"),
+      });
+    }
   };
 
   const onResolveDiff = (diff, linesToDelete, indicatorLineNum) => {
@@ -209,7 +634,6 @@ const App = (props) => {
       }
     }
 
-    // Delete widgets from editor
     oldCodeWidget.clear();
     newCodeWidget.clear();
 
@@ -218,12 +642,10 @@ const App = (props) => {
       .map((otherDiff, index) => {
         const { id: otherDiffId, oldLines, newLines, mergeLine } = otherDiff;
 
-        // If diff comes before one that was resolved, no line update needed
         if (otherDiffId <= diffId) {
           return otherDiff;
         }
 
-        // Updates line numbers in codeChange objects after lines are deleted
         otherDiff.oldLines = oldLines.map((line) => line - numLinesDeleted);
         otherDiff.newLines = newLines.map((line) => line - numLinesDeleted);
         otherDiff.mergeLine = mergeLine - numLinesDeleted;
@@ -241,8 +663,7 @@ const App = (props) => {
   };
 
   const onSuggestChanges = async (message) => {
-    const { isAuthenticated, loginWithRedirect, getAccessTokenSilently, user } =
-      props.auth;
+    const { isAuthenticated, loginWithRedirect } = props.auth;
     const { code, diffs } = state;
 
     if (diffs.length != 0) {
@@ -291,12 +712,10 @@ const App = (props) => {
     const { code, diffs } = state;
     newCode = newCode.split("\n");
 
-    // Lines were either inserted or deleted, requiring an update in diff indexing
     if (code.length !== newCode.length) {
       updateDiffIndexing(diffs, data);
     }
 
-    // Update file contents for active tab
     if (activeTab) {
       setFileContents({
         ...fileContents,
@@ -307,7 +726,6 @@ const App = (props) => {
       trackCodeChange(activeTab, newCode.join("\n"));
     }
 
-    // TODO: Find a more intelligent way to determine whether we should update context (e.g. threshold for % of code changed?)
     setState((prevState) => ({
       ...prevState,
       code: newCode,
@@ -322,6 +740,50 @@ const App = (props) => {
     }
 
     setState((prevState) => ({ ...prevState, shouldUpdateContext: false }));
+  };
+
+  const saveCurrentFile = async () => {
+    if (!currentFile || !currentFile.handle) {
+      alert("No file open or file system access not available");
+      return;
+    }
+
+    try {
+      const content = state.code.join("\n");
+
+      if (currentFile.handle instanceof File) {
+        alert(
+          'This file was opened with the old method. Please re-open the folder using "Open Folder" to enable saving.'
+        );
+        return;
+      }
+
+      const opts = { mode: "readwrite" };
+      const permission = await currentFile.handle.queryPermission(opts);
+
+      if (permission !== "granted") {
+        const newPermission = await currentFile.handle.requestPermission(opts);
+        if (newPermission !== "granted") {
+          alert("Permission denied to save file");
+          return;
+        }
+      }
+
+      const writable = await currentFile.handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+
+      setFileContents((prev) => ({
+        ...prev,
+        [currentFile.path]: content,
+      }));
+
+      console.log("File saved successfully:", currentFile.path);
+      alert("✅ File saved successfully!");
+    } catch (err) {
+      console.error("Error saving file:", err);
+      alert("Error saving file: " + err.message);
+    }
   };
 
   const {
@@ -339,12 +801,10 @@ const App = (props) => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // Cmd+B (Mac) or Ctrl+B (Windows/Linux) - Toggle Sidebar
       if ((e.metaKey || e.ctrlKey) && e.key === "b") {
         e.preventDefault();
         setIsSidebarVisible((prev) => !prev);
       }
-      // Cmd+J (Mac) or Ctrl+J (Windows/Linux) - Toggle ChatBot
       if ((e.metaKey || e.ctrlKey) && e.key === "j") {
         e.preventDefault();
         setIsChatBotVisible((prev) => !prev);
@@ -359,16 +819,45 @@ const App = (props) => {
         e.preventDefault();
         setIsTerminalOpen((prev) => !prev);
       }
+      // Ctrl+s - To save current file
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+        e.preventDefault();
+        saveCurrentFile()
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [currentFile, state.code]);
+
+  // Show loading indicator while restoring
+  if (isRestoringFiles && persistedData.openTabs.length > 0) {
+    return (
+      <div
+        className="app"
+        style={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "100vh",
+          flexDirection: "column",
+          gap: "10px",
+        }}
+      >
+        <div>Restoring your workspace...</div>
+        <div style={{ fontSize: "12px", opacity: 0.7 }}>
+          Loading {persistedData.openTabs.length} file(s)
+        </div>
+      </div>
+    );
+  }
 
   return (
     <ObservabilityProvider>
       <AgentProvider>
-        <FileContext.Provider value={{ openFile }}>
+        <FileContext.Provider
+          value={{ openFile, currentFile, saveCurrentFile }}
+        >
           <div className="app">
             <Header
               onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
@@ -381,9 +870,8 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${
-                  isTerminalOpen ? "with-terminal" : ""
-                }`}
+                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
+                  }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
@@ -421,6 +909,8 @@ const App = (props) => {
                         waitingForDiffResolution: false,
                       }))
                     }
+                    currentFile={currentFile}
+                    onSaveFile={saveCurrentFile}
                   />
                 </div>
 
