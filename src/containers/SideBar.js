@@ -41,9 +41,8 @@ const Sidebar = () => {
                     setIsExpanded(true);
                   }
                 }}
-                className={`icon-button ${
-                  activeTab === tab.id && isExpanded ? "active" : ""
-                }`}
+                className={`icon-button ${activeTab === tab.id && isExpanded ? "active" : ""
+                  }`}
                 title={tab.label}
               >
                 <Icon className="icon-lg" />

@@ -12,6 +12,7 @@ import {
   loadOpenTabs,
   loadAllFileHandles,
   saveFileHandle,
+  loadDirectoryHandle
 } from "../library/fileSystemDB";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
 import TerminalPanel from "../components/TerminalPanel";
@@ -78,6 +79,7 @@ const App = (props) => {
     }
   }, [openTabs, activeTab]);
 
+
   /* Restore file handles and contents on mount */
   useEffect(() => {
     const restoreSession = async () => {
@@ -86,51 +88,97 @@ const App = (props) => {
         return;
       }
 
-      console.log("Attempting to restore tabs:", persistedData.openTabs);
+      console.log("🔄 Restoring", persistedData.openTabs.length, "tabs...");
 
       try {
-        // Load all file handles from IndexedDB
-        const handles = await loadAllFileHandles();
-        console.log("Loaded handles:", Object.keys(handles));
+        // CRITICAL: Wait for directory handle to be loaded
+        let directoryHandle = await loadDirectoryHandle();
 
-        if (Object.keys(handles).length === 0) {
-          console.warn(
-            "No file handles found in IndexedDB - showing empty tabs"
-          );
-          // Show tabs anyway, they'll load when clicked
+        // If no directory, wait a bit and retry (FileExplorer might be loading it)
+        if (!directoryHandle) {
+          console.log("⏳ Waiting for directory handle...");
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          directoryHandle = await loadDirectoryHandle();
+        }
+
+        if (!directoryHandle) {
+          console.warn("No directory handle - can't restore files");
+          // Show tabs anyway so user can see them
           setOpenTabs(persistedData.openTabs);
           setActiveTab(persistedData.activeTab);
           setIsRestoringFiles(false);
           return;
         }
 
-        setFileHandles(handles);
+        console.log("✅ Directory handle loaded:", directoryHandle.name);
 
-        // Restore file contents for open tabs
+        // Verify permission
+        let permission = await directoryHandle.queryPermission({ mode: "readwrite" });
+        if (permission !== "granted") {
+          permission = await directoryHandle.requestPermission({ mode: "readwrite" });
+          if (permission !== "granted") {
+            console.warn("Permission denied for directory");
+            setOpenTabs(persistedData.openTabs);
+            setActiveTab(persistedData.activeTab);
+            setIsRestoringFiles(false);
+            return;
+          }
+        }
+
+        // Load saved file handles (only for open tabs)
+        const savedHandles = await loadAllFileHandles();
+        console.log("📂 Found", Object.keys(savedHandles).length, "saved handles");
+
         const restoredContents = {};
+        const restoredHandles = {};
         const updatedTabs = [];
         const failedTabs = [];
 
-        for (const tab of persistedData.openTabs) {
-          const handle = handles[tab.path];
-
-          if (!handle) {
-            console.warn("No handle found for:", tab.path);
-            // Still add the tab, it will reload when user clicks it from sidebar
-            failedTabs.push(tab);
-            continue;
-          }
+        // Helper function to get file handle from directory
+        const getFileHandleFromPath = async (rootHandle, filePath) => {
+          const parts = filePath.split('/');
+          let currentHandle = rootHandle;
 
           try {
-            // Request permission to read the file
+            // Navigate through folders
+            for (let i = 0; i < parts.length - 1; i++) {
+              currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+            }
+
+            // Get the file handle
+            const fileName = parts[parts.length - 1];
+            return await currentHandle.getFileHandle(fileName);
+          } catch (err) {
+            console.error("Failed to get handle for:", filePath, err);
+            throw err;
+          }
+        };
+
+        for (const tab of persistedData.openTabs) {
+          try {
+            let handle = savedHandles[tab.path];
+
+            // If no saved handle, get it from directory (fallback)
+            if (!handle) {
+              console.log("⚠️ No saved handle for", tab.path, "- getting from directory");
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              // Save it for next time
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Verify handle is still valid
+            try {
+              await handle.getFile();
+            } catch (err) {
+              console.log("⚠️ Handle invalid, re-fetching:", tab.path);
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Request permission
             const permission = await handle.queryPermission({ mode: "read" });
-
             if (permission !== "granted") {
-              console.log("Requesting permission for:", tab.path);
-              const newPermission = await handle.requestPermission({
-                mode: "read",
-              });
-
+              const newPermission = await handle.requestPermission({ mode: "read" });
               if (newPermission !== "granted") {
                 console.warn("Permission denied for:", tab.path);
                 failedTabs.push(tab);
@@ -138,10 +186,12 @@ const App = (props) => {
               }
             }
 
+            // Read file content
             const fileData = await handle.getFile();
             const content = await fileData.text();
 
             restoredContents[tab.path] = content;
+            restoredHandles[tab.path] = handle;
             updatedTabs.push({ ...tab, handle });
 
             console.log("Restored file:", tab.path);
@@ -162,23 +212,21 @@ const App = (props) => {
         }
 
         setFileContents(restoredContents);
+        setFileHandles(restoredHandles);
 
-        // Show all tabs (even failed ones can be re-clicked)
+        // Show all tabs (including failed ones - they can be re-opened)
         const allTabs = [...updatedTabs, ...failedTabs];
         if (allTabs.length > 0) {
           setOpenTabs(allTabs);
           console.log(`Restored ${updatedTabs.length}/${allTabs.length} files`);
 
-          // Set active tab even if it failed to load
           if (persistedData.activeTab && !activeTab) {
             setActiveTab(persistedData.activeTab);
           }
-        } else {
-          console.warn("No tabs could be restored");
         }
       } catch (err) {
         console.error("Error restoring session:", err);
-        // Still show tabs on error
+        // Still show tabs so user can manually reopen them
         setOpenTabs(persistedData.openTabs);
         setActiveTab(persistedData.activeTab);
       } finally {
@@ -448,6 +496,55 @@ const App = (props) => {
         console.log("Successfully loaded content for:", path);
       } catch (err) {
         console.error("Error loading file content:", err);
+
+        // TRY TO RE-GET HANDLE FROM DIRECTORY
+        try {
+          console.log("🔄 Attempting to re-fetch file handle from directory...");
+          const directoryHandle = await loadDirectoryHandle();
+
+          if (directoryHandle) {
+            // Get handle from directory structure
+            const parts = path.split('/');
+            let currentHandle = directoryHandle;
+
+            for (let i = 0; i < parts.length - 1; i++) {
+              currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+            }
+
+            const fileName = parts[parts.length - 1];
+            const fileHandle = await currentHandle.getFileHandle(fileName);
+
+            // Read file
+            const fileData = await fileHandle.getFile();
+            const content = await fileData.text();
+
+            // Update tab with new handle
+            const updatedTabs = openTabs.map(t =>
+              t.path === path ? { ...t, handle: fileHandle } : t
+            );
+            setOpenTabs(updatedTabs);
+
+            // Save handle
+            await saveFileHandle(path, fileHandle);
+            setFileHandles(prev => ({ ...prev, [path]: fileHandle }));
+
+            // Set content
+            setFileContents(prev => ({ ...prev, [path]: content }));
+
+            if (tab.type === "code") {
+              setState(prevState => ({
+                ...prevState,
+                code: content.split("\n"),
+              }));
+            }
+
+            console.log("✅ Successfully re-fetched and loaded file!");
+            return;
+          }
+        } catch (refetchErr) {
+          console.error("Failed to re-fetch file:", refetchErr);
+        }
+
         alert(
           `Could not load file: ${err.message}. Try clicking it from the sidebar.`
         );
@@ -463,7 +560,6 @@ const App = (props) => {
       }));
     }
   };
-
   // Mock function to fetch file content
   const fetchFileContent = async (path) => {
     if (path instanceof File) {
@@ -687,7 +783,7 @@ const App = (props) => {
       alert("✅ File saved successfully!");
     } catch (err) {
       console.error("Error saving file:", err);
-      alert("❌ Error saving file: " + err.message);
+      alert("Error saving file: " + err.message);
     }
   };
 
@@ -770,9 +866,8 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${
-                  isTerminalOpen ? "with-terminal" : ""
-                }`}
+                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
+                  }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel

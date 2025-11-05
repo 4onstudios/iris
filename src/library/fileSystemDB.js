@@ -1,5 +1,5 @@
 const DB_NAME = 'CodeEditorFS';
-const DB_VERSION = 1;
+const DB_VERSION = 2; // Increment version for upgrade
 const DIR_STORE = 'directoryHandles';
 const FILE_STORE = 'fileHandles';
 
@@ -67,14 +67,14 @@ export const loadDirectoryHandle = async () => {
 
 // Save a file handle to IndexedDB
 export const saveFileHandle = async (path, fileHandle) => {
-  // Validate inputs
+  // Validate inputs 
   if (!path || typeof path !== 'string') {
-    console.error('Invalid path for saveFileHandle:', path);
+    console.warn('⚠️ Invalid path for saveFileHandle:', path);
     return;
   }
 
   if (!fileHandle) {
-    console.error('Invalid fileHandle for saveFileHandle');
+    console.warn('⚠️ Invalid fileHandle for saveFileHandle');
     return;
   }
 
@@ -125,8 +125,11 @@ export const loadAllFileHandles = async () => {
       request.onsuccess = () => {
         const handles = {};
         request.result.forEach(item => {
-          handles[item.path] = item.handle;
+          if (item.path && item.handle) {
+            handles[item.path] = item.handle;
+          }
         });
+        console.log('📂 Loaded', Object.keys(handles).length, 'file handles');
         resolve(handles);
       };
       request.onerror = () => reject(request.error);
@@ -160,16 +163,61 @@ export const loadOpenTabs = () => {
   };
 };
 
-// Clear all persisted data
+// Clear only file handles (keep directory) 
+export const clearFileHandles = async () => {
+  try {
+    const db = await initDB();
+    const transaction = db.transaction([FILE_STORE], 'readwrite');
+    const store = transaction.objectStore(FILE_STORE);
+
+    return new Promise((resolve, reject) => {
+      const request = store.clear();
+      request.onsuccess = () => {
+        console.log('🧹 File handles cleared');
+        resolve(true);
+      };
+      request.onerror = () => {
+        console.error('Error clearing file handles');
+        reject(request.error);
+      };
+    });
+  } catch (err) {
+    console.error('Error clearing file handles:', err);
+    return false;
+  }
+};
+
+// Clear ALL persisted data (directory + files + tabs)
 export const clearPersistedData = async () => {
-  localStorage.removeItem('openTabs');
-  localStorage.removeItem('activeTab');
+  try {
+    // Clear localStorage
+    localStorage.removeItem('openTabs');
+    localStorage.removeItem('activeTab');
+    console.log('🧹 Cleared localStorage');
 
-  const db = await initDB();
-  const transaction = db.transaction([DIR_STORE, FILE_STORE], 'readwrite');
+    // Clear IndexedDB
+    const db = await initDB();
 
-  transaction.objectStore(DIR_STORE).clear();
-  transaction.objectStore(FILE_STORE).clear();
+    // Clear directory
+    const dirTransaction = db.transaction([DIR_STORE], 'readwrite');
+    await new Promise((resolve, reject) => {
+      const request = dirTransaction.objectStore(DIR_STORE).clear();
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
 
-  console.log('All persisted data cleared');
+    // Clear file handles
+    const fileTransaction = db.transaction([FILE_STORE], 'readwrite');
+    await new Promise((resolve, reject) => {
+      const request = fileTransaction.objectStore(FILE_STORE).clear();
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
+
+    console.log('✅ All persisted data cleared');
+    return true;
+  } catch (err) {
+    console.error('❌ Error clearing persisted data:', err);
+    return false;
+  }
 };
