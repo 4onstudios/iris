@@ -12,7 +12,7 @@ import {
   loadOpenTabs,
   loadAllFileHandles,
   saveFileHandle,
-  loadDirectoryHandle
+  loadDirectoryHandle,
 } from "../library/fileSystemDB";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
 import TerminalPanel from "../components/TerminalPanel";
@@ -33,6 +33,7 @@ import {
   useSmartContext,
 } from "../library/observabilityHooks";
 import { eventBus, Events } from "../library/eventBus";
+import { isTauri } from "../library/tauri";
 
 import "../styles/App.css";
 import Sidebar from "../containers/SideBar";
@@ -78,7 +79,6 @@ const App = (props) => {
     }
   }, [openTabs, activeTab]);
 
-
   /* Restore file handles and contents on mount */
   useEffect(() => {
     const restoreSession = async () => {
@@ -96,7 +96,7 @@ const App = (props) => {
         // If no directory, wait a bit and retry (FileExplorer might be loading it)
         if (!directoryHandle) {
           console.log("⏳ Waiting for directory handle...");
-          await new Promise(resolve => setTimeout(resolve, 1000));
+          await new Promise((resolve) => setTimeout(resolve, 1000));
           directoryHandle = await loadDirectoryHandle();
         }
 
@@ -112,9 +112,13 @@ const App = (props) => {
         console.log("✅ Directory handle loaded:", directoryHandle.name);
 
         // Verify permission
-        let permission = await directoryHandle.queryPermission({ mode: "readwrite" });
+        let permission = await directoryHandle.queryPermission({
+          mode: "readwrite",
+        });
         if (permission !== "granted") {
-          permission = await directoryHandle.requestPermission({ mode: "readwrite" });
+          permission = await directoryHandle.requestPermission({
+            mode: "readwrite",
+          });
           if (permission !== "granted") {
             console.warn("Permission denied for directory");
             setOpenTabs(persistedData.openTabs);
@@ -126,7 +130,11 @@ const App = (props) => {
 
         // Load saved file handles (only for open tabs)
         const savedHandles = await loadAllFileHandles();
-        console.log("📂 Found", Object.keys(savedHandles).length, "saved handles");
+        console.log(
+          "📂 Found",
+          Object.keys(savedHandles).length,
+          "saved handles"
+        );
 
         const restoredContents = {};
         const restoredHandles = {};
@@ -135,7 +143,7 @@ const App = (props) => {
 
         // Helper function to get file handle from directory
         const getFileHandleFromPath = async (rootHandle, filePath) => {
-          const parts = filePath.split('/');
+          const parts = filePath.split("/");
           let currentHandle = rootHandle;
 
           try {
@@ -159,7 +167,11 @@ const App = (props) => {
 
             // If no saved handle, get it from directory (fallback)
             if (!handle) {
-              console.log("⚠️ No saved handle for", tab.path, "- getting from directory");
+              console.log(
+                "⚠️ No saved handle for",
+                tab.path,
+                "- getting from directory"
+              );
               handle = await getFileHandleFromPath(directoryHandle, tab.path);
               // Save it for next time
               await saveFileHandle(tab.path, handle);
@@ -177,7 +189,9 @@ const App = (props) => {
             // Request permission
             const permission = await handle.queryPermission({ mode: "read" });
             if (permission !== "granted") {
-              const newPermission = await handle.requestPermission({ mode: "read" });
+              const newPermission = await handle.requestPermission({
+                mode: "read",
+              });
               if (newPermission !== "granted") {
                 console.warn("Permission denied for:", tab.path);
                 failedTabs.push(tab);
@@ -498,12 +512,14 @@ const App = (props) => {
 
         // TRY TO RE-GET HANDLE FROM DIRECTORY
         try {
-          console.log("🔄 Attempting to re-fetch file handle from directory...");
+          console.log(
+            "🔄 Attempting to re-fetch file handle from directory..."
+          );
           const directoryHandle = await loadDirectoryHandle();
 
           if (directoryHandle) {
             // Get handle from directory structure
-            const parts = path.split('/');
+            const parts = path.split("/");
             let currentHandle = directoryHandle;
 
             for (let i = 0; i < parts.length - 1; i++) {
@@ -518,20 +534,20 @@ const App = (props) => {
             const content = await fileData.text();
 
             // Update tab with new handle
-            const updatedTabs = openTabs.map(t =>
+            const updatedTabs = openTabs.map((t) =>
               t.path === path ? { ...t, handle: fileHandle } : t
             );
             setOpenTabs(updatedTabs);
 
             // Save handle
             await saveFileHandle(path, fileHandle);
-            setFileHandles(prev => ({ ...prev, [path]: fileHandle }));
+            setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
 
             // Set content
-            setFileContents(prev => ({ ...prev, [path]: content }));
+            setFileContents((prev) => ({ ...prev, [path]: content }));
 
             if (tab.type === "code") {
-              setState(prevState => ({
+              setState((prevState) => ({
                 ...prevState,
                 code: content.split("\n"),
               }));
@@ -751,6 +767,29 @@ const App = (props) => {
     try {
       const content = state.code.join("\n");
 
+      // Tauri: Use native file writing
+      if (isTauri() && currentFile.handle.isTauri) {
+        try {
+          const tauri = await import("@tauri-apps/api");
+          const { writeTextFile } = tauri.fs;
+          await writeTextFile(currentFile.handle.path, content);
+
+          setFileContents((prev) => ({
+            ...prev,
+            [currentFile.path]: content,
+          }));
+
+          console.log("✅ Tauri file saved:", currentFile.handle.path);
+          alert("✅ File saved successfully!");
+          return;
+        } catch (err) {
+          console.error("Error saving Tauri file:", err);
+          alert("Error saving file: " + err.message);
+          return;
+        }
+      }
+
+      // Safari fallback mode check
       if (currentFile.handle instanceof File) {
         alert(
           'This file was opened with the old method. Please re-open the folder using "Open Folder" to enable saving.'
@@ -758,6 +797,7 @@ const App = (props) => {
         return;
       }
 
+      // Web: Use File System Access API
       const opts = { mode: "readwrite" };
       const permission = await currentFile.handle.queryPermission(opts);
 
@@ -822,7 +862,7 @@ const App = (props) => {
       // Ctrl+s - To save current file
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
-        saveCurrentFile()
+        saveCurrentFile();
       }
     };
 
@@ -870,8 +910,9 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                  }`}
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
