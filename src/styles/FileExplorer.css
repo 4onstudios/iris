@@ -20,6 +20,20 @@
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   letter-spacing: 0.5px;
   margin-right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tauri-badge {
+  font-size: 12px;
+  opacity: 0.8;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
 }
 
 .file-tree {

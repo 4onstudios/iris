@@ -6,22 +6,36 @@ import {
   saveDirectoryHandle,
   loadDirectoryHandle,
   clearPersistedData,
-  saveFileHandle
+  saveFileHandle,
 } from "../library/fileSystemDB";
+import { isTauri, fileSystem as tauriFS } from "../library/tauri";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileStructure, setFileStructure] = useState(null);
   const [directoryHandle, setDirectoryHandle] = useState(null);
+  const [directoryPath, setDirectoryPath] = useState(null); // For Tauri: store folder path
   const [fileHandleCache, setFileHandleCache] = useState({}); // In-memory cache
   const [isLoading, setIsLoading] = useState(false);
-  const [loadingMessage, setLoadingMessage] = useState('');
+  const [loadingMessage, setLoadingMessage] = useState("");
   const { openFile } = useContext(FileContext);
   const folderInputRef = useRef(null);
+  const isTauriApp = isTauri(); // Detect environment once
 
   useEffect(() => {
     const loadPreviousFolder = async () => {
+      // Tauri: Load from localStorage
+      if (isTauriApp) {
+        const savedPath = localStorage.getItem("tauriDirectoryPath");
+        if (savedPath) {
+          console.log("📂 Restoring Tauri folder:", savedPath);
+          await loadTauriFolder(savedPath);
+        }
+        return;
+      }
+
+      // Web: Load from IndexedDB
       const dirHandle = await loadDirectoryHandle();
 
       if (!dirHandle) {
@@ -37,7 +51,7 @@ const FileExplorer = () => {
         if (
           permission === "granted" ||
           (await dirHandle.requestPermission({ mode: "readwrite" })) ===
-          "granted"
+            "granted"
         ) {
           console.log("Restoring previous folder:", dirHandle.name);
 
@@ -67,6 +81,124 @@ const FileExplorer = () => {
 
     loadPreviousFolder();
   }, []);
+
+  // Tauri: Load folder from native file system
+  const loadTauriFolder = async (folderPath) => {
+    try {
+      setIsLoading(true);
+      setLoadingMessage(`Scanning "${folderPath}"...`);
+      setDirectoryPath(folderPath);
+
+      // Import Tauri fs module
+      const tauri = await import("@tauri-apps/api");
+      const { readDir } = tauri.fs;
+
+      let fileCount = 0;
+      let folderCount = 0;
+
+      const readDirectory = async (path, depth = 0) => {
+        try {
+          const entries = await readDir(path, { recursive: false });
+          const children = [];
+
+          for (const entry of entries) {
+            if (entry.children) {
+              // It's a directory
+              folderCount++;
+
+              if (depth < 2) {
+                // Deep scan first 2 levels
+                const subChildren = await readDirectory(entry.path, depth + 1);
+                children.push({
+                  name: entry.name,
+                  path: entry.path,
+                  type: "folder",
+                  children: subChildren,
+                });
+              } else {
+                // Lazy load deeper folders
+                children.push({
+                  name: entry.name,
+                  path: entry.path,
+                  type: "folder",
+                  children: [],
+                  _needsLoad: true,
+                });
+              }
+
+              if ((folderCount + fileCount) % 500 === 0) {
+                setLoadingMessage(
+                  `Scanning...\n${folderCount} folders, ${fileCount} files`
+                );
+              }
+            } else {
+              // It's a file
+              fileCount++;
+              children.push({
+                name: entry.name,
+                path: entry.path,
+                type: "file",
+              });
+
+              if ((folderCount + fileCount) % 500 === 0) {
+                setLoadingMessage(
+                  `Scanning...\n${folderCount} folders, ${fileCount} files`
+                );
+              }
+            }
+          }
+
+          // Sort: folders first, then files, alphabetically
+          return children.sort((a, b) => {
+            if (a.type === b.type) return a.name.localeCompare(b.name);
+            return a.type === "folder" ? -1 : 1;
+          });
+        } catch (err) {
+          console.error("Error reading directory:", path, err);
+          return [];
+        }
+      };
+
+      console.log("📂 Scanning Tauri folder structure...");
+      const startTime = Date.now();
+      const children = await readDirectory(folderPath);
+      const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
+
+      const folderName =
+        folderPath.split("/").pop() ||
+        folderPath.split("\\").pop() ||
+        folderPath;
+      const rootStructure = {
+        name: folderName,
+        path: folderPath,
+        type: "folder",
+        children,
+      };
+
+      setFileStructure(rootStructure);
+      setExpandedFolders(new Set([folderPath]));
+      setLoadingMessage(
+        `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
+      );
+
+      console.log(
+        `✅ Tauri scan complete in ${scanTime}s - ${folderCount} folders, ${fileCount} files`
+      );
+
+      // Save to localStorage for persistence
+      localStorage.setItem("tauriDirectoryPath", folderPath);
+
+      setTimeout(() => {
+        setIsLoading(false);
+      }, 1200);
+    } catch (err) {
+      console.error("Error loading Tauri folder:", err);
+      setLoadingMessage("❌ Error loading folder");
+      setTimeout(() => {
+        setIsLoading(false);
+      }, 2000);
+    }
+  };
 
   const loadFolderFromHandle = async (dirHandle) => {
     let fileCount = 0;
@@ -113,14 +245,18 @@ const FileExplorer = () => {
 
           // Update progress at a consistent interval for both folders and files
           if ((folderCount + fileCount) % 500 === 0) {
-            setLoadingMessage(`Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`);
+            setLoadingMessage(
+              `Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`
+            );
           }
         } else if (entry.kind === "file") {
           fileCount++;
 
           // Update progress at a consistent interval for both folders and files
           if ((folderCount + fileCount) % 500 === 0) {
-            setLoadingMessage(`Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`);
+            setLoadingMessage(
+              `Scanning "${dirHandle.name}"...\n${folderCount} folders, ${fileCount} files`
+            );
           }
 
           entries.push({
@@ -136,7 +272,7 @@ const FileExplorer = () => {
       });
     };
 
-    console.log('📂 Scanning folder structure (lazy mode)...');
+    console.log("📂 Scanning folder structure (lazy mode)...");
     const startTime = Date.now();
     const rootItems = await readDirectory(dirHandle);
     const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -150,9 +286,13 @@ const FileExplorer = () => {
 
     setFileStructure(rootStructure);
     setExpandedFolders(new Set([rootStructure.path]));
-    setLoadingMessage(`✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`);
+    setLoadingMessage(
+      `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
+    );
 
-    console.log(`✅ Scanned in ${scanTime}s - ${folderCount} folders, ${fileCount} files`);
+    console.log(
+      `✅ Scanned in ${scanTime}s - ${folderCount} folders, ${fileCount} files`
+    );
 
     // Hide loading after brief delay
     setTimeout(() => {
@@ -166,13 +306,13 @@ const FileExplorer = () => {
 
     try {
       await saveFileHandle(path, handle);
-      setFileHandleCache(prev => ({
+      setFileHandleCache((prev) => ({
         ...prev,
-        [path]: handle
+        [path]: handle,
       }));
-      console.log('💾 Saved handle for open tab:', path);
+      console.log("💾 Saved handle for open tab:", path);
     } catch (err) {
-      console.error('Error saving file handle:', err);
+      console.error("Error saving file handle:", err);
     }
   };
 
@@ -183,7 +323,7 @@ const FileExplorer = () => {
       return fileHandleCache[filePath];
     }
 
-    const parts = filePath.split('/');
+    const parts = filePath.split("/");
     let currentHandle = rootHandle;
 
     // Navigate through folders
@@ -196,15 +336,46 @@ const FileExplorer = () => {
     const fileHandle = await currentHandle.getFileHandle(fileName);
 
     // Cache it
-    setFileHandleCache(prev => ({
+    setFileHandleCache((prev) => ({
       ...prev,
-      [filePath]: fileHandle
+      [filePath]: fileHandle,
     }));
 
     return fileHandle;
   };
 
   const handleFolderSelect = async (event) => {
+    // Tauri: Use native folder picker
+    if (isTauriApp) {
+      try {
+        const tauri = await import("@tauri-apps/api");
+        const { open } = tauri.dialog;
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "Select Folder",
+        });
+
+        if (selected && typeof selected === "string") {
+          console.log("📂 Tauri folder selected:", selected);
+
+          // Clear old data
+          if (fileStructure) {
+            console.log("🧹 Clearing previous folder data...");
+            localStorage.removeItem("openTabs");
+            localStorage.removeItem("activeTab");
+            localStorage.removeItem("tauriDirectoryPath");
+          }
+
+          await loadTauriFolder(selected);
+        }
+      } catch (err) {
+        console.error("Error opening Tauri folder:", err);
+        alert("Error opening folder: " + err.message);
+      }
+      return;
+    }
+
     // Check if this is from the file input (Safari/fallback)
     if (event && event.target && event.target.files) {
       const files = Array.from(event.target.files);
@@ -227,10 +398,10 @@ const FileExplorer = () => {
 
       // Clear old data before loading new folder
       if (fileStructure) {
-        console.log('🧹 Clearing previous folder data...');
+        console.log("🧹 Clearing previous folder data...");
         await clearPersistedData();
-        localStorage.removeItem('openTabs');
-        localStorage.removeItem('activeTab');
+        localStorage.removeItem("openTabs");
+        localStorage.removeItem("activeTab");
       }
 
       // Save new directory handle to IndexedDB
@@ -243,12 +414,11 @@ const FileExplorer = () => {
 
       // Reload if we're switching folders
       if (fileStructure) {
-        console.log('🔄 Reloading to reset state...');
+        console.log("🔄 Reloading to reset state...");
         setTimeout(() => {
           window.location.reload();
         }, 500);
       }
-
     } catch (err) {
       if (err.name === "AbortError") {
         console.log("User cancelled folder selection");
@@ -404,32 +574,63 @@ const FileExplorer = () => {
       const folder = findFolder(fileStructure, path);
 
       // If folder has _needsLoad flag, load its contents now
-      if (folder && folder._needsLoad && folder._handle) {
-        console.log('🔄 Lazy loading folder:', path);
+      if (folder && folder._needsLoad) {
+        console.log("🔄 Lazy loading folder:", path);
 
         try {
-          const entries = [];
+          let entries = [];
           let fileCount = 0;
 
-          for await (const entry of folder._handle.values()) {
-            const fullPath = `${path}/${entry.name}`;
+          // Tauri: Use native readDir
+          if (isTauriApp) {
+            const tauri = await import("@tauri-apps/api");
+            const { readDir } = tauri.fs;
+            const dirEntries = await readDir(path, { recursive: false });
 
-            if (entry.kind === "directory") {
-              entries.push({
-                name: entry.name,
-                path: fullPath,
-                type: "folder",
-                children: [],
-                _needsLoad: true,
-                _handle: entry,
-              });
-            } else if (entry.kind === "file") {
-              fileCount++;
-              entries.push({
-                name: entry.name,
-                path: fullPath,
-                type: "file",
-              });
+            for (const entry of dirEntries) {
+              const fullPath = entry.path;
+
+              if (entry.children) {
+                // Directory
+                entries.push({
+                  name: entry.name,
+                  path: fullPath,
+                  type: "folder",
+                  children: [],
+                  _needsLoad: true,
+                });
+              } else {
+                // File
+                fileCount++;
+                entries.push({
+                  name: entry.name,
+                  path: fullPath,
+                  type: "file",
+                });
+              }
+            }
+          } else if (folder._handle) {
+            // Web: Use File System Access API
+            for await (const entry of folder._handle.values()) {
+              const fullPath = `${path}/${entry.name}`;
+
+              if (entry.kind === "directory") {
+                entries.push({
+                  name: entry.name,
+                  path: fullPath,
+                  type: "folder",
+                  children: [],
+                  _needsLoad: true,
+                  _handle: entry,
+                });
+              } else if (entry.kind === "file") {
+                fileCount++;
+                entries.push({
+                  name: entry.name,
+                  path: fullPath,
+                  type: "file",
+                });
+              }
             }
           }
 
@@ -458,10 +659,10 @@ const FileExplorer = () => {
             return node;
           };
 
-          setFileStructure(prev => updateFolderInTree(prev));
+          setFileStructure((prev) => updateFolderInTree(prev));
           console.log(`✅ Loaded ${entries.length} items (${fileCount} files)`);
         } catch (err) {
-          console.error('Error lazy loading folder:', err);
+          console.error("Error lazy loading folder:", err);
         }
       }
     }
@@ -474,8 +675,26 @@ const FileExplorer = () => {
       let content;
       let fileHandle;
 
+      // Tauri: Read file using native API
+      if (isTauriApp) {
+        try {
+          const tauri = await import("@tauri-apps/api");
+          const { readTextFile } = tauri.fs;
+          content = await readTextFile(file.path);
+          fileHandle = { path: file.path, isTauri: true }; // Store path for save operations
+          console.log(
+            "✅ Tauri file read:",
+            file.path,
+            `(${content.length} bytes)`
+          );
+        } catch (err) {
+          console.error("Error reading Tauri file:", err);
+          alert(`Error reading file: ${err.message}`);
+          return;
+        }
+      }
       // Check if it's Safari fallback mode (File object in cache)
-      if (fileHandleCache[file.path] instanceof File) {
+      else if (fileHandleCache[file.path] instanceof File) {
         // Safari/fallback: already have File object
         content = await fileHandleCache[file.path].text();
         fileHandle = fileHandleCache[file.path];
@@ -538,8 +757,9 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""
-            }`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => handleFileClick(node)}
           draggable="true"
@@ -581,17 +801,24 @@ const FileExplorer = () => {
   return (
     <div className="file-explorer">
       <div className="file-explorer-header">
-        <span className="file-explorer-title">EXPLORER</span>
+        <span className="file-explorer-title">
+          EXPLORER{" "}
+          {isTauriApp && (
+            <span className="tauri-badge" title="Native Desktop Mode">
+              🖥️
+            </span>
+          )}
+        </span>
         <button
           className="open-folder-btn"
           onClick={() => {
-            if (isFileSystemAccessSupported) {
+            if (isTauriApp || isFileSystemAccessSupported) {
               handleFolderSelect();
             } else {
               folderInputRef.current?.click();
             }
           }}
-          title="Open Folder"
+          title={isTauriApp ? "Open Folder (Native)" : "Open Folder"}
           disabled={isLoading}
         >
           <Folder width={16} height={16} />
@@ -611,9 +838,7 @@ const FileExplorer = () => {
       {/* Loading Indicator */}
       {isLoading && (
         <div className="loading-overlay">
-          <div className="loading-message">
-            {loadingMessage}
-          </div>
+          <div className="loading-message">{loadingMessage}</div>
           <div className="loading-bar">
             <div className="loading-bar-fill"></div>
           </div>
@@ -629,14 +854,14 @@ const FileExplorer = () => {
             <button
               className="open-folder-link"
               onClick={() => {
-                if (isFileSystemAccessSupported) {
+                if (isTauriApp || isFileSystemAccessSupported) {
                   handleFolderSelect();
                 } else {
                   folderInputRef.current?.click();
                 }
               }}
             >
-              Open Folder
+              {isTauriApp ? "📂 Open Folder (Native)" : "Open Folder"}
             </button>
           </div>
         )}

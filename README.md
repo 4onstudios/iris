@@ -75,9 +75,32 @@ Intelligent code indexing and caching with **enhanced relationship extraction**:
 
 ## 🚀 Usage
 
-Airis can be used [here.](https://airis.4onstudios.com/)
+Airis can be used at [airis.4onstudios.com](https://airis.4onstudios.com/)
 
-### Running Locally
+### Desktop App 🖥️
+
+Airis is available as a **native desktop application** for macOS, Windows, and Linux using [Tauri](https://tauri.app/).
+
+**Benefits:**
+
+- Native performance with system integration
+- Direct file system access
+- Offline support
+- ~3MB bundle (vs 100MB+ for Electron)
+
+**Quick Start:**
+
+```bash
+# Development
+npm run tauri:dev
+
+# Production build
+npm run tauri:build
+```
+
+Installers will be in `src-tauri/target/release/bundle/`
+
+### Running Locally (Web)
 
 To run locally, clone the repository and run the following:
 
