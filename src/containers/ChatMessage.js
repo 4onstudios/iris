@@ -1,4 +1,6 @@
 import React from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 
@@ -30,47 +32,35 @@ const ChatMessage = ({
       return <Spinner />;
     }
 
-    const messageContent = children
-      ? children.split("```").map((text, index) => {
-          // TODO: Remove trailing newlines
-
-          if (index % 2) {
-            // Code block
-            let codeLines = text.split("\n");
-            let programmingLanguage = language.value;
-
-            if (codeLines[0].match(/^[a-zA-Z]+$/)) {
-              programmingLanguage = codeLines.shift();
-            }
-            codeLines = codeLines.join("\n");
-            return (
-              <SyntaxHighlighter
-                key={index}
-                className="codeBlock"
-                language={programmingLanguage}
-                style={dracula}
-              >
-                {codeLines.trim()}
-              </SyntaxHighlighter>
-            );
-          }
-
-          return (
-            <pre className={"regularText"}>
-              {text.split("`").map((otherText, otherIndex) => {
-                if (otherIndex % 2) {
-                  // In-line code
-                  return <b>{`\`${otherText}\``}</b>;
-                }
-
-                return otherText.replace(/^\n/, "");
-              })}
-            </pre>
-          );
-        })
-      : "";
-
-    return <div className="messageContent">{messageContent}</div>;
+    return (
+      <div className="messageContent markdown-body">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            code({ node, inline, className, children, ...props }) {
+              const match = /language-(\w+)/.exec(className || "");
+              return !inline && match ? (
+                <SyntaxHighlighter
+                  style={dracula}
+                  language={match[1]}
+                  PreTag="div"
+                  className="codeBlock"
+                  {...props}
+                >
+                  {String(children).replace(/\n$/, "")}
+                </SyntaxHighlighter>
+              ) : (
+                <code className={className} {...props}>
+                  {children}
+                </code>
+              );
+            },
+          }}
+        >
+          {children}
+        </ReactMarkdown>
+      </div>
+    );
   };
 
   const containsCode = children ? children.includes("```") : false;

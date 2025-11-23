@@ -17,10 +17,12 @@
     "react": "^16.13.0",
     "react-codemirror2": "^7.2.1",
     "react-dom": "^16.13.0",
+    "react-markdown": "^8.0.7",
     "react-router-dom": "^6.6.1",
     "react-scripts": "5.0.1",
     "react-select": "^5.7.0",
     "react-syntax-highlighter": "^15.5.0",
+    "remark-gfm": "^3.0.1",
     "web-vitals": "^2.1.4"
   },
   "scripts": {
