@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { glob } from "glob";
+import { z } from "zod";
 
 /**
  * Tool for searching files and reading specific line ranges
@@ -146,43 +147,15 @@ export async function searchFiles({
  * Tool metadata for agent system
  */
 export const searchFilesTool = {
-  name: "searchFiles",
-  description:
-    "Search for files using glob patterns or read specific line ranges from a file",
-  parameters: {
-    type: "object",
-    properties: {
-      pattern: {
-        type: "string",
-        description:
-          'Glob pattern to search for files (e.g., "**/*.js", "src/**/*.json")',
-      },
-      filePath: {
-        type: "string",
-        description: "Specific file path to read (alternative to pattern)",
-      },
-      startLine: {
-        type: "number",
-        description: "Starting line number to read (1-indexed, inclusive)",
-      },
-      endLine: {
-        type: "number",
-        description: "Ending line number to read (1-indexed, inclusive)",
-      },
-      cwd: {
-        type: "string",
-        description: "Current working directory for search",
-        default: process.cwd(),
-      },
-      encoding: {
-        type: "string",
-        description: "The encoding to use when reading the file",
-        default: "utf8",
-        enum: ["utf8", "ascii", "base64", "binary", "hex"],
-      },
-    },
-    oneOf: [{ required: ["pattern"] }, { required: ["filePath"] }],
-  },
+  description: "Search for files using glob patterns or read specific line ranges from a file",
+  parameters: z.object({
+    pattern: z.string().optional().describe('Glob pattern to search for files (e.g., "**/*.js", "src/**/*.json")'),
+    filePath: z.string().optional().describe("Specific file path to read (alternative to pattern)"),
+    startLine: z.number().optional().describe("Starting line number to read (1-indexed, inclusive)"),
+    endLine: z.number().optional().describe("Ending line number to read (1-indexed, inclusive)"),
+    cwd: z.string().default(process.cwd()).describe("Current working directory for search"),
+    encoding: z.enum(["utf8", "ascii", "base64", "binary", "hex"]).default("utf8").describe("The encoding to use when reading the file"),
+  }),
   execute: searchFiles,
 };
 

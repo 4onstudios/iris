@@ -1,6 +1,6 @@
 import fs from "fs/promises";
 import path from "path";
-
+import { z } from "zod";
 /**
  * Tool for reading file contents
  * @param {Object} params - The parameters for reading a file
@@ -63,25 +63,11 @@ export async function readFile({ filePath, encoding = "utf8" }) {
  * Tool metadata for agent system
  */
 export const readFileTool = {
-  name: "readFile",
   description: "Read the contents of a file from the file system",
-  parameters: {
-    type: "object",
-    properties: {
-      filePath: {
-        type: "string",
-        description:
-          "The path to the file to read (can be relative or absolute)",
-      },
-      encoding: {
-        type: "string",
-        description: "The encoding to use when reading the file",
-        default: "utf8",
-        enum: ["utf8", "ascii", "base64", "binary", "hex"],
-      },
-    },
-    required: ["filePath"],
-  },
+  parameters: z.object({
+    filePath: z.string().describe("The path to the file to read (can be relative or absolute)"),
+    encoding: z.enum(["utf8", "ascii", "base64", "binary", "hex"]).default("utf8").describe("The encoding to use when reading the file"),
+  }),
   execute: readFile,
 };
 
