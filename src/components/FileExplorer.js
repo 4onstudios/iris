@@ -1,6 +1,7 @@
 import React, { useState, useContext, useRef, useEffect } from "react";
 import { Files, Folder, FolderOpen, ChevronRight } from "./icons";
 import { FileContext } from "../routes/App";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
 import {
   saveDirectoryHandle,
@@ -20,6 +21,7 @@ const FileExplorer = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
   const { openFile } = useContext(FileContext);
+  const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef(null);
   const isTauriApp = isTauri(); // Detect environment once
 
@@ -207,6 +209,9 @@ const FileExplorer = () => {
     setIsLoading(true);
     setLoadingMessage(`Scanning "${dirHandle.name}"...`);
     setDirectoryHandle(dirHandle);
+
+    // Update workspace context - use a mock path for web since we can't get real path
+    updateWorkspace(`/workspace/${dirHandle.name}`, dirHandle.name);
 
     const readDirectory = async (handle, parentPath = "", depth = 0) => {
       const entries = [];

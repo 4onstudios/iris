@@ -7,6 +7,7 @@ import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import Button from "../components/Button";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
@@ -14,6 +15,7 @@ import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import "../styles/ChatBot.css";
 
 const ChatBot = ({ auth, isExpanded }) => {
+  const { workspaceRoot, workspaceName } = useWorkspace();
   const [messages, setMessages] = useState([
     {
       message:
@@ -85,7 +87,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     try {
       // Use the workspace root directory where the server is running
-      const workspaceRoot = "/Users/uka.osim/iris";
+      const workspaceRootPath = workspaceRoot || "/Users/uka.osim/iris";
 
       const response = await axios.post(
         "/api/agent/chat",
@@ -93,7 +95,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           message,
           modelId: selectedModel,
           filesInContext,
-          workspaceRoot,
+          workspaceRoot: workspaceRootPath,
         },
         {
           signal: abortController.signal,
