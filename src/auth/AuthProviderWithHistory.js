@@ -1,7 +1,6 @@
-import React, { createContext, useState, useEffect, useContext } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-
-const AuthContext = createContext();
+import { AuthContext } from "./useAuth";
 
 const defaultOnRedirectCallback = (appState) => {
   window.history.replaceState(
@@ -9,10 +8,6 @@ const defaultOnRedirectCallback = (appState) => {
     document.title,
     appState?.returnTo || window.location.pathname
   );
-};
-
-export const useAuth = () => {
-  return useContext(AuthContext);
 };
 
 const AuthProvider = ({

@@ -3,51 +3,32 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
-import chatgpt from "../api/chatgpt";
+import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
-
-import AIWriter from "../library/AIWriter";
+import Button from "../components/Button";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
 
-const ChatBot = ({
-  auth,
-  code,
-  clearSuggestedMessages,
-  errorMessage,
-  shouldUpdateContext,
-  setCachedDocumentIds,
-  suggestedMessages,
-  onSuggestChanges,
-  waitingForSuggestedChanges,
-  language,
-  isExpanded,
-}) => {
+const ChatBot = ({ auth, isExpanded }) => {
   const [messages, setMessages] = useState([
     {
       message:
-        "I'm an AI assistant that can help debug your code. What seems to be the problem?",
+        "I'm an AI coding agent with access to file system tools. I can read, write, search files, and execute commands. How can I help you?",
       isUserSubmitted: false,
       isComplete: false,
-      isBlocked: false,
       isLoading: false,
     },
   ]);
 
   const [responseFinished, setResponseFinished] = useState(false);
-  const [selectedModel, setSelectedModel] = useState("gpt-3.5-turbo");
-  const [filesInContext, setFilesInContext] = useState([
-    { name: "server.js", path: "/Users/uka.osim/iris/server.js" },
-    {
-      name: "ChatBot.js",
-      path: "/Users/uka.osim/iris/src/containers/ChatBot.js",
-    },
-  ]);
-
+  const [selectedModel, setSelectedModel] = useState("gpt-4o");
+  const [filesInContext, setFilesInContext] = useState([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
 
   const scrollToBottom = () => {
@@ -56,34 +37,8 @@ const ChatBot = ({
     }
   };
 
-  const consolidateChatHistory = () => {
-    if (messages.length <= 1) {
-      return [];
-    }
-
-    const chatHistory = messages.slice(1, messages.length).reduce((r, m, i) => {
-      const { message } = m;
-      if (i % 2) {
-        r[r.length - 1].push(message);
-      } else {
-        r.push([message]);
-      }
-
-      return r;
-    }, []);
-
-    return chatHistory;
-  };
-
-  const onSendMessage = async (
-    message,
-    isRegeneration = false,
-    isSuggested = false
-  ) => {
-    const { isAuthenticated, user } = auth;
-    const cachedDocumentIds = localStorage.getItem("cachedDocumentIds");
-
-    clearSuggestedMessages();
+  const onSendMessage = async (message, isRegeneration = false) => {
+    const { isAuthenticated } = auth;
 
     if (!isAuthenticated) {
       setMessages([
@@ -95,105 +50,149 @@ const ChatBot = ({
           isComplete: false,
         },
       ]);
-    } else if (!isRegeneration) {
-      setMessages([
-        ...messages,
-        { message, isUserSubmitted: true, isComplete: false },
-        {
-          message: "",
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-        },
-      ]);
+      return;
     }
 
-    const payload = [{ role: "user", content: message }];
+    // Add user message and loading indicator
+    const newMessages = isRegeneration
+      ? [
+          ...messages.slice(0, messages.length - 1),
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ]
+      : [
+          ...messages,
+          { message, isUserSubmitted: true, isComplete: false },
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ];
 
-    const response = await chatgpt(payload, false, selectedModel);
+    setMessages(newMessages);
+    setIsGenerating(true);
+    setResponseFinished(false);
 
-    if (response.status === "success") {
-      setMessages([
-        ...messages.splice(0, messages.length - 2),
-        { message, isUserSubmitted: true, isComplete: false },
-        response.data,
-      ]);
+    // Create abort controller for this request
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
+    try {
+      // Use the workspace root directory where the server is running
+      const workspaceRoot = "/Users/uka.osim/iris";
+
+      const response = await axios.post(
+        "/api/agent/chat",
+        {
+          message,
+          modelId: selectedModel,
+          filesInContext,
+          workspaceRoot,
+        },
+        {
+          signal: abortController.signal,
+        }
+      );
+
+      if (response.data.success) {
+        let responseText = response.data.response;
+
+        // Add tool calls if any
+        if (response.data.toolCalls && response.data.toolCalls.length > 0) {
+          responseText += "\n\n---\n\n**Tools Used:**\n";
+          response.data.toolCalls.forEach((call) => {
+            responseText += `\n- **${call.name}**`;
+            if (call.args && Object.keys(call.args).length > 0) {
+              responseText += `\n  \`\`\`json\n${JSON.stringify(
+                call.args,
+                null,
+                2
+              )}\n\`\`\``;
+            }
+          });
+        }
+
+        setMessages([
+          ...newMessages.slice(0, newMessages.length - 1),
+          {
+            message: responseText,
+            isUserSubmitted: false,
+            isComplete: true,
+            isLoading: false,
+          },
+        ]);
+      }
+    } catch (error) {
+      if (axios.isCancel(error) || error.name === "CanceledError") {
+        // Request was cancelled
+        setMessages([
+          ...newMessages.slice(0, newMessages.length - 1),
+          {
+            message: "_Response cancelled by user._",
+            isUserSubmitted: false,
+            isComplete: true,
+            isLoading: false,
+          },
+        ]);
+      } else {
+        console.error("Agent error:", error);
+        setMessages([
+          ...newMessages.slice(0, newMessages.length - 1),
+          {
+            message: `Error: ${
+              error.response?.data?.error ||
+              error.message ||
+              "Failed to generate response"
+            }`,
+            isUserSubmitted: false,
+            isComplete: true,
+            isLoading: false,
+          },
+        ]);
+      }
+    } finally {
+      setIsGenerating(false);
+      abortControllerRef.current = null;
     }
   };
 
-  const onSendSuggestedMessage = (message) => {
-    console.log("on suggested.....");
-    onSendMessage(message.prompt, false, true);
+  const onStopGeneration = () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
   };
 
   const onRegenerateResponse = () => {
-    // NOTE: Only available for the latest response
-
     const lastQuery = messages[messages.length - 2].message;
-
-    setMessages([
-      ...messages.slice(0, messages.length - 1),
-      { message: "", isUserSubmitted: false, isLoading: true },
-    ]);
     onSendMessage(lastQuery, true);
-    setResponseFinished(false);
   };
 
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
-      const { isUserSubmitted, message, isComplete, isBlocked, isLoading } =
+      const { isUserSubmitted, message, isComplete, isLoading } =
         messagePayload;
-
-      if (isComplete) {
-        return (
-          <AIWriter
-            delay={100}
-            onFinish={() => {
-              setMessages((prevMessages) =>
-                prevMessages.map((message) => ({
-                  ...message,
-                  isComplete: false,
-                }))
-              );
-              setResponseFinished(true);
-            }}
-          >
-            <ChatMessage
-              key={index}
-              isUserSubmitted={isUserSubmitted}
-              onSuggestChanges={onSuggestChanges}
-              waitingForSuggestedChanges={waitingForSuggestedChanges}
-              onRegenerateResponse={onRegenerateResponse}
-              isComplete={responseFinished}
-              isLastMessage={index == messages.length - 1}
-              isBlocked={isBlocked}
-              isLoading={isLoading}
-              language={language}
-            >
-              {message}
-            </ChatMessage>
-          </AIWriter>
-        );
-      }
 
       return (
         <ChatMessage
           key={index}
           isUserSubmitted={isUserSubmitted}
-          onSuggestChanges={onSuggestChanges}
-          waitingForSuggestedChanges={waitingForSuggestedChanges}
           onRegenerateResponse={onRegenerateResponse}
-          isComplete={responseFinished}
-          isLastMessage={index == messages.length - 1}
-          isBlocked={isBlocked}
+          isComplete={isComplete}
+          isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
-          language={language}
         >
           {message}
         </ChatMessage>
       );
     });
-  });
+  }, [messages]);
 
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));
@@ -237,6 +236,14 @@ const ChatBot = ({
       )}
 
       <div className="chatbot-sticky-footer">
+        {isGenerating && (
+          <div className="chatbot-stop-container">
+            <Button onClick={onStopGeneration} className="chatbot-stop-button">
+              Stop Generating
+            </Button>
+          </div>
+        )}
+
         <div className="chatbot-model-selector-container">
           <ModelSelector
             selectedModel={selectedModel}
@@ -252,10 +259,9 @@ const ChatBot = ({
 
         <TextField
           onSubmit={onSendMessage}
-          onSubmitSuggested={onSendSuggestedMessage}
-          suggestedMessages={suggestedMessages}
-          placeholder="Ask a question"
+          placeholder="Ask me to help with your code..."
           submitLabel={<Send className="svg-color-stroke-primary" />}
+          disabled={isGenerating}
         />
       </div>
     </div>

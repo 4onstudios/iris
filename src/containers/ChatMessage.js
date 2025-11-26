@@ -17,13 +17,9 @@ const ChatMessage = ({
   isLoading,
   children,
   isUserSubmitted,
-  onSuggestChanges,
-  waitingForSuggestedChanges,
   isComplete,
   isLastMessage,
-  isBlocked,
   onRegenerateResponse,
-  language,
 }) => {
   /* Utilities */
 
@@ -63,28 +59,6 @@ const ChatMessage = ({
     );
   };
 
-  const containsCode = children ? children.includes("```") : false;
-  const shouldRenderSuggestChanges =
-    !isUserSubmitted && isComplete && containsCode;
-
-  const renderSuggestChangesButton = () => {
-    if (shouldRenderSuggestChanges) {
-      return (
-        <Button
-          className="suggestChangesButton"
-          onClick={() => onSuggestChanges(children)}
-          isLoading={waitingForSuggestedChanges}
-          isPrimary
-        >
-          <div style={{ padding: "4px" }}>
-            <Integrate className="svg-color-fill-primary" />
-          </div>
-          Suggest changes
-        </Button>
-      );
-    }
-  };
-
   const renderRegenerateButton = () => {
     if (!isUserSubmitted && isComplete && isLastMessage) {
       return (
@@ -95,31 +69,13 @@ const ChatMessage = ({
     }
   };
 
-  const renderPaywall = () => {
-    if (isBlocked && isComplete) {
-      return <RateLimitMessage />;
-    }
-  };
-
   /* Lifecycle Methods */
 
   return (
-    <div
-      className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""} ${
-        isBlocked ? "blockedMessage" : ""
-      }`}
-    >
-      {renderPaywall()}
-      <div className={`messageContainer ${isBlocked ? "blocked" : ""}`}>
+    <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
+      <div className="messageContainer">
         {renderMessage()}
-        {shouldRenderSuggestChanges ? (
-          <div className="chatMessageOptions">
-            {renderSuggestChangesButton()}
-            {renderRegenerateButton()}
-          </div>
-        ) : (
-          renderRegenerateButton()
-        )}
+        {renderRegenerateButton()}
       </div>
     </div>
   );

@@ -9,9 +9,8 @@ import "../styles/InputField.css";
 const TextField = ({
   placeholder,
   submitLabel,
-  onSubmitSuggested,
-  suggestedMessages,
   onSubmit,
+  disabled = false,
 }) => {
   const [value, setValue] = useState("");
 
@@ -20,13 +19,13 @@ const TextField = ({
   }, []);
 
   const onSubmitInput = useCallback(() => {
-    if (value === "") {
+    if (value === "" || disabled) {
       return;
     }
 
     onSubmit(value);
     setValue("");
-  }, [value, onSubmit]);
+  }, [value, onSubmit, disabled]);
 
   const onKeyDown = useCallback(
     (event) => {
@@ -45,26 +44,6 @@ const TextField = ({
 
   return (
     <div id="inputField">
-      {suggestedMessages.length !== 0 ? (
-        <div id="suggestedMessages">
-          {suggestedMessages.map((suggestedMessage, index) => (
-            <motion.div
-              key={index}
-              initial={{
-                translateY: 50 * (suggestedMessages.length - index),
-                opacity: 0.0,
-              }}
-              animate={{ translateY: 0, opacity: 1.0 }}
-              transition={{ duration: 0.5, delay: 0.5 * index }}
-              className="suggestedMessage"
-              onClick={() => onSubmitSuggested(suggestedMessage)}
-            >
-              <span>{suggestedMessage.preview}</span>
-              <Send className="sendMessageIcon" width={20} height={20} />
-            </motion.div>
-          ))}
-        </div>
-      ) : null}
       <div id="inputFieldArea">
         <textarea
           id="inputFieldValue"
@@ -74,8 +53,14 @@ const TextField = ({
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
+          disabled={disabled}
         />
-        <Button id="sendInputButton" isPrimary onClick={onSubmitInput}>
+        <Button
+          id="sendInputButton"
+          isPrimary
+          onClick={onSubmitInput}
+          disabled={disabled}
+        >
           {submitLabel}
         </Button>
       </div>

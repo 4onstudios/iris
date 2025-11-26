@@ -88,6 +88,27 @@
     background-color: var(--color-bg-primary);
 }
 
+/* Stop Button Container */
+.chatbot-stop-container {
+    padding: 12px 0;
+    padding-top: 16px;
+    display: flex;
+    justify-content: center;
+}
+
+.chatbot-stop-button {
+    background-color: var(--color-error, #e74c3c) !important;
+    border-color: var(--color-error, #e74c3c) !important;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.chatbot-stop-button:hover {
+    background-color: #c0392b !important;
+    border-color: #c0392b !important;
+}
+
 #messages {
     margin-top: 0;
     display: flex;

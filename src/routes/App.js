@@ -964,23 +964,7 @@ const App = (props) => {
                     side="right"
                     storageKey="chatbot"
                   >
-                    <ChatBot
-                      suggestedMessages={suggestedMessages}
-                      clearSuggestedMessages={() =>
-                        setState((prevState) => ({
-                          ...prevState,
-                          suggestedMessages: [],
-                        }))
-                      }
-                      errorMessage={errorMessage}
-                      code={code.join("\n")}
-                      shouldUpdateContext={shouldUpdateContext}
-                      setCachedDocumentIds={setCachedDocumentIds}
-                      onSuggestChanges={onSuggestChanges}
-                      waitingForSuggestedChanges={waitingForSuggestedChanges}
-                      language={language}
-                      isExpanded={isChatBotVisible}
-                    />
+                    <ChatBot isExpanded={isChatBotVisible} />
                   </ResizablePanel>
                 )}
               </div>
