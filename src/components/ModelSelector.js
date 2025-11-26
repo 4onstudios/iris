@@ -3,9 +3,9 @@ import "../styles/ModelSelector.css";
 
 const AVAILABLE_MODELS = [
   {
-    id: "gpt-4",
-    name: "GPT-4",
-    description: "Most capable model, best for complex tasks",
+    id: "gpt-4o",
+    name: "GPT-4o",
+    description: "Most capable model with multimodal support",
     provider: "OpenAI",
   },
   {
@@ -15,22 +15,16 @@ const AVAILABLE_MODELS = [
     provider: "OpenAI",
   },
   {
+    id: "gpt-4",
+    name: "GPT-4",
+    description: "Advanced reasoning and complex tasks",
+    provider: "OpenAI",
+  },
+  {
     id: "gpt-3.5-turbo",
     name: "GPT-3.5 Turbo",
     description: "Fast and efficient for most tasks",
     provider: "OpenAI",
-  },
-  {
-    id: "claude-3-opus",
-    name: "Claude 3 Opus",
-    description: "Most powerful Claude model",
-    provider: "Anthropic",
-  },
-  {
-    id: "claude-3-sonnet",
-    name: "Claude 3 Sonnet",
-    description: "Balanced performance and speed",
-    provider: "Anthropic",
   },
 ];
 
@@ -39,7 +33,7 @@ const ModelSelector = ({ selectedModel, onModelChange }) => {
   const dropdownRef = useRef(null);
 
   const currentModel =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[2];
+    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
 
   useEffect(() => {
     const handleClickOutside = (event) => {

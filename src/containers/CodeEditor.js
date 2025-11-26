@@ -11,9 +11,9 @@ import { PullRequest } from "../components/icons";
 import "../styles/CodeEditor.css";
 import "codemirror/lib/codemirror.css";
 
-require("codemirror/mode/python/python");
-require("codemirror/mode/javascript/javascript");
-require("codemirror/mode/clike/clike");
+import "codemirror/mode/python/python";
+import "codemirror/mode/javascript/javascript";
+import "codemirror/mode/clike/clike";
 
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116 },
@@ -210,7 +210,7 @@ const CodeEditor = ({
   }, [diffs, onResolveDiff]);
 
   // If current file is an image, show image viewer
-  if (currentFile?.type === 'image') {
+  if (currentFile?.type === "image") {
     return (
       <div className="file-viewer">
         <div className="image-viewer">
@@ -218,9 +218,9 @@ const CodeEditor = ({
             src={currentFile.content || currentFile.path}
             alt={currentFile.name}
             style={{
-              maxWidth: '100%',
-              maxHeight: '100%',
-              objectFit: 'contain'
+              maxWidth: "100%",
+              maxHeight: "100%",
+              objectFit: "contain",
             }}
           />
           <div className="image-info">
@@ -233,11 +233,11 @@ const CodeEditor = ({
   }
 
   // If video
-  if (currentFile?.type === 'video') {
+  if (currentFile?.type === "video") {
     return (
       <div className="file-viewer">
         <div className="video-viewer">
-          <video controls style={{ maxWidth: '100%', maxHeight: '100%' }}>
+          <video controls style={{ maxWidth: "100%", maxHeight: "100%" }}>
             <source src={currentFile.content || currentFile.path} />
             Your browser does not support video playback.
           </video>
@@ -247,18 +247,17 @@ const CodeEditor = ({
   }
 
   // If PDF
-  if (currentFile?.type === 'pdf') {
+  if (currentFile?.type === "pdf") {
     return (
       <div className="file-viewer">
         <iframe
           src={currentFile.content || currentFile.path}
-          style={{ width: '100%', height: '100%', border: 'none' }}
+          style={{ width: "100%", height: "100%", border: "none" }}
           title={currentFile.name}
         />
       </div>
     );
   }
-
 
   return (
     <div className="codeEditorContainer">

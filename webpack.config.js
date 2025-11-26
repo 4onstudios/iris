@@ -1,13 +1,17 @@
-const path = require("path");
-const MiniCssExtractPlugin = require("mini-css-extract-plugin");
-const HtmlWebpackPlugin = require("html-webpack-plugin");
-const CopyWebpackPlugin = require("copy-webpack-plugin");
+import path from "path";
+import { fileURLToPath } from "url";
+import MiniCssExtractPlugin from "mini-css-extract-plugin";
+import HtmlWebpackPlugin from "html-webpack-plugin";
+import CopyWebpackPlugin from "copy-webpack-plugin";
+import webpack from "webpack";
+import dotenv from "dotenv";
 
-const webpack = require("webpack");
+dotenv.config();
 
-require("dotenv").config();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
-module.exports = {
+export default {
   entry: ["./src/index.js"],
   output: {
     path: path.resolve(__dirname, "./dist"),
@@ -18,6 +22,7 @@ module.exports = {
   resolve: {
     extensions: ["*", ".js", ".jsx"],
     modules: [path.resolve(__dirname, "src"), "node_modules"],
+    fullySpecified: false,
   },
   plugins: [
     new MiniCssExtractPlugin({
@@ -43,6 +48,12 @@ module.exports = {
     port: 3000,
     hot: true,
     historyApiFallback: true,
+    proxy: {
+      "/api": {
+        target: "http://localhost:8080",
+        changeOrigin: true,
+      },
+    },
   },
   module: {
     rules: [
@@ -54,6 +65,9 @@ module.exports = {
           options: {
             presets: ["@babel/preset-env"],
           },
+        },
+        resolve: {
+          fullySpecified: false,
         },
       },
       {

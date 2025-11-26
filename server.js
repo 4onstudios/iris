@@ -1,7 +1,23 @@
-const express = require("express");
-const path = require("path");
-const port = process.env.PORT || 3000;
+import express from "express";
+import path from "path";
+import { fileURLToPath } from "url";
+import dotenv from "dotenv";
+import agentRouter from "./api/agent.js";
+
+// Load environment variables
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const port = process.env.PORT || 8080;
 const app = express();
+
+// Parse JSON bodies
+app.use(express.json());
+
+// API routes
+app.use("/api/agent", agentRouter);
 
 if (process.env.NODE_ENV === "production") {
   app.use((req, res, next) => {
@@ -20,4 +36,6 @@ app.get("*", (req, res) => {
   res.sendFile(index);
 });
 
-app.listen(port);
+app.listen(port, () => {
+  console.log(`Server running on port ${port}`);
+});
