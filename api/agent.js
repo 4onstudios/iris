@@ -1,7 +1,41 @@
 import express from "express";
 import { createCodingAgent } from "../src/agent/index.js";
+import fs from "fs/promises";
+import path from "path";
 
 const router = express.Router();
+
+/**
+ * Format directory tree for display
+ */
+function formatDirectoryTree(tree, prefix = "", isLast = true) {
+  if (!tree) return "";
+
+  let result = "";
+  const connector = isLast ? "└── " : "├── ";
+  const extension = isLast ? "    " : "│   ";
+
+  result += prefix + connector + tree.name;
+  if (tree.type === "directory") {
+    result += "/";
+  }
+  result += "\n";
+
+  if (tree.children && tree.children.length > 0) {
+    // Sort: directories first, then files
+    const sorted = [...tree.children].sort((a, b) => {
+      if (a.type === b.type) return a.name.localeCompare(b.name);
+      return a.type === "directory" ? -1 : 1;
+    });
+
+    sorted.forEach((child, index) => {
+      const childIsLast = index === sorted.length - 1;
+      result += formatDirectoryTree(child, prefix + extension, childIsLast);
+    });
+  }
+
+  return result;
+}
 
 // POST /api/agent/chat - Send a message to the agent
 router.post("/chat", async (req, res) => {
@@ -20,20 +54,86 @@ router.post("/chat", async (req, res) => {
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
 
-    // Create agent with selected model
-    const agent = createCodingAgent(modelId);
+    // Detect if this is a web-based workspace (virtual path)
+    const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+    // Create agent with selected model and workspace path
+    const agent = createCodingAgent(modelId, workspacePath);
 
     // Build context from files
-    let contextInfo = `\n\n**Workspace Root:** ${workspacePath}`;
+    let contextInfo = `
 
-    if (filesInContext.length > 0) {
-      contextInfo += `\n\n**Files in context:**\n${filesInContext
-        .map((f) => `- ${f.name}: ${f.path}`)
-        .join("\n")}`;
+**WORKSPACE INFORMATION:**`;
+
+    if (isWebWorkspace) {
+      contextInfo += `
+- **Environment:** Web Browser
+- **Workspace Name:** ${workspacePath.split("/").pop()}
+- **IMPORTANT:** This is a web-based workspace using File System Access API
+- **CRITICAL:** File system tools are NOT available - you cannot read/write files directly
+- **Available Actions:** 
+  1. Answer questions about code concepts and best practices
+  2. Provide code examples and explanations
+  3. Help debug based on user-provided code snippets
+- **Limitations:** Cannot access files, directory structure, or execute commands`;
+    } else {
+      contextInfo += `
+- **Root Path:** ${workspacePath}
+- **CRITICAL:** When using getWorkspaceInfo tool, you MUST use workspacePath: "${workspacePath}"
+- **Instructions:**
+  1. When calling getWorkspaceInfo, use: { "workspacePath": "${workspacePath}", "includeTree": true }
+  2. All file paths should be relative to: ${workspacePath}
+  3. Use relative paths (e.g., 'src/index.js') with file tools`;
     }
 
-    contextInfo += `\n\n**IMPORTANT:** All file paths should be relative to the workspace root: ${workspacePath}`;
-    contextInfo += `\nWhen using file tools, you can use relative paths (e.g., 'src/index.js') and they will be resolved from the workspace root.`;
+    if (filesInContext.length > 0) {
+      contextInfo += `\n\n**Files in Context:**`;
+
+      // Check if files already have content (from web workspace)
+      const filesHaveContent = filesInContext.some(
+        (f) => f.content !== undefined
+      );
+
+      if (filesHaveContent) {
+        // Files from web workspace with content already provided
+        for (const file of filesInContext) {
+          contextInfo += `\n\n### File: ${file.name}`;
+          contextInfo += `\n**Path:** \`${file.path}\`\n`;
+
+          if (file.content) {
+            contextInfo += `\`\`\`\n${file.content}\n\`\`\`\n`;
+          } else if (file.error) {
+            contextInfo += `*Error reading file: ${file.error}*\n`;
+          } else {
+            contextInfo += `*Content not available*\n`;
+          }
+        }
+      } else if (!isWebWorkspace) {
+        // For non-web workspaces, read actual file contents from filesystem
+        for (const file of filesInContext) {
+          contextInfo += `\n\n### File: ${file.name}`;
+          contextInfo += `\n**Path:** \`${file.path}\`\n`;
+
+          try {
+            // Resolve file path relative to workspace
+            const filePath = path.isAbsolute(file.path)
+              ? file.path
+              : path.join(workspacePath, file.path);
+
+            const content = await fs.readFile(filePath, "utf8");
+            contextInfo += `\`\`\`\n${content}\n\`\`\`\n`;
+          } catch (err) {
+            contextInfo += `*Error reading file: ${err.message}*\n`;
+          }
+        }
+      } else {
+        // For web workspaces without content
+        contextInfo += `\n${filesInContext
+          .map((f) => `- ${f.name}: ${f.path}`)
+          .join("\n")}`;
+        contextInfo += `\n\n**Note:** File contents should be provided by the user or requested through the interface.`;
+      }
+    }
 
     // Generate response with agent
     const result = await agent.generate(`${message}${contextInfo}`, {
@@ -113,6 +213,46 @@ router.post("/chat", async (req, res) => {
     res.status(500).json({
       success: false,
       error: error.message || "Failed to generate response",
+    });
+  }
+});
+
+// POST /api/agent/read-file - Read file content (for web workspace)
+router.post("/read-file", async (req, res) => {
+  try {
+    const { filePath, workspaceRoot } = req.body;
+
+    if (!filePath) {
+      return res.status(400).json({ error: "File path is required" });
+    }
+
+    const workspacePath = workspaceRoot || process.cwd();
+    const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+    if (isWebWorkspace) {
+      return res.status(400).json({
+        error:
+          "Cannot read files from web workspace. File content must be provided by the client.",
+      });
+    }
+
+    // Resolve file path relative to workspace
+    const absolutePath = path.isAbsolute(filePath)
+      ? filePath
+      : path.join(workspacePath, filePath);
+
+    const content = await fs.readFile(absolutePath, "utf8");
+
+    res.json({
+      success: true,
+      content,
+      path: filePath,
+    });
+  } catch (error) {
+    console.error("Read file error:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to read file",
     });
   }
 });

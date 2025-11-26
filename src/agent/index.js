@@ -14,8 +14,21 @@ import getWorkspaceInfoTool from "./tools/getWorkspaceInfo.js";
 import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
 
-export const createCodingAgent = (modelId = "gpt-4o") =>
-  new Agent({
+export const createCodingAgent = (modelId = "gpt-4o", workspacePath = null) => {
+  // Create a wrapped version of getWorkspaceInfo with the correct default path
+  const wrappedGetWorkspaceInfo = {
+    ...getWorkspaceInfoTool,
+    execute: async (params) => {
+      // Use provided workspace path as default if not specified in params
+      const actualParams = {
+        ...params,
+        workspacePath: params.workspacePath || workspacePath || process.cwd(),
+      };
+      return getWorkspaceInfoTool.execute(actualParams);
+    },
+  };
+
+  return new Agent({
     name: "Coding Agent",
     instructions: `You are a helpful coding assistant with full VS Code-like capabilities.
 
@@ -28,16 +41,18 @@ Available capabilities:
 - **Code Analysis**: Extract functions, classes, methods, and variables from files
 
 When helping with code:
-1. Use getWorkspaceInfo to understand the project type and structure
-2. Use searchFiles, grepSearch, or getSymbols to find relevant code
-3. Use readFile to examine file contents
-4. Use editFile for precise changes, writeFile for new files
-5. Use renameFile to move/rename, deleteFile to remove
-6. Use listDirectory and createDirectory for folder operations
-7. Use runTerminalCommand to execute build/test/install commands
-8. Provide clear explanations with code examples in markdown
+1. You will be provided with the workspace structure showing the folder and file organization
+2. Use the provided structure to understand the project layout before making changes
+3. Use searchFiles, grepSearch, or getSymbols to find relevant code
+4. Use readFile to examine file contents
+5. Use editFile for precise changes, writeFile for new files
+6. Use renameFile to move/rename, deleteFile to remove
+7. Use listDirectory and createDirectory for folder operations
+8. Use runTerminalCommand to execute build/test/install commands
+9. Provide clear explanations with code examples in markdown
 
-Always use tools to access the actual codebase rather than making assumptions.`,
+Always use tools to access the actual codebase rather than making assumptions.
+The workspace structure is provided in your context to help you understand the project organization.`,
 
     model: openai(modelId),
 
@@ -52,8 +67,9 @@ Always use tools to access the actual codebase rather than making assumptions.`,
       createDirectory: createDirectoryTool,
       grepSearch: grepSearchTool,
       getSymbols: getSymbolsTool,
-      getWorkspaceInfo: getWorkspaceInfoTool,
+      getWorkspaceInfo: wrappedGetWorkspaceInfo,
       runTerminalCommand: runTerminalCommandTool,
       applyDiff: applyDiffTool,
     },
   });
+};

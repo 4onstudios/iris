@@ -10,9 +10,15 @@ const execAsync = promisify(exec);
  * Tool for getting workspace information
  * @param {Object} params - The parameters for getting workspace info
  * @param {string} [params.workspacePath] - The path to the workspace
+ * @param {boolean} [params.includeTree] - Whether to include directory tree
+ * @param {number} [params.maxDepth] - Maximum depth for directory tree
  * @returns {Promise<Object>} Object containing workspace information or error
  */
-export async function getWorkspaceInfo({ workspacePath = process.cwd() }) {
+export async function getWorkspaceInfo({
+  workspacePath = process.cwd(),
+  includeTree = false,
+  maxDepth = 3,
+}) {
   try {
     const absolutePath = path.resolve(workspacePath);
 
@@ -138,6 +144,16 @@ export async function getWorkspaceInfo({ workspacePath = process.cwd() }) {
       // Unable to count
     }
 
+    // Optionally build directory tree structure
+    let directoryTree = null;
+    if (includeTree) {
+      try {
+        directoryTree = await buildDirectoryTree(absolutePath, maxDepth);
+      } catch (err) {
+        console.error("Failed to build directory tree:", err);
+      }
+    }
+
     return {
       success: true,
       workspacePath: absolutePath,
@@ -147,6 +163,7 @@ export async function getWorkspaceInfo({ workspacePath = process.cwd() }) {
       dirCount,
       git: gitInfo,
       package: packageInfo,
+      directoryTree,
     };
   } catch (error) {
     return {
@@ -157,16 +174,84 @@ export async function getWorkspaceInfo({ workspacePath = process.cwd() }) {
 }
 
 /**
+ * Build a directory tree structure
+ */
+async function buildDirectoryTree(dirPath, maxDepth = 3, currentDepth = 0) {
+  if (currentDepth >= maxDepth) return null;
+
+  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+  const tree = {
+    name: path.basename(dirPath),
+    path: dirPath,
+    type: "directory",
+    children: [],
+  };
+
+  const ignorePatterns = [
+    "node_modules",
+    ".git",
+    "dist",
+    "build",
+    ".next",
+    "target",
+    "coverage",
+    ".cache",
+    ".vscode",
+    ".idea",
+  ];
+
+  for (const entry of entries) {
+    // Skip hidden files and common ignore patterns
+    if (entry.name.startsWith(".") || ignorePatterns.includes(entry.name)) {
+      continue;
+    }
+
+    const childPath = path.join(dirPath, entry.name);
+
+    if (entry.isDirectory()) {
+      const subTree = await buildDirectoryTree(
+        childPath,
+        maxDepth,
+        currentDepth + 1
+      );
+      if (subTree) {
+        tree.children.push(subTree);
+      }
+    } else {
+      tree.children.push({
+        name: entry.name,
+        path: childPath,
+        type: "file",
+      });
+    }
+  }
+
+  return tree;
+}
+
+/**
  * Tool metadata for agent system
  */
 export const getWorkspaceInfoTool = {
   description:
-    "Get information about the workspace including git status, project type, and structure",
+    "Get information about the workspace including git status, project type, and structure. Can optionally include the full directory tree to understand the folder structure.",
   parameters: z.object({
     workspacePath: z
       .string()
       .default(process.cwd())
       .describe("The path to the workspace"),
+    includeTree: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Whether to include the full directory tree structure (useful for understanding folder organization)"
+      ),
+    maxDepth: z
+      .number()
+      .default(3)
+      .describe(
+        "Maximum depth for directory tree (only used if includeTree is true)"
+      ),
   }),
   execute: getWorkspaceInfo,
 };

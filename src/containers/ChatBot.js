@@ -89,12 +89,40 @@ const ChatBot = ({ auth, isExpanded }) => {
       // Use the workspace root directory where the server is running
       const workspaceRootPath = workspaceRoot || "/Users/uka.osim/iris";
 
+      // For web workspaces, read file contents from handles
+      const filesWithContent = [];
+      if (workspaceRoot && workspaceRoot.startsWith("/workspace/")) {
+        // Web workspace - read files from handles
+        for (const file of filesInContext) {
+          if (file.handle && typeof file.handle.getFile === "function") {
+            try {
+              const fileObj = await file.handle.getFile();
+              const content = await fileObj.text();
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: content,
+              });
+            } catch (err) {
+              console.error(`Failed to read file ${file.name}:`, err);
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: null,
+                error: err.message,
+              });
+            }
+          }
+        }
+      }
+
       const response = await axios.post(
         "/api/agent/chat",
         {
           message,
           modelId: selectedModel,
-          filesInContext,
+          filesInContext:
+            filesWithContent.length > 0 ? filesWithContent : filesInContext,
           workspaceRoot: workspaceRootPath,
         },
         {
