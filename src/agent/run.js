@@ -1,10 +1,15 @@
 import 'dotenv/config';
-import { codingAgent } from './index.js';
+import { createCodingAgent } from './index.js';
 
 async function main() {
   const query = process.argv[2] || "Search for all JavaScript files in the src directory";
 
   console.log(`\nQuery: ${query}\n`);
+
+  const codingAgent = createCodingAgent({
+    modelId: 'gpt-4o',
+    workspaceRoot: process.cwd(),
+  });
 
   const result = await codingAgent.generate(query);
 

@@ -40,7 +40,17 @@ import "../styles/App.css";
 import Sidebar from "../containers/SideBar";
 
 // Create context for file operations
-export const FileContext = createContext();
+// export const FileContext = createContext();
+
+export const FileContext = createContext({
+  openFile: () => { },
+  closeTab: () => { },
+  switchTab: () => { },
+  saveCurrentFile: () => { },
+  openTabs: [],
+  activeTab: null,
+  currentFile: null,
+});
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -898,7 +908,15 @@ const App = (props) => {
       <AgentProvider>
         <WorkspaceProvider>
           <FileContext.Provider
-            value={{ openFile, currentFile, saveCurrentFile }}
+            value={{
+              openFile,
+              closeTab,        // ← ADD THIS
+              switchTab,       // ← ADD THIS
+              currentFile,
+              saveCurrentFile,
+              openTabs,        // ← ADD THIS - CRITICAL!
+              activeTab,
+            }}
           >
             <div className="app">
               <Header
@@ -912,9 +930,8 @@ const App = (props) => {
 
               <div className="body">
                 <div
-                  className={`main-content ${
-                    isTerminalOpen ? "with-terminal" : ""
-                  }`}
+                  className={`main-content ${isTerminalOpen ? "with-terminal" : ""
+                    }`}
                 >
                   {isSidebarVisible && (
                     <ResizablePanel

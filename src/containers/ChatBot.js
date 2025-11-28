@@ -1,21 +1,21 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
-
+import React, { useState, useRef, useEffect, useCallback, useContext } from "react";
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
-import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import Button from "../components/Button";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-
+import { FileContext } from "../routes/App";
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
-
+import { sendMessageToAgent } from "../library/helpers";
 import "../styles/ChatBot.css";
 
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName } = useWorkspace();
+  const { openTabs } = useContext(FileContext);
+
   const [messages, setMessages] = useState([
     {
       message:
@@ -26,7 +26,6 @@ const ChatBot = ({ auth, isExpanded }) => {
     },
   ]);
 
-  const [responseFinished, setResponseFinished] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -55,112 +54,110 @@ const ChatBot = ({ auth, isExpanded }) => {
       return;
     }
 
-    // Add user message and loading indicator
+    // Check if workspace is available
+    if (!workspaceRoot) {
+      setMessages([
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: true },
+        {
+          message: "⚠️ **No workspace detected!**\n\nPlease open a project folder first:\n1. Click 'File' → 'Open Folder'\n2. Select your project directory\n3. Try your query again",
+          isUserSubmitted: false,
+          isComplete: true,
+        },
+      ]);
+      return;
+    }
+
     const newMessages = isRegeneration
       ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
+        ...messages.slice(0, messages.length - 1),
+        { message: "", isUserSubmitted: false, isComplete: false, isLoading: true },
+      ]
       : [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ];
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: false },
+        { message: "", isUserSubmitted: false, isComplete: false, isLoading: true },
+      ];
 
     setMessages(newMessages);
     setIsGenerating(true);
-    setResponseFinished(false);
 
-    // Create abort controller for this request
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
     try {
-      // Use the workspace root directory where the server is running
-      const workspaceRootPath = workspaceRoot || "/Users/uka.osim/iris";
+      console.log('\n═══════════════════════════════════════════════════');
+      console.log('📤 [ChatBot] Sending Message to Backend');
+      console.log('═══════════════════════════════════════════════════');
+      console.log('💬 Message:', message.substring(0, 100) + '...');
+      console.log('📂 Workspace Root:', workspaceRoot);
+      console.log('📁 Workspace Name:', workspaceName);
+      console.log('📄 Open Tabs:', openTabs?.length || 0);
+      console.log('📌 Manual Files:', filesInContext.length);
+      console.log('🧠 Model:', selectedModel);
+      console.log('═══════════════════════════════════════════════════\n');
 
-      // For web workspaces, read file contents from handles
-      const filesWithContent = [];
-      if (workspaceRoot && workspaceRoot.startsWith("/workspace/")) {
-        // Web workspace - read files from handles
-        for (const file of filesInContext) {
-          if (file.handle && typeof file.handle.getFile === "function") {
-            try {
-              const fileObj = await file.handle.getFile();
-              const content = await fileObj.text();
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: content,
-              });
-            } catch (err) {
-              console.error(`Failed to read file ${file.name}:`, err);
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: null,
-                error: err.message,
-              });
-            }
-          }
-        }
-      }
+      // Combine open tabs and manually added files
+      const allFiles = [
+        ...(openTabs || []),
+        ...filesInContext
+      ];
 
-      const response = await axios.post(
-        "/api/agent/chat",
-        {
-          message,
-          modelId: selectedModel,
-          filesInContext:
-            filesWithContent.length > 0 ? filesWithContent : filesInContext,
-          workspaceRoot: workspaceRootPath,
-        },
-        {
-          signal: abortController.signal,
-        }
+      // Remove duplicates by path
+      const uniqueFiles = Array.from(
+        new Map(allFiles.map(f => [f.path, f])).values()
       );
 
-      if (response.data.success) {
-        let responseText = response.data.response;
+      console.log('📊 Total unique files to send:', uniqueFiles.length);
+      uniqueFiles.forEach((file, i) => {
+        console.log(`  ${i + 1}. ${file.name} (${file.path})`);
+      });
 
-        // Add tool calls if any
-        if (response.data.toolCalls && response.data.toolCalls.length > 0) {
-          responseText += "\n\n---\n\n**Tools Used:**\n";
-          response.data.toolCalls.forEach((call) => {
-            responseText += `\n- **${call.name}**`;
-            if (call.args && Object.keys(call.args).length > 0) {
-              responseText += `\n  \`\`\`json\n${JSON.stringify(
-                call.args,
-                null,
-                2
-              )}\n\`\`\``;
-            }
-          });
-        }
+      const result = await sendMessageToAgent({
+        message,
+        openTabs: uniqueFiles,
+        workspaceRoot: workspaceRoot, // This is the USER'S project path
+        modelId: selectedModel,
+        signal: abortController.signal,
+      });
 
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: responseText,
-            isUserSubmitted: false,
-            isComplete: true,
-            isLoading: false,
-          },
-        ]);
+      console.log('\n✅ [ChatBot] Received Response from Backend');
+      console.log('Response length:', result.response?.length || 0);
+      console.log('Tool calls:', result.toolCalls?.length || 0);
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to generate response');
       }
+
+      let responseText = result.response;
+
+      // Add tool calls information
+      if (result.toolCalls && result.toolCalls.length > 0) {
+        responseText += "\n\n---\n\n**🔧 Tools Used:**\n";
+        result.toolCalls.forEach((call) => {
+          responseText += `\n• **${call.name}**`;
+          if (call.args && Object.keys(call.args).length > 0) {
+            const argsStr = JSON.stringify(call.args, null, 2);
+            if (argsStr.length < 300) {
+              responseText += `\n  \`\`\`json\n${argsStr}\n\`\`\``;
+            }
+          }
+        });
+      }
+
+      setMessages([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: responseText,
+          isUserSubmitted: false,
+          isComplete: true,
+          isLoading: false,
+        },
+      ]);
     } catch (error) {
-      if (axios.isCancel(error) || error.name === "CanceledError") {
-        // Request was cancelled
+      console.error('\n❌ [ChatBot] Error:', error);
+
+      if (error.message === 'Request cancelled') {
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
@@ -171,15 +168,10 @@ const ChatBot = ({ auth, isExpanded }) => {
           },
         ]);
       } else {
-        console.error("Agent error:", error);
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
-            message: `Error: ${
-              error.response?.data?.error ||
-              error.message ||
-              "Failed to generate response"
-            }`,
+            message: `❌ **Error:** ${error.message || "Failed to generate response"}\n\n**Troubleshooting:**\n1. Check if your workspace folder is accessible\n2. Ensure you have an internet connection\n3. Try a simpler query first`,
             isUserSubmitted: false,
             isComplete: true,
             isLoading: false,
@@ -194,6 +186,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const onStopGeneration = () => {
     if (abortControllerRef.current) {
+      console.log('⏹️ Stopping generation...');
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
@@ -206,8 +199,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
-      const { isUserSubmitted, message, isComplete, isLoading } =
-        messagePayload;
+      const { isUserSubmitted, message, isComplete, isLoading } = messagePayload;
 
       return (
         <ChatMessage
@@ -230,15 +222,11 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const handleAddFile = useCallback((file) => {
     if (file) {
-      // File was dropped or pasted
-      setFilesInContext((prev) => [...prev, file]);
-    } else {
-      // Manual add - open file picker or show placeholder
-      const newFile = {
-        name: "example.js",
-        path: "/path/to/example.js",
-      };
-      setFilesInContext((prev) => [...prev, newFile]);
+      setFilesInContext((prev) => {
+        const exists = prev.some(f => f.path === file.path);
+        if (exists) return prev;
+        return [...prev, file];
+      });
     }
   }, []);
 
@@ -252,7 +240,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         <AiAgent className="chatbot-ai-icon" width={32} height={32} />
         <div className="chatbot-header-text">
           <h3>AI Assistant</h3>
-          <p>Agentic coding assistance</p>
+          <p>{workspaceName || 'No workspace'}</p>
         </div>
       </div>
 
@@ -269,8 +257,28 @@ const ChatBot = ({ auth, isExpanded }) => {
         {isGenerating && (
           <div className="chatbot-stop-container">
             <Button onClick={onStopGeneration} className="chatbot-stop-button">
-              Stop Generating
+              ⏹ Stop Generating
             </Button>
+          </div>
+        )}
+
+        {/* Workspace indicator */}
+        {workspaceRoot && (
+          <div style={{
+            padding: '8px 12px',
+            background: 'rgba(0, 200, 100, 0.1)',
+            borderRadius: '6px',
+            marginBottom: '10px',
+            fontSize: '12px',
+            color: '#555',
+            border: '1px solid rgba(0, 200, 100, 0.2)',
+          }}>
+            <div style={{ fontWeight: '600', marginBottom: '4px' }}>
+              📂 {workspaceName || 'Workspace'}
+            </div>
+            <div style={{ fontSize: '11px', color: '#888' }}>
+              {(openTabs?.length || 0) + filesInContext.length} file(s) available to AI
+            </div>
           </div>
         )}
 
@@ -289,9 +297,9 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         <TextField
           onSubmit={onSendMessage}
-          placeholder="Ask me to help with your code..."
+          placeholder={workspaceRoot ? "Ask about your project..." : "Open a workspace first..."}
           submitLabel={<Send className="svg-color-stroke-primary" />}
-          disabled={isGenerating}
+          disabled={isGenerating || !workspaceRoot}
         />
       </div>
     </div>
