@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import "dotenv/config";
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
 import readFileTool from "./tools/readFile.js";
@@ -14,6 +14,7 @@ import renameFileTool from "./tools/renameFile.js";
 import getWorkspaceInfoTool from "./tools/getWorkspaceInfo.js";
 import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
+import findFileContentTool from "./tools/fileContent.js";
 
 /**
  * Create a professional coding agent with comprehensive development capabilities
@@ -35,8 +36,8 @@ export const createCodingAgent = (modelId = "gpt-4o", workspacePath = null) => {
   };
 
   return new Agent({
-    id: 'coding-agent',
-    name: 'Professional Coding Agent',
+    id: "coding-agent",
+    name: "Professional Coding Agent",
     instructions: `
 # Professional Coding Agent with VS Code-like Capabilities
 
@@ -312,6 +313,7 @@ Approach every task with the mindset of a senior developer: understand first, pl
       searchFiles: searchFilesTool,
       grepSearch: grepSearchTool,
       getSymbols: getSymbolsTool,
+      findFileContent: findFileContentTool,
       runTerminalCommand: runTerminalCommandTool,
     },
     defaultOptions: {
