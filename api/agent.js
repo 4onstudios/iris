@@ -39,13 +39,38 @@ function formatDirectoryTree(tree, prefix = "", isLast = true) {
 
 // POST /api/agent/chat - Send a message to the agent
 router.post("/chat", async (req, res) => {
+  console.log('🔍 === REQUEST RECEIVED ===');
+  console.log('Body keys:', Object.keys(req.body));
+  console.log('Message:', req.body.message?.substring(0, 100));
+  console.log('FilesInContext:', req.body.filesInContext);
+
   try {
     const {
       message,
+      conversationHistory,
       modelId = "gpt-4o",
-      filesInContext = [],
+      filesInContext,
       workspaceRoot,
+      workspaceStructure,
+      isTauri
     } = req.body;
+
+    console.log('📨 Request:', {
+      messageLength: message?.length,
+      hasHistory: !!conversationHistory,
+      historyLength: conversationHistory?.length || 0,
+      isTauri,
+    });
+
+    // Build messages array - use history if available
+    let messages = conversationHistory || [
+      { role: 'user', content: message }
+    ];
+
+    // If Tauri mode, add note about tool execution
+    if (isTauri) {
+      console.log('🖥️ Tauri mode - tools will be executed in frontend');
+    }
 
     if (!message) {
       return res.status(400).json({ error: "Message is required" });
@@ -86,17 +111,20 @@ router.post("/chat", async (req, res) => {
   3. Use relative paths (e.g., 'src/index.js') with file tools`;
     }
 
-    if (filesInContext.length > 0) {
+    // Add safety check for filesInContext
+    const safeFilesInContext = filesInContext || [];
+
+    if (safeFilesInContext.length > 0) {
       contextInfo += `\n\n**Files in Context:**`;
 
       // Check if files already have content (from web workspace)
-      const filesHaveContent = filesInContext.some(
+      const filesHaveContent = safeFilesInContext.some(
         (f) => f.content !== undefined
       );
 
       if (filesHaveContent) {
         // Files from web workspace with content already provided
-        for (const file of filesInContext) {
+        for (const file of safeFilesInContext) {
           contextInfo += `\n\n### File: ${file.name}`;
           contextInfo += `\n**Path:** \`${file.path}\`\n`;
 
@@ -110,7 +138,7 @@ router.post("/chat", async (req, res) => {
         }
       } else if (!isWebWorkspace) {
         // For non-web workspaces, read actual file contents from filesystem
-        for (const file of filesInContext) {
+        for (const file of safeFilesInContext) {
           contextInfo += `\n\n### File: ${file.name}`;
           contextInfo += `\n**Path:** \`${file.path}\`\n`;
 
@@ -128,7 +156,7 @@ router.post("/chat", async (req, res) => {
         }
       } else {
         // For web workspaces without content
-        contextInfo += `\n${filesInContext
+        contextInfo += `\n${safeFilesInContext
           .map((f) => `- ${f.name}: ${f.path}`)
           .join("\n")}`;
         contextInfo += `\n\n**Note:** File contents should be provided by the user or requested through the interface.`;
@@ -202,17 +230,24 @@ router.post("/chat", async (req, res) => {
 
     console.log("Final tool calls count:", toolCalls.length);
 
+    // ✅ FIX: Return the correct response object
     res.json({
       success: true,
-      response: responseText,
-      toolCalls,
+      response: responseText, // Use result.text, not aiResponse.content
+      toolCalls: toolCalls,   // Use the toolCalls array we built
       model: modelId,
     });
   } catch (error) {
-    console.error("Agent error:", error);
+    console.error("❌ === AGENT ERROR ===");
+    console.error("Error name:", error.name);
+    console.error("Error message:", error.message);
+    console.error("Error stack:", error.stack);
+    console.error("Error details:", error);
+
     res.status(500).json({
       success: false,
       error: error.message || "Failed to generate response",
+      errorDetails: process.env.NODE_ENV === 'development' ? error.stack : undefined
     });
   }
 });

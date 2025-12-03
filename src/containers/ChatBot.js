@@ -13,6 +13,8 @@ import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
+import { isTauri } from "@tauri-apps/api/core";
+import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName } = useWorkspace();
@@ -39,10 +41,204 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
   };
 
+  // Add this function to handle iterative AI conversations with tool execution
+  const handleAIConversationWithTools = async (
+    initialMessage,
+    modelId,
+    filesInContext,
+    workspaceRoot,
+    workspaceStructure,
+    abortSignal,
+    setMessages,
+    newMessages
+  ) => {
+    console.group('🤖 AI Conversation with Tool Execution');
+
+    let conversationMessages = [
+      {
+        role: 'user',
+        content: initialMessage,
+      }
+    ];
+
+    let continueLoop = true;
+    let iterationCount = 0;
+    const maxIterations = 10;
+
+    while (continueLoop && iterationCount < maxIterations) {
+      iterationCount++;
+      console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
+
+      try {
+        // Call backend API
+        const response = await axios.post(
+          "/api/agent/chat",
+          {
+            message: conversationMessages[conversationMessages.length - 1].content,
+            conversationHistory: conversationMessages,
+            modelId,
+            filesInContext,
+            workspaceRoot,
+            workspaceStructure,
+            isTauri: isTauri(),
+          },
+          { signal: abortSignal }
+        );
+
+        if (!response.data.success) {
+          console.error('❌ API call failed');
+          return {
+            success: false,
+            error: response.data.error || 'Unknown error',
+          };
+        }
+
+        const { response: aiResponse, toolCalls } = response.data;
+
+        console.log('💬 AI Response:', aiResponse.substring(0, 100) + '...');
+        console.log('🔧 Tool Calls:', toolCalls?.length || 0);
+
+        // Add assistant response to history
+        conversationMessages.push({
+          role: 'assistant',
+          content: aiResponse,
+          toolCalls: toolCalls || [],
+        });
+
+        // If no tool calls, we're done
+        if (!toolCalls || toolCalls.length === 0) {
+          console.log('✅ No tool calls - conversation complete');
+          continueLoop = false;
+          console.groupEnd();
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+          };
+        }
+
+        // Execute tool calls
+        const toolResults = [];
+
+        for (const toolCall of toolCalls) {
+
+          // ✅ Validate tool call structure
+          if (!toolCall || !toolCall.name || typeof toolCall.name !== 'string') {
+            console.error('❌ Invalid tool call structure:', toolCall);
+            continue; // Skip invalid tool calls
+          }
+
+          const { name, args } = toolCall;
+          console.group(`🔧 Executing Tool: ${name}`);
+          console.log('📥 Args:', args);
+
+          let result;
+
+          if (isTauri() && TAURI_LOCAL_TOOLS.includes(name)) {
+            console.log('🖥️ Executing in Tauri frontend...');
+
+            if (tauriTools[name]) {
+              result = await tauriTools[name](args || {});
+              console.log('✅ Tool executed');
+              console.log('📤 Result:', result);
+            } else {
+              result = {
+                success: false,
+                error: `Tool ${name} not implemented in Tauri mode`,
+              };
+            }
+          } else {
+            result = {
+              success: true,
+              note: `Tool ${name} should have been executed on backend`,
+            };
+          }
+
+          toolResults.push({
+            tool: name,
+            args,
+            result,
+          });
+
+          console.groupEnd();
+        }
+
+        // Update UI to show tool execution
+        setMessages([
+          ...newMessages.slice(0, newMessages.length - 1),
+          {
+            message: `${aiResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+            toolResults,
+          },
+        ]);
+
+        // Add tool results to conversation
+        const toolResultsMessage = toolResults.map(tr =>
+          `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
+        ).join('\n\n');
+
+        conversationMessages.push({
+          role: 'user',
+          content: `Tool execution results:\n\n${toolResultsMessage}`,
+        });
+
+        console.log('🔄 Continuing conversation with tool results...');
+
+      } catch (error) {
+        console.error('❌ Error in conversation loop:', error);
+        console.groupEnd();
+        return {
+          success: false,
+          error: error.message,
+        };
+      }
+    }
+
+    if (iterationCount >= maxIterations) {
+      console.warn('⚠️ Max iterations reached');
+    }
+
+    console.groupEnd();
+
+    const finalMessage = conversationMessages[conversationMessages.length - 1];
+    return {
+      success: true,
+      response: finalMessage.role === 'assistant' ? finalMessage.content : 'Max iterations reached',
+      conversationHistory: conversationMessages,
+    };
+  };
+
+  // Helper function to get all file paths from workspace structure
+  const getAllFilePaths = (node, currentPath = "") => {
+    const paths = [];
+    const fullPath = currentPath ? `${currentPath}/${node.name}` : node.name;
+
+    if (node.type === "file") {
+      paths.push(fullPath);
+    }
+
+    if (node.children) {
+      for (const child of node.children) {
+        paths.push(...getAllFilePaths(child, fullPath));
+      }
+    }
+
+    return paths;
+  };
+
   const onSendMessage = async (message, isRegeneration = false) => {
+    console.group('🚀 onSendMessage Called');
+    console.log('📝 Message:', message);
+    console.log('🔄 Is Regeneration:', isRegeneration);
+    console.log('👤 Auth Status:', auth.isAuthenticated);
+
     const { isAuthenticated } = auth;
 
     if (!isAuthenticated) {
+      console.warn('⚠️ User not authenticated - showing login message');
       setMessages([
         ...messages,
         { message, isUserSubmitted: true, isComplete: true },
@@ -52,59 +248,100 @@ const ChatBot = ({ auth, isExpanded }) => {
           isComplete: false,
         },
       ]);
+      console.groupEnd();
       return;
     }
 
-    // Add user message and loading indicator
+    console.log('✅ User authenticated - proceeding...');
+
     const newMessages = isRegeneration
       ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
+        ...messages.slice(0, messages.length - 1),
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]
       : [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ];
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: false },
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ];
+
+    console.log('📨 New messages array length:', newMessages.length);
 
     setMessages(newMessages);
     setIsGenerating(true);
     setResponseFinished(false);
 
-    // Create abort controller for this request
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
 
     try {
-      // Use the workspace root directory where the server is running
-      const workspaceRootPath = workspaceRoot || "/Users/uka.osim/iris";
+      let workspaceRootPath = window.workspaceStructure.name;
+      console.log("Workspacerootpath", workspaceRootPath);
 
-      // For web workspaces, read file contents from handles
+      if (isTauri()) {
+        const savedPath = localStorage.getItem("tauriDirectoryPath");
+        if (savedPath) {
+          workspaceRootPath = savedPath;
+          console.log('🖥️ Using Tauri workspace path from localStorage:', savedPath);
+        }
+      }
+
+      if (!workspaceRootPath) {
+        workspaceRootPath = "/Users/uka.osim/iris";
+      }
+
+      console.group('📂 Workspace & Files Context');
+      console.log('📁 Workspace Root:', workspaceRootPath);
+      console.log('🖥️ Is Tauri:', isTauri());
+      console.log('📋 User-selected files:', filesInContext.length, 'files');
+
+      // ✅ Process user-selected files from context panel
       const filesWithContent = [];
-      if (workspaceRoot && workspaceRoot.startsWith("/workspace/")) {
-        // Web workspace - read files from handles
+
+      if (workspaceRoot && (workspaceRoot.startsWith("/workspace/") || isTauri())) {
+        console.group('🔍 Reading user-selected files...');
+
         for (const file of filesInContext) {
-          if (file.handle && typeof file.handle.getFile === "function") {
+          console.group(`📄 Processing: ${file.name}`);
+
+          // If file already has content, use it
+          if (file.content) {
+            console.log('✅ Already has content');
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              content: file.content,
+              size: file.content.length,
+            });
+            console.groupEnd();
+            continue;
+          }
+
+          // Tauri mode: read file using Tauri API
+          if (isTauri()) {
             try {
-              const fileObj = await file.handle.getFile();
-              const content = await fileObj.text();
+              const { readTextFile } = await import("@tauri-apps/plugin-fs");
+              const content = await readTextFile(file.path);
+              console.log('✅ Tauri file read successfully:', content.length, 'chars');
+
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
                 content: content,
+                size: content.length,
               });
             } catch (err) {
-              console.error(`Failed to read file ${file.name}:`, err);
+              console.error('❌ Failed to read Tauri file:', err);
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
@@ -112,40 +349,126 @@ const ChatBot = ({ auth, isExpanded }) => {
                 error: err.message,
               });
             }
+            console.groupEnd();
+            continue;
           }
+
+          // Web mode: read from file handle
+          console.log('Path:', file.path);
+          console.log('Has handle:', !!file.handle);
+
+          if (file.handle && typeof file.handle.getFile === "function") {
+            try {
+              const fileObj = await file.handle.getFile();
+              console.log('📥 File object retrieved, size:', fileObj.size);
+
+              const content = await fileObj.text();
+              console.log('✅ Content read successfully, length:', content.length, 'chars');
+
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: content,
+                size: content.length,
+              });
+            } catch (err) {
+              console.error('❌ Failed to read file:', err);
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: null,
+                error: err.message,
+              });
+            }
+          } else {
+            console.warn('⚠️ No valid handle for file');
+            filesWithContent.push(file);
+          }
+          console.groupEnd();
         }
+
+        console.log('✅ User-selected files with content:', filesWithContent.length);
+        console.groupEnd();
+      } else {
+        console.log('ℹ️ Not a web/Tauri workspace - using filesInContext as-is');
+        filesWithContent.push(...filesInContext);
       }
 
-      const response = await axios.post(
-        "/api/agent/chat",
-        {
-          message,
-          modelId: selectedModel,
-          filesInContext:
-            filesWithContent.length > 0 ? filesWithContent : filesInContext,
-          workspaceRoot: workspaceRootPath,
-        },
-        {
-          signal: abortController.signal,
-        }
+      // ✅ Build workspace structure (NAMES ONLY, NO CONTENT)
+      let workspaceStructureInfo = null;
+      const structure = window.workspaceStructure;
+
+      if (structure) {
+        console.log('📊 Building workspace structure tree (names only)');
+
+        const formatTree = (node, prefix = "", isLast = true, depth = 0) => {
+          if (!node || depth > 4) return "";
+
+          let result = "";
+          const connector = isLast ? "└── " : "├── ";
+          const extension = isLast ? "    " : "│   ";
+
+          result += prefix + connector + node.name;
+          if (node.type === "folder") result += "/";
+          result += "\n";
+
+          if (node.children && node.children.length > 0 && depth < 4) {
+            const sorted = [...node.children].sort((a, b) => {
+              if (a.type === b.type) return a.name.localeCompare(b.name);
+              return a.type === "folder" ? -1 : 1;
+            });
+            sorted.forEach((child, index) => {
+              result += formatTree(child, prefix + extension, index === sorted.length - 1, depth + 1);
+            });
+          }
+          return result;
+        };
+
+        workspaceStructureInfo = {
+          name: structure.name,
+          tree: formatTree(structure),
+          note: "Use readFile, listDirectory, searchFiles tools to explore and read files as needed",
+        };
+      }
+
+      console.log('📊 Workspace structure info:', {
+        hasStructure: !!workspaceStructureInfo,
+        treeLength: workspaceStructureInfo?.tree?.length || 0,
+      });
+      console.groupEnd();
+
+      console.log("🚀 Starting AI conversation with tool execution...");
+
+      // ✅ Call the conversation handler
+      const result = await handleAIConversationWithTools(
+        message,
+        selectedModel,
+        filesWithContent,
+        workspaceRootPath,
+        workspaceStructureInfo,
+        abortController.signal,
+        setMessages,
+        newMessages
       );
 
-      if (response.data.success) {
-        let responseText = response.data.response;
+      if (result.success) {
+        let responseText = result.response;
 
-        // Add tool calls if any
-        if (response.data.toolCalls && response.data.toolCalls.length > 0) {
-          responseText += "\n\n---\n\n**Tools Used:**\n";
-          response.data.toolCalls.forEach((call) => {
-            responseText += `\n- **${call.name}**`;
-            if (call.args && Object.keys(call.args).length > 0) {
-              responseText += `\n  \`\`\`json\n${JSON.stringify(
-                call.args,
-                null,
-                2
-              )}\n\`\`\``;
-            }
-          });
+        // Show tool execution history
+        if (result.conversationHistory) {
+          const toolExecutions = result.conversationHistory
+            .filter(msg => msg.toolCalls && msg.toolCalls.length > 0)
+            .flatMap(msg => msg.toolCalls);
+
+          if (toolExecutions.length > 0) {
+            responseText += "\n\n---\n\n**🔧 Tools Executed:**\n";
+            toolExecutions.forEach((tool) => {
+              responseText += `\n- **${tool.name}**`;
+              if (tool.args) {
+                responseText += ` \`${JSON.stringify(tool.args).substring(0, 100)}\``;
+              }
+            });
+          }
         }
 
         setMessages([
@@ -157,10 +480,17 @@ const ChatBot = ({ auth, isExpanded }) => {
             isLoading: false,
           },
         ]);
+      } else {
+        throw new Error(result.error);
       }
+
     } catch (error) {
+      console.group('❌ Error Caught');
+      console.error('Error type:', error.name);
+      console.error('Error message:', error.message);
+
       if (axios.isCancel(error) || error.name === "CanceledError") {
-        // Request was cancelled
+        console.warn('🛑 Request was cancelled by user');
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
@@ -171,24 +501,33 @@ const ChatBot = ({ auth, isExpanded }) => {
           },
         ]);
       } else {
-        console.error("Agent error:", error);
+        console.error('💥 Unexpected error:', error);
+        console.error('Response data:', error.response?.data);
+        console.error('Status code:', error.response?.status);
+
+        let errorMessage = `Error: ${error.response?.data?.error || error.message || "Failed to generate response"}`;
+
+        if (error.response?.status === 413) {
+          errorMessage += "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
+        }
+
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
-            message: `Error: ${
-              error.response?.data?.error ||
-              error.message ||
-              "Failed to generate response"
-            }`,
+            message: errorMessage,
             isUserSubmitted: false,
             isComplete: true,
             isLoading: false,
           },
         ]);
       }
+      console.groupEnd();
     } finally {
+      console.log('🏁 Cleaning up...');
       setIsGenerating(false);
       abortControllerRef.current = null;
+      console.log('✅ Cleanup complete');
+      console.groupEnd();
     }
   };
 
@@ -230,10 +569,8 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const handleAddFile = useCallback((file) => {
     if (file) {
-      // File was dropped or pasted
       setFilesInContext((prev) => [...prev, file]);
     } else {
-      // Manual add - open file picker or show placeholder
       const newFile = {
         name: "example.js",
         path: "/path/to/example.js",
