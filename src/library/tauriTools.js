@@ -10,7 +10,51 @@ import {
 
 export const tauriTools = {
   async readFile(args) {
-    const { filePath, encoding = "utf8" } = args;
+    const { filePath, encoding = "utf8", isWebMode = false } = args;
+
+    // Web Mode Support
+    if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
+      try {
+        // Helper to get file handle from path
+        const getFileHandle = async (root, path) => {
+          const parts = path.split("/").filter((p) => p && p !== ".");
+          let current = root;
+
+          // Navigate to directory
+          for (let i = 0; i < parts.length - 1; i++) {
+            current = await current.getDirectoryHandle(parts[i]);
+          }
+
+          // Get file
+          return await current.getFileHandle(parts[parts.length - 1]);
+        };
+
+        // Remove workspace prefix if present
+        const cleanPath = filePath
+          .replace(/^\/workspace\/[^/]+\//, "")
+          .replace(/^\//, "");
+        const fileHandle = await getFileHandle(
+          window.directoryHandle,
+          cleanPath
+        );
+        const file = await fileHandle.getFile();
+        const content = await file.text();
+
+        return {
+          success: true,
+          filePath,
+          content,
+          size: content.length,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: `Web Read Error: ${err.message}`,
+          filePath,
+        };
+      }
+    }
+
     try {
       const content = await readTextFile(filePath);
       return {
@@ -29,7 +73,53 @@ export const tauriTools = {
   },
 
   async writeFile(args) {
-    const { filePath, content, createDirectories = true } = args;
+    const {
+      filePath,
+      content,
+      createDirectories = true,
+      isWebMode = false,
+    } = args;
+
+    // Web Mode Support
+    if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
+      try {
+        const cleanPath = filePath
+          .replace(/^\/workspace\/[^/]+\//, "")
+          .replace(/^\//, "");
+        const parts = cleanPath.split("/").filter((p) => p && p !== ".");
+        let current = window.directoryHandle;
+
+        // Create/Navigate directories
+        for (let i = 0; i < parts.length - 1; i++) {
+          current = await current.getDirectoryHandle(parts[i], {
+            create: true,
+          });
+        }
+
+        // Get file handle and write
+        const fileHandle = await current.getFileHandle(
+          parts[parts.length - 1],
+          { create: true }
+        );
+        const writable = await fileHandle.createWritable();
+        await writable.write(content);
+        await writable.close();
+
+        return {
+          success: true,
+          filePath,
+          size: content.length,
+          message: "File written successfully (Web)",
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: `Web Write Error: ${err.message}`,
+          filePath,
+        };
+      }
+    }
+
     try {
       if (createDirectories) {
         const dir = filePath.substring(0, filePath.lastIndexOf("/"));
@@ -60,7 +150,73 @@ export const tauriTools = {
       recursive = false,
       includeHidden = false,
       maxDepth = 3,
+      isWebMode = false,
     } = args;
+
+    // Web Mode Support
+    if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
+      try {
+        const cleanPath = dirPath
+          .replace(/^\/workspace\/[^/]+\//, "")
+          .replace(/^\//, "");
+        let rootHandle = window.directoryHandle;
+
+        // Navigate to target directory if not root
+        if (cleanPath && cleanPath !== ".") {
+          const parts = cleanPath.split("/").filter((p) => p && p !== ".");
+          for (const part of parts) {
+            rootHandle = await rootHandle.getDirectoryHandle(part);
+          }
+        }
+
+        const listDir = async (handle, currentPath, depth) => {
+          if (depth > maxDepth) return [];
+
+          const items = [];
+          for await (const entry of handle.values()) {
+            if (!includeHidden && entry.name.startsWith(".")) continue;
+
+            const fullPath = currentPath
+              ? `${currentPath}/${entry.name}`
+              : entry.name;
+
+            items.push({
+              name: entry.name,
+              path: fullPath,
+              type: entry.kind === "directory" ? "directory" : "file",
+            });
+
+            if (recursive && entry.kind === "directory" && depth < maxDepth) {
+              const subItems = await listDir(entry, fullPath, depth + 1);
+              items.push(...subItems);
+            }
+          }
+          return items;
+        };
+
+        const contents = await listDir(rootHandle, cleanPath, 0);
+        const files = contents.filter((item) => item.type === "file");
+        const directories = contents.filter(
+          (item) => item.type === "directory"
+        );
+
+        return {
+          success: true,
+          dirPath,
+          totalItems: contents.length,
+          fileCount: files.length,
+          directoryCount: directories.length,
+          contents,
+          files,
+          directories,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: `Web List Error: ${err.message}`,
+        };
+      }
+    }
 
     try {
       const pathExists = await exists(dirPath);

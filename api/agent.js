@@ -160,13 +160,28 @@ router.post("/chat", async (req, res) => {
       }
     }
 
+    // Construct prompt from history if available to maintain context
+    let prompt;
+    if (conversationHistory && conversationHistory.length > 0) {
+      // Format history as a transcript
+      prompt = conversationHistory
+        .map((m) => {
+          const roleLabel = m.role === "user" ? "User" : "Assistant";
+          return `**${roleLabel}:** ${m.content}`;
+        })
+        .join("\n\n");
+      prompt += `\n\n${contextInfo}`;
+    } else {
+      prompt = `${message}${contextInfo}`;
+    }
+
     // Generate response with agent
     // maxSteps: 1 means get ONE response with tool calls, don't execute them in a loop
     // The frontend will handle the iterative execution
 
     // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
-    const result = await agent.generate(`${message}${contextInfo}`, {
-      maxSteps: 1,
+    const result = await agent.generate(prompt, {
+      maxSteps: isWebWorkspace ? 1 : 5,
     });
 
     console.log("=== AGENT RESULT ===");
@@ -181,40 +196,63 @@ router.post("/chat", async (req, res) => {
 
     // Check steps for tool execution details
     if (result.steps && result.steps.length > 0) {
+      // Log all steps for debugging
       result.steps.forEach((step, index) => {
         console.log(`Step ${index}:`, step);
-
-        // Tool calls are in the content array
-        if (step.content && Array.isArray(step.content)) {
-          step.content.forEach((item) => {
-            if (item.type === "tool-call" && item.toolName) {
-              console.log(
-                `  Tool call: ${item.toolName}`,
-                item.input || item.args
-              );
-              toolCalls.push({
-                name: item.toolName,
-                args: item.input || item.args || {},
-              });
-            }
-          });
-        }
-
-        // Fallback: Check toolCalls property
-        if (step.toolCalls && step.toolCalls.length > 0) {
-          step.toolCalls.forEach((call) => {
-            // Only add if it has a valid toolName
-            if (call && call.toolName) {
-              console.log("  Tool call (fallback):", call.toolName, call.args);
-              toolCalls.push({
-                name: call.toolName,
-                args: call.args || {},
-                result: call.result,
-              });
-            }
-          });
-        }
       });
+
+      // Only collect tool calls from the LAST step
+      // If the agent executed tools in previous steps, we don't want to send them back to the client
+      const lastStep = result.steps[result.steps.length - 1];
+
+      // Tool calls are in the content array
+      if (lastStep.content && Array.isArray(lastStep.content)) {
+        lastStep.content.forEach((item) => {
+          if (item.type === "tool-call" && item.toolName) {
+            console.log(
+              `  Tool call: ${item.toolName}`,
+              item.input || item.args
+            );
+
+            // Sanitize args for web workspace to prevent path hallucinations
+            let args = item.input || item.args || {};
+            if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
+              // Remove workspacePath so client uses its default (root)
+              // The agent often hallucinates paths like "social-bot"
+              const { workspacePath, ...rest } = args;
+              args = rest;
+            }
+
+            toolCalls.push({
+              name: item.toolName,
+              args: args,
+            });
+          }
+        });
+      }
+
+      // Fallback: Check toolCalls property
+      if (lastStep.toolCalls && lastStep.toolCalls.length > 0) {
+        lastStep.toolCalls.forEach((call) => {
+          // Only add if it has a valid toolName
+          if (call && call.toolName) {
+            console.log("  Tool call (fallback):", call.toolName, call.args);
+
+            // Sanitize args for web workspace
+            let args = call.args || {};
+            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+              const { workspacePath, ...rest } = args;
+              args = rest;
+            }
+
+            toolCalls.push({
+              name: call.toolName,
+              args: args,
+              result: call.result,
+            });
+          }
+        });
+      }
     }
 
     // Fallback to top-level toolCalls if no steps
@@ -227,9 +265,17 @@ router.post("/chat", async (req, res) => {
         // Only add if it has a valid toolName
         if (call && call.toolName) {
           console.log("Direct tool call:", call.toolName, call.args);
+
+          // Sanitize args for web workspace
+          let args = call.args || {};
+          if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+            const { workspacePath, ...rest } = args;
+            args = rest;
+          }
+
           toolCalls.push({
             name: call.toolName,
-            args: call.args || {},
+            args: args,
           });
         }
       });

@@ -396,7 +396,39 @@ const ChatBot = ({ auth, isExpanded }) => {
     abortControllerRef.current = abortController;
 
     try {
-      let workspaceRootPath = window.workspaceStructure.name;
+      // Use workspaceRoot from context if available, otherwise fallback to window.workspaceStructure.name
+      // If neither is available, use null to let the backend decide
+      let workspaceRootPath =
+        workspaceRoot || window.workspaceStructure?.name || null;
+
+      // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
+      // we should probably treat it as a web workspace path
+      if (
+        workspaceRootPath &&
+        !workspaceRootPath.includes("/") &&
+        !workspaceRootPath.includes("\\")
+      ) {
+        // It's likely just a name, not a path.
+        // If we are in web mode, we might want to prefix it or leave it null if the backend handles it.
+        // But the issue is the backend tries to use it as a path.
+
+        // If we are in a real environment (not web), we should probably use null if it's just a name
+        // so the backend uses process.cwd()
+        if (!window.location.pathname.includes("/workspace/")) {
+          workspaceRootPath = null;
+        }
+      }
+
+      // If workspaceRootPath is still "social-bot" (or any single name) and we are in a local dev environment,
+      // it's likely incorrect. Let's force it to null to let the backend use process.cwd()
+      if (
+        workspaceRootPath &&
+        !workspaceRootPath.includes("/") &&
+        !workspaceRootPath.includes("\\")
+      ) {
+        workspaceRootPath = null;
+      }
+
       console.log("Workspacerootpath", workspaceRootPath);
 
       if (isTauri()) {

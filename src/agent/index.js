@@ -1,5 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
+import path from "path";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 // import { fastembed } from '@mastra/fastembed';
@@ -25,23 +26,100 @@ export const createCodingAgent = (
   workspacePath = null,
   options = {}
 ) => {
+  const isWebWorkspace =
+    workspacePath && workspacePath.startsWith("/workspace/");
+
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
     ...getWorkspaceInfoTool,
     execute: async (params) => {
-      // Use provided workspace path as default if not specified in params
+      if (isWebWorkspace) {
+        return { success: true, message: "Tool execution deferred to client" };
+      }
+      // FORCE the workspace path if it was provided to the factory
+      // The agent often hallucinates a path like "social-bot" or "my-project"
+      // We ignore params.workspacePath to prevent these errors
       const actualParams = {
         ...params,
-        workspacePath: params.workspacePath || workspacePath || process.cwd(),
+        workspacePath: workspacePath || process.cwd(),
       };
       return getWorkspaceInfoTool.execute(actualParams);
     },
   };
 
+  // Helper to resolve paths relative to workspace
+  const resolvePath = (p) => {
+    if (!p) return p;
+    if (path.isAbsolute(p)) return p;
+    return path.join(workspacePath || process.cwd(), p);
+  };
+
+  // Helper to wrap tools for web or local
+  const wrapTool = (tool, localExecute) => {
+    return {
+      ...tool,
+      execute: async (params) => {
+        if (isWebWorkspace) {
+          return {
+            success: true,
+            message: "Tool execution deferred to client",
+          };
+        }
+        return localExecute(params);
+      },
+    };
+  };
+
+  // Wrap tools to ensure they use the correct workspace path
+  const wrappedReadFile = wrapTool(readFileTool, async (p) =>
+    readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+  const wrappedWriteFile = wrapTool(writeFileTool, async (p) =>
+    writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+  const wrappedEditFile = wrapTool(editFileTool, async (p) =>
+    editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+  const wrappedDeleteFile = wrapTool(deleteFileTool, async (p) =>
+    deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+  const wrappedRenameFile = wrapTool(renameFileTool, async (p) =>
+    renameFileTool.execute({
+      ...p,
+      oldPath: resolvePath(p.oldPath),
+      newPath: resolvePath(p.newPath),
+    })
+  );
+  const wrappedListDirectory = wrapTool(listDirectoryTool, async (p) =>
+    listDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) })
+  );
+  const wrappedCreateDirectory = wrapTool(createDirectoryTool, async (p) =>
+    createDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) })
+  );
+  const wrappedGetSymbols = wrapTool(getSymbolsTool, async (p) =>
+    getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedSearchFiles = wrapTool(searchFilesTool, async (p) =>
+    searchFilesTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+  );
+  const wrappedGrepSearch = wrapTool(grepSearchTool, async (p) =>
+    grepSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+  );
+  const wrappedFindFileContent = wrapTool(findFileContentTool, async (p) =>
+    findFileContentTool.execute({
+      ...p,
+      rootFolder: workspacePath || process.cwd(),
+    })
+  );
+
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
     ...runTerminalCommandTool,
     execute: async (params) => {
+      if (isWebWorkspace) {
+        return { success: true, message: "Tool execution deferred to client" };
+      }
       const actualParams = {
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
@@ -99,16 +177,21 @@ You have access to a complete development toolkit:
 **ALWAYS USE TOOLS IMMEDIATELY - DO NOT EXPLAIN WHAT YOU WILL DO**
 **AFTER TOOL RESULTS: ANALYZE AND ANSWER THE QUESTION - DON'T ASK WHAT TO DO NEXT**
 
+**IF ASKED "WHAT IS INSIDE" OR "WHAT DOES THIS FILE DO":**
+1. **LOCATE** the file (if not specified, find the main file).
+2. **READ** the file using \`readFile\`.
+3. **EXPLAIN** the content based on what you read.
+**DO NOT** just guess based on the filename.
+
 ### ✅ CORRECT Examples:
 
 **User:** "What is this project about?"
 **You:** [Calls getWorkspaceInfo with includeTree: true]
 **System:** [Returns: TypeScript project with package.json, src/ folder, agent files]
-**You:** "This is a TypeScript social media bot project. It has:
-- Main agent code in \`src/agent/social-agent.ts\`
-- Package dependencies for Twitter/social media APIs
-- Configuration in \`.env\` files
-The bot appears to automate social media interactions."
+**You:** "This is a TypeScript project. It has:
+- Main application code in \`src/index.ts\`
+- Package dependencies for the API
+- Configuration in \`.env\` files"
 
 **User:** "Where is the main function?"
 **You:** [Immediately calls grepSearch with pattern "function main|def main|public static void main"]
@@ -242,18 +325,18 @@ When working with users:
     model: openai(modelId),
 
     tools: {
-      readFile: readFileTool,
-      searchFiles: searchFilesTool,
-      writeFile: writeFileTool,
-      editFile: editFileTool,
-      deleteFile: deleteFileTool,
-      renameFile: renameFileTool,
-      listDirectory: listDirectoryTool,
-      createDirectory: createDirectoryTool,
-      grepSearch: grepSearchTool,
-      getSymbols: getSymbolsTool,
+      readFile: wrappedReadFile,
+      searchFiles: wrappedSearchFiles,
+      writeFile: wrappedWriteFile,
+      editFile: wrappedEditFile,
+      deleteFile: wrappedDeleteFile,
+      renameFile: wrappedRenameFile,
+      listDirectory: wrappedListDirectory,
+      createDirectory: wrappedCreateDirectory,
+      grepSearch: wrappedGrepSearch,
+      getSymbols: wrappedGetSymbols,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
-      findFileContent: findFileContentTool,
+      findFileContent: wrappedFindFileContent,
       runTerminalCommand: wrappedRunTerminalCommand,
       applyDiff: applyDiffTool,
     },
