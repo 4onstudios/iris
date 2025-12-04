@@ -64,6 +64,7 @@ const App = (props) => {
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [currentFile, setCurrentFile] = useState(null);
+  const [cursorInfo, setCursorInfo] = useState(null);
   const [isRestoringFiles, setIsRestoringFiles] = useState(true);
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
@@ -72,6 +73,24 @@ const App = (props) => {
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
   const { queryContext } = useSmartContext();
+  const { updateCurrentFile } = useWorkspace();
+
+  /* Sync current file with workspace context */
+  useEffect(() => {
+    console.log("🔄 Syncing currentFile to WorkspaceContext:", currentFile);
+    if (currentFile) {
+      updateCurrentFile(currentFile);
+    }
+  }, [currentFile, updateCurrentFile]);
+
+  /* Update cursor info separately to avoid triggering full re-sync */
+  useEffect(() => {
+    if (currentFile && cursorInfo) {
+      // Debounce cursor updates - only update context with cursor info
+      const fileWithCursor = { ...currentFile, cursorInfo };
+      updateCurrentFile(fileWithCursor);
+    }
+  }, [cursorInfo]);
 
   /* Save tabs when they change */
   useEffect(() => {
@@ -430,7 +449,10 @@ const App = (props) => {
       return;
     }
 
-    console.log("Current openTabs:", openTabs.map((t) => t.path));
+    console.log(
+      "Current openTabs:",
+      openTabs.map((t) => t.path)
+    );
 
     // Check if tab is already open
     const existingTab = openTabs.find((tab) => tab.path === path);
@@ -1100,8 +1122,9 @@ const App = (props) => {
 
               <div className="body">
                 <div
-                  className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                    }`}
+                  className={`main-content ${
+                    isTerminalOpen ? "with-terminal" : ""
+                  }`}
                 >
                   {isSidebarVisible && (
                     <ResizablePanel
@@ -1141,6 +1164,7 @@ const App = (props) => {
                       }
                       currentFile={currentFile}
                       onSaveFile={saveCurrentFile}
+                      onCursorMove={setCursorInfo}
                     />
                   </div>
 

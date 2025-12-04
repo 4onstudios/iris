@@ -57,6 +57,7 @@ const CodeEditor = ({
   onSuggestChanges,
   currentFile,
   onSaveFile,
+  onCursorMove,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const codeMirrorRef = useRef(null);
@@ -217,10 +218,12 @@ const CodeEditor = ({
     const selection = editor.getSelection();
     const doc = editor.getDoc();
 
-    setCursorPosition({
+    const position = {
       line: cursor.line + 1,
       col: cursor.ch + 1,
-    });
+    };
+
+    setCursorPosition(position);
 
     if (selection) {
       const lines = selection.split("\n").length;
@@ -233,6 +236,11 @@ const CodeEditor = ({
     }
 
     setTotalLines(doc.lineCount());
+
+    // Notify parent component about cursor movement
+    if (onCursorMove) {
+      onCursorMove(position);
+    }
   };
 
   // Add git change markers to gutter

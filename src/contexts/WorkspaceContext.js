@@ -13,6 +13,7 @@ export const useWorkspace = () => {
 export const WorkspaceProvider = ({ children }) => {
   const [workspaceRoot, setWorkspaceRoot] = useState(null);
   const [workspaceName, setWorkspaceName] = useState(null);
+  const [currentFile, setCurrentFile] = useState(null);
 
   const updateWorkspace = (path, name) => {
     setWorkspaceRoot(path);
@@ -20,9 +21,15 @@ export const WorkspaceProvider = ({ children }) => {
     console.log("✅ Workspace updated:", path);
   };
 
+  const updateCurrentFile = (file) => {
+    setCurrentFile(file);
+    console.log("📄 Current file updated:", file?.path || file?.name);
+  };
+
   const clearWorkspace = () => {
     setWorkspaceRoot(null);
     setWorkspaceName(null);
+    setCurrentFile(null);
   };
 
   return (
@@ -30,7 +37,9 @@ export const WorkspaceProvider = ({ children }) => {
       value={{
         workspaceRoot,
         workspaceName,
+        currentFile,
         updateWorkspace,
+        updateCurrentFile,
         clearWorkspace,
       }}
     >

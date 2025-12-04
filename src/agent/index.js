@@ -22,6 +22,7 @@ import getWorkspaceInfoTool from "./tools/getWorkspaceInfo.js";
 import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
 import findFileContentTool from "./tools/fileContent.js";
+import regexSearchTool from "./tools/regexSearch.js";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -145,6 +146,9 @@ export const createCodingAgent = (
       rootFolder: workspacePath || process.cwd(),
     })
   );
+  const wrappedRegexSearch = wrapTool(regexSearchTool, async (p) =>
+    regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+  );
 
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
@@ -187,6 +191,7 @@ You have access to a complete development toolkit:
   - **CORRECT:** \`{"includeTree": true}\` ✅ - Let the system use the current workspace
 - \`searchFiles\` - Find files by name pattern or glob
 - \`grepSearch\` - Search for text, code patterns, function names, or imports
+- \`regexSearch\` - Advanced regex search with agent recommendations - suggest patterns to find complex code issues, refactoring opportunities, or code smells
 - \`getSymbols\` - Extract functions, classes, methods, and variables from code
 
 ### **File Reading & Analysis**
@@ -367,6 +372,7 @@ When working with users:
       listDirectory: wrappedListDirectory,
       createDirectory: wrappedCreateDirectory,
       grepSearch: wrappedGrepSearch,
+      regexSearch: wrappedRegexSearch,
       getSymbols: wrappedGetSymbols,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
       findFileContent: wrappedFindFileContent,

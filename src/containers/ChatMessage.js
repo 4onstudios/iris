@@ -7,6 +7,9 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
 import RateLimitMessage from "./RateLimitMessage";
+import DiffSummary, { DiffSummaryGroup } from "../components/DiffSummary";
+import RegexSearchResults from "../components/RegexSearchResults";
+import ToolStatus, { ToolStatusGroup } from "../components/ToolStatus";
 
 import { Refresh } from "../components/icons";
 import { Integrate } from "../components/icons";
@@ -20,6 +23,8 @@ const ChatMessage = ({
   isComplete,
   isLastMessage,
   onRegenerateResponse,
+  toolResults,
+  onContinueAction,
 }) => {
   /* Utilities */
 
@@ -69,12 +74,149 @@ const ChatMessage = ({
     }
   };
 
+  const renderToolStatus = () => {
+    if (!toolResults || toolResults.length === 0) return null;
+
+    // Filter out tools that have completed and have results to show (diff, regex, etc.)
+    // Only show status for in-progress tools or completed simple tools
+    const toolsToShow = toolResults.filter((toolResult) => {
+      const result = toolResult.result;
+      const name = toolResult.name || toolResult.tool;
+
+      // Don't show status for tools that have rich UI components
+      if (name === "regexSearch" && result?.success && result.results) {
+        return false; // Will be shown by renderToolResults
+      }
+      if (name === "editFile" && result?.success && result.diff) {
+        return false; // Will be shown by renderToolResults
+      }
+      if (result?.files && Array.isArray(result.files)) {
+        return false; // Will be shown by renderToolResults
+      }
+
+      return true; // Show status for this tool
+    });
+
+    if (toolsToShow.length === 0) return null;
+
+    // Show executing tools with status indicators
+    const executingTools = toolsToShow.map((toolResult) => ({
+      name: toolResult.name || toolResult.tool,
+      args: toolResult.args,
+      isExecuting: !toolResult.result || isLoading,
+    }));
+
+    return <ToolStatusGroup tools={executingTools} />;
+  };
+
+  const renderToolResults = () => {
+    if (!toolResults || toolResults.length === 0) return null;
+
+    return toolResults.map((toolResult, index) => {
+      const result = toolResult.result;
+
+      // Check for regex search results
+      if (
+        toolResult.name === "regexSearch" &&
+        result?.success &&
+        result.results
+      ) {
+        return (
+          <RegexSearchResults
+            key={index}
+            results={result.results}
+            description={result.description}
+            pattern={result.pattern}
+            suggestedActions={result.suggestedActions}
+            onContinue={(action) => {
+              if (onContinueAction) {
+                onContinueAction(`Continue with: ${action}`, result);
+              }
+            }}
+            onSkip={() => {
+              if (onContinueAction) {
+                onContinueAction("Skip this suggestion", result);
+              }
+            }}
+          />
+        );
+      }
+
+      // Check for file edit results with diff information
+      if (toolResult.name === "editFile" && result?.success && result.diff) {
+        const linesAdded = (result.diff.match(/^\+/gm) || []).length;
+        const linesRemoved = (result.diff.match(/^-/gm) || []).length;
+
+        return (
+          <DiffSummary
+            key={index}
+            linesAdded={linesAdded}
+            linesRemoved={linesRemoved}
+            filePath={toolResult.args?.filePath || "unknown"}
+            diffContent={result.diff}
+            onAccept={(diff) => {
+              if (onContinueAction) {
+                onContinueAction("Accept changes", diff);
+              }
+            }}
+            onReject={(diff) => {
+              if (onContinueAction) {
+                onContinueAction("Revert changes", diff);
+              }
+            }}
+          />
+        );
+      }
+
+      // Check for multiple file edits
+      if (result?.files && Array.isArray(result.files)) {
+        const diffs = result.files.map((file) => ({
+          linesAdded: file.linesAdded || 0,
+          linesRemoved: file.linesRemoved || 0,
+          filePath: file.path,
+          diffContent: file.diff,
+          onAccept: (diff) => {
+            if (onContinueAction) {
+              onContinueAction("Accept changes", diff);
+            }
+          },
+          onReject: (diff) => {
+            if (onContinueAction) {
+              onContinueAction("Revert changes", diff);
+            }
+          },
+        }));
+
+        return (
+          <DiffSummaryGroup
+            key={index}
+            diffs={diffs}
+            onAcceptAll={(diffs) => {
+              if (onContinueAction) {
+                onContinueAction("Accept all changes", diffs);
+              }
+            }}
+            onRejectAll={(diffs) => {
+              if (onContinueAction) {
+                onContinueAction("Revert all changes", diffs);
+              }
+            }}
+          />
+        );
+      }
+
+      return null;
+    });
+  };
+
   /* Lifecycle Methods */
 
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
         {renderMessage()}
+        {renderToolStatus()}
+        {renderToolResults()}
         {renderRegenerateButton()}
       </div>
     </div>

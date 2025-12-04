@@ -17,7 +17,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 
 const ChatBot = ({ auth, isExpanded }) => {
-  const { workspaceRoot, workspaceName } = useWorkspace();
+  const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
   const [messages, setMessages] = useState([
     {
       message:
@@ -34,6 +34,55 @@ const ChatBot = ({ auth, isExpanded }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
+  const lastAddedFileRef = useRef(null);
+
+  // Auto-add current file to context when it changes
+  useEffect(() => {
+    console.log("🔍 CurrentFile changed:", currentFile?.path);
+    console.log("📋 Files in context count:", filesInContext.length);
+
+    if (currentFile && currentFile.path) {
+      // Avoid adding the same file multiple times
+      if (lastAddedFileRef.current === currentFile.path) {
+        console.log("⏭️ File already processed, updating cursor info only");
+        // Update the cursor info for existing file
+        setFilesInContext((prev) =>
+          prev.map((f) =>
+            f.path === currentFile.path
+              ? { ...f, cursorInfo: currentFile.cursorInfo }
+              : f
+          )
+        );
+        return;
+      }
+
+      // Check if file is already in context
+      const isAlreadyInContext = filesInContext.some(
+        (f) => f.path === currentFile.path
+      );
+
+      console.log("❓ Is already in context?", isAlreadyInContext);
+
+      if (!isAlreadyInContext) {
+        console.log(
+          "📌 Auto-adding current file to context:",
+          currentFile.path
+        );
+        lastAddedFileRef.current = currentFile.path;
+        setFilesInContext((prev) => [currentFile, ...prev]);
+      } else {
+        lastAddedFileRef.current = currentFile.path;
+        // Update cursor info for existing file
+        setFilesInContext((prev) =>
+          prev.map((f) =>
+            f.path === currentFile.path
+              ? { ...f, cursorInfo: currentFile.cursorInfo }
+              : f
+          )
+        );
+      }
+    }
+  }, [currentFile]);
 
   const scrollToBottom = () => {
     if (messagesEnd.current) {
@@ -175,6 +224,25 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.group(`🔧 Executing Tool: ${name}`);
           console.log("📥 Args:", args);
 
+          // Show tool execution status in real-time
+          const currentToolStatus = {
+            tool: name,
+            name: name,
+            args,
+            result: null, // Not completed yet
+          };
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: aiResponse,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+              toolResults: [...toolResults, currentToolStatus],
+            },
+          ]);
+
           let result;
 
           // Check if this is a tool that should be executed locally
@@ -244,6 +312,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
           toolResults.push({
             tool: name,
+            name: name,
             args,
             result,
           });
@@ -700,9 +769,15 @@ const ChatBot = ({ auth, isExpanded }) => {
     onSendMessage(lastQuery, true);
   };
 
+  const onContinueAction = (action, data) => {
+    console.log("Continue action:", action, data);
+    // Send the action as a new message to the AI
+    onSendMessage(action, false);
+  };
+
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
-      const { isUserSubmitted, message, isComplete, isLoading } =
+      const { isUserSubmitted, message, isComplete, isLoading, toolResults } =
         messagePayload;
 
       return (
@@ -713,6 +788,8 @@ const ChatBot = ({ auth, isExpanded }) => {
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
+          toolResults={toolResults}
+          onContinueAction={onContinueAction}
         >
           {message}
         </ChatMessage>
