@@ -39,10 +39,10 @@ function formatDirectoryTree(tree, prefix = "", isLast = true) {
 
 // POST /api/agent/chat - Send a message to the agent
 router.post("/chat", async (req, res) => {
-  console.log('🔍 === REQUEST RECEIVED ===');
-  console.log('Body keys:', Object.keys(req.body));
-  console.log('Message:', req.body.message?.substring(0, 100));
-  console.log('FilesInContext:', req.body.filesInContext);
+  console.log("🔍 === REQUEST RECEIVED ===");
+  console.log("Body keys:", Object.keys(req.body));
+  console.log("Message:", req.body.message?.substring(0, 100));
+  console.log("FilesInContext:", req.body.filesInContext);
 
   try {
     const {
@@ -52,10 +52,10 @@ router.post("/chat", async (req, res) => {
       filesInContext,
       workspaceRoot,
       workspaceStructure,
-      isTauri
+      isTauri,
     } = req.body;
 
-    console.log('📨 Request:', {
+    console.log("📨 Request:", {
       messageLength: message?.length,
       hasHistory: !!conversationHistory,
       historyLength: conversationHistory?.length || 0,
@@ -63,13 +63,11 @@ router.post("/chat", async (req, res) => {
     });
 
     // Build messages array - use history if available
-    let messages = conversationHistory || [
-      { role: 'user', content: message }
-    ];
+    let messages = conversationHistory || [{ role: "user", content: message }];
 
     // If Tauri mode, add note about tool execution
     if (isTauri) {
-      console.log('🖥️ Tauri mode - tools will be executed in frontend');
+      console.log("🖥️ Tauri mode - tools will be executed in frontend");
     }
 
     if (!message) {
@@ -164,8 +162,10 @@ router.post("/chat", async (req, res) => {
     }
 
     // Generate response with agent
+    // maxSteps: 1 means get ONE response with tool calls, don't execute them in a loop
+    // The frontend will handle the iterative execution
     const result = await agent.generate(`${message}${contextInfo}`, {
-      maxSteps: 10, // Allow multiple tool calls
+      maxSteps: 1,
     });
 
     console.log("=== AGENT RESULT ===");
@@ -234,7 +234,7 @@ router.post("/chat", async (req, res) => {
     res.json({
       success: true,
       response: responseText, // Use result.text, not aiResponse.content
-      toolCalls: toolCalls,   // Use the toolCalls array we built
+      toolCalls: toolCalls, // Use the toolCalls array we built
       model: modelId,
     });
   } catch (error) {
@@ -247,7 +247,8 @@ router.post("/chat", async (req, res) => {
     res.status(500).json({
       success: false,
       error: error.message || "Failed to generate response",
-      errorDetails: process.env.NODE_ENV === 'development' ? error.stack : undefined
+      errorDetails:
+        process.env.NODE_ENV === "development" ? error.stack : undefined,
     });
   }
 });

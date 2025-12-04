@@ -52,13 +52,13 @@ const ChatBot = ({ auth, isExpanded }) => {
     setMessages,
     newMessages
   ) => {
-    console.group('🤖 AI Conversation with Tool Execution');
+    console.group("🤖 AI Conversation with Tool Execution");
 
     let conversationMessages = [
       {
-        role: 'user',
+        role: "user",
         content: initialMessage,
-      }
+      },
     ];
 
     let continueLoop = true;
@@ -74,7 +74,8 @@ const ChatBot = ({ auth, isExpanded }) => {
         const response = await axios.post(
           "/api/agent/chat",
           {
-            message: conversationMessages[conversationMessages.length - 1].content,
+            message:
+              conversationMessages[conversationMessages.length - 1].content,
             conversationHistory: conversationMessages,
             modelId,
             filesInContext,
@@ -86,28 +87,28 @@ const ChatBot = ({ auth, isExpanded }) => {
         );
 
         if (!response.data.success) {
-          console.error('❌ API call failed');
+          console.error("❌ API call failed");
           return {
             success: false,
-            error: response.data.error || 'Unknown error',
+            error: response.data.error || "Unknown error",
           };
         }
 
         const { response: aiResponse, toolCalls } = response.data;
 
-        console.log('💬 AI Response:', aiResponse.substring(0, 100) + '...');
-        console.log('🔧 Tool Calls:', toolCalls?.length || 0);
+        console.log("💬 AI Response:", aiResponse.substring(0, 100) + "...");
+        console.log("🔧 Tool Calls:", toolCalls?.length || 0);
 
         // Add assistant response to history
         conversationMessages.push({
-          role: 'assistant',
+          role: "assistant",
           content: aiResponse,
           toolCalls: toolCalls || [],
         });
 
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
-          console.log('✅ No tool calls - conversation complete');
+          console.log("✅ No tool calls - conversation complete");
           continueLoop = false;
           console.groupEnd();
           return {
@@ -121,26 +122,29 @@ const ChatBot = ({ auth, isExpanded }) => {
         const toolResults = [];
 
         for (const toolCall of toolCalls) {
-
           // ✅ Validate tool call structure
-          if (!toolCall || !toolCall.name || typeof toolCall.name !== 'string') {
-            console.error('❌ Invalid tool call structure:', toolCall);
+          if (
+            !toolCall ||
+            !toolCall.name ||
+            typeof toolCall.name !== "string"
+          ) {
+            console.error("❌ Invalid tool call structure:", toolCall);
             continue; // Skip invalid tool calls
           }
 
           const { name, args } = toolCall;
           console.group(`🔧 Executing Tool: ${name}`);
-          console.log('📥 Args:', args);
+          console.log("📥 Args:", args);
 
           let result;
 
           if (isTauri() && TAURI_LOCAL_TOOLS.includes(name)) {
-            console.log('🖥️ Executing in Tauri frontend...');
+            console.log("🖥️ Executing in Tauri frontend...");
 
             if (tauriTools[name]) {
               result = await tauriTools[name](args || {});
-              console.log('✅ Tool executed');
-              console.log('📤 Result:', result);
+              console.log("✅ Tool executed");
+              console.log("📤 Result:", result);
             } else {
               result = {
                 success: false,
@@ -176,19 +180,28 @@ const ChatBot = ({ auth, isExpanded }) => {
         ]);
 
         // Add tool results to conversation
-        const toolResultsMessage = toolResults.map(tr =>
-          `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
-        ).join('\n\n');
+        const toolResultsMessage = toolResults
+          .map(
+            (tr) =>
+              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
+          )
+          .join("\n\n");
 
         conversationMessages.push({
-          role: 'user',
+          role: "user",
           content: `Tool execution results:\n\n${toolResultsMessage}`,
         });
 
-        console.log('🔄 Continuing conversation with tool results...');
+        // Check if we should continue based on tool results
+        const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
+        if (allToolsFailed) {
+          console.warn("⚠️ All tools failed - stopping conversation");
+          break;
+        }
 
+        console.log("🔄 Continuing conversation with tool results...");
       } catch (error) {
-        console.error('❌ Error in conversation loop:', error);
+        console.error("❌ Error in conversation loop:", error);
         console.groupEnd();
         return {
           success: false,
@@ -198,7 +211,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
 
     if (iterationCount >= maxIterations) {
-      console.warn('⚠️ Max iterations reached');
+      console.warn("⚠️ Max iterations reached");
     }
 
     console.groupEnd();
@@ -206,7 +219,10 @@ const ChatBot = ({ auth, isExpanded }) => {
     const finalMessage = conversationMessages[conversationMessages.length - 1];
     return {
       success: true,
-      response: finalMessage.role === 'assistant' ? finalMessage.content : 'Max iterations reached',
+      response:
+        finalMessage.role === "assistant"
+          ? finalMessage.content
+          : "Max iterations reached",
       conversationHistory: conversationMessages,
     };
   };
@@ -230,15 +246,15 @@ const ChatBot = ({ auth, isExpanded }) => {
   };
 
   const onSendMessage = async (message, isRegeneration = false) => {
-    console.group('🚀 onSendMessage Called');
-    console.log('📝 Message:', message);
-    console.log('🔄 Is Regeneration:', isRegeneration);
-    console.log('👤 Auth Status:', auth.isAuthenticated);
+    console.group("🚀 onSendMessage Called");
+    console.log("📝 Message:", message);
+    console.log("🔄 Is Regeneration:", isRegeneration);
+    console.log("👤 Auth Status:", auth.isAuthenticated);
 
     const { isAuthenticated } = auth;
 
     if (!isAuthenticated) {
-      console.warn('⚠️ User not authenticated - showing login message');
+      console.warn("⚠️ User not authenticated - showing login message");
       setMessages([
         ...messages,
         { message, isUserSubmitted: true, isComplete: true },
@@ -252,30 +268,30 @@ const ChatBot = ({ auth, isExpanded }) => {
       return;
     }
 
-    console.log('✅ User authenticated - proceeding...');
+    console.log("✅ User authenticated - proceeding...");
 
     const newMessages = isRegeneration
       ? [
-        ...messages.slice(0, messages.length - 1),
-        {
-          message: "",
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-        },
-      ]
+          ...messages.slice(0, messages.length - 1),
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ]
       : [
-        ...messages,
-        { message, isUserSubmitted: true, isComplete: false },
-        {
-          message: "",
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-        },
-      ];
+          ...messages,
+          { message, isUserSubmitted: true, isComplete: false },
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ];
 
-    console.log('📨 New messages array length:', newMessages.length);
+    console.log("📨 New messages array length:", newMessages.length);
 
     setMessages(newMessages);
     setIsGenerating(true);
@@ -292,7 +308,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         const savedPath = localStorage.getItem("tauriDirectoryPath");
         if (savedPath) {
           workspaceRootPath = savedPath;
-          console.log('🖥️ Using Tauri workspace path from localStorage:', savedPath);
+          console.log(
+            "🖥️ Using Tauri workspace path from localStorage:",
+            savedPath
+          );
         }
       }
 
@@ -300,23 +319,26 @@ const ChatBot = ({ auth, isExpanded }) => {
         workspaceRootPath = "/Users/uka.osim/iris";
       }
 
-      console.group('📂 Workspace & Files Context');
-      console.log('📁 Workspace Root:', workspaceRootPath);
-      console.log('🖥️ Is Tauri:', isTauri());
-      console.log('📋 User-selected files:', filesInContext.length, 'files');
+      console.group("📂 Workspace & Files Context");
+      console.log("📁 Workspace Root:", workspaceRootPath);
+      console.log("🖥️ Is Tauri:", isTauri());
+      console.log("📋 User-selected files:", filesInContext.length, "files");
 
       // ✅ Process user-selected files from context panel
       const filesWithContent = [];
 
-      if (workspaceRoot && (workspaceRoot.startsWith("/workspace/") || isTauri())) {
-        console.group('🔍 Reading user-selected files...');
+      if (
+        workspaceRoot &&
+        (workspaceRoot.startsWith("/workspace/") || isTauri())
+      ) {
+        console.group("🔍 Reading user-selected files...");
 
         for (const file of filesInContext) {
           console.group(`📄 Processing: ${file.name}`);
 
           // If file already has content, use it
           if (file.content) {
-            console.log('✅ Already has content');
+            console.log("✅ Already has content");
             filesWithContent.push({
               name: file.name,
               path: file.path,
@@ -332,7 +354,11 @@ const ChatBot = ({ auth, isExpanded }) => {
             try {
               const { readTextFile } = await import("@tauri-apps/plugin-fs");
               const content = await readTextFile(file.path);
-              console.log('✅ Tauri file read successfully:', content.length, 'chars');
+              console.log(
+                "✅ Tauri file read successfully:",
+                content.length,
+                "chars"
+              );
 
               filesWithContent.push({
                 name: file.name,
@@ -341,7 +367,7 @@ const ChatBot = ({ auth, isExpanded }) => {
                 size: content.length,
               });
             } catch (err) {
-              console.error('❌ Failed to read Tauri file:', err);
+              console.error("❌ Failed to read Tauri file:", err);
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
@@ -354,16 +380,20 @@ const ChatBot = ({ auth, isExpanded }) => {
           }
 
           // Web mode: read from file handle
-          console.log('Path:', file.path);
-          console.log('Has handle:', !!file.handle);
+          console.log("Path:", file.path);
+          console.log("Has handle:", !!file.handle);
 
           if (file.handle && typeof file.handle.getFile === "function") {
             try {
               const fileObj = await file.handle.getFile();
-              console.log('📥 File object retrieved, size:', fileObj.size);
+              console.log("📥 File object retrieved, size:", fileObj.size);
 
               const content = await fileObj.text();
-              console.log('✅ Content read successfully, length:', content.length, 'chars');
+              console.log(
+                "✅ Content read successfully, length:",
+                content.length,
+                "chars"
+              );
 
               filesWithContent.push({
                 name: file.name,
@@ -372,7 +402,7 @@ const ChatBot = ({ auth, isExpanded }) => {
                 size: content.length,
               });
             } catch (err) {
-              console.error('❌ Failed to read file:', err);
+              console.error("❌ Failed to read file:", err);
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
@@ -381,16 +411,21 @@ const ChatBot = ({ auth, isExpanded }) => {
               });
             }
           } else {
-            console.warn('⚠️ No valid handle for file');
+            console.warn("⚠️ No valid handle for file");
             filesWithContent.push(file);
           }
           console.groupEnd();
         }
 
-        console.log('✅ User-selected files with content:', filesWithContent.length);
+        console.log(
+          "✅ User-selected files with content:",
+          filesWithContent.length
+        );
         console.groupEnd();
       } else {
-        console.log('ℹ️ Not a web/Tauri workspace - using filesInContext as-is');
+        console.log(
+          "ℹ️ Not a web/Tauri workspace - using filesInContext as-is"
+        );
         filesWithContent.push(...filesInContext);
       }
 
@@ -399,7 +434,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       const structure = window.workspaceStructure;
 
       if (structure) {
-        console.log('📊 Building workspace structure tree (names only)');
+        console.log("📊 Building workspace structure tree (names only)");
 
         const formatTree = (node, prefix = "", isLast = true, depth = 0) => {
           if (!node || depth > 4) return "";
@@ -418,7 +453,12 @@ const ChatBot = ({ auth, isExpanded }) => {
               return a.type === "folder" ? -1 : 1;
             });
             sorted.forEach((child, index) => {
-              result += formatTree(child, prefix + extension, index === sorted.length - 1, depth + 1);
+              result += formatTree(
+                child,
+                prefix + extension,
+                index === sorted.length - 1,
+                depth + 1
+              );
             });
           }
           return result;
@@ -431,7 +471,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         };
       }
 
-      console.log('📊 Workspace structure info:', {
+      console.log("📊 Workspace structure info:", {
         hasStructure: !!workspaceStructureInfo,
         treeLength: workspaceStructureInfo?.tree?.length || 0,
       });
@@ -457,15 +497,18 @@ const ChatBot = ({ auth, isExpanded }) => {
         // Show tool execution history
         if (result.conversationHistory) {
           const toolExecutions = result.conversationHistory
-            .filter(msg => msg.toolCalls && msg.toolCalls.length > 0)
-            .flatMap(msg => msg.toolCalls);
+            .filter((msg) => msg.toolCalls && msg.toolCalls.length > 0)
+            .flatMap((msg) => msg.toolCalls);
 
           if (toolExecutions.length > 0) {
             responseText += "\n\n---\n\n**🔧 Tools Executed:**\n";
             toolExecutions.forEach((tool) => {
               responseText += `\n- **${tool.name}**`;
               if (tool.args) {
-                responseText += ` \`${JSON.stringify(tool.args).substring(0, 100)}\``;
+                responseText += ` \`${JSON.stringify(tool.args).substring(
+                  0,
+                  100
+                )}\``;
               }
             });
           }
@@ -483,14 +526,13 @@ const ChatBot = ({ auth, isExpanded }) => {
       } else {
         throw new Error(result.error);
       }
-
     } catch (error) {
-      console.group('❌ Error Caught');
-      console.error('Error type:', error.name);
-      console.error('Error message:', error.message);
+      console.group("❌ Error Caught");
+      console.error("Error type:", error.name);
+      console.error("Error message:", error.message);
 
       if (axios.isCancel(error) || error.name === "CanceledError") {
-        console.warn('🛑 Request was cancelled by user');
+        console.warn("🛑 Request was cancelled by user");
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
@@ -501,14 +543,19 @@ const ChatBot = ({ auth, isExpanded }) => {
           },
         ]);
       } else {
-        console.error('💥 Unexpected error:', error);
-        console.error('Response data:', error.response?.data);
-        console.error('Status code:', error.response?.status);
+        console.error("💥 Unexpected error:", error);
+        console.error("Response data:", error.response?.data);
+        console.error("Status code:", error.response?.status);
 
-        let errorMessage = `Error: ${error.response?.data?.error || error.message || "Failed to generate response"}`;
+        let errorMessage = `Error: ${
+          error.response?.data?.error ||
+          error.message ||
+          "Failed to generate response"
+        }`;
 
         if (error.response?.status === 413) {
-          errorMessage += "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
+          errorMessage +=
+            "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
         }
 
         setMessages([
@@ -523,10 +570,10 @@ const ChatBot = ({ auth, isExpanded }) => {
       }
       console.groupEnd();
     } finally {
-      console.log('🏁 Cleaning up...');
+      console.log("🏁 Cleaning up...");
       setIsGenerating(false);
       abortControllerRef.current = null;
-      console.log('✅ Cleanup complete');
+      console.log("✅ Cleanup complete");
       console.groupEnd();
     }
   };
