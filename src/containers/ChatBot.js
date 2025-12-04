@@ -46,32 +46,60 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
+        // Remove any previously auto-added files (isAuto: true)
+        // BUT keep the current file if it was already there (even if it was auto)
+        // to preserve its position or just update it.
+        // Actually, simpler logic:
+        // 1. Filter out any existing file that is `isAuto: true` AND is NOT the current file.
+        // 2. If the current file is already in the list (manual or auto), update it.
+        // 3. If not, add it as `isAuto: true`.
+
         const existingIndex = prev.findIndex(
           (f) => f.path === currentFile.path
         );
 
-        if (existingIndex === -1) {
-          console.log(
-            "📌 Auto-adding current file to context:",
-            currentFile.path
-          );
-          return [currentFile, ...prev];
-        } else {
-          // Update cursor info for existing file if changed
+        let newFiles = [...prev];
+
+        // Remove other auto-added files
+        newFiles = newFiles.filter(
+          (f) => !f.isAuto || f.path === currentFile.path
+        );
+
+        if (existingIndex !== -1) {
+          // File exists - update it
+          // If it was manual, it stays manual (undefined isAuto).
+          // If it was auto, it stays auto.
+          // We just update cursor info.
           const existingFile = prev[existingIndex];
+
+          // Check if we need to update cursor info
           if (
             existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
-            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col
+            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
+            existingFile.cursorInfo?.startLine !==
+              currentFile.cursorInfo?.startLine ||
+            existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
             console.log("📝 Updating cursor info for:", currentFile.path);
-            const newFiles = [...prev];
-            newFiles[existingIndex] = {
-              ...existingFile,
-              cursorInfo: currentFile.cursorInfo,
-            };
-            return newFiles;
+            // We need to find the index in the filtered list (newFiles)
+            const newIndex = newFiles.findIndex(
+              (f) => f.path === currentFile.path
+            );
+            if (newIndex !== -1) {
+              newFiles[newIndex] = {
+                ...newFiles[newIndex],
+                cursorInfo: currentFile.cursorInfo,
+              };
+            }
           }
-          return prev; // No change needed
+          return newFiles;
+        } else {
+          // File does not exist - add it as auto
+          console.log(
+            "📌 Auto-adding current file to context (auto):",
+            currentFile.path
+          );
+          return [{ ...currentFile, isAuto: true }, ...newFiles];
         }
       });
     }

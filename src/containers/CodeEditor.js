@@ -223,6 +223,17 @@ const CodeEditor = ({
       col: cursor.ch + 1,
     };
 
+    // Calculate start and end lines
+    let startLine = cursor.line + 1;
+    let endLine = cursor.line + 1;
+
+    if (editor.somethingSelected()) {
+      const sel = editor.listSelections()[0]; // Get primary selection
+      // CodeMirror lines are 0-indexed, we want 1-indexed
+      startLine = Math.min(sel.anchor.line, sel.head.line) + 1;
+      endLine = Math.max(sel.anchor.line, sel.head.line) + 1;
+    }
+
     setCursorPosition(position);
 
     if (selection) {
@@ -239,7 +250,11 @@ const CodeEditor = ({
 
     // Notify parent component about cursor movement
     if (onCursorMove) {
-      onCursorMove(position);
+      onCursorMove({
+        ...position,
+        startLine,
+        endLine,
+      });
     }
   };
 

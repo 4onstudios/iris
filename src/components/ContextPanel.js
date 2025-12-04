@@ -300,7 +300,12 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
                         className="file-line-info"
                         title={`Line ${file.cursorInfo.line}, Column ${file.cursorInfo.col}`}
                       >
-                        :{file.cursorInfo.line}
+                        :
+                        {file.cursorInfo.startLine &&
+                        file.cursorInfo.endLine &&
+                        file.cursorInfo.startLine !== file.cursorInfo.endLine
+                          ? `${file.cursorInfo.startLine}-${file.cursorInfo.endLine}`
+                          : file.cursorInfo.line}
                       </span>
                     )}
                     {file.type === "image" ? (
