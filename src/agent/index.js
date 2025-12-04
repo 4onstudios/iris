@@ -18,6 +18,7 @@ import renameFileTool from "./tools/renameFile.js";
 import getWorkspaceInfoTool from "./tools/getWorkspaceInfo.js";
 import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
+import findFileContentTool from "./tools/fileContent.js";
 
 export const createCodingAgent = (
   modelId = "gpt-4o",
@@ -73,6 +74,7 @@ AVAILABLE TOOLS:
 - grepSearch: Search file contents
 - getSymbols: Extract code symbols
 - getWorkspaceInfo: Get workspace overview (ONLY call once per conversation)
+- findFileContent: Find and read a specific file by name (works in both filesystem and web mode)
 - runTerminalCommand: Execute shell commands
 - applyDiff: Apply diff patches
 
@@ -104,6 +106,7 @@ DO NOT call getWorkspaceInfo multiple times in a row!`,
       grepSearch: grepSearchTool,
       getSymbols: getSymbolsTool,
       getWorkspaceInfo: wrappedGetWorkspaceInfo,
+      findFileContent: findFileContentTool,
       runTerminalCommand: wrappedRunTerminalCommand,
       applyDiff: applyDiffTool,
     },

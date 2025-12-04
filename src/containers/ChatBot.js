@@ -138,23 +138,36 @@ const ChatBot = ({ auth, isExpanded }) => {
 
           let result;
 
-          if (isTauri() && TAURI_LOCAL_TOOLS.includes(name)) {
-            console.log("🖥️ Executing in Tauri frontend...");
+          // Check if this is a tool that should be executed locally
+          // In web mode OR Tauri mode, certain tools must run on the frontend
+          const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
 
-            if (tauriTools[name]) {
-              result = await tauriTools[name](args || {});
-              console.log("✅ Tool executed");
-              console.log("📤 Result:", result);
-            } else {
-              result = {
-                success: false,
-                error: `Tool ${name} not implemented in Tauri mode`,
-              };
-            }
+          if (shouldExecuteLocally && tauriTools[name]) {
+            console.log("🖥️ Executing tool locally on frontend...");
+
+            // Determine if we're in web mode (File System Access API)
+            // Web mode is when workspace uses /workspace/ path OR has directoryHandle
+            const isWebMode =
+              (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
+              (typeof window !== "undefined" && window.directoryHandle);
+
+            // Add isWebMode flag dynamically for tools that need it
+            const enhancedArgs = {
+              ...(args || {}),
+              isWebMode,
+            };
+
+            console.log("🌐 isWebMode:", isWebMode);
+            console.log("🚀 Executing:", name);
+
+            result = await tauriTools[name](enhancedArgs);
+            console.log("✅ Tool executed");
+            console.log("📤 Result:", result);
           } else {
+            console.log("⚠️ Tool not available for local execution:", name);
             result = {
-              success: true,
-              note: `Tool ${name} should have been executed on backend`,
+              success: false,
+              error: `Tool ${name} is not available for execution in this environment`,
             };
           }
 

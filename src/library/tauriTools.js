@@ -1,4 +1,12 @@
-import { readTextFile, readDir, exists, writeTextFile, mkdir, remove, rename as renameFile } from "@tauri-apps/plugin-fs";
+import {
+  readTextFile,
+  readDir,
+  exists,
+  writeTextFile,
+  mkdir,
+  remove,
+  rename as renameFile,
+} from "@tauri-apps/plugin-fs";
 
 export const tauriTools = {
   async readFile(args) {
@@ -9,14 +17,14 @@ export const tauriTools = {
         success: true,
         filePath,
         content,
-        size: content.length
+        size: content.length,
       };
     } catch (err) {
       return {
         success: false,
         error: err.message,
-        filePath
-      }
+        filePath,
+      };
     }
   },
 
@@ -24,9 +32,9 @@ export const tauriTools = {
     const { filePath, content, createDirectories = true } = args;
     try {
       if (createDirectories) {
-        const dir = filePath.substring(0, filePath.lastIndexOf('/'));
+        const dir = filePath.substring(0, filePath.lastIndexOf("/"));
         if (dir) {
-          await mkdir(dir, { recursive: true }).catch(() => { });
+          await mkdir(dir, { recursive: true }).catch(() => {});
         }
       }
       await writeTextFile(filePath, content);
@@ -36,26 +44,31 @@ export const tauriTools = {
         filePath,
         size: content.length,
         message: "File written successfully",
-      }
+      };
     } catch (err) {
       return {
         success: false,
         error: err.message,
-        filePath
-      }
+        filePath,
+      };
     }
   },
 
   async listDirectory(args) {
-    const { dirPath, recursive = false, includeHidden = false, maxDepth = 3 } = args;
+    const {
+      dirPath,
+      recursive = false,
+      includeHidden = false,
+      maxDepth = 3,
+    } = args;
 
     try {
       const pathExists = await exists(dirPath);
       if (!pathExists) {
         return {
           success: false,
-          error: `Directory not found: ${dirPath}`
-        }
+          error: `Directory not found: ${dirPath}`,
+        };
       }
 
       const listDir = async (path, depth = 0) => {
@@ -65,17 +78,17 @@ export const tauriTools = {
         const items = [];
 
         for (const entry of entries) {
-          if (!includeHidden && entry.name.startsWith('.')) {
+          if (!includeHidden && entry.name.startsWith(".")) {
             continue;
           }
 
-          const fullPath = `${path}/${entry.name}`.replace(/\/+/g, '/');
+          const fullPath = `${path}/${entry.name}`.replace(/\/+/g, "/");
 
           items.push({
             name: entry.name,
             path: fullPath,
-            type: entry.isDirectory ? "directory" : "file"
-          })
+            type: entry.isDirectory ? "directory" : "file",
+          });
 
           if (recursive && entry.isDirectory && depth < maxDepth) {
             const subItems = await listDir(fullPath, depth + 1);
@@ -86,8 +99,8 @@ export const tauriTools = {
       };
 
       const contents = await listDir(dirPath);
-      const files = contents.filter(item = item.type === "file");
-      const directories = contents.filter(item => item.type === "directory");
+      const files = contents.filter((item = item.type === "file"));
+      const directories = contents.filter((item) => item.type === "directory");
 
       return {
         success: true,
@@ -97,13 +110,13 @@ export const tauriTools = {
         directoryCount: directories.length,
         contents,
         files,
-        directories
+        directories,
       };
     } catch (err) {
       return {
         success: false,
-        error: err.message
-      }
+        error: err.message,
+      };
     }
   },
 
@@ -113,7 +126,9 @@ export const tauriTools = {
     try {
       // If specific file path is provided
       if (filePath) {
-        const absolutePath = cwd ? `${cwd}/${filePath}`.replace(/\/+/g, '/') : filePath;
+        const absolutePath = cwd
+          ? `${cwd}/${filePath}`.replace(/\/+/g, "/")
+          : filePath;
 
         const pathExists = await exists(absolutePath);
         if (!pathExists) {
@@ -124,7 +139,7 @@ export const tauriTools = {
         }
 
         const content = await readTextFile(absolutePath);
-        const lines = content.split('\n');
+        const lines = content.split("\n");
 
         // If line range specified
         if (startLine !== undefined || endLine !== undefined) {
@@ -146,7 +161,7 @@ export const tauriTools = {
             startLine: start + 1,
             endLine: Math.min(end, lines.length),
             totalLines: lines.length,
-            content: selectedLines.join('\n'),
+            content: selectedLines.join("\n"),
             lines: selectedLines,
             size: content.length,
           };
@@ -172,10 +187,12 @@ export const tauriTools = {
             const matches = [];
 
             for (const entry of entries) {
-              const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, '/');
+              const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, "/");
 
               // Skip common ignore patterns
-              if (['node_modules', '.git', 'dist', 'build'].includes(entry.name)) {
+              if (
+                ["node_modules", ".git", "dist", "build"].includes(entry.name)
+              ) {
                 continue;
               }
 
@@ -184,13 +201,15 @@ export const tauriTools = {
                 matches.push(...subMatches);
               } else {
                 // Simple pattern matching
-                const matchPattern = pattern.replace(/\*\*/g, '.*').replace(/\*/g, '[^/]*');
+                const matchPattern = pattern
+                  .replace(/\*\*/g, ".*")
+                  .replace(/\*/g, "[^/]*");
                 const regex = new RegExp(matchPattern);
 
                 if (regex.test(entry.name) || regex.test(fullPath)) {
                   matches.push({
                     path: fullPath,
-                    relativePath: fullPath.replace(cwd, '').replace(/^\//, ''),
+                    relativePath: fullPath.replace(cwd, "").replace(/^\//, ""),
                     name: entry.name,
                   });
                 }
@@ -226,7 +245,13 @@ export const tauriTools = {
   },
 
   async grepSearch(args) {
-    const { searchText, filePattern = "**/*", cwd, caseSensitive = false, maxResults = 100 } = args;
+    const {
+      searchText,
+      filePattern = "**/*",
+      cwd,
+      caseSensitive = false,
+      maxResults = 100,
+    } = args;
 
     try {
       if (!searchText) {
@@ -237,8 +262,8 @@ export const tauriTools = {
       }
 
       const searchPattern = new RegExp(
-        searchText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-        caseSensitive ? 'g' : 'gi'
+        searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        caseSensitive ? "g" : "gi"
       );
 
       const results = [];
@@ -253,9 +278,11 @@ export const tauriTools = {
           for (const entry of entries) {
             if (totalMatches >= maxResults) break;
 
-            const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, '/');
+            const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, "/");
 
-            if (['node_modules', '.git', 'dist', 'build'].includes(entry.name)) {
+            if (
+              ["node_modules", ".git", "dist", "build"].includes(entry.name)
+            ) {
               continue;
             }
 
@@ -264,7 +291,7 @@ export const tauriTools = {
             } else {
               try {
                 const content = await readTextFile(fullPath);
-                const lines = content.split('\n');
+                const lines = content.split("\n");
                 const fileMatches = [];
 
                 for (let i = 0; i < lines.length; i++) {
@@ -277,7 +304,7 @@ export const tauriTools = {
                     fileMatches.push({
                       lineNumber: i + 1,
                       line: line,
-                      matches: matches.map(m => ({
+                      matches: matches.map((m) => ({
                         text: m[0],
                         index: m.index,
                       })),
@@ -289,7 +316,7 @@ export const tauriTools = {
                 if (fileMatches.length > 0) {
                   results.push({
                     file: fullPath,
-                    relativePath: fullPath.replace(cwd, '').replace(/^\//, ''),
+                    relativePath: fullPath.replace(cwd, "").replace(/^\//, ""),
                     matchCount: fileMatches.length,
                     matches: fileMatches,
                   });
@@ -325,20 +352,72 @@ export const tauriTools = {
   },
 
   async getWorkspaceInfo(args) {
-    const { workspacePath, includeTree = false, maxDepth = 3 } = args;
+    const {
+      workspacePath,
+      includeTree = false,
+      maxDepth = 3,
+      isWebMode = false,
+    } = args;
 
-    console.group('🔧 getWorkspaceInfo Tool');
-    console.log('📁 Workspace Path:', workspacePath);
-    console.log('🌳 Include Tree:', includeTree);
+    console.group("🔧 getWorkspaceInfo Tool");
+    console.log("📁 Workspace Path:", workspacePath);
+    console.log("🌳 Include Tree:", includeTree);
+    console.log("🌐 Web Mode:", isWebMode);
 
     try {
-      // ✅ Check if path exists
-      console.log('🔍 Checking if path exists...');
+      // ✅ WEB MODE: Use window.workspaceStructure
+      if (
+        isWebMode &&
+        typeof window !== "undefined" &&
+        window.workspaceStructure
+      ) {
+        console.log("🌐 Using web workspace structure");
+
+        const structure = window.workspaceStructure;
+
+        // Count files and directories
+        let fileCount = 0;
+        let dirCount = 0;
+
+        const countItems = (node) => {
+          if (node.type === "file") {
+            fileCount++;
+          } else if (node.type === "folder") {
+            dirCount++;
+            if (node.children) {
+              node.children.forEach(countItems);
+            }
+          }
+        };
+
+        if (structure.children) {
+          structure.children.forEach(countItems);
+        }
+
+        console.log(
+          `✅ Web workspace: ${dirCount} directories, ${fileCount} files`
+        );
+        console.groupEnd();
+
+        return {
+          success: true,
+          workspacePath: structure.path || structure.name,
+          workspaceName: structure.name,
+          fileCount,
+          dirCount,
+          directoryTree: includeTree ? structure.children : null,
+          projectTypes: [], // Could detect from file names
+          isWebWorkspace: true,
+        };
+      }
+
+      // ✅ TAURI/NATIVE MODE: Use file system APIs
+      console.log("🔍 Checking if path exists...");
       const pathExists = await exists(workspacePath);
-      console.log('📊 Path exists:', pathExists);
+      console.log("📊 Path exists:", pathExists);
 
       if (!pathExists) {
-        console.error('❌ Workspace path does not exist');
+        console.error("❌ Workspace path does not exist");
         console.groupEnd();
         return {
           success: false,
@@ -351,7 +430,7 @@ export const tauriTools = {
       let dirCount = 0;
 
       if (includeTree) {
-        console.log('🌲 Building directory tree...');
+        console.log("🌲 Building directory tree...");
 
         const buildTree = async (dir, depth = 0) => {
           if (depth > maxDepth) {
@@ -367,21 +446,24 @@ export const tauriTools = {
             const items = [];
 
             for (const entry of entries) {
-              if (entry.name.startsWith('.') ||
-                ['node_modules', 'dist', 'build', '.git'].includes(entry.name)) {
+              if (
+                entry.name.startsWith(".") ||
+                ["node_modules", "dist", "build", ".git"].includes(entry.name)
+              ) {
                 console.log(`  ⏭️ Skipping: ${entry.name}`);
                 continue;
               }
 
-              const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, '/');
+              const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, "/");
 
               if (entry.isDirectory) {
                 dirCount++;
-                const children = depth < maxDepth ? await buildTree(fullPath, depth + 1) : [];
+                const children =
+                  depth < maxDepth ? await buildTree(fullPath, depth + 1) : [];
                 items.push({
                   name: entry.name,
                   path: fullPath,
-                  type: 'directory',
+                  type: "directory",
                   children,
                 });
               } else {
@@ -389,7 +471,7 @@ export const tauriTools = {
                 items.push({
                   name: entry.name,
                   path: fullPath,
-                  type: 'file',
+                  type: "file",
                 });
               }
             }
@@ -402,12 +484,15 @@ export const tauriTools = {
         };
 
         tree = await buildTree(workspacePath);
-        console.log(`✅ Tree built: ${dirCount} directories, ${fileCount} files`);
+        console.log(
+          `✅ Tree built: ${dirCount} directories, ${fileCount} files`
+        );
       }
 
-      const workspaceName = workspacePath.split('/').pop() || workspacePath.split('\\').pop();
+      const workspaceName =
+        workspacePath.split("/").pop() || workspacePath.split("\\").pop();
 
-      console.log('✅ Success!');
+      console.log("✅ Success!");
       console.groupEnd();
 
       return {
@@ -419,9 +504,9 @@ export const tauriTools = {
         directoryTree: tree,
       };
     } catch (error) {
-      console.error('❌ getWorkspaceInfo error:', error);
-      console.error('Error message:', error.message);
-      console.error('Error stack:', error.stack);
+      console.error("❌ getWorkspaceInfo error:", error);
+      console.error("Error message:", error.message);
+      console.error("Error stack:", error.stack);
       console.groupEnd();
 
       return {
@@ -433,7 +518,14 @@ export const tauriTools = {
   },
 
   async editFile(args) {
-    const { filePath, oldContent, newContent, startLine, endLine, lineContent } = args;
+    const {
+      filePath,
+      oldContent,
+      newContent,
+      startLine,
+      endLine,
+      lineContent,
+    } = args;
 
     try {
       const pathExists = await exists(filePath);
@@ -460,7 +552,7 @@ export const tauriTools = {
       }
       // Mode 2: Replace by line numbers
       else if (startLine !== undefined && lineContent !== undefined) {
-        const lines = currentContent.split('\n');
+        const lines = currentContent.split("\n");
 
         if (startLine < 1 || startLine > lines.length) {
           return {
@@ -473,11 +565,12 @@ export const tauriTools = {
         const end = endLine !== undefined ? endLine : startLine;
 
         lines.splice(start, end - startLine + 1, lineContent);
-        updatedContent = lines.join('\n');
+        updatedContent = lines.join("\n");
       } else {
         return {
           success: false,
-          error: "Must provide either (oldContent + newContent) or (startLine + lineContent)",
+          error:
+            "Must provide either (oldContent + newContent) or (startLine + lineContent)",
         };
       }
 
@@ -537,9 +630,9 @@ export const tauriTools = {
       }
 
       // Create destination directory if needed
-      const destDir = newPath.substring(0, newPath.lastIndexOf('/'));
+      const destDir = newPath.substring(0, newPath.lastIndexOf("/"));
       if (destDir) {
-        await mkdir(destDir, { recursive: true }).catch(() => { });
+        await mkdir(destDir, { recursive: true }).catch(() => {});
       }
 
       await renameFile(oldPath, newPath);
@@ -592,7 +685,8 @@ export const tauriTools = {
     // Simplified version - full implementation would need a parser
     return {
       success: false,
-      error: "getSymbols not yet fully implemented in Tauri mode. Use readFile to view code.",
+      error:
+        "getSymbols not yet fully implemented in Tauri mode. Use readFile to view code.",
     };
   },
 
@@ -610,21 +704,162 @@ export const tauriTools = {
       error: "applyDiff not implemented. Use editFile instead.",
     };
   },
+
+  async findFileContent(args) {
+    const { rootFolder, fileName, isWebMode = false } = args;
+
+    // Web mode: Use File System Access API
+    if (
+      isWebMode &&
+      typeof window !== "undefined" &&
+      window.workspaceStructure
+    ) {
+      // Recursively search the workspace structure
+      const searchInStructure = (node, currentPath = "") => {
+        const nodePath = currentPath
+          ? `${currentPath}/${node.name}`
+          : node.name;
+
+        // Check if this is the file we're looking for
+        if (node.type === "file" && node.name === fileName) {
+          return {
+            found: true,
+            path: node.path || nodePath,
+            node: node,
+          };
+        }
+
+        // If it's a folder, search its children
+        if (node.type === "folder" && node.children) {
+          for (const child of node.children) {
+            const result = searchInStructure(child, nodePath);
+            if (result.found) {
+              return result;
+            }
+          }
+        }
+
+        return { found: false };
+      };
+
+      const searchResult = searchInStructure(window.workspaceStructure);
+
+      if (!searchResult.found) {
+        return {
+          found: false,
+          error: `File not found: ${fileName}`,
+        };
+      }
+
+      // Now read the file using Tauri readTextFile
+      try {
+        const content = await readTextFile(searchResult.path);
+        return {
+          found: true,
+          path: searchResult.path,
+          content,
+        };
+      } catch (err) {
+        return {
+          found: true,
+          path: searchResult.path,
+          content: null,
+          error: `Error reading file: ${err.message}`,
+        };
+      }
+    }
+
+    // Tauri filesystem mode
+    try {
+      // Check if root folder exists
+      const rootExists = await exists(rootFolder);
+      if (!rootExists) {
+        return {
+          found: false,
+          error: `Root folder not found: ${rootFolder}`,
+        };
+      }
+
+      // Recursively search for the file
+      const searchDirectory = async (dirPath) => {
+        try {
+          const entries = await readDir(dirPath);
+
+          for (const entry of entries) {
+            const fullPath = `${dirPath}/${entry.name}`;
+
+            if (entry.isDirectory) {
+              // Skip common ignore folders
+              if (
+                ["node_modules", ".git", "dist", "build"].includes(entry.name)
+              ) {
+                continue;
+              }
+              // Recursively search subdirectory
+              const result = await searchDirectory(fullPath);
+              if (result.found) {
+                return result;
+              }
+            } else if (entry.isFile && entry.name === fileName) {
+              // Found the file! Read its content
+              try {
+                const content = await readTextFile(fullPath);
+                return {
+                  found: true,
+                  path: fullPath,
+                  content,
+                };
+              } catch (err) {
+                return {
+                  found: true,
+                  path: fullPath,
+                  content: null,
+                  error: `Error reading file: ${err.message}`,
+                };
+              }
+            }
+          }
+
+          return { found: false };
+        } catch (err) {
+          // Directory not readable, skip
+          return { found: false };
+        }
+      };
+
+      const result = await searchDirectory(rootFolder);
+
+      if (!result.found) {
+        return {
+          found: false,
+          error: `File not found: ${fileName}`,
+        };
+      }
+
+      return result;
+    } catch (err) {
+      return {
+        found: false,
+        error: err.message,
+      };
+    }
+  },
 };
 
 // The List of tools that should be executed locally in Tauri
 export const TAURI_LOCAL_TOOLS = [
-  'readFile',
-  'writeFile',
-  'listDirectory',
-  'searchFiles',
-  'grepSearch',
-  'getWorkspaceInfo',
-  'editFile',
-  'deleteFile',
-  'renameFile',
-  'createDirectory',
-  'getSymbols',
-  'runTerminalCommand',
-  'applyDiff',
+  "readFile",
+  "writeFile",
+  "listDirectory",
+  "searchFiles",
+  "grepSearch",
+  "getWorkspaceInfo",
+  "editFile",
+  "deleteFile",
+  "renameFile",
+  "createDirectory",
+  "getSymbols",
+  "runTerminalCommand",
+  "applyDiff",
+  "findFileContent",
 ];
