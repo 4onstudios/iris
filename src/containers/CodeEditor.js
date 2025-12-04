@@ -61,6 +61,9 @@ const CodeEditor = ({
   const [alertMessage, setAlertMessage] = useState("");
   const codeMirrorRef = useRef(null);
   const [gitChanges, setGitChanges] = useState({});
+  const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
+  const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
+  const [totalLines, setTotalLines] = useState(0);
 
   /* Utilities */
   // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
@@ -207,6 +210,29 @@ const CodeEditor = ({
 
   const onFocus = () => {
     codeMirrorRef.current.focus();
+  };
+
+  const onCursorActivity = (editor) => {
+    const cursor = editor.getCursor();
+    const selection = editor.getSelection();
+    const doc = editor.getDoc();
+
+    setCursorPosition({
+      line: cursor.line + 1,
+      col: cursor.ch + 1,
+    });
+
+    if (selection) {
+      const lines = selection.split("\n").length;
+      setSelectionInfo({
+        chars: selection.length,
+        lines: lines,
+      });
+    } else {
+      setSelectionInfo({ chars: 0, lines: 0 });
+    }
+
+    setTotalLines(doc.lineCount());
   };
 
   // Add git change markers to gutter
@@ -399,7 +425,11 @@ const CodeEditor = ({
               }}
               onBeforeChange={onChange}
               onChange={onChange}
-              editorDidMount={(editor) => (codeMirrorRef.current = editor)}
+              onCursorActivity={onCursorActivity}
+              editorDidMount={(editor) => {
+                codeMirrorRef.current = editor;
+                onCursorActivity(editor);
+              }}
             />
           </div>
         </div>
@@ -412,6 +442,28 @@ const CodeEditor = ({
             Please resolve all changes before debugging.
           </Alert>
         ) : null}
+      </div>
+
+      <div className="editor-status-bar">
+        <div className="status-bar-left">
+          <span className="status-item">
+            Ln {cursorPosition.line}, Col {cursorPosition.col}
+          </span>
+          {selectionInfo.chars > 0 && (
+            <span className="status-item">
+              ({selectionInfo.chars}{" "}
+              {selectionInfo.chars === 1 ? "char" : "chars"},{" "}
+              {selectionInfo.lines}{" "}
+              {selectionInfo.lines === 1 ? "line" : "lines"} selected)
+            </span>
+          )}
+        </div>
+        <div className="status-bar-right">
+          <span className="status-item">{totalLines} lines</span>
+          <span className="status-item">{language.label}</span>
+          <span className="status-item">UTF-8</span>
+          <span className="status-item">Spaces: 2</span>
+        </div>
       </div>
     </div>
   );

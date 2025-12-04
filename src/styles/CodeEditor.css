@@ -444,3 +444,45 @@
 .cm-s-dracula .CodeMirror-line.CodeMirror-selectedtext {
   background: transparent;
 }
+
+/* VS Code Status Bar Footer */
+.editor-status-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 26px;
+  padding: 0 16px;
+  background-color: var(--color-bg-secondary);
+  border-top: 1px solid var(--color-border);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.status-bar-left,
+.status-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  height: 100%;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.status-item:hover {
+  background-color: var(--color-bg-hover);
+  cursor: pointer;
+}
+
+.status-bar-left .status-item:first-child {
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
