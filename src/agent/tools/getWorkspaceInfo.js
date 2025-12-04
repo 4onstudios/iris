@@ -3,6 +3,7 @@ import path from "path";
 import { exec } from "child_process";
 import { promisify } from "util";
 import { z } from "zod";
+import { countNodes, getMaxDepth, findAllNodes } from "./treeTraversal.js";
 
 const execAsync = promisify(exec);
 
@@ -146,9 +147,29 @@ export async function getWorkspaceInfo({
 
     // Optionally build directory tree structure
     let directoryTree = null;
+    let treeStats = null;
     if (includeTree) {
       try {
         directoryTree = await buildDirectoryTree(absolutePath, maxDepth);
+
+        // Calculate tree statistics using efficient traversal utilities
+        if (directoryTree) {
+          const allFiles = findAllNodes(
+            directoryTree,
+            (node) => node.type === "file"
+          );
+          const allDirs = findAllNodes(
+            directoryTree,
+            (node) => node.type === "directory"
+          );
+
+          treeStats = {
+            totalNodes: countNodes(directoryTree),
+            totalFiles: allFiles.length,
+            totalDirectories: allDirs.length,
+            maxDepth: getMaxDepth(directoryTree),
+          };
+        }
       } catch (err) {
         console.error("Failed to build directory tree:", err);
       }
@@ -164,6 +185,7 @@ export async function getWorkspaceInfo({
       git: gitInfo,
       package: packageInfo,
       directoryTree,
+      treeStats,
     };
   } catch (error) {
     return {
@@ -174,19 +196,10 @@ export async function getWorkspaceInfo({
 }
 
 /**
- * Build a directory tree structure
+ * Build a directory tree structure using BFS (Breadth-First Search)
+ * More efficient than recursive DFS, prevents stack overflow on deep trees
  */
-async function buildDirectoryTree(dirPath, maxDepth = 3, currentDepth = 0) {
-  if (currentDepth >= maxDepth) return null;
-
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
-  const tree = {
-    name: path.basename(dirPath),
-    path: dirPath,
-    type: "directory",
-    children: [],
-  };
-
+async function buildDirectoryTree(dirPath, maxDepth = 3) {
   const ignorePatterns = [
     "node_modules",
     ".git",
@@ -200,33 +213,72 @@ async function buildDirectoryTree(dirPath, maxDepth = 3, currentDepth = 0) {
     ".idea",
   ];
 
-  for (const entry of entries) {
-    // Skip hidden files and common ignore patterns
-    if (entry.name.startsWith(".") || ignorePatterns.includes(entry.name)) {
-      continue;
-    }
+  // Root node
+  const root = {
+    name: path.basename(dirPath),
+    path: dirPath,
+    type: "directory",
+    children: [],
+    depth: 0,
+  };
 
-    const childPath = path.join(dirPath, entry.name);
+  // Queue for BFS traversal: [node, parentNode]
+  const queue = [[dirPath, root, 0]];
 
-    if (entry.isDirectory()) {
-      const subTree = await buildDirectoryTree(
-        childPath,
-        maxDepth,
-        currentDepth + 1
-      );
-      if (subTree) {
-        tree.children.push(subTree);
-      }
-    } else {
-      tree.children.push({
-        name: entry.name,
-        path: childPath,
-        type: "file",
+  while (queue.length > 0) {
+    const [currentPath, parentNode, currentDepth] = queue.shift();
+
+    // Stop if max depth reached
+    if (currentDepth >= maxDepth) continue;
+
+    try {
+      const entries = await fs.readdir(currentPath, { withFileTypes: true });
+
+      // Sort entries: directories first, then files alphabetically
+      const sortedEntries = entries.sort((a, b) => {
+        if (a.isDirectory() === b.isDirectory()) {
+          return a.name.localeCompare(b.name);
+        }
+        return a.isDirectory() ? -1 : 1;
       });
+
+      for (const entry of sortedEntries) {
+        // Skip hidden files and ignored patterns
+        if (entry.name.startsWith(".") || ignorePatterns.includes(entry.name)) {
+          continue;
+        }
+
+        const childPath = path.join(currentPath, entry.name);
+
+        if (entry.isDirectory()) {
+          const dirNode = {
+            name: entry.name,
+            path: childPath,
+            type: "directory",
+            children: [],
+            depth: currentDepth + 1,
+          };
+          parentNode.children.push(dirNode);
+
+          // Add to queue for further exploration
+          queue.push([childPath, dirNode, currentDepth + 1]);
+        } else {
+          // Add file node
+          parentNode.children.push({
+            name: entry.name,
+            path: childPath,
+            type: "file",
+            depth: currentDepth + 1,
+          });
+        }
+      }
+    } catch (err) {
+      // Skip directories we can't read (permissions, etc.)
+      console.error(`Cannot read directory ${currentPath}:`, err.message);
     }
   }
 
-  return tree;
+  return root;
 }
 
 /**
@@ -234,12 +286,14 @@ async function buildDirectoryTree(dirPath, maxDepth = 3, currentDepth = 0) {
  */
 export const getWorkspaceInfoTool = {
   description:
-    "Get information about the workspace including git status, project type, and structure. Can optionally include the full directory tree to understand the folder structure.",
+    "Get information about the current workspace including git status, project type, and structure. IMPORTANT: Leave workspacePath empty to use the current workspace - do NOT pass project names like 'my-project'. Can optionally include the full directory tree to understand the folder structure.",
   parameters: z.object({
     workspacePath: z
       .string()
-      .default(process.cwd())
-      .describe("The path to the workspace"),
+      .optional()
+      .describe(
+        "Leave empty to use current workspace. Only provide an absolute path if you need a different workspace."
+      ),
     includeTree: z
       .boolean()
       .default(false)

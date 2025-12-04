@@ -48,46 +48,89 @@ export async function listDirectory({
       };
     }
 
-    // List directory contents
-    const listDir = async (dir, depth = 0) => {
-      if (depth > maxDepth) return [];
+    // List directory contents using BFS for better performance
+    const listDir = async () => {
+      if (!recursive) {
+        // Non-recursive: simple single-level listing
+        const entries = await fs.readdir(absolutePath, { withFileTypes: true });
+        const items = [];
 
-      const entries = await fs.readdir(dir, { withFileTypes: true });
-      const items = [];
+        for (const entry of entries) {
+          if (!includeHidden && entry.name.startsWith(".")) {
+            continue;
+          }
 
-      for (const entry of entries) {
-        // Skip hidden files if not included
-        if (!includeHidden && entry.name.startsWith(".")) {
-          continue;
+          const fullPath = path.join(absolutePath, entry.name);
+          const relativePath = path.relative(absolutePath, fullPath);
+          const itemStats = await fs.stat(fullPath);
+
+          items.push({
+            name: entry.name,
+            path: fullPath,
+            relativePath,
+            type: entry.isDirectory() ? "directory" : "file",
+            size: itemStats.size,
+            modified: itemStats.mtime,
+            created: itemStats.birthtime,
+            depth: 0,
+          });
         }
 
-        const fullPath = path.join(dir, entry.name);
-        const relativePath = path.relative(absolutePath, fullPath);
-        const itemStats = await fs.stat(fullPath);
+        return items;
+      }
 
-        const item = {
-          name: entry.name,
-          path: fullPath,
-          relativePath,
-          type: entry.isDirectory() ? "directory" : "file",
-          size: itemStats.size,
-          modified: itemStats.mtime,
-          created: itemStats.birthtime,
-        };
+      // Recursive: use BFS with queue (more efficient than DFS recursion)
+      const items = [];
+      const queue = [[absolutePath, 0]]; // [path, depth]
 
-        items.push(item);
+      while (queue.length > 0) {
+        const [currentPath, currentDepth] = queue.shift();
 
-        // Recursively list subdirectories
-        if (recursive && entry.isDirectory()) {
-          const subItems = await listDir(fullPath, depth + 1);
-          items.push(...subItems);
+        // Stop if max depth reached
+        if (currentDepth > maxDepth) continue;
+
+        try {
+          const entries = await fs.readdir(currentPath, {
+            withFileTypes: true,
+          });
+
+          for (const entry of entries) {
+            if (!includeHidden && entry.name.startsWith(".")) {
+              continue;
+            }
+
+            const fullPath = path.join(currentPath, entry.name);
+            const relativePath = path.relative(absolutePath, fullPath);
+            const itemStats = await fs.stat(fullPath);
+
+            const item = {
+              name: entry.name,
+              path: fullPath,
+              relativePath,
+              type: entry.isDirectory() ? "directory" : "file",
+              size: itemStats.size,
+              modified: itemStats.mtime,
+              created: itemStats.birthtime,
+              depth: currentDepth,
+            };
+
+            items.push(item);
+
+            // Add subdirectories to queue for exploration
+            if (entry.isDirectory()) {
+              queue.push([fullPath, currentDepth + 1]);
+            }
+          }
+        } catch (err) {
+          // Skip directories we can't read
+          console.error(`Cannot read directory ${currentPath}:`, err.message);
         }
       }
 
       return items;
     };
 
-    const contents = await listDir(absolutePath);
+    const contents = await listDir();
 
     // Separate files and directories
     const files = contents.filter((item) => item.type === "file");

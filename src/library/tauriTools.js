@@ -360,9 +360,10 @@ export const tauriTools = {
     } = args;
 
     console.group("🔧 getWorkspaceInfo Tool");
-    console.log("📁 Workspace Path:", workspacePath);
+    console.log("📁 Workspace Path (raw):", workspacePath);
     console.log("🌳 Include Tree:", includeTree);
     console.log("🌐 Web Mode:", isWebMode);
+    console.log("📦 All args:", args);
 
     try {
       // ✅ WEB MODE: Use window.workspaceStructure
@@ -412,12 +413,24 @@ export const tauriTools = {
       }
 
       // ✅ TAURI/NATIVE MODE: Use file system APIs
+
+      // Validate workspacePath
+      if (!workspacePath) {
+        console.error("❌ No workspace path provided");
+        console.groupEnd();
+        return {
+          success: false,
+          error:
+            "workspacePath is required for native mode. Please provide an absolute path.",
+        };
+      }
+
       console.log("🔍 Checking if path exists...");
       const pathExists = await exists(workspacePath);
       console.log("📊 Path exists:", pathExists);
 
       if (!pathExists) {
-        console.error("❌ Workspace path does not exist");
+        console.error("❌ Workspace path does not exist:", workspacePath);
         console.groupEnd();
         return {
           success: false,

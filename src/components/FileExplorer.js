@@ -43,7 +43,7 @@ const FileExplorer = () => {
     "logs",
     ".expo",
     "android",
-    "ios"
+    "ios",
   ];
 
   useEffect(() => {
@@ -81,9 +81,13 @@ const FileExplorer = () => {
 
         if (
           permission === "granted" ||
-          (await dirHandle.requestPermission({ mode: "readwrite" })) === "granted"
+          (await dirHandle.requestPermission({ mode: "readwrite" })) ===
+            "granted"
         ) {
-          console.log("✅ Permission granted, restoring folder:", dirHandle.name);
+          console.log(
+            "✅ Permission granted, restoring folder:",
+            dirHandle.name
+          );
           setDirectoryHandle(dirHandle);
           setFileStructure({
             name: dirHandle.name,
@@ -135,8 +139,8 @@ const FileExplorer = () => {
               name: entries[0].name,
               path: entries[0].path,
               isDirectory: entries[0].isDirectory,
-              hasName: 'name' in entries[0],
-              hasPath: 'path' in entries[0],
+              hasName: "name" in entries[0],
+              hasPath: "path" in entries[0],
               pathType: typeof entries[0].path,
               pathValue: entries[0].path,
             });
@@ -162,7 +166,9 @@ const FileExplorer = () => {
 
             // If entry.path is undefined, try constructing it
             if (!fullPath) {
-              console.warn("⚠️  entry.path is undefined, constructing manually");
+              console.warn(
+                "⚠️  entry.path is undefined, constructing manually"
+              );
               // For Tauri, we need to construct: parentPath + "/" + entry.name
               fullPath = `${path}/${entry.name}`;
               console.log("  Constructed path:", fullPath);
@@ -171,7 +177,7 @@ const FileExplorer = () => {
             // ✅ CRITICAL: Normalize path separators for Tauri (Windows compatibility)
             // Tauri on Windows needs consistent separators for permissions to work
             if (fullPath) {
-              const normalized = fullPath.replace(/\\/g, '/');
+              const normalized = fullPath.replace(/\\/g, "/");
               if (normalized !== fullPath) {
                 console.log("  📝 Normalized path separators:");
                 console.log("    Before:", fullPath);
@@ -182,7 +188,10 @@ const FileExplorer = () => {
 
             // ⚠️ VALIDATION: Ensure we have a valid path
             if (!fullPath) {
-              console.error("❌ CRITICAL: Could not determine path for entry!", entry);
+              console.error(
+                "❌ CRITICAL: Could not determine path for entry!",
+                entry
+              );
               continue;
             }
 
@@ -203,7 +212,9 @@ const FileExplorer = () => {
                   children: subChildren,
                 });
 
-                console.log(` Added folder with ${subChildren.length} children`);
+                console.log(
+                  ` Added folder with ${subChildren.length} children`
+                );
               } else {
                 console.log(`↳ Lazy load marker`);
                 children.push({
@@ -288,7 +299,9 @@ const FileExplorer = () => {
       if (rootStructure.children.length > 0) {
         console.log("\n📂 First 3 items:");
         rootStructure.children.slice(0, 3).forEach((child) => {
-          console.log(`  ${child.type === "folder" ? "📁" : "📄"} ${child.name}`);
+          console.log(
+            `  ${child.type === "folder" ? "📁" : "📄"} ${child.name}`
+          );
           console.log(`    Path: ${child.path}`);
           console.log(`    Has path: ${!!child.path}`);
         });
@@ -296,7 +309,9 @@ const FileExplorer = () => {
         // ⚠️ VALIDATION: Check for files without paths
         const validateStructure = (node, parentPath = "") => {
           if (node.type === "file" && !node.path) {
-            console.error(`❌ FILE MISSING PATH: ${node.name} in ${parentPath}`);
+            console.error(
+              `❌ FILE MISSING PATH: ${node.name} in ${parentPath}`
+            );
             return false;
           }
           if (node.children) {
@@ -310,7 +325,9 @@ const FileExplorer = () => {
         };
 
         const isValid = validateStructure(rootStructure);
-        console.log(`\n🔍 Structure validation: ${isValid ? "✅ PASSED" : "❌ FAILED"}`);
+        console.log(
+          `\n🔍 Structure validation: ${isValid ? "✅ PASSED" : "❌ FAILED"}`
+        );
       }
 
       setFileStructure(rootStructure);
@@ -324,7 +341,10 @@ const FileExplorer = () => {
 
       // ✅ CRITICAL: Save the path to localStorage
       localStorage.setItem("tauriDirectoryPath", folderPath);
-      console.log("💾 Saved to localStorage:", localStorage.getItem("tauriDirectoryPath"));
+      console.log(
+        "💾 Saved to localStorage:",
+        localStorage.getItem("tauriDirectoryPath")
+      );
 
       console.log("✅ All updates complete");
       console.groupEnd();
@@ -362,7 +382,9 @@ const FileExplorer = () => {
           continue;
         }
 
-        const fullPath = parentPath ? `${parentPath}/${entry.name}` : entry.name;
+        const fullPath = parentPath
+          ? `${parentPath}/${entry.name}`
+          : entry.name;
 
         if (entry.kind === "directory") {
           folderCount++;
@@ -505,14 +527,16 @@ const FileExplorer = () => {
             let fullPath = entry.path;
 
             if (!fullPath) {
-              console.warn("  ⚠️  entry.path is undefined, constructing manually");
+              console.warn(
+                "  ⚠️  entry.path is undefined, constructing manually"
+              );
               fullPath = `${path}/${entry.name}`;
               console.log("  Constructed path:", fullPath);
             }
 
             // ✅ CRITICAL: Normalize path separators for Tauri
             if (fullPath) {
-              const normalized = fullPath.replace(/\\/g, '/');
+              const normalized = fullPath.replace(/\\/g, "/");
               if (normalized !== fullPath) {
                 console.log("  📝 Normalized path separators");
               }
@@ -548,14 +572,21 @@ const FileExplorer = () => {
           console.log("🌐 Using File System Access API");
 
           for await (const entry of folder._handle.values()) {
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
+            if (
+              IGNORE_FOLDERS.includes(entry.name) &&
+              entry.kind === "directory"
+            ) {
               console.log(`⏭️  Skipping: ${entry.name}`);
               continue;
             }
 
             const fullPath = `${path}/${entry.name}`;
 
-            console.log(`  ${entry.kind === "directory" ? "📁" : "📄"} ${entry.name} → ${fullPath}`);
+            console.log(
+              `  ${entry.kind === "directory" ? "📁" : "📄"} ${
+                entry.name
+              } → ${fullPath}`
+            );
 
             entries.push({
               name: entry.name,
@@ -577,7 +608,7 @@ const FileExplorer = () => {
 
         // ⚠️ VALIDATION: Check all entries have paths
         console.log("\n🔍 Validating loaded entries:");
-        const invalidEntries = entries.filter(e => !e.path);
+        const invalidEntries = entries.filter((e) => !e.path);
         if (invalidEntries.length > 0) {
           console.error("❌ FOUND ENTRIES WITHOUT PATHS:", invalidEntries);
         } else {
@@ -587,8 +618,10 @@ const FileExplorer = () => {
         // Log first few entries
         if (entries.length > 0) {
           console.log("\n📋 First 3 loaded items:");
-          entries.slice(0, 3).forEach(item => {
-            console.log(`  ${item.type === "folder" ? "📁" : "📄"} ${item.name}`);
+          entries.slice(0, 3).forEach((item) => {
+            console.log(
+              `  ${item.type === "folder" ? "📁" : "📄"} ${item.name}`
+            );
             console.log(`    Path: ${item.path}`);
             console.log(`    Has path: ${!!item.path}`);
           });
@@ -614,9 +647,14 @@ const FileExplorer = () => {
             });
 
             // Verify children have paths
-            const childrenWithoutPaths = updatedNode.children.filter(c => !c.path);
+            const childrenWithoutPaths = updatedNode.children.filter(
+              (c) => !c.path
+            );
             if (childrenWithoutPaths.length > 0) {
-              console.error("  ❌ CHILDREN WITHOUT PATHS:", childrenWithoutPaths);
+              console.error(
+                "  ❌ CHILDREN WITHOUT PATHS:",
+                childrenWithoutPaths
+              );
             }
 
             return updatedNode;
@@ -709,14 +747,14 @@ const FileExplorer = () => {
           if (readErr.message && readErr.message.includes("forbidden path")) {
             alert(
               `Permission Error: Cannot read file.\n\n` +
-              `Path: ${file.path}\n\n` +
-              `This is a Tauri permissions issue. To fix:\n` +
-              `1. Check src-tauri/capabilities/default.json\n` +
-              `2. Ensure "$HOME/**" is in the allow list for fs:allow-read-text-file\n` +
-              `3. Rebuild the Tauri app after updating permissions\n\n` +
-              `The path has mixed separators which may cause issues.\n` +
-              `Expected: Forward slashes only (/) for Tauri\n` +
-              `Got: ${file.path}`
+                `Path: ${file.path}\n\n` +
+                `This is a Tauri permissions issue. To fix:\n` +
+                `1. Check src-tauri/capabilities/default.json\n` +
+                `2. Ensure "$HOME/**" is in the allow list for fs:allow-read-text-file\n` +
+                `3. Rebuild the Tauri app after updating permissions\n\n` +
+                `The path has mixed separators which may cause issues.\n` +
+                `Expected: Forward slashes only (/) for Tauri\n` +
+                `Got: ${file.path}`
             );
           } else {
             alert(`Error reading file: ${readErr.message || "Unknown error"}`);
@@ -863,6 +901,20 @@ const FileExplorer = () => {
     }
 
     try {
+      // Check if File System Access API is available
+      if (!window.showDirectoryPicker) {
+        console.warn("⚠️ File System Access API not supported");
+        alert(
+          "Your browser doesn't support the File System Access API. Please use Chrome, Edge, or a recent version of Safari (15.2+)."
+        );
+        // Fallback to file input
+        if (folderInputRef.current) {
+          folderInputRef.current.click();
+        }
+        return;
+      }
+
+      console.log("🌐 Opening directory picker...");
       const dirHandle = await window.showDirectoryPicker({
         mode: "readwrite",
       });
@@ -889,10 +941,42 @@ const FileExplorer = () => {
       console.log("✅ Folder loaded successfully");
     } catch (err) {
       if (err.name === "AbortError") {
-        console.log("User cancelled");
+        console.log("ℹ️ User cancelled folder selection");
+      } else if (err.name === "NotAllowedError") {
+        console.error("❌ Permission denied by user");
+        alert(
+          "Permission denied. Please allow access to the folder when prompted."
+        );
+      } else if (err.name === "SecurityError") {
+        console.error("❌ Security error");
+        alert(
+          "Security error: Cannot access this folder. Please try a different location."
+        );
       } else {
         console.error("❌ Error opening folder:", err);
+        console.error("Error details:", {
+          name: err.name,
+          message: err.message,
+          stack: err.stack,
+        });
+
+        // Check if it's Safari and offer guidance
+        const isSafari = /^((?!chrome|android).)*safari/i.test(
+          navigator.userAgent
+        );
+        if (isSafari) {
+          alert(
+            "Safari File System Access:\n\n" +
+              "1. Make sure you're using Safari 15.2 or later\n" +
+              "2. Check Safari > Settings > Websites > File System Access\n" +
+              "3. Try using the fallback file upload instead\n\n" +
+              `Error: ${err.message}`
+          );
+        }
+
+        // Fallback to file input
         if (folderInputRef.current) {
+          console.log("🔄 Falling back to file input...");
           folderInputRef.current.click();
         }
       }
@@ -914,11 +998,14 @@ const FileExplorer = () => {
 
   const renderFileTree = (node, level = 0) => {
     // ⚠️ DEBUG: Log node being rendered
-    console.log(`🎨 renderFileTree: ${node.type === "file" ? "📄" : "📁"} ${node.name}`, {
-      path: node.path,
-      type: node.type,
-      hasPath: !!node.path,
-    });
+    console.log(
+      `🎨 renderFileTree: ${node.type === "file" ? "📄" : "📁"} ${node.name}`,
+      {
+        path: node.path,
+        type: node.type,
+        hasPath: !!node.path,
+      }
+    );
 
     if (node.type === "file") {
       // ✅ CRITICAL: Ensure we're passing the full node with path
@@ -929,7 +1016,9 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""}`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             console.log("🖱️ File clicked in render:", {

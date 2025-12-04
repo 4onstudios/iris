@@ -90,15 +90,14 @@ router.post("/chat", async (req, res) => {
 
     if (isWebWorkspace) {
       contextInfo += `
-- **Environment:** Web Browser
+- **Environment:** Web Browser (File System Access API)
 - **Workspace Name:** ${workspacePath.split("/").pop()}
-- **IMPORTANT:** This is a web-based workspace using File System Access API
-- **CRITICAL:** File system tools are NOT available - you cannot read/write files directly
-- **Available Actions:** 
-  1. Answer questions about code concepts and best practices
-  2. Provide code examples and explanations
-  3. Help debug based on user-provided code snippets
-- **Limitations:** Cannot access files, directory structure, or execute commands`;
+- **Tools Available:** All file tools work via File System Access API
+- **IMPORTANT:** 
+  1. Use \`getWorkspaceInfo\` with \`{"includeTree": true}\` to understand project structure
+  2. Use \`readFile\`, \`grepSearch\`, \`searchFiles\` to explore code
+  3. After getting tool results, ANALYZE and ANSWER the user's question
+  4. DO NOT ask "What would you like to do next?" - provide useful information`;
     } else {
       contextInfo += `
 - **Root Path:** ${workspacePath}
@@ -164,6 +163,8 @@ router.post("/chat", async (req, res) => {
     // Generate response with agent
     // maxSteps: 1 means get ONE response with tool calls, don't execute them in a loop
     // The frontend will handle the iterative execution
+
+    // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
     const result = await agent.generate(`${message}${contextInfo}`, {
       maxSteps: 1,
     });
@@ -186,14 +187,14 @@ router.post("/chat", async (req, res) => {
         // Tool calls are in the content array
         if (step.content && Array.isArray(step.content)) {
           step.content.forEach((item) => {
-            if (item.type === "tool-call") {
+            if (item.type === "tool-call" && item.toolName) {
               console.log(
                 `  Tool call: ${item.toolName}`,
                 item.input || item.args
               );
               toolCalls.push({
                 name: item.toolName,
-                args: item.input || item.args,
+                args: item.input || item.args || {},
               });
             }
           });
@@ -202,12 +203,15 @@ router.post("/chat", async (req, res) => {
         // Fallback: Check toolCalls property
         if (step.toolCalls && step.toolCalls.length > 0) {
           step.toolCalls.forEach((call) => {
-            console.log("  Tool call (fallback):", call.toolName, call.args);
-            toolCalls.push({
-              name: call.toolName,
-              args: call.args,
-              result: call.result,
-            });
+            // Only add if it has a valid toolName
+            if (call && call.toolName) {
+              console.log("  Tool call (fallback):", call.toolName, call.args);
+              toolCalls.push({
+                name: call.toolName,
+                args: call.args || {},
+                result: call.result,
+              });
+            }
           });
         }
       });
@@ -220,11 +224,14 @@ router.post("/chat", async (req, res) => {
       result.toolCalls.length > 0
     ) {
       result.toolCalls.forEach((call) => {
-        console.log("Direct tool call:", call.toolName, call.args);
-        toolCalls.push({
-          name: call.toolName,
-          args: call.args,
-        });
+        // Only add if it has a valid toolName
+        if (call && call.toolName) {
+          console.log("Direct tool call:", call.toolName, call.args);
+          toolCalls.push({
+            name: call.toolName,
+            args: call.args || {},
+          });
+        }
       });
     }
 

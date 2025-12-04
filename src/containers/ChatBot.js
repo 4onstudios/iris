@@ -41,6 +41,33 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
   };
 
+  // Simulate streaming by progressively displaying text
+  const simulateStreaming = async (text, newMessages, setMessages) => {
+    const words = text.split(" ");
+    const chunkSize = 3; // Display 3 words at a time
+    const delayMs = 30; // Delay between chunks
+
+    let displayedText = "";
+
+    for (let i = 0; i < words.length; i += chunkSize) {
+      const chunk = words.slice(i, i + chunkSize).join(" ") + " ";
+      displayedText += chunk;
+
+      setMessages([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: displayedText,
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]);
+
+      // Small delay to create typing effect
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  };
+
   // Add this function to handle iterative AI conversations with tool execution
   const handleAIConversationWithTools = async (
     initialMessage,
@@ -70,7 +97,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
 
       try {
-        // Call backend API
+        // Streaming disabled for now - use standard axios request
         const response = await axios.post(
           "/api/agent/chat",
           {
@@ -94,21 +121,26 @@ const ChatBot = ({ auth, isExpanded }) => {
           };
         }
 
-        const { response: aiResponse, toolCalls } = response.data;
+        const aiResponse = response.data.response;
+        const toolCalls = response.data.toolCalls || [];
 
         console.log("💬 AI Response:", aiResponse.substring(0, 100) + "...");
         console.log("🔧 Tool Calls:", toolCalls?.length || 0);
 
-        // Add assistant response to history
-        conversationMessages.push({
-          role: "assistant",
-          content: aiResponse,
-          toolCalls: toolCalls || [],
-        });
+        // ✨ Simulate streaming by displaying text progressively
+        await simulateStreaming(aiResponse, newMessages, setMessages);
 
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
+
+          // Add assistant response to history
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+
           continueLoop = false;
           console.groupEnd();
           return {
@@ -117,6 +149,13 @@ const ChatBot = ({ auth, isExpanded }) => {
             conversationHistory: conversationMessages,
           };
         }
+
+        // Add assistant response with tool calls to history (before execution)
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: toolCalls,
+        });
 
         // Execute tool calls
         const toolResults = [];
@@ -151,11 +190,43 @@ const ChatBot = ({ auth, isExpanded }) => {
               (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
               (typeof window !== "undefined" && window.directoryHandle);
 
-            // Add isWebMode flag dynamically for tools that need it
+            // Add isWebMode flag and workspaceRoot for tools that need it
             const enhancedArgs = {
               ...(args || {}),
               isWebMode,
             };
+
+            // For getWorkspaceInfo, override workspacePath if not absolute
+            if (name === "getWorkspaceInfo") {
+              console.log("🔧 getWorkspaceInfo - checking workspacePath");
+              console.log("  args:", args);
+              console.log("  workspaceRoot:", workspaceRoot);
+
+              if (args.workspacePath) {
+                const isAbsolutePath =
+                  args.workspacePath.startsWith("/") ||
+                  args.workspacePath.match(/^[A-Za-z]:\\/);
+                console.log("  isAbsolutePath:", isAbsolutePath);
+
+                if (!isAbsolutePath && workspaceRoot) {
+                  console.log(
+                    `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`
+                  );
+                  enhancedArgs.workspacePath = workspaceRoot;
+                } else if (!isAbsolutePath && !workspaceRoot) {
+                  console.warn(
+                    "⚠️ Relative path provided but no workspaceRoot available"
+                  );
+                }
+              } else if (workspaceRoot) {
+                // If no workspacePath provided at all, use workspaceRoot
+                console.log(
+                  "🔧 No workspacePath provided, using workspaceRoot:",
+                  workspaceRoot
+                );
+                enhancedArgs.workspacePath = workspaceRoot;
+              }
+            }
 
             console.log("🌐 isWebMode:", isWebMode);
             console.log("🚀 Executing:", name);
@@ -204,6 +275,17 @@ const ChatBot = ({ auth, isExpanded }) => {
           role: "user",
           content: `Tool execution results:\n\n${toolResultsMessage}`,
         });
+
+        // Update the assistant message with tool results (for UI display)
+        const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
+        if (conversationMessages[lastAssistantIndex]?.role === "assistant") {
+          conversationMessages[lastAssistantIndex].toolCalls = toolCalls.map(
+            (tc, index) => ({
+              ...tc,
+              result: toolResults[index]?.result || null,
+            })
+          );
+        }
 
         // Check if we should continue based on tool results
         const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
@@ -516,12 +598,36 @@ const ChatBot = ({ auth, isExpanded }) => {
           if (toolExecutions.length > 0) {
             responseText += "\n\n---\n\n**🔧 Tools Executed:**\n";
             toolExecutions.forEach((tool) => {
-              responseText += `\n- **${tool.name}**`;
-              if (tool.args) {
-                responseText += ` \`${JSON.stringify(tool.args).substring(
-                  0,
-                  100
-                )}\``;
+              // Validate tool structure before displaying
+              if (!tool || !tool.name) {
+                console.warn("⚠️ Skipping invalid tool in display:", tool);
+                return;
+              }
+
+              const argsStr = tool.args ? JSON.stringify(tool.args) : "{}";
+              const truncatedArgs =
+                argsStr.length > 100
+                  ? argsStr.substring(0, 100) + "..."
+                  : argsStr;
+              responseText += `\n\n**${tool.name}** \`${truncatedArgs}\`\n`;
+
+              // Show the tool result if available
+              if (tool.result) {
+                if (typeof tool.result === "object") {
+                  // Format object results nicely
+                  const resultStr = JSON.stringify(tool.result, null, 2);
+                  // Truncate long results but show key info
+                  if (resultStr.length > 500) {
+                    responseText += `\`\`\`json\n${resultStr.substring(
+                      0,
+                      500
+                    )}...\n\`\`\`\n`;
+                  } else {
+                    responseText += `\`\`\`json\n${resultStr}\n\`\`\`\n`;
+                  }
+                } else {
+                  responseText += `Result: ${tool.result}\n`;
+                }
               }
             });
           }
