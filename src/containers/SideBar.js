@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import "../styles/SideBar.css";
 import {
   Files,
@@ -14,9 +14,27 @@ import ObservabilityPanel from "../components/ObservabilityPanel";
 const Sidebar = () => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState("files");
+  const [previousTab, setPreviousTab] = useState(null);
+
+  // Persist sidebar state
+  useEffect(() => {
+    const savedState = localStorage.getItem("sidebarState");
+    if (savedState) {
+      const { expanded, tab } = JSON.parse(savedState);
+      setIsExpanded(expanded);
+      setActiveTab(tab);
+    }
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(
+      "sidebarState",
+      JSON.stringify({ expanded: isExpanded, tab: activeTab })
+    );
+  }, [isExpanded, activeTab]);
 
   const tabs = [
-    { id: "files", icon: Files, label: "Files" },
+    { id: "files", icon: Files, label: "Explorer" },
     { id: "search", icon: Search, label: "Search" },
     { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
@@ -24,26 +42,39 @@ const Sidebar = () => {
     { id: "settings", icon: Settings, label: "Settings" },
   ];
 
+  const handleTabClick = (tabId) => {
+    if (activeTab === tabId && isExpanded) {
+      // Clicking the same active tab collapses sidebar
+      setIsExpanded(false);
+      setPreviousTab(tabId);
+    } else if (activeTab === tabId && !isExpanded) {
+      // Clicking collapsed active tab expands it
+      setIsExpanded(true);
+    } else {
+      // Switching to different tab
+      setActiveTab(tabId);
+      setIsExpanded(true);
+      setPreviousTab(activeTab);
+    }
+  };
+
   return (
     <div className="sidebar-container">
       <div className="sidebar-wrapper">
+        {/* Icon Bar */}
         <div className="sidebar-icons">
           {tabs.map((tab) => {
             const Icon = tab.icon;
+            const isActive = activeTab === tab.id && isExpanded;
+
             return (
               <button
                 key={tab.id}
-                onClick={() => {
-                  if (activeTab === tab.id && isExpanded) {
-                    setIsExpanded(false);
-                  } else {
-                    setActiveTab(tab.id);
-                    setIsExpanded(true);
-                  }
-                }}
-                className={`icon-button ${activeTab === tab.id && isExpanded ? "active" : ""
-                  }`}
+                onClick={() => handleTabClick(tab.id)}
+                className={`icon-button ${isActive ? "active" : ""}`}
                 title={tab.label}
+                aria-label={tab.label}
+                aria-pressed={isActive}
               >
                 <Icon className="icon-lg" />
               </button>
@@ -51,66 +82,102 @@ const Sidebar = () => {
           })}
         </div>
 
+        {/* Expandable Panel */}
         <div
           className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}
+          role="complementary"
+          aria-label="Sidebar content"
         >
-          {/* Keep ALL content mounted, just hide what's not active */}
-
-          <div
-            style={{
-              display: activeTab === "files" ? "block" : "none",
-              height: "100%",
-            }}
-          >
-            <FileExplorer />
-          </div>
-
-          <div
-            style={{
-              display: activeTab === "observability" ? "block" : "none",
-              height: "100%",
-            }}
-          >
-            <ObservabilityPanel />
-          </div>
-
-          <div style={{ display: activeTab === "search" ? "block" : "none" }}>
-            <div className="sidebar-content">
-              <div className="sidebar-title">SEARCH</div>
-              <input
-                type="text"
-                placeholder="Search files..."
-                className="search-input"
-              />
+          {/* Files Tab */}
+          {activeTab === "files" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="files">
+              <FileExplorer />
             </div>
-          </div>
+          )}
 
-          <div style={{ display: activeTab === "source" ? "block" : "none" }}>
-            <div className="sidebar-content">
-              <div className="sidebar-title">SOURCE CONTROL</div>
-              <div className="empty-state">No changes</div>
+          {/* Observability Tab */}
+          {activeTab === "observability" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="observability">
+              <ObservabilityPanel />
             </div>
-          </div>
+          )}
 
-          <div
-            style={{ display: activeTab === "extensions" ? "block" : "none" }}
-          >
-            <div className="sidebar-content">
-              <div className="sidebar-title">EXTENSIONS</div>
-              <div className="empty-state">No extensions installed</div>
-            </div>
-          </div>
-
-          <div style={{ display: activeTab === "settings" ? "block" : "none" }}>
-            <div className="sidebar-content">
-              <div className="sidebar-title">SETTINGS</div>
-              <div className="settings-list">
-                <div className="settings-item">Theme</div>
-                <div className="settings-item">Font Size</div>
-                <div className="settings-item">Key Bindings</div>
+          {/* Search Tab */}
+          {activeTab === "search" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="search">
+              <div className="sidebar-content">
+                <div className="sidebar-title">SEARCH</div>
+                <input
+                  type="text"
+                  placeholder="Search files..."
+                  className="search-input"
+                  autoFocus
+                />
+                <div className="empty-state" style={{ marginTop: "16px" }}>
+                  No results
+                </div>
               </div>
             </div>
-          </div>
+          )}
+
+          {/* Source Control Tab */}
+          {activeTab === "source" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="source">
+              <div className="sidebar-content">
+                <div className="sidebar-title">SOURCE CONTROL</div>
+                <div className="empty-state">
+                  <div style={{ marginBottom: "8px" }}>No changes</div>
+                  <div style={{ fontSize: "12px", opacity: "0.7" }}>
+                    Initialize a repository to start tracking changes
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Extensions Tab */}
+          {activeTab === "extensions" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="extensions">
+              <div className="sidebar-content">
+                <div className="sidebar-title">EXTENSIONS</div>
+                <div className="empty-state">
+                  <div style={{ marginBottom: "8px" }}>No extensions installed</div>
+                  <div style={{ fontSize: "12px", opacity: "0.7" }}>
+                    Browse the extension marketplace
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Settings Tab */}
+          {activeTab === "settings" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="settings">
+              <div className="sidebar-content">
+                <div className="sidebar-title">SETTINGS</div>
+                <div className="settings-list">
+                  <div className="settings-item">
+                    <div className="settings-item-label">Theme</div>
+                    <div className="settings-item-description">
+                      Choose your color theme
+                    </div>
+                  </div>
+                  <div className="settings-item">
+                    <div className="settings-item-label">Font Size</div>
+                    <div className="settings-item-description">
+                      Adjust editor font size
+                    </div>
+                  </div>
+                  <div className="settings-item">
+                    <div className="settings-item-label">Key Bindings</div>
+                    <div className="settings-item-description">
+                      Customize keyboard shortcuts
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

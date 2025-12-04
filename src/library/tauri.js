@@ -1,74 +1,154 @@
 /**
- * Tauri Integration Utilities
+ * Tauri Integration Utilities (v2)
  *
  * Provides seamless integration between web and desktop environments.
  * Falls back to web behavior when running in browser.
  */
 
-// Check if running in Tauri
+//  Synchronous Tauri detection for v2
 export const isTauri = () => {
-  return typeof window !== "undefined" && window.__TAURI__ !== undefined;
-};
+  if (typeof window === "undefined") return false;
 
-// Lazy load Tauri APIs only when in Tauri environment
-let tauriAPIs = null;
+  // Check for Tauri v2 internals
+  const hasTauriInternals =
+    typeof window.__TAURI_INTERNALS__ !== "undefined" ||
+    typeof window.__TAURI_INVOKE__ !== "undefined" ||
+    typeof window.__TAURI_IPC__ !== "undefined";
 
-const loadTauriAPIs = async () => {
-  if (!isTauri()) return null;
+  // Check protocol
+  const isTauriProtocol = window.location.protocol === "tauri:";
 
-  if (!tauriAPIs) {
-    try {
-      tauriAPIs = await import("@tauri-apps/api");
-    } catch (error) {
-      console.warn("Tauri APIs not available:", error);
-      return null;
-    }
-  }
-  return tauriAPIs;
+  // Check user agent
+  const hasTauriUserAgent = navigator.userAgent.includes("Tauri");
+
+  return hasTauriInternals || isTauriProtocol || hasTauriUserAgent;
 };
 
 /**
- * File System Operations
+ * File System Operations (Tauri v2)
  */
 export const fileSystem = {
   /**
-   * Read file from disk (Tauri only)
+   * Read text file
    */
   readFile: async (path) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
+    if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
 
-    const { readTextFile } = apis.fs;
+    const { readTextFile } = await import("@tauri-apps/plugin-fs");
     return await readTextFile(path);
   },
 
   /**
-   * Write file to disk (Tauri only)
+   * Write text file
    */
   writeFile: async (path, content) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
+    if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
 
-    const { writeTextFile } = apis.fs;
+    const { writeTextFile } = await import("@tauri-apps/plugin-fs");
     return await writeTextFile(path, content);
   },
 
   /**
-   * Open file dialog
+   * Read directory
    */
-  openFileDialog: async (options = {}) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
+  readDir: async (path, options = {}) => {
+    if (!isTauri()) {
+      throw new Error("File system operations only available in desktop app");
+    }
+
+    const { readDir } = await import("@tauri-apps/plugin-fs");
+
+    const finalOptions = {
+      ...options,
+      recursive: false, // Match File System Access API behavior
+    };
+
+    console.log(`🔍 Tauri readDir: ${path}`, finalOptions);
+
+    const entries = await readDir(path, finalOptions);
+
+    console.log(` Tauri readDir returned ${entries.length} entries`);
+
+    // return await readDir(path, options);
+
+    return entries.map(entry => ({
+      ...entry,
+      path: entry.path ? entry.path.replace(/\\/g, '/') : undefined
+    }));
+
+  },
+
+  /**
+   * Check if path exists
+   */
+  exists: async (path) => {
+    if (!isTauri()) return false;
+
+    const { exists } = await import("@tauri-apps/plugin-fs");
+    return await exists(path);
+  },
+
+  /**
+   * Create directory
+   */
+  mkdir: async (path, options = {}) => {
+    if (!isTauri()) {
+      throw new Error("File system operations only available in desktop app");
+    }
+
+    const { mkdir } = await import("@tauri-apps/plugin-fs");
+    return await mkdir(path, options);
+  },
+
+  /**
+   * Remove file or directory
+   */
+  remove: async (path, options = {}) => {
+    if (!isTauri()) {
+      throw new Error("File system operations only available in desktop app");
+    }
+
+    const { remove } = await import("@tauri-apps/plugin-fs");
+    return await remove(path, options);
+  },
+
+  /**
+   * Rename/move file or directory
+   */
+  rename: async (oldPath, newPath) => {
+    if (!isTauri()) {
+      throw new Error("File system operations only available in desktop app");
+    }
+
+    const { rename } = await import("@tauri-apps/plugin-fs");
+    return await rename(oldPath, newPath);
+  },
+};
+
+/**
+ * Dialog Operations (Tauri v2)
+ */
+export const dialog = {
+  /**
+   * Open file/folder picker
+   */
+  open: async (options = {}) => {
+    if (!isTauri()) {
       // Fallback to web file input
       return new Promise((resolve) => {
         const input = document.createElement("input");
         input.type = "file";
+
+        if (options.directory) {
+          input.webkitdirectory = true;
+          input.directory = true;
+        }
+
         input.multiple = options.multiple || false;
-        input.accept = options.filters?.[0]?.extensions?.join(",") || "*";
 
         input.onchange = (e) => {
           const files = Array.from(e.target.files);
@@ -79,130 +159,75 @@ export const fileSystem = {
       });
     }
 
-    const { open } = apis.dialog;
+    const { open } = await import("@tauri-apps/plugin-dialog");
     return await open(options);
   },
 
   /**
    * Save file dialog
    */
-  saveFileDialog: async (options = {}) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
+  save: async (options = {}) => {
+    if (!isTauri()) {
       throw new Error("Save dialog only available in desktop app");
     }
 
-    const { save } = apis.dialog;
+    const { save } = await import("@tauri-apps/plugin-dialog");
     return await save(options);
   },
-};
 
-/**
- * Window Operations
- */
-export const windowOps = {
   /**
-   * Get current window
+   * Show message dialog
    */
-  getCurrent: async () => {
-    const apis = await loadTauriAPIs();
-    if (!apis) return null;
+  message: async (message, options = {}) => {
+    if (!isTauri()) {
+      alert(message);
+      return;
+    }
 
-    const { appWindow } = apis.window;
-    return appWindow;
+    const { message: showMessage } = await import("@tauri-apps/plugin-dialog");
+    return await showMessage(message, options);
   },
 
   /**
-   * Minimize window
+   * Show confirmation dialog
    */
-  minimize: async () => {
-    const window = await windowOps.getCurrent();
-    if (window) await window.minimize();
-  },
+  confirm: async (message, options = {}) => {
+    if (!isTauri()) {
+      return confirm(message);
+    }
 
-  /**
-   * Maximize/unmaximize window
-   */
-  toggleMaximize: async () => {
-    const window = await windowOps.getCurrent();
-    if (window) await window.toggleMaximize();
-  },
-
-  /**
-   * Close window
-   */
-  close: async () => {
-    const window = await windowOps.getCurrent();
-    if (window) await window.close();
-  },
-
-  /**
-   * Set window title
-   */
-  setTitle: async (title) => {
-    const window = await windowOps.getCurrent();
-    if (window) await window.setTitle(title);
+    const { confirm: showConfirm } = await import("@tauri-apps/plugin-dialog");
+    return await showConfirm(message, options);
   },
 };
 
 /**
- * Shell Operations
+ * Shell Operations (Tauri v2)
  */
 export const shell = {
   /**
    * Open URL in default browser
    */
   open: async (url) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
-      // Fallback to window.open for web
+    if (!isTauri()) {
       window.open(url, "_blank");
       return;
     }
 
-    const { open } = apis.shell;
+    const { open } = await import("@tauri-apps/plugin-shell");
     return await open(url);
   },
 };
 
 /**
- * App Metadata
- */
-export const app = {
-  /**
-   * Get app version
-   */
-  getVersion: async () => {
-    const apis = await loadTauriAPIs();
-    if (!apis) return "0.0.1-web";
-
-    const { getVersion } = apis.app;
-    return await getVersion();
-  },
-
-  /**
-   * Get app name
-   */
-  getName: async () => {
-    const apis = await loadTauriAPIs();
-    if (!apis) return "Airis";
-
-    const { getName } = apis.app;
-    return await getName();
-  },
-};
-
-/**
- * Clipboard Operations
+ * Clipboard Operations (Tauri v2)
  */
 export const clipboard = {
   /**
    * Write text to clipboard
    */
   writeText: async (text) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
-      // Fallback to web clipboard API
+    if (!isTauri()) {
       if (navigator.clipboard) {
         await navigator.clipboard.writeText(text);
       } else {
@@ -211,7 +236,7 @@ export const clipboard = {
       return;
     }
 
-    const { writeText } = apis.clipboard;
+    const { writeText } = await import("@tauri-apps/plugin-clipboard-manager");
     return await writeText(text);
   },
 
@@ -219,9 +244,7 @@ export const clipboard = {
    * Read text from clipboard
    */
   readText: async () => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
-      // Fallback to web clipboard API
+    if (!isTauri()) {
       if (navigator.clipboard) {
         return await navigator.clipboard.readText();
       } else {
@@ -230,29 +253,27 @@ export const clipboard = {
       }
     }
 
-    const { readText } = apis.clipboard;
+    const { readText } = await import("@tauri-apps/plugin-clipboard-manager");
     return await readText();
   },
 };
 
 /**
- * Notifications
+ * Notifications (Tauri v2)
  */
 export const notifications = {
   /**
    * Send a notification
    */
   send: async (title, body) => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
-      // Fallback to web notifications
+    if (!isTauri()) {
       if ("Notification" in window && Notification.permission === "granted") {
         new Notification(title, { body });
       }
       return;
     }
 
-    const { sendNotification } = apis.notification;
+    const { sendNotification } = await import("@tauri-apps/plugin-notification");
     return await sendNotification({ title, body });
   },
 
@@ -260,16 +281,14 @@ export const notifications = {
    * Request notification permission
    */
   requestPermission: async () => {
-    const apis = await loadTauriAPIs();
-    if (!apis) {
-      // Fallback to web notifications
+    if (!isTauri()) {
       if ("Notification" in window) {
         return await Notification.requestPermission();
       }
       return "denied";
     }
 
-    const { isPermissionGranted, requestPermission } = apis.notification;
+    const { isPermissionGranted, requestPermission } = await import("@tauri-apps/plugin-notification");
     let permission = await isPermissionGranted();
     if (!permission) {
       permission = await requestPermission();
@@ -278,12 +297,12 @@ export const notifications = {
   },
 };
 
+// Default export for convenience
 export default {
   isTauri,
   fileSystem,
-  windowOps,
+  dialog,
   shell,
-  app,
   clipboard,
   notifications,
 };

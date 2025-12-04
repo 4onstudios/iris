@@ -8,6 +8,8 @@
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   font-size: 16px;
   color: var(--color-text-primary);
+  overflow: hidden;
+  /* Prevent any scrolling at root level */
 }
 
 .app .body {
@@ -17,6 +19,8 @@
   overflow: hidden;
   position: relative;
   background-color: var(--color-bg-primary);
+  flex: 1;
+  /* Better flex behavior */
 }
 
 .main-content {
@@ -25,10 +29,15 @@
   flex: 1;
   overflow: hidden;
   transition: height 0.3s ease;
+  position: relative;
+  /* For proper z-index stacking */
+  min-height: 0;
+  /* Critical: Allows flex children to shrink below content size */
 }
 
 .main-content.with-terminal {
-  height: calc(100% - 250px);
+  /* Terminal height is dynamically managed, no need for calc */
+  flex: 1;
 }
 
 /* Terminal Container */
@@ -40,25 +49,58 @@
   border-top: 1px solid var(--color-border);
   background: var(--terminal-bg);
   transition: height 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  /* Contain terminal overflow */
+  flex-shrink: 0;
+  /* Prevent terminal from being compressed */
 }
 
 .terminal-resize-handle {
   position: absolute;
-  top: 0;
+  top: -2px;
+  /* Expand hit area slightly above */
   left: 0;
   right: 0;
-  height: 4px;
+  height: 6px;
+  /* Larger hit area */
   cursor: ns-resize;
   background: transparent;
-  z-index: 10;
+  z-index: 100;
+  /* Ensure it's above terminal content */
   transition: background 0.2s ease;
 }
 
+.terminal-resize-handle::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 2px;
+  background: var(--color-border);
+  border-radius: 2px;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
 .terminal-resize-handle:hover {
+  background: rgba(var(--color-primary-rgb, 14, 165, 233), 0.1);
+}
+
+.terminal-resize-handle:hover::before {
+  opacity: 1;
   background: var(--color-primary);
 }
 
 .terminal-resize-handle:active {
+  background: rgba(var(--color-primary-rgb, 14, 165, 233), 0.15);
+}
+
+.terminal-resize-handle:active::before {
+  opacity: 1;
   background: var(--color-primary);
 }
 
@@ -70,6 +112,51 @@
   overflow: hidden;
   transition: margin-left 0.3s ease, margin-right 0.3s ease;
   background-color: var(--color-bg-primary);
+  position: relative;
+  min-height: 0;
+  /* Critical: Allows flex children to shrink */
+}
+
+/* Improve panel transitions */
+.resizable-panel {
+  transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: width;
+}
+
+/* Smooth resize cursor feedback */
+.resize-handle {
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  transition: background-color 0.2s ease;
+}
+
+.resize-handle:hover {
+  background-color: var(--color-primary);
+  opacity: 0.5;
+}
+
+.resize-handle:active {
+  background-color: var(--color-primary);
+  opacity: 1;
+}
+
+/* Prevent text selection during resize */
+body.resizing {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: col-resize !important;
+}
+
+body.resizing-vertical {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize !important;
+}
+
+/* Prevent content shift during resize */
+body.resizing * {
+  pointer-events: none;
 }
 
 .chatbot-toggle-btn {
@@ -85,7 +172,7 @@
   font-size: 14px;
   font-weight: 600;
   box-shadow: 0 4px 12px var(--color-shadow);
-  transition: all 0.3s ease;
+  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
   z-index: 1000;
 }
 
@@ -97,20 +184,173 @@
 
 .chatbot-toggle-btn:active {
   transform: translateY(0);
+  transition: all 0.1s ease;
 }
 
+/* Smooth panel collapse/expand animations */
+@keyframes slideInRight {
+  from {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slideOutRight {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+
+@keyframes slideInLeft {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slideOutLeft {
+  from {
+    transform: translateX(0);
+    opacity: 1;
+  }
+
+  to {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+}
+
+/* Performance optimizations */
+.app,
+.app .body,
+.main-content,
+.editor-container,
+.terminal-container {
+  contain: layout style;
+  /* CSS containment for better rendering */
+}
+
+/* GPU acceleration for smooth animations */
+.resizable-panel,
+.terminal-container,
+.terminal-resize-handle {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+/* Focus ring improvements (accessibility) */
+.terminal-resize-handle:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* Smooth scrollbar (WebKit browsers) */
+.editor-container::-webkit-scrollbar,
+.terminal-container::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.editor-container::-webkit-scrollbar-track,
+.terminal-container::-webkit-scrollbar-track {
+  background: var(--color-bg-secondary);
+}
+
+.editor-container::-webkit-scrollbar-thumb,
+.terminal-container::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border-radius: 5px;
+  transition: background 0.2s ease;
+}
+
+.editor-container::-webkit-scrollbar-thumb:hover,
+.terminal-container::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-secondary);
+}
+
+/* Better mobile responsiveness */
 @media (max-width: 700px) {
   .chatbot-toggle-btn {
     bottom: 10px;
     right: 10px;
+    top: auto;
     padding: 10px 16px;
     font-size: 13px;
   }
-}
 
-@media (max-width: 700px) {
   .app .body {
     flex-direction: column;
     width: 100%;
+  }
+
+  .main-content {
+    flex-direction: column;
+  }
+
+  .terminal-container {
+    max-height: 300px;
+    /* Smaller on mobile */
+  }
+
+  .editor-container {
+    min-width: 100%;
+  }
+
+  /* Touch-friendly resize handle */
+  .terminal-resize-handle {
+    height: 12px;
+  }
+
+  .terminal-resize-handle::before {
+    width: 60px;
+    height: 3px;
+    opacity: 1;
+  }
+}
+
+/* Tablet breakpoint */
+@media (min-width: 701px) and (max-width: 1024px) {
+  .terminal-container {
+    max-height: 400px;
+  }
+}
+
+/* High DPI display optimization */
+@media (-webkit-min-device-pixel-ratio: 2),
+(min-resolution: 192dpi) {
+  .terminal-resize-handle::before {
+    height: 1.5px;
+    /* Sharper on retina displays */
+  }
+}
+
+/* Reduce motion for accessibility */
+@media (prefers-reduced-motion: reduce) {
+
+  .app *,
+  .main-content,
+  .terminal-container,
+  .terminal-resize-handle,
+  .resizable-panel,
+  .chatbot-toggle-btn {
+    transition: none !important;
+    animation: none !important;
   }
 }

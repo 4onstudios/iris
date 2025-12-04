@@ -1,5 +1,12 @@
 run:
-	npm run local
+	@lsof -ti:3000 -ti:8080 | xargs kill -9 2>/dev/null || true
+	@sleep 1
+	npm start & npm run local
+
+dev:
+	@lsof -ti:3000 -ti:8080 | xargs kill -9 2>/dev/null || true
+	@sleep 1
+	npm start & npm run local
 
 desktop:
 	npm run tauri:dev

@@ -344,7 +344,7 @@ const CodeEditor = ({
             {renderPaywall()}
             <CodeMirror
               className={`codeEditor ${isRateLimited ? "blocked" : ""}`}
-              value={code.join("\n")}
+              value={Array.isArray(code) ? code.join("\n") : code || ""}
               options={{
                 mode: language.value,
                 theme: "dracula",
