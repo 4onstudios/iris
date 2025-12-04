@@ -1,4 +1,10 @@
-import React, { createContext, useContext, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useMemo,
+  useCallback,
+} from "react";
 
 const WorkspaceContext = createContext();
 
@@ -15,34 +21,44 @@ export const WorkspaceProvider = ({ children }) => {
   const [workspaceName, setWorkspaceName] = useState(null);
   const [currentFile, setCurrentFile] = useState(null);
 
-  const updateWorkspace = (path, name) => {
+  const updateWorkspace = useCallback((path, name) => {
     setWorkspaceRoot(path);
     setWorkspaceName(name);
     console.log("✅ Workspace updated:", path);
-  };
+  }, []);
 
-  const updateCurrentFile = (file) => {
+  const updateCurrentFile = useCallback((file) => {
+    console.log("📄 updateCurrentFile called with:", file?.path);
     setCurrentFile(file);
-    console.log("📄 Current file updated:", file?.path || file?.name);
-  };
+  }, []);
 
-  const clearWorkspace = () => {
+  const clearWorkspace = useCallback(() => {
     setWorkspaceRoot(null);
     setWorkspaceName(null);
     setCurrentFile(null);
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      workspaceRoot,
+      workspaceName,
+      currentFile,
+      updateWorkspace,
+      updateCurrentFile,
+      clearWorkspace,
+    }),
+    [
+      workspaceRoot,
+      workspaceName,
+      currentFile,
+      updateWorkspace,
+      updateCurrentFile,
+      clearWorkspace,
+    ]
+  );
 
   return (
-    <WorkspaceContext.Provider
-      value={{
-        workspaceRoot,
-        workspaceName,
-        currentFile,
-        updateWorkspace,
-        updateCurrentFile,
-        clearWorkspace,
-      }}
-    >
+    <WorkspaceContext.Provider value={value}>
       {children}
     </WorkspaceContext.Provider>
   );

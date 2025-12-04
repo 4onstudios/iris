@@ -252,6 +252,24 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
           {filesInContext.length === 0 ? (
             <div className="context-empty">
               <p>No files in context</p>
+              {currentFile && (
+                <button
+                  className="add-current-file-btn"
+                  onClick={() => onAddFile(currentFile)}
+                  style={{
+                    marginTop: "8px",
+                    padding: "4px 8px",
+                    fontSize: "12px",
+                    backgroundColor: "var(--color-accent)",
+                    color: "white",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: "pointer",
+                  }}
+                >
+                  Add {currentFile.name}
+                </button>
+              )}
               <span className="context-hint">
                 Drag files here or paste images (Ctrl/Cmd+V)
               </span>

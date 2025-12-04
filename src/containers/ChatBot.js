@@ -18,6 +18,10 @@ import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
+
+  // Debug: Log whenever currentFile changes
+  console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+
   const [messages, setMessages] = useState([
     {
       message:
@@ -34,53 +38,42 @@ const ChatBot = ({ auth, isExpanded }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
-  const lastAddedFileRef = useRef(null);
 
   // Auto-add current file to context when it changes
   useEffect(() => {
-    console.log("🔍 CurrentFile changed:", currentFile?.path);
-    console.log("📋 Files in context count:", filesInContext.length);
+    console.log("🤖 ChatBot useEffect triggered");
+    console.log("   - currentFile:", currentFile?.path);
 
     if (currentFile && currentFile.path) {
-      // Avoid adding the same file multiple times
-      if (lastAddedFileRef.current === currentFile.path) {
-        console.log("⏭️ File already processed, updating cursor info only");
-        // Update the cursor info for existing file
-        setFilesInContext((prev) =>
-          prev.map((f) =>
-            f.path === currentFile.path
-              ? { ...f, cursorInfo: currentFile.cursorInfo }
-              : f
-          )
+      setFilesInContext((prev) => {
+        const existingIndex = prev.findIndex(
+          (f) => f.path === currentFile.path
         );
-        return;
-      }
 
-      // Check if file is already in context
-      const isAlreadyInContext = filesInContext.some(
-        (f) => f.path === currentFile.path
-      );
-
-      console.log("❓ Is already in context?", isAlreadyInContext);
-
-      if (!isAlreadyInContext) {
-        console.log(
-          "📌 Auto-adding current file to context:",
-          currentFile.path
-        );
-        lastAddedFileRef.current = currentFile.path;
-        setFilesInContext((prev) => [currentFile, ...prev]);
-      } else {
-        lastAddedFileRef.current = currentFile.path;
-        // Update cursor info for existing file
-        setFilesInContext((prev) =>
-          prev.map((f) =>
-            f.path === currentFile.path
-              ? { ...f, cursorInfo: currentFile.cursorInfo }
-              : f
-          )
-        );
-      }
+        if (existingIndex === -1) {
+          console.log(
+            "📌 Auto-adding current file to context:",
+            currentFile.path
+          );
+          return [currentFile, ...prev];
+        } else {
+          // Update cursor info for existing file if changed
+          const existingFile = prev[existingIndex];
+          if (
+            existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
+            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col
+          ) {
+            console.log("📝 Updating cursor info for:", currentFile.path);
+            const newFiles = [...prev];
+            newFiles[existingIndex] = {
+              ...existingFile,
+              cursorInfo: currentFile.cursorInfo,
+            };
+            return newFiles;
+          }
+          return prev; // No change needed
+        }
+      });
     }
   }, [currentFile]);
 
