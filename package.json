@@ -7,6 +7,8 @@
     "node": ">=14.18.2"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^2.0.53",
+    "@ai-sdk/google": "^2.0.44",
     "@ai-sdk/openai": "^2.0.72",
     "@auth0/auth0-react": "^2.0.0",
     "@mastra/core": "^0.24.5",

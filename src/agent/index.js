@@ -1,5 +1,7 @@
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
+import { anthropic } from "@ai-sdk/anthropic";
+import { google } from "@ai-sdk/google";
 import path from "path";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
@@ -20,6 +22,37 @@ import getWorkspaceInfoTool from "./tools/getWorkspaceInfo.js";
 import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
 import findFileContentTool from "./tools/fileContent.js";
+
+/**
+ * Get the appropriate AI model provider based on model ID
+ * @param {string} modelId - The model identifier (e.g., 'gpt-4o', 'claude-3-5-sonnet', 'gemini-pro')
+ * @returns {Object} AI SDK model instance
+ */
+const getModel = (modelId) => {
+  // Anthropic Claude models
+  if (modelId.startsWith("claude")) {
+    return anthropic(modelId);
+  }
+
+  // Google Gemini models
+  if (modelId.startsWith("gemini") || modelId.startsWith("google/")) {
+    const cleanId = modelId.replace("google/", "");
+    return google(cleanId);
+  }
+
+  // OpenAI models (default)
+  if (
+    modelId.startsWith("gpt") ||
+    modelId.startsWith("o1") ||
+    modelId.startsWith("o3")
+  ) {
+    return openai(modelId);
+  }
+
+  // Default to OpenAI
+  console.warn(`Unknown model provider for '${modelId}', defaulting to OpenAI`);
+  return openai(modelId);
+};
 
 export const createCodingAgent = (
   modelId = "gpt-4o",
@@ -322,7 +355,7 @@ When working with users:
 - Take action first, explain after
 `,
 
-    model: openai(modelId),
+    model: getModel(modelId),
 
     tools: {
       readFile: wrappedReadFile,
