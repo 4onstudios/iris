@@ -15,6 +15,11 @@ import "codemirror/mode/python/python";
 import "codemirror/mode/javascript/javascript";
 import "codemirror/mode/clike/clike";
 
+// CodeMirror addons for enhanced editing
+import "codemirror/addon/edit/matchbrackets";
+import "codemirror/addon/edit/closebrackets";
+import "codemirror/addon/selection/active-line";
+
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116 },
   { label: "JavaScript", value: "javascript", compilerId: 112 },
@@ -55,6 +60,7 @@ const CodeEditor = ({
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const codeMirrorRef = useRef(null);
+  const [gitChanges, setGitChanges] = useState({});
 
   /* Utilities */
   // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
@@ -203,11 +209,48 @@ const CodeEditor = ({
     codeMirrorRef.current.focus();
   };
 
+  // Add git change markers to gutter
+  const addGitChangeMarkers = () => {
+    if (!codeMirrorRef.current || !currentFile) return;
+
+    // Clear existing markers
+    codeMirrorRef.current.clearGutter("git-changes");
+
+    // Add markers for changed, added, or deleted lines
+    Object.entries(gitChanges).forEach(([lineNum, changeType]) => {
+      const marker = document.createElement("div");
+      marker.className = `git-change-marker git-${changeType}`;
+      codeMirrorRef.current.setGutterMarker(
+        parseInt(lineNum),
+        "git-changes",
+        marker
+      );
+    });
+  };
+
+  // Simulate git changes detection (you'll want to integrate with actual git)
+  const detectGitChanges = () => {
+    // This is a placeholder - integrate with your git system
+    // For now, just return empty object
+    return {};
+  };
+
   /* Lifecycle Methods */
   useEffect(() => {
     deleteDiffsFromEditor(diffs);
     addDiffsToEditor(diffs, onResolveDiff);
   }, [diffs, onResolveDiff]);
+
+  useEffect(() => {
+    if (currentFile) {
+      const changes = detectGitChanges();
+      setGitChanges(changes);
+    }
+  }, [currentFile]);
+
+  useEffect(() => {
+    addGitChangeMarkers();
+  }, [gitChanges]);
 
   // If current file is an image, show image viewer
   if (currentFile?.type === "image") {
@@ -349,6 +392,10 @@ const CodeEditor = ({
                 mode: language.value,
                 theme: "dracula",
                 lineNumbers: true,
+                styleActiveLine: true,
+                matchBrackets: true,
+                autoCloseBrackets: true,
+                gutters: ["CodeMirror-linenumbers", "git-changes"],
               }}
               onBeforeChange={onChange}
               onChange={onChange}

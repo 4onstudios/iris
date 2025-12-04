@@ -113,11 +113,15 @@
     font-size: 14px;
     line-height: 1.5;
     word-wrap: break-word;
+    overflow-wrap: break-word;
+    word-break: break-word;
 }
 
 .markdown-body p {
     margin-top: 0;
     margin-bottom: 16px;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
 }
 
 .markdown-body code {
@@ -127,6 +131,8 @@
     background-color: rgba(175, 184, 193, 0.2);
     border-radius: 6px;
     font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
+    white-space: pre-wrap;
+    word-break: break-all;
 }
 
 .markdown-body pre {
@@ -138,16 +144,19 @@
     border-radius: 6px;
     margin-top: 0;
     margin-bottom: 16px;
+    overflow-x: auto;
+    white-space: pre;
 }
 
 .markdown-body pre code {
-    display: inline;
-    max-width: auto;
+    display: block;
+    max-width: 100%;
     padding: 0;
     margin: 0;
-    overflow: visible;
+    overflow-x: auto;
     line-height: inherit;
     word-wrap: normal;
+    white-space: pre;
     background-color: transparent;
     border: 0;
 }

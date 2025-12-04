@@ -24,8 +24,16 @@ const FileExplorer = () => {
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef(null);
   const isTauriApp = isTauri();
+  const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
+  const supportsFileSystemAccess =
+    typeof window !== "undefined" && "showDirectoryPicker" in window;
 
   console.log("🔍 FileExplorer Environment:", isTauriApp ? "TAURI" : "WEB");
+  console.log("🌐 Browser:", isSafari ? "Safari" : "Other");
+  console.log(
+    "📁 File System Access API:",
+    supportsFileSystemAccess ? "✅" : "❌"
+  );
 
   // Folders to ignore
   const IGNORE_FOLDERS = [
@@ -74,33 +82,59 @@ const FileExplorer = () => {
       }
 
       try {
-        const permission = await dirHandle.queryPermission({
-          mode: "readwrite",
-        });
-        console.log("Permission status:", permission);
-
-        if (
-          permission === "granted" ||
-          (await dirHandle.requestPermission({ mode: "readwrite" })) ===
-            "granted"
-        ) {
-          console.log(
-            "✅ Permission granted, restoring folder:",
-            dirHandle.name
-          );
-          setDirectoryHandle(dirHandle);
-          setFileStructure({
-            name: dirHandle.name,
-            path: dirHandle.name,
-            type: "folder",
-            children: [],
+        // Safari doesn't support queryPermission, so check if it exists
+        if (typeof dirHandle.queryPermission === "function") {
+          const permission = await dirHandle.queryPermission({
+            mode: "readwrite",
           });
-          setExpandedFolders(new Set([dirHandle.name]));
-          setIsLoading(true);
-          setLoadingMessage(`Loading "${dirHandle.name}"...`);
-          await loadFolderFromHandle(dirHandle);
+          console.log("Permission status:", permission);
+
+          if (permission === "granted") {
+            console.log(
+              "✅ Permission granted, restoring folder:",
+              dirHandle.name
+            );
+            setDirectoryHandle(dirHandle);
+            setFileStructure({
+              name: dirHandle.name,
+              path: dirHandle.name,
+              type: "folder",
+              children: [],
+            });
+            setExpandedFolders(new Set([dirHandle.name]));
+            setIsLoading(true);
+            setLoadingMessage(`Loading "${dirHandle.name}"...`);
+            await loadFolderFromHandle(dirHandle);
+          } else {
+            console.log(
+              "❌ Permission not granted - user needs to re-select folder"
+            );
+            // Don't request permission here as it requires user activation
+            // User will need to click "Open Folder" button again
+          }
         } else {
-          console.log("❌ Permission denied");
+          // Safari fallback: try to load directly
+          console.log(
+            "⚠️ queryPermission not supported (Safari), attempting direct load"
+          );
+          try {
+            setDirectoryHandle(dirHandle);
+            setFileStructure({
+              name: dirHandle.name,
+              path: dirHandle.name,
+              type: "folder",
+              children: [],
+            });
+            setExpandedFolders(new Set([dirHandle.name]));
+            setIsLoading(true);
+            setLoadingMessage(`Loading "${dirHandle.name}"...`);
+            await loadFolderFromHandle(dirHandle);
+          } catch (loadErr) {
+            console.log(
+              "❌ Safari: Cannot restore previous folder, user needs to re-select"
+            );
+            console.error(loadErr);
+          }
         }
       } catch (err) {
         console.error("❌ Error loading previous folder:", err);
@@ -960,18 +994,30 @@ const FileExplorer = () => {
           stack: err.stack,
         });
 
-        // Check if it's Safari and offer guidance
-        const isSafari = /^((?!chrome|android).)*safari/i.test(
-          navigator.userAgent
-        );
+        // Provide Safari-specific guidance
         if (isSafari) {
-          alert(
-            "Safari File System Access:\n\n" +
-              "1. Make sure you're using Safari 15.2 or later\n" +
-              "2. Check Safari > Settings > Websites > File System Access\n" +
-              "3. Try using the fallback file upload instead\n\n" +
-              `Error: ${err.message}`
-          );
+          const safariVersion =
+            navigator.userAgent.match(/Version\/(\d+\.\d+)/);
+          const version = safariVersion ? parseFloat(safariVersion[1]) : 0;
+
+          if (version < 15.2) {
+            alert(
+              "⚠️ Safari Version Too Old\n\n" +
+                `Your Safari version (${version}) doesn't support the File System Access API.\n\n` +
+                "Please update to Safari 15.2 or later, or use Chrome/Edge.\n\n" +
+                "Falling back to file upload..."
+            );
+          } else {
+            alert(
+              "Safari File System Access:\n\n" +
+                "1. Check Safari > Settings > Websites > File System Access\n" +
+                "2. Ensure this site has permission\n" +
+                "3. Try again or use the fallback file upload\n\n" +
+                `Error: ${err.message}`
+            );
+          }
+        } else {
+          alert(`Error opening folder: ${err.message}`);
         }
 
         // Fallback to file input

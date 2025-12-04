@@ -64,6 +64,13 @@ export const themes = {
       modifiedBg: "rgba(86, 156, 214, 0.15)",
     },
 
+    // Git Gutter Colors (Sublime Text style)
+    git: {
+      added: "#4EC9B0", // Green bar for new lines
+      modified: "#569CD6", // Blue bar for modified lines
+      deleted: "#F14C4C", // Red bar for deleted lines
+    },
+
     // UI Elements
     border: "#3C3C3C",
     borderLight: "#454545",
@@ -138,6 +145,13 @@ export const themes = {
       modifiedBg: "rgba(0, 120, 212, 0.1)",
     },
 
+    // Git Gutter Colors (Sublime Text style)
+    git: {
+      added: "#107C10", // Green bar for new lines
+      modified: "#0078D4", // Blue bar for modified lines
+      deleted: "#E81123", // Red bar for deleted lines
+    },
+
     // UI Elements
     border: "#D0D0D0",
     borderLight: "#E8E8E8",
@@ -210,6 +224,11 @@ export const getCSSVariables = (mode = "dark") => {
     --color-diff-removed-bg: ${theme.diff.removedBg};
     --color-diff-modified: ${theme.diff.modified};
     --color-diff-modified-bg: ${theme.diff.modifiedBg};
+    
+    /* Git Gutter Colors */
+    --color-git-added: ${theme.git.added};
+    --color-git-modified: ${theme.git.modified};
+    --color-git-deleted: ${theme.git.deleted};
     
     /* UI Elements */
     --color-border: ${theme.border};

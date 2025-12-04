@@ -17,20 +17,30 @@
   color: var(--color-text-tertiary);
 }
 
+/* Selection - Improved UX with better visibility */
 .cm-s-dracula .CodeMirror-selected {
-  background: var(--color-bg-selected);
+  background: rgba(86, 156, 214, 0.35) !important;
+}
+
+.cm-s-dracula.CodeMirror-focused .CodeMirror-selected {
+  background: rgba(86, 156, 214, 0.45) !important;
 }
 
 .cm-s-dracula .CodeMirror-line::selection,
 .cm-s-dracula .CodeMirror-line>span::selection,
 .cm-s-dracula .CodeMirror-line>span>span::selection {
-  background: var(--color-bg-selected);
+  background: rgba(86, 156, 214, 0.45) !important;
 }
 
 .cm-s-dracula .CodeMirror-line::-moz-selection,
 .cm-s-dracula .CodeMirror-line>span::-moz-selection,
 .cm-s-dracula .CodeMirror-line>span>span::-moz-selection {
-  background: var(--color-bg-selected);
+  background: rgba(86, 156, 214, 0.45) !important;
+}
+
+/* Line selection highlight */
+.cm-s-dracula .CodeMirror-selectedtext {
+  color: inherit !important;
 }
 
 .cm-s-dracula span.cm-comment {
@@ -107,6 +117,15 @@
 .cm-s-dracula .CodeMirror-matchingbracket {
   text-decoration: underline;
   color: var(--color-text-primary) !important;
+  background: rgba(78, 201, 176, 0.2);
+  border-radius: 2px;
+  font-weight: bold;
+}
+
+.cm-s-dracula .CodeMirror-nonmatchingbracket {
+  color: var(--color-status-error) !important;
+  background: var(--color-diff-removedBg);
+  border-radius: 2px;
 }
 
 .codeEditorContainer {
@@ -344,4 +363,84 @@
 .save-button {
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   margin-left: 20px;
+}
+
+/* Git Change Indicators - Sublime Text style */
+.CodeMirror-gutter.git-changes {
+  width: 4px;
+  background-color: transparent;
+}
+
+.git-change-marker {
+  width: 4px;
+  height: 100%;
+  position: absolute;
+  left: 0;
+}
+
+.git-change-marker.git-modified {
+  background-color: var(--color-git-modified);
+}
+
+.git-change-marker.git-added {
+  background-color: var(--color-git-added);
+}
+
+.git-change-marker.git-deleted {
+  background-color: var(--color-git-deleted);
+  height: 0;
+  border-top: 2px solid var(--color-git-deleted);
+}
+
+/* Enhanced current line highlight */
+.cm-s-dracula .CodeMirror-activeline {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.cm-s-dracula .CodeMirror-activeline-gutter {
+  background: var(--color-bg-hover);
+}
+
+.cm-s-dracula .CodeMirror-activeline .CodeMirror-linenumber {
+  color: var(--color-text-primary);
+  font-weight: bold;
+}
+
+/* Improved bracket matching visual */
+.cm-s-dracula .CodeMirror-matchingbracket::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--color-git-added);
+}
+
+/* Cursor styling - Enhanced visibility */
+.cm-s-dracula .CodeMirror-cursor {
+  border-left: 2px solid var(--color-primary);
+  border-radius: 1px;
+}
+
+.cm-s-dracula.CodeMirror-focused .CodeMirror-cursor {
+  border-left-width: 2px;
+}
+
+.cm-s-dracula .CodeMirror-cursors .CodeMirror-cursor {
+  animation: blink 1.2s steps(1) infinite;
+}
+
+@keyframes blink {
+  0%, 50% { opacity: 1; }
+  50.01%, 100% { opacity: 0; }
+}
+
+/* Select All styling - Improved visibility */
+.cm-s-dracula .CodeMirror-focused .CodeMirror-selected {
+  background: rgba(86, 156, 214, 0.45) !important;
+}
+
+.cm-s-dracula .CodeMirror-line.CodeMirror-selectedtext {
+  background: transparent;
 }

@@ -621,49 +621,8 @@ const ChatBot = ({ auth, isExpanded }) => {
       if (result.success) {
         let responseText = result.response;
 
-        // Show tool execution history
-        if (result.conversationHistory) {
-          const toolExecutions = result.conversationHistory
-            .filter((msg) => msg.toolCalls && msg.toolCalls.length > 0)
-            .flatMap((msg) => msg.toolCalls);
-
-          if (toolExecutions.length > 0) {
-            responseText += "\n\n---\n\n**🔧 Tools Executed:**\n";
-            toolExecutions.forEach((tool) => {
-              // Validate tool structure before displaying
-              if (!tool || !tool.name) {
-                console.warn("⚠️ Skipping invalid tool in display:", tool);
-                return;
-              }
-
-              const argsStr = tool.args ? JSON.stringify(tool.args) : "{}";
-              const truncatedArgs =
-                argsStr.length > 100
-                  ? argsStr.substring(0, 100) + "..."
-                  : argsStr;
-              responseText += `\n\n**${tool.name}** \`${truncatedArgs}\`\n`;
-
-              // Show the tool result if available
-              if (tool.result) {
-                if (typeof tool.result === "object") {
-                  // Format object results nicely
-                  const resultStr = JSON.stringify(tool.result, null, 2);
-                  // Truncate long results but show key info
-                  if (resultStr.length > 500) {
-                    responseText += `\`\`\`json\n${resultStr.substring(
-                      0,
-                      500
-                    )}...\n\`\`\`\n`;
-                  } else {
-                    responseText += `\`\`\`json\n${resultStr}\n\`\`\`\n`;
-                  }
-                } else {
-                  responseText += `Result: ${tool.result}\n`;
-                }
-              }
-            });
-          }
-        }
+        // Don't show tool execution details - keep it clean and human-friendly
+        // The AI response already incorporates the tool results naturally
 
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
