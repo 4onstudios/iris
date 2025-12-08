@@ -147,6 +147,10 @@ const FileExplorer = () => {
     return () => clearTimeout(timer);
   }, []);
 
+  // ============================================
+  // REPLACE YOUR loadTauriFolder FUNCTION WITH THIS
+  // ============================================
+
   const loadTauriFolder = async (folderPath) => {
     console.group("📂 loadTauriFolder");
     console.log("🎯 Target path:", folderPath);
@@ -165,95 +169,37 @@ const FileExplorer = () => {
 
         try {
           const entries = await tauriFS.readDir(path);
-          console.log(`✅ Found ${entries.length} entries in "${path}"`);
-
-          if (entries.length > 0) {
-            console.log("🔍 Sample entry (FULL OBJECT):", entries[0]);
-            console.log("🔍 Sample entry structure:", {
-              name: entries[0].name,
-              path: entries[0].path,
-              isDirectory: entries[0].isDirectory,
-              hasName: "name" in entries[0],
-              hasPath: "path" in entries[0],
-              pathType: typeof entries[0].path,
-              pathValue: entries[0].path,
-            });
-          }
+          console.log(`✅ Found ${entries.length} entries`);
 
           const children = [];
 
           for (const entry of entries) {
-            console.log("\n🔍 Processing entry (RAW):", entry);
-            console.log("  typeof entry:", typeof entry);
-            console.log("  entry.name:", entry.name);
-            console.log("  entry.path:", entry.path);
-            console.log("  entry keys:", Object.keys(entry));
-
             // Skip ignored folders
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.isDirectory) {
-              console.log(`⏭️  Skipping: ${entry.name}`);
+            if (IGNORE_FOLDERS.includes(entry.name) && entry.children) {
+              console.log(`⏭️ Skipping: ${entry.name}`);
               continue;
             }
 
-            // ✅ Try different ways to get the path
-            let fullPath = entry.path;
-
-            // If entry.path is undefined, try constructing it
-            if (!fullPath) {
-              console.warn(
-                "⚠️  entry.path is undefined, constructing manually"
-              );
-              // For Tauri, we need to construct: parentPath + "/" + entry.name
-              fullPath = `${path}/${entry.name}`;
-              console.log("  Constructed path:", fullPath);
-            }
-
-            // ✅ CRITICAL: Normalize path separators for Tauri (Windows compatibility)
-            // Tauri on Windows needs consistent separators for permissions to work
-            if (fullPath) {
-              const normalized = fullPath.replace(/\\/g, "/");
-              if (normalized !== fullPath) {
-                console.log("  📝 Normalized path separators:");
-                console.log("    Before:", fullPath);
-                console.log("    After:", normalized);
-              }
-              fullPath = normalized;
-            }
-
-            // ⚠️ VALIDATION: Ensure we have a valid path
-            if (!fullPath) {
-              console.error(
-                "❌ CRITICAL: Could not determine path for entry!",
-                entry
-              );
-              continue;
-            }
-
-            console.log(`${entry.isDirectory ? "📁" : "📄"} ${entry.name}`);
-            console.log(`Final path: ${fullPath}`);
-
-            if (entry.isDirectory) {
+            // ✅ KEY FIX: entry.children EXISTS = folder, NO children = file
+            if (entry.children) {
+              // It's a FOLDER
               folderCount++;
+              console.log(`  📁 ${entry.name}`);
 
               if (depth < 2) {
-                console.log(`    ↳ Deep scanning...`);
-                const subChildren = await readDirectory(fullPath, depth + 1);
-
+                // Deep scan
+                const subChildren = await readDirectory(entry.path, depth + 1);
                 children.push({
                   name: entry.name,
-                  path: fullPath,
+                  path: entry.path, // ✅ Tauri v1 gives full path
                   type: "folder",
                   children: subChildren,
                 });
-
-                console.log(
-                  ` Added folder with ${subChildren.length} children`
-                );
               } else {
-                console.log(`↳ Lazy load marker`);
+                // Lazy load
                 children.push({
                   name: entry.name,
-                  path: fullPath,
+                  path: entry.path, // ✅ Tauri v1 gives full path
                   type: "folder",
                   children: [],
                   _needsLoad: true,
@@ -266,21 +212,15 @@ const FileExplorer = () => {
                 );
               }
             } else {
+              // It's a FILE (no children property)
               fileCount++;
+              console.log(`  📄 ${entry.name}`);
 
-              // ✅ CRITICAL: Ensure file has path property
-              const fileNode = {
+              children.push({
                 name: entry.name,
-                path: fullPath, // ← Must be present!
+                path: entry.path, // ✅ Tauri v1 gives full path
                 type: "file",
-              };
-
-              console.log(`    ✅ Created file node:`, fileNode);
-              console.log(`       name: ${fileNode.name}`);
-              console.log(`       path: ${fileNode.path}`);
-              console.log(`       type: ${fileNode.type}`);
-
-              children.push(fileNode);
+              });
 
               if ((folderCount + fileCount) % 100 === 0) {
                 setLoadingMessage(
@@ -295,28 +235,26 @@ const FileExplorer = () => {
             return a.type === "folder" ? -1 : 1;
           });
 
-          console.log(`✅ Returning ${sorted.length} sorted children`);
+          console.log(`✅ Returning ${sorted.length} children`);
           console.groupEnd();
-
           return sorted;
         } catch (err) {
-          console.error("❌ Error reading directory:", path, err);
+          console.error("❌ Error reading:", path, err);
           console.groupEnd();
           return [];
         }
       };
 
-      console.log("🚀 Starting root scan...");
+      console.log("🚀 Starting scan...");
       const startTime = Date.now();
 
       const children = await readDirectory(folderPath, 0);
 
       const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
-      console.log(`⏱️  Scan complete in ${scanTime}s`);
-      console.log(`📊 Totals: ${folderCount} folders, ${fileCount} files`);
+      console.log(`⏱️ Complete in ${scanTime}s`);
+      console.log(`📊 ${folderCount} folders, ${fileCount} files`);
 
       const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
-      console.log("📝 Folder name:", folderName);
 
       const rootStructure = {
         name: folderName,
@@ -325,44 +263,7 @@ const FileExplorer = () => {
         children,
       };
 
-      console.log("\n🌳 Root structure:");
-      console.log("  Name:", rootStructure.name);
-      console.log("  Path:", rootStructure.path);
-      console.log("  Children count:", rootStructure.children.length);
-
-      if (rootStructure.children.length > 0) {
-        console.log("\n📂 First 3 items:");
-        rootStructure.children.slice(0, 3).forEach((child) => {
-          console.log(
-            `  ${child.type === "folder" ? "📁" : "📄"} ${child.name}`
-          );
-          console.log(`    Path: ${child.path}`);
-          console.log(`    Has path: ${!!child.path}`);
-        });
-
-        // ⚠️ VALIDATION: Check for files without paths
-        const validateStructure = (node, parentPath = "") => {
-          if (node.type === "file" && !node.path) {
-            console.error(
-              `❌ FILE MISSING PATH: ${node.name} in ${parentPath}`
-            );
-            return false;
-          }
-          if (node.children) {
-            for (const child of node.children) {
-              if (!validateStructure(child, node.path || node.name)) {
-                return false;
-              }
-            }
-          }
-          return true;
-        };
-
-        const isValid = validateStructure(rootStructure);
-        console.log(
-          `\n🔍 Structure validation: ${isValid ? "✅ PASSED" : "❌ FAILED"}`
-        );
-      }
+      console.log(`🌳 Root: ${rootStructure.children.length} children`);
 
       setFileStructure(rootStructure);
       window.workspaceStructure = rootStructure;
@@ -373,19 +274,13 @@ const FileExplorer = () => {
         `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
       );
 
-      // ✅ CRITICAL: Save the path to localStorage
       localStorage.setItem("tauriDirectoryPath", folderPath);
-      console.log(
-        "💾 Saved to localStorage:",
-        localStorage.getItem("tauriDirectoryPath")
-      );
-
-      console.log("✅ All updates complete");
+      console.log("✅ Complete");
       console.groupEnd();
 
       setTimeout(() => setIsLoading(false), 1200);
     } catch (err) {
-      console.error("❌ Fatal error in loadTauriFolder:", err);
+      console.error("❌ Fatal error:", err);
       console.error("Stack:", err.stack);
       setLoadingMessage("❌ Error loading folder");
       setTimeout(() => setIsLoading(false), 2000);
@@ -393,10 +288,312 @@ const FileExplorer = () => {
     }
   };
 
-  const loadFolderFromHandle = async (dirHandle) => {
-    console.group("📁 loadFolderFromHandle (Web)");
-    console.log("📂 Folder:", dirHandle.name);
+  const toggleFolder = async (path) => {
+    console.group("🔄 toggleFolder");
+    console.log("📍 Path:", path);
 
+    const newExpanded = new Set(expandedFolders);
+
+    if (newExpanded.has(path)) {
+      console.log("❌ Collapsing");
+      newExpanded.delete(path);
+      setExpandedFolders(newExpanded);
+      console.groupEnd();
+      return;
+    }
+
+    console.log("✅ Expanding");
+    newExpanded.add(path);
+    setExpandedFolders(newExpanded);
+
+    // Find folder
+    const findFolder = (node, targetPath) => {
+      if (node.path === targetPath) return node;
+      if (node.children) {
+        for (const child of node.children) {
+          const found = findFolder(child, targetPath);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+
+    const folder = findFolder(fileStructure, path);
+
+    if (!folder) {
+      console.error("❌ Folder not found!");
+      console.groupEnd();
+      return;
+    }
+
+    console.log("📁 Found:", folder.name);
+
+    // Lazy load if needed
+    if (folder._needsLoad) {
+      console.log("🔄 Lazy loading...");
+
+      try {
+        let entries = [];
+
+        if (isTauriApp) {
+          console.log("🖥️ Using Tauri readDir");
+
+          const dirEntries = await tauriFS.readDir(path);
+          console.log(`✅ Got ${dirEntries.length} entries`);
+
+          for (const entry of dirEntries) {
+            // Skip ignored
+            if (IGNORE_FOLDERS.includes(entry.name) && entry.children) {
+              continue;
+            }
+
+            // ✅ Check if folder by looking for children property
+            if (entry.children) {
+              // Folder
+              console.log(`  📁 ${entry.name}`);
+              entries.push({
+                name: entry.name,
+                path: entry.path, // ✅ Full path from Tauri
+                type: "folder",
+                children: [],
+                _needsLoad: true,
+              });
+            } else {
+              // File
+              console.log(`  📄 ${entry.name}`);
+              entries.push({
+                name: entry.name,
+                path: entry.path, // ✅ Full path from Tauri
+                type: "file",
+              });
+            }
+          }
+        } else if (folder._handle) {
+          // Web mode
+          for await (const entry of folder._handle.values()) {
+            if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
+              continue;
+            }
+
+            const fullPath = `${path}/${entry.name}`;
+
+            entries.push({
+              name: entry.name,
+              path: fullPath,
+              type: entry.kind === "directory" ? "folder" : "file",
+              children: entry.kind === "directory" ? [] : undefined,
+              _needsLoad: entry.kind === "directory" ? true : undefined,
+              _handle: entry.kind === "directory" ? entry : undefined,
+            });
+          }
+        }
+
+        // Sort
+        entries.sort((a, b) => {
+          if (a.type === b.type) return a.name.localeCompare(b.name);
+          return a.type === "folder" ? -1 : 1;
+        });
+
+        console.log(`✅ Loaded ${entries.length} items`);
+
+        // Update tree
+        const updateFolderInTree = (node) => {
+          if (node.path === path) {
+            return {
+              ...node,
+              children: entries,
+              _needsLoad: false,
+              _handle: undefined,
+            };
+          }
+          if (node.children) {
+            return {
+              ...node,
+              children: node.children.map(updateFolderInTree),
+            };
+          }
+          return node;
+        };
+
+        setFileStructure((prev) => {
+          const updated = updateFolderInTree(prev);
+          window.workspaceStructure = updated;
+          if (isTauriApp) window.tauriWorkspaceStructure = updated;
+          return updated;
+        });
+
+        console.log("✅ Updated");
+      } catch (err) {
+        console.error("❌ Error:", err);
+      }
+    }
+
+    console.groupEnd();
+  };
+
+  const handleFileClick = async (file) => {
+    console.group("📄 handleFileClick");
+    console.log("File:", file.name);
+    console.log("Path:", file.path);
+
+    setSelectedFile(file.path);
+
+    try {
+      let content;
+      let fileHandle;
+
+      if (isTauriApp) {
+        console.log("🖥️ Reading Tauri file...");
+
+        if (!file.path) {
+          console.error("❌ File path missing!");
+          alert("Error: File path is undefined");
+          console.groupEnd();
+          return;
+        }
+
+        console.log("📍 Reading from:", file.path);
+
+        try {
+          content = await tauriFS.readFile(file.path);
+          console.log(`✅ Read ${content.length} chars`);
+
+          fileHandle = {
+            path: file.path,
+            isTauri: true,
+          };
+        } catch (readErr) {
+          console.error("❌ Read failed:", readErr);
+          alert(`Error: ${readErr.message}`);
+          console.groupEnd();
+          return;
+        }
+      } else if (fileHandleCache[file.path] instanceof File) {
+        // Safari
+        console.log("📱 Safari mode");
+        content = await fileHandleCache[file.path].text();
+        fileHandle = fileHandleCache[file.path];
+        console.log(`✅ Read ${content.length} chars`);
+      } else if (directoryHandle) {
+        // Web
+        console.log("🌐 Web mode");
+
+        const getFileHandleFromPath = async (rootHandle, filePath) => {
+          const parts = filePath.split("/");
+          let currentHandle = rootHandle;
+
+          for (let i = 0; i < parts.length - 1; i++) {
+            currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+          }
+
+          const fileName = parts[parts.length - 1];
+          return await currentHandle.getFileHandle(fileName);
+        };
+
+        fileHandle = await getFileHandleFromPath(directoryHandle, file.path);
+
+        const permission = await fileHandle.queryPermission({ mode: "read" });
+
+        if (permission !== "granted") {
+          const newPermission = await fileHandle.requestPermission({
+            mode: "read",
+          });
+          if (newPermission !== "granted") {
+            alert("Permission denied");
+            console.groupEnd();
+            return;
+          }
+        }
+
+        const fileData = await fileHandle.getFile();
+        content = await fileData.text();
+
+        await saveFileHandle(file.path, fileHandle);
+        console.log(`✅ Read ${content.length} chars`);
+      } else {
+        throw new Error("No directory handle");
+      }
+
+      openFile({
+        name: file.name,
+        path: file.path,
+        content: content,
+        handle: fileHandle,
+      });
+
+      console.log("✅ Opened");
+    } catch (err) {
+      console.error("❌ Error:", err);
+      alert(`Error: ${err.message}`);
+    }
+
+    console.groupEnd();
+  };
+
+  const handleFolderSelect = async (event) => {
+    if (isTauriApp) {
+      try {
+        const selected = await dialog.open({
+          directory: true,
+          multiple: false,
+          title: "Select Folder",
+        });
+
+        if (selected && typeof selected === "string") {
+          await loadTauriFolder(selected);
+        }
+      } catch (err) {
+        console.error("Error:", err);
+        alert("Error opening folder: " + err.message);
+      }
+      return;
+    }
+
+    if (event && event.target && event.target.files) {
+      const files = Array.from(event.target.files);
+      if (files.length === 0) return;
+      await loadFolderFromFiles(files);
+      return;
+    }
+
+    try {
+      if (!window.showDirectoryPicker) {
+        alert("Your browser doesn't support the File System Access API.");
+        if (folderInputRef.current) {
+          folderInputRef.current.click();
+        }
+        return;
+      }
+
+      const dirHandle = await window.showDirectoryPicker({
+        mode: "readwrite",
+      });
+
+      if (fileStructure) {
+        updateWorkspace(null, null);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        await clearPersistedData();
+        localStorage.removeItem("openTabs");
+        localStorage.removeItem("activeTab");
+        window.workspaceStructure = null;
+        window.directoryHandle = null;
+        setFileStructure(null);
+      }
+
+      await saveDirectoryHandle(dirHandle);
+      await loadFolderFromHandle(dirHandle);
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        console.error("Error:", err);
+        alert(`Error: ${err.message}`);
+        if (folderInputRef.current) {
+          folderInputRef.current.click();
+        }
+      }
+    }
+  };
+
+  const loadFolderFromHandle = async (dirHandle) => {
     let fileCount = 0;
     let folderCount = 0;
 
@@ -412,7 +609,6 @@ const FileExplorer = () => {
 
       for await (const entry of handle.values()) {
         if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
-          console.log(`⏭️  Skipping: ${entry.name}`);
           continue;
         }
 
@@ -478,557 +674,7 @@ const FileExplorer = () => {
       `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
     );
 
-    console.log(`✅ Scan complete: ${folderCount} folders, ${fileCount} files`);
-    console.groupEnd();
-
     setTimeout(() => setIsLoading(false), 1200);
-  };
-
-  const toggleFolder = async (path) => {
-    console.group("🔄 toggleFolder");
-    console.log("📍 Path:", path);
-    console.log("🔓 Expanded folders:", Array.from(expandedFolders));
-
-    const newExpanded = new Set(expandedFolders);
-
-    if (newExpanded.has(path)) {
-      console.log("❌ Collapsing folder");
-      newExpanded.delete(path);
-      setExpandedFolders(newExpanded);
-      console.groupEnd();
-      return;
-    }
-
-    console.log("✅ Expanding folder");
-    newExpanded.add(path);
-    setExpandedFolders(newExpanded);
-
-    const findFolder = (node, targetPath) => {
-      if (node.path === targetPath) return node;
-      if (node.children) {
-        for (const child of node.children) {
-          const found = findFolder(child, targetPath);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
-
-    const folder = findFolder(fileStructure, path);
-
-    if (!folder) {
-      console.error("❌ Folder not found in tree!");
-      console.log("Looking for:", path);
-      console.log("Tree root:", fileStructure?.path);
-      console.groupEnd();
-      return;
-    }
-
-    console.log("📁 Found folder:", folder.name);
-    console.log("  Path:", folder.path);
-    console.log("  Children count:", folder.children?.length || 0);
-    console.log("  Needs load:", folder._needsLoad);
-
-    if (folder._needsLoad) {
-      console.log("🔄 Lazy loading folder contents...");
-
-      try {
-        let entries = [];
-
-        if (isTauriApp) {
-          console.log("🖥️  Using Tauri readDir for:", path);
-
-          const dirEntries = await tauriFS.readDir(path);
-          console.log(`✅ Got ${dirEntries.length} entries from Tauri`);
-
-          if (dirEntries.length > 0) {
-            console.log("🔍 First entry (RAW):", dirEntries[0]);
-            console.log("  name:", dirEntries[0].name);
-            console.log("  path:", dirEntries[0].path);
-            console.log("  isDirectory:", dirEntries[0].isDirectory);
-          }
-
-          for (const entry of dirEntries) {
-            console.log("\n🔍 Lazy load - processing entry:", entry.name);
-
-            // Skip ignored folders
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.isDirectory) {
-              console.log(`  ⏭️  Skipping: ${entry.name}`);
-              continue;
-            }
-
-            // ✅ Try to use Tauri's path, fallback to construction
-            let fullPath = entry.path;
-
-            if (!fullPath) {
-              console.warn(
-                "  ⚠️  entry.path is undefined, constructing manually"
-              );
-              fullPath = `${path}/${entry.name}`;
-              console.log("  Constructed path:", fullPath);
-            }
-
-            // ✅ CRITICAL: Normalize path separators for Tauri
-            if (fullPath) {
-              const normalized = fullPath.replace(/\\/g, "/");
-              if (normalized !== fullPath) {
-                console.log("  📝 Normalized path separators");
-              }
-              fullPath = normalized;
-            }
-
-            if (!fullPath) {
-              console.error("  ❌ Could not determine path!");
-              continue;
-            }
-
-            console.log(`  ${entry.isDirectory ? "📁" : "📄"} ${entry.name}`);
-            console.log(`    Final path: ${fullPath}`);
-
-            const newNode = {
-              name: entry.name,
-              path: fullPath,
-              type: entry.isDirectory ? "folder" : "file",
-              children: entry.isDirectory ? [] : undefined,
-              _needsLoad: entry.isDirectory ? true : undefined,
-            };
-
-            console.log("  ✅ Created node:", {
-              name: newNode.name,
-              path: newNode.path,
-              type: newNode.type,
-              hasPath: !!newNode.path,
-            });
-
-            entries.push(newNode);
-          }
-        } else if (folder._handle) {
-          console.log("🌐 Using File System Access API");
-
-          for await (const entry of folder._handle.values()) {
-            if (
-              IGNORE_FOLDERS.includes(entry.name) &&
-              entry.kind === "directory"
-            ) {
-              console.log(`⏭️  Skipping: ${entry.name}`);
-              continue;
-            }
-
-            const fullPath = `${path}/${entry.name}`;
-
-            console.log(
-              `  ${entry.kind === "directory" ? "📁" : "📄"} ${
-                entry.name
-              } → ${fullPath}`
-            );
-
-            entries.push({
-              name: entry.name,
-              path: fullPath,
-              type: entry.kind === "directory" ? "folder" : "file",
-              children: entry.kind === "directory" ? [] : undefined,
-              _needsLoad: entry.kind === "directory" ? true : undefined,
-              _handle: entry.kind === "directory" ? entry : undefined,
-            });
-          }
-        }
-
-        entries.sort((a, b) => {
-          if (a.type === b.type) return a.name.localeCompare(b.name);
-          return a.type === "folder" ? -1 : 1;
-        });
-
-        console.log(`✅ Loaded ${entries.length} items`);
-
-        // ⚠️ VALIDATION: Check all entries have paths
-        console.log("\n🔍 Validating loaded entries:");
-        const invalidEntries = entries.filter((e) => !e.path);
-        if (invalidEntries.length > 0) {
-          console.error("❌ FOUND ENTRIES WITHOUT PATHS:", invalidEntries);
-        } else {
-          console.log("✅ All entries have paths");
-        }
-
-        // Log first few entries
-        if (entries.length > 0) {
-          console.log("\n📋 First 3 loaded items:");
-          entries.slice(0, 3).forEach((item) => {
-            console.log(
-              `  ${item.type === "folder" ? "📁" : "📄"} ${item.name}`
-            );
-            console.log(`    Path: ${item.path}`);
-            console.log(`    Has path: ${!!item.path}`);
-          });
-        }
-
-        const updateFolderInTree = (node) => {
-          if (node.path === path) {
-            console.log("🔄 Updating node:", node.name);
-            console.log("  Old children count:", node.children?.length || 0);
-            console.log("  New children count:", entries.length);
-
-            const updatedNode = {
-              ...node,
-              children: entries,
-              _needsLoad: false,
-              _handle: undefined,
-            };
-
-            console.log("  Updated node:", {
-              name: updatedNode.name,
-              path: updatedNode.path,
-              childrenCount: updatedNode.children.length,
-            });
-
-            // Verify children have paths
-            const childrenWithoutPaths = updatedNode.children.filter(
-              (c) => !c.path
-            );
-            if (childrenWithoutPaths.length > 0) {
-              console.error(
-                "  ❌ CHILDREN WITHOUT PATHS:",
-                childrenWithoutPaths
-              );
-            }
-
-            return updatedNode;
-          }
-          if (node.children) {
-            return {
-              ...node,
-              children: node.children.map(updateFolderInTree),
-            };
-          }
-          return node;
-        };
-
-        setFileStructure((prev) => {
-          console.log("\n🔄 Updating file structure...");
-          console.log("  Previous structure root:", prev?.name);
-
-          const updated = updateFolderInTree(prev);
-
-          console.log("  Updated structure root:", updated?.name);
-
-          // Update global references
-          window.workspaceStructure = updated;
-          if (isTauriApp) window.tauriWorkspaceStructure = updated;
-
-          console.log("✅ File structure updated");
-
-          return updated;
-        });
-
-        console.log("✅ Tree updated successfully");
-      } catch (err) {
-        console.error("❌ Error lazy loading folder:", err);
-        console.error("Stack:", err.stack);
-      }
-    } else if (folder.children && folder.children.length > 0) {
-      console.log("✅ Folder already loaded");
-    }
-
-    console.groupEnd();
-  };
-
-  const handleFileClick = async (file) => {
-    console.group("📄 handleFileClick");
-    console.log("File object:", file);
-    console.log("  Name:", file.name);
-    console.log("  Path:", file.path);
-    console.log("  Type:", file.type);
-    console.log("Environment:", isTauriApp ? "TAURI" : "WEB");
-
-    setSelectedFile(file.path);
-
-    try {
-      let content;
-      let fileHandle;
-
-      if (isTauriApp) {
-        console.log("🖥️  Reading Tauri file...");
-
-        if (!file.path) {
-          console.error("❌ File path is undefined!");
-          console.error("Full file object:", JSON.stringify(file, null, 2));
-          alert("Error: File path is undefined. Check console for details.");
-          console.groupEnd();
-          return;
-        }
-
-        console.log("📍 Full path:", file.path);
-
-        try {
-          content = await tauriFS.readFile(file.path);
-          console.log(`✅ File read successfully (${content.length} chars)`);
-          console.log("First 100 chars:", content.substring(0, 100));
-
-          fileHandle = {
-            path: file.path,
-            isTauri: true,
-          };
-
-          console.log("Created Tauri file handle:", fileHandle);
-        } catch (readErr) {
-          console.error("❌ Tauri readFile failed:", readErr);
-          console.error("Error details:", {
-            message: readErr.message,
-            name: readErr.name,
-            stack: readErr.stack,
-          });
-
-          // Check if it's a permission error
-          if (readErr.message && readErr.message.includes("forbidden path")) {
-            alert(
-              `Permission Error: Cannot read file.\n\n` +
-                `Path: ${file.path}\n\n` +
-                `This is a Tauri permissions issue. To fix:\n` +
-                `1. Check src-tauri/capabilities/default.json\n` +
-                `2. Ensure "$HOME/**" is in the allow list for fs:allow-read-text-file\n` +
-                `3. Rebuild the Tauri app after updating permissions\n\n` +
-                `The path has mixed separators which may cause issues.\n` +
-                `Expected: Forward slashes only (/) for Tauri\n` +
-                `Got: ${file.path}`
-            );
-          } else {
-            alert(`Error reading file: ${readErr.message || "Unknown error"}`);
-          }
-
-          console.groupEnd();
-          return;
-        }
-      } else if (fileHandleCache[file.path] instanceof File) {
-        console.log("📱 Reading cached File object (Safari)...");
-        content = await fileHandleCache[file.path].text();
-        fileHandle = fileHandleCache[file.path];
-        console.log(`✅ File read (${content.length} chars)`);
-      } else if (directoryHandle) {
-        console.log("🌐 Reading via File System Access API...");
-
-        const getFileHandleFromPath = async (rootHandle, filePath) => {
-          const parts = filePath.split("/");
-          let currentHandle = rootHandle;
-
-          for (let i = 0; i < parts.length - 1; i++) {
-            currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
-          }
-
-          const fileName = parts[parts.length - 1];
-          return await currentHandle.getFileHandle(fileName);
-        };
-
-        fileHandle = await getFileHandleFromPath(directoryHandle, file.path);
-
-        const permission = await fileHandle.queryPermission({ mode: "read" });
-
-        if (permission !== "granted") {
-          const newPermission = await fileHandle.requestPermission({
-            mode: "read",
-          });
-          if (newPermission !== "granted") {
-            console.error("❌ Permission denied");
-            alert("Permission denied to read file");
-            console.groupEnd();
-            return;
-          }
-        }
-
-        const fileData = await fileHandle.getFile();
-        content = await fileData.text();
-
-        await saveFileHandle(file.path, fileHandle);
-        console.log(`✅ File read (${content.length} chars)`);
-      } else {
-        throw new Error("No directory handle available");
-      }
-
-      console.log("📤 Calling openFile with:");
-      console.log({
-        name: file.name,
-        path: file.path,
-        contentLength: content.length,
-        hasHandle: !!fileHandle,
-      });
-
-      openFile({
-        name: file.name,
-        path: file.path,
-        content: content,
-        handle: fileHandle,
-      });
-
-      console.log("✅ File opened successfully");
-    } catch (err) {
-      console.error("❌ Error in handleFileClick:", err);
-      console.error("Error details:", {
-        message: err.message,
-        name: err.name,
-        stack: err.stack,
-      });
-      alert(`Error reading file ${file.name}: ${err.message}`);
-    }
-
-    console.groupEnd();
-  };
-
-  const handleFolderSelect = async (event) => {
-    console.group("📂 handleFolderSelect");
-
-    if (isTauriApp) {
-      console.log("🖥️  Using Tauri dialog...");
-
-      try {
-        const selected = await dialog.open({
-          directory: true,
-          multiple: false,
-          title: "Select Folder",
-        });
-
-        console.log("Selected result:", selected);
-
-        if (selected && typeof selected === "string") {
-          console.log("✅ Tauri folder selected:", selected);
-
-          if (fileStructure) {
-            console.log("🧹 Clearing previous workspace state...");
-            updateWorkspace(null, null);
-            await new Promise((resolve) => setTimeout(resolve, 100));
-
-            // ✅ Clear tabs but DON'T clear the directory path yet
-            localStorage.removeItem("openTabs");
-            localStorage.removeItem("activeTab");
-            // NOTE: We'll save the new path in loadTauriFolder
-
-            window.workspaceStructure = null;
-            window.tauriWorkspaceStructure = null;
-
-            setFileStructure(null);
-            console.log("✅ Workspace cleared (except directory path)");
-          }
-
-          // ✅ Load new folder (this will save the path)
-          await loadTauriFolder(selected);
-        } else {
-          console.log("❌ No folder selected or invalid result");
-        }
-      } catch (err) {
-        console.error("❌ Error opening Tauri folder:", err);
-        alert("Error opening folder: " + err.message);
-      }
-
-      console.groupEnd();
-      return;
-    }
-
-    // Web fallback...
-    if (event && event.target && event.target.files) {
-      const files = Array.from(event.target.files);
-      if (files.length === 0) {
-        console.log("❌ No files selected");
-        console.groupEnd();
-        return;
-      }
-      console.log("Using fallback folder loading");
-      await loadFolderFromFiles(files);
-      console.groupEnd();
-      return;
-    }
-
-    try {
-      // Check if File System Access API is available
-      if (!window.showDirectoryPicker) {
-        console.warn("⚠️ File System Access API not supported");
-        alert(
-          "Your browser doesn't support the File System Access API. Please use Chrome, Edge, or a recent version of Safari (15.2+)."
-        );
-        // Fallback to file input
-        if (folderInputRef.current) {
-          folderInputRef.current.click();
-        }
-        return;
-      }
-
-      console.log("🌐 Opening directory picker...");
-      const dirHandle = await window.showDirectoryPicker({
-        mode: "readwrite",
-      });
-
-      console.log("✅ Web folder selected:", dirHandle.name);
-
-      if (fileStructure) {
-        console.log("🧹 Clearing previous workspace...");
-        updateWorkspace(null, null);
-        await new Promise((resolve) => setTimeout(resolve, 100));
-
-        await clearPersistedData();
-        localStorage.removeItem("openTabs");
-        localStorage.removeItem("activeTab");
-
-        window.workspaceStructure = null;
-        window.directoryHandle = null;
-        setFileStructure(null);
-      }
-
-      await saveDirectoryHandle(dirHandle);
-      await loadFolderFromHandle(dirHandle);
-
-      console.log("✅ Folder loaded successfully");
-    } catch (err) {
-      if (err.name === "AbortError") {
-        console.log("ℹ️ User cancelled folder selection");
-      } else if (err.name === "NotAllowedError") {
-        console.error("❌ Permission denied by user");
-        alert(
-          "Permission denied. Please allow access to the folder when prompted."
-        );
-      } else if (err.name === "SecurityError") {
-        console.error("❌ Security error");
-        alert(
-          "Security error: Cannot access this folder. Please try a different location."
-        );
-      } else {
-        console.error("❌ Error opening folder:", err);
-        console.error("Error details:", {
-          name: err.name,
-          message: err.message,
-          stack: err.stack,
-        });
-
-        // Provide Safari-specific guidance
-        if (isSafari) {
-          const safariVersion =
-            navigator.userAgent.match(/Version\/(\d+\.\d+)/);
-          const version = safariVersion ? parseFloat(safariVersion[1]) : 0;
-
-          if (version < 15.2) {
-            alert(
-              "⚠️ Safari Version Too Old\n\n" +
-                `Your Safari version (${version}) doesn't support the File System Access API.\n\n` +
-                "Please update to Safari 15.2 or later, or use Chrome/Edge.\n\n" +
-                "Falling back to file upload..."
-            );
-          } else {
-            alert(
-              "Safari File System Access:\n\n" +
-                "1. Check Safari > Settings > Websites > File System Access\n" +
-                "2. Ensure this site has permission\n" +
-                "3. Try again or use the fallback file upload\n\n" +
-                `Error: ${err.message}`
-            );
-          }
-        } else {
-          alert(`Error opening folder: ${err.message}`);
-        }
-
-        // Fallback to file input
-        if (folderInputRef.current) {
-          console.log("🔄 Falling back to file input...");
-          folderInputRef.current.click();
-        }
-      }
-    }
-
-    console.groupEnd();
   };
 
   const loadFolderFromFiles = async (files) => {
@@ -1062,9 +708,8 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${
-            selectedFile === node.path ? "selected" : ""
-          }`}
+          className={`file-item ${selectedFile === node.path ? "selected" : ""
+            }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             console.log("🖱️ File clicked in render:", {

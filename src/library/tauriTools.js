@@ -3,10 +3,10 @@ import {
   readDir,
   exists,
   writeTextFile,
-  mkdir,
-  remove,
-  rename as renameFile,
-} from "@tauri-apps/plugin-fs";
+  createDir as mkdir,
+  removeFile as remove,
+  renameFile,
+} from "@tauri-apps/api/fs";
 
 export const tauriTools = {
   async readFile(args) {

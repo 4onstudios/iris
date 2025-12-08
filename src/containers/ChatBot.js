@@ -13,7 +13,7 @@ import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
-import { isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 
 const ChatBot = ({ auth, isExpanded }) => {
@@ -46,13 +46,6 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
-        // Remove any previously auto-added files (isAuto: true)
-        // BUT keep the current file if it was already there (even if it was auto)
-        // to preserve its position or just update it.
-        // Actually, simpler logic:
-        // 1. Filter out any existing file that is `isAuto: true` AND is NOT the current file.
-        // 2. If the current file is already in the list (manual or auto), update it.
-        // 3. If not, add it as `isAuto: true`.
 
         const existingIndex = prev.findIndex(
           (f) => f.path === currentFile.path
@@ -66,10 +59,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         );
 
         if (existingIndex !== -1) {
-          // File exists - update it
-          // If it was manual, it stays manual (undefined isAuto).
-          // If it was auto, it stays auto.
-          // We just update cursor info.
+
           const existingFile = prev[existingIndex];
 
           // Check if we need to update cursor info
@@ -77,7 +67,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
             existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
             existingFile.cursorInfo?.startLine !==
-              currentFile.cursorInfo?.startLine ||
+            currentFile.cursorInfo?.startLine ||
             existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
             console.log("📝 Updating cursor info for:", currentFile.path);
@@ -457,24 +447,24 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     const newMessages = isRegeneration
       ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
+        ...messages.slice(0, messages.length - 1),
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]
       : [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ];
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: false },
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ];
 
     console.log("📨 New messages array length:", newMessages.length);
 
@@ -569,7 +559,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           // Tauri mode: read file using Tauri API
           if (isTauri()) {
             try {
-              const { readTextFile } = await import("@tauri-apps/plugin-fs");
+              const { readTextFile } = await import("@tauri-apps/api/fs");
               const content = await readTextFile(file.path);
               console.log(
                 "✅ Tauri file read successfully:",
@@ -747,11 +737,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.error("Response data:", error.response?.data);
         console.error("Status code:", error.response?.status);
 
-        let errorMessage = `Error: ${
-          error.response?.data?.error ||
+        let errorMessage = `Error: ${error.response?.data?.error ||
           error.message ||
           "Failed to generate response"
-        }`;
+          }`;
 
         if (error.response?.status === 413) {
           errorMessage +=
