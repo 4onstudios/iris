@@ -276,160 +276,6 @@ const App = (props) => {
     setState((prevState) => ({ ...prevState, language: language }));
   };
 
-  // File management functions
-  // const openFile = async (file) => {
-  //   const { name, path, content, handle } = file;
-
-  //   console.log("===== OPENFILE CALLED =====");
-  //   console.log("Path:", path);
-  //   console.log("Has handle:", !!handle);
-  //   console.log("Has content:", !!content);
-  //   console.log(
-  //     "Current openTabs:",
-  //     openTabs.map((t) => t.path)
-  //   );
-
-  //   // Check if tab is already open
-  //   const existingTab = openTabs.find((tab) => tab.path === path);
-
-  //   if (existingTab) {
-  //     console.log("Tab already exists:", path);
-  //     console.log("Has fileContents for this path:", !!fileContents[path]);
-
-  //     // If tab exists but has no content, reload it
-  //     if (!fileContents[path] && handle) {
-  //       console.log("🔄 RELOADING FILE - Tab exists but no content");
-
-  //       try {
-  //         const permission = await handle.queryPermission({ mode: "read" });
-  //         console.log("Permission status:", permission);
-
-  //         if (permission !== "granted") {
-  //           console.log("Requesting permission...");
-  //           const newPermission = await handle.requestPermission({
-  //             mode: "read",
-  //           });
-  //           console.log("New permission:", newPermission);
-
-  //           if (newPermission !== "granted") {
-  //             alert("Permission denied to read file");
-  //             return;
-  //           }
-  //         }
-
-  //         console.log("Reading file...");
-  //         const fileData = await handle.getFile();
-  //         const fileContent = await fileData.text();
-  //         console.log("File read successfully, length:", fileContent.length);
-
-  //         // Update the tab with the handle
-  //         const updatedTabs = openTabs.map((tab) =>
-  //           tab.path === path ? { ...tab, handle } : tab
-  //         );
-  //         setOpenTabs(updatedTabs);
-
-  //         // Save to IndexedDB
-  //         await saveFileHandle(path, handle);
-  //         setFileHandles((prev) => ({ ...prev, [path]: handle }));
-
-  //         // Set content
-  //         setFileContents((prev) => {
-  //           console.log("Updating fileContents for:", path);
-  //           return { ...prev, [path]: fileContent };
-  //         });
-
-  //         setActiveTab(path);
-
-  //         const fileType = getFileType(name);
-  //         const updatedTab = { ...existingTab, handle, type: fileType };
-  //         setCurrentFile(updatedTab);
-
-  //         if (fileType === "code") {
-  //           console.log(
-  //             "Setting code in editor, lines:",
-  //             fileContent.split("\n").length
-  //           );
-  //           setState((prevState) => ({
-  //             ...prevState,
-  //             code: fileContent.split("\n"),
-  //           }));
-  //         }
-
-  //         console.log("✅ File reloaded successfully!");
-  //         return;
-  //       } catch (err) {
-  //         console.error("❌ Error reloading file:", err);
-  //         alert(`Error loading file: ${err.message}`);
-  //         return;
-  //       }
-  //     }
-
-  //     // Tab exists with content - just switch to it
-  //     console.log("Tab has content, just switching");
-  //     setActiveTab(path);
-  //     setCurrentFile(existingTab);
-
-  //     if (fileContents[path]) {
-  //       const fileType = getFileType(name);
-  //       if (fileType === "code") {
-  //         setState((prevState) => ({
-  //           ...prevState,
-  //           code: fileContents[path].split("\n"),
-  //         }));
-  //       }
-  //     }
-  //     return;
-  //   }
-
-  //   console.log("🆕 Creating new tab");
-
-  //   // Checking which file type
-  //   const fileType = getFileType(name);
-
-  //   // Fetch file content
-  //   let fileContent;
-
-  //   if (fileType === "image") {
-  //     if (file instanceof File) {
-  //       fileContent = URL.createObjectURL(file);
-  //     } else {
-  //       fileContent = path;
-  //     }
-  //   } else {
-  //     fileContent = content || (await fetchFileContent(path));
-  //   }
-
-  //   console.log("File content loaded, length:", fileContent.length);
-
-  //   // Save file handle to IndexedDB for persistence
-  //   if (handle) {
-  //     await saveFileHandle(path, handle);
-  //     setFileHandles((prev) => ({ ...prev, [path]: handle }));
-  //     console.log("Saved file handle to IndexedDB:", path);
-  //   }
-
-  //   // Track file open event
-  //   trackFileOpen({ name, path, content });
-
-  //   // Add to open tabs
-  //   const newTab = { name, path, type: fileType, handle };
-  //   setOpenTabs([...openTabs, newTab]);
-  //   setActiveTab(path);
-  //   setFileContents((prev) => ({ ...prev, [path]: fileContent }));
-
-  //   if (fileType === "code") {
-  //     setState((prevState) => ({
-  //       ...prevState,
-  //       code: fileContent.split("\n"),
-  //     }));
-  //   }
-  //   setCurrentFile(newTab);
-
-  //   console.log("✅ New tab created successfully");
-  // };
-
-  // Replace the openFile function in App.jsx with this version
-
   const openFile = async (file) => {
     console.group("===== OPENFILE CALLED =====");
     console.log("📥 Received file object:", file);
@@ -471,7 +317,7 @@ const App = (props) => {
           // Tauri mode
           if (handle.isTauri) {
             console.log("🖥️  Reloading Tauri file:", handle.path);
-            const { readTextFile } = await import("@tauri-apps/plugin-fs");
+            const { readTextFile } = await import("@tauri-apps/api/fs");
             fileContent = await readTextFile(handle.path);
             console.log(`✅ Tauri file reloaded (${fileContent.length} chars)`);
           } else {
@@ -577,7 +423,7 @@ const App = (props) => {
 
       if (handle && handle.isTauri) {
         console.log("🖥️  Fetching Tauri file:", handle.path);
-        const { readTextFile } = await import("@tauri-apps/plugin-fs");
+        const { readTextFile } = await import("@tauri-apps/api/fs");
         fileContent = await readTextFile(handle.path);
         console.log(`✅ Fetched (${fileContent.length} chars)`);
       } else {
@@ -981,7 +827,7 @@ const App = (props) => {
       // Tauri: Use native file writing
       if (isTauri() && currentFile.handle.isTauri) {
         try {
-          const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+          const { writeTextFile } = await import("@tauri-apps/api/fs");
 
           await writeTextFile(currentFile.handle.path, content);
 
@@ -1121,9 +967,8 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${
-                  isTerminalOpen ? "with-terminal" : ""
-                }`}
+                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
+                  }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
