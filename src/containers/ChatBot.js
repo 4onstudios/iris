@@ -140,12 +140,6 @@ const ChatBot = ({ auth, isExpanded }) => {
     newMessages
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
-    console.log("📋 Initial Parameters:");
-    console.log("  - initialMessage:", initialMessage);
-    console.log("  - modelId:", modelId);
-    console.log("  - filesInContext:", filesInContext?.length || 0, "files");
-    console.log("  - workspaceRoot:", workspaceRoot);
-    console.log("  - isTauri:", isTauri());
 
     let conversationMessages = [
       {
@@ -218,12 +212,6 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
-          console.log("🔍 DEBUG: Why no tool calls?");
-          console.log("  - toolCalls is null/undefined:", !toolCalls);
-          console.log("  - toolCalls.length === 0:", toolCalls?.length === 0);
-          console.log("  - toolCalls value:", toolCalls);
-          console.log("  - response.data structure:", Object.keys(response.data));
-
           // Add assistant response to history
           conversationMessages.push({
             role: "assistant",

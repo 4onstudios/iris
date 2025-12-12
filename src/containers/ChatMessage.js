@@ -41,7 +41,7 @@ const ChatMessage = ({
             code({ node, inline, className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || "");
               const codeString = String(children).replace(/\n$/, "");
-              
+
               if (!inline && match) {
                 return (
                   <div className="code-block-container">
@@ -76,7 +76,7 @@ const ChatMessage = ({
                   </div>
                 );
               }
-              
+
               return (
                 <code className={className} {...props}>
                   {children}

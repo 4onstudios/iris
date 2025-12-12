@@ -148,10 +148,6 @@ const FileExplorer = () => {
     return () => clearTimeout(timer);
   }, []);
 
-  // ============================================
-  // REPLACE YOUR loadTauriFolder FUNCTION WITH THIS
-  // ============================================
-
   const loadTauriFolder = async (folderPath) => {
     console.group("📂 loadTauriFolder");
     console.log("🎯 Target path:", folderPath);
@@ -457,7 +453,7 @@ const FileExplorer = () => {
 
         try {
           const fileConfig = getFileConfig(file.name);
-          
+
           // Don't read image files as text
           if (isImageFile(file.name)) {
             content = null; // Images don't need text content
@@ -479,14 +475,14 @@ const FileExplorer = () => {
       } else if (fileHandleCache[file.path] instanceof File) {
         // Safari
         console.log("📱 Safari mode");
-        
+
         if (isImageFile(file.name)) {
           content = null;
         } else {
           content = await fileHandleCache[file.path].text();
           console.log(`✅ Read ${content.length} chars`);
         }
-        
+
         fileHandle = fileHandleCache[file.path];
       } else if (directoryHandle) {
         // Web
@@ -521,7 +517,7 @@ const FileExplorer = () => {
           }
 
           const fileData = await fileHandle.getFile();
-          
+
           // Don't read image files as text
           if (isImageFile(file.name)) {
             content = null;
@@ -542,11 +538,11 @@ const FileExplorer = () => {
       }
 
       const fileConfig = getFileConfig(file.name);
-      
+
       // Handle image files differently
       if (isImageFile(file.name)) {
         let imageUrl;
-        
+
         if (isTauriApp) {
           // For Tauri, create a file URL
           imageUrl = `file://${file.path}`;
@@ -555,7 +551,7 @@ const FileExplorer = () => {
           const fileData = await fileHandle.getFile();
           imageUrl = URL.createObjectURL(fileData);
         }
-        
+
         openFile({
           name: file.name,
           path: file.path,
@@ -597,7 +593,7 @@ const FileExplorer = () => {
     }
 
     console.log("🔄 Refreshing current folder...");
-    
+
     if (isTauriApp && directoryPath) {
       await loadTauriFolder(directoryPath);
     } else if (directoryHandle) {
@@ -781,7 +777,7 @@ const FileExplorer = () => {
       }
 
       const fileConfig = getFileConfig(node.name);
-      
+
       return (
         <div
           key={node.path || node.name}

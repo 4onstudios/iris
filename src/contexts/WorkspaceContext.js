@@ -29,19 +29,25 @@ export const WorkspaceProvider = ({ children }) => {
 
   const updateCurrentFile = useCallback((file) => {
     console.log("📄 updateCurrentFile called with:", file?.path);
-    
+
     // If file doesn't have a handle but we have a workspace structure,
     // try to restore the handle from the workspace
     if (file && !file.handle && typeof window !== "undefined" && window.directoryHandle) {
       console.log("🔄 Attempting to restore file handle for:", file.path);
-      
-      // Store file info for potential handle restoration
+
+      // Store file info for potential handle restoration (safe properties only)
       const fileWithRestoreInfo = {
-        ...file,
+        name: file.name,
+        path: file.path,
+        type: file.type,
+        size: file.size,
+        handle: file.handle,
+        content: file.content,
+        isImage: file.isImage,
         needsHandleRestore: true,
         originalPath: file.path
       };
-      
+
       setCurrentFile(fileWithRestoreInfo);
     } else {
       setCurrentFile(file);
