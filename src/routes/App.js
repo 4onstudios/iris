@@ -35,8 +35,10 @@ import {
 } from "../library/observabilityHooks";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
+import { isImageFile } from "../library/fileTypes";
 
 import "../styles/App.css";
+import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
 
 // Create context for file operations
@@ -219,9 +221,15 @@ const App = (props) => {
               }
             }
 
-            // Read file content
+            // Read file content (skip for images)
             const fileData = await handle.getFile();
-            const content = await fileData.text();
+            let content;
+            
+            if (isImageFile(tab.name)) {
+              content = null; // Don't read images as text
+            } else {
+              content = await fileData.text();
+            }
 
             restoredContents[tab.path] = content;
             restoredHandles[tab.path] = handle;
@@ -231,10 +239,12 @@ const App = (props) => {
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
-              setState((prev) => ({
-                ...prev,
-                code: content.split("\n"),
-              }));
+              if (content && !isImageFile(tab.name)) {
+                setState((prev) => ({
+                  ...prev,
+                  code: content.split("\n"),
+                }));
+              }
               setCurrentFile({ ...tab, handle });
               setActiveTab(tab.path);
             }
@@ -317,9 +327,14 @@ const App = (props) => {
           // Tauri mode
           if (handle.isTauri) {
             console.log("🖥️  Reloading Tauri file:", handle.path);
-            const { readTextFile } = await import("@tauri-apps/api/fs");
-            fileContent = await readTextFile(handle.path);
-            console.log(`✅ Tauri file reloaded (${fileContent.length} chars)`);
+            
+            if (isImageFile(name)) {
+              fileContent = null; // Don't read images as text
+            } else {
+              const { readTextFile } = await import("@tauri-apps/api/fs");
+              fileContent = await readTextFile(handle.path);
+              console.log(`✅ Tauri file reloaded (${fileContent.length} chars)`);
+            }
           } else {
             // Web mode
             console.log("🌐 Reloading web file");
@@ -342,8 +357,13 @@ const App = (props) => {
 
             console.log("Reading file...");
             const fileData = await handle.getFile();
-            fileContent = await fileData.text();
-            console.log("File read successfully, length:", fileContent.length);
+            
+            if (isImageFile(name)) {
+              fileContent = null; // Don't read images as text
+            } else {
+              fileContent = await fileData.text();
+              console.log("File read successfully, length:", fileContent.length);
+            }
 
             // Save handle
             await saveFileHandle(path, handle);
@@ -369,7 +389,7 @@ const App = (props) => {
           const updatedTab = { ...existingTab, handle, type: fileType };
           setCurrentFile(updatedTab);
 
-          if (fileType === "code") {
+          if (fileType === "code" && fileContent) {
             console.log(
               "Setting code in editor, lines:",
               fileContent.split("\n").length
@@ -423,11 +443,20 @@ const App = (props) => {
 
       if (handle && handle.isTauri) {
         console.log("🖥️  Fetching Tauri file:", handle.path);
-        const { readTextFile } = await import("@tauri-apps/api/fs");
-        fileContent = await readTextFile(handle.path);
-        console.log(`✅ Fetched (${fileContent.length} chars)`);
+        
+        if (isImageFile(name)) {
+          fileContent = null; // Don't read images as text
+        } else {
+          const { readTextFile } = await import("@tauri-apps/api/fs");
+          fileContent = await readTextFile(handle.path);
+          console.log(`✅ Fetched (${fileContent.length} chars)`);
+        }
       } else {
-        fileContent = await fetchFileContent(path);
+        if (isImageFile(name)) {
+          fileContent = null; // Don't read images as text
+        } else {
+          fileContent = await fetchFileContent(path);
+        }
       }
     }
 
@@ -451,7 +480,7 @@ const App = (props) => {
     setActiveTab(path);
     setFileContents((prev) => ({ ...prev, [path]: fileContent }));
 
-    if (fileType === "code") {
+    if (fileType === "code" && fileContent) {
       console.log("Setting code in editor");
       setState((prevState) => ({
         ...prevState,
@@ -481,6 +510,35 @@ const App = (props) => {
     if (pdfExtensions.includes(extension)) return "pdf";
 
     return "code";
+  };
+
+  // Render image preview for image files
+  const renderImagePreview = (file) => {
+    if (!file.isImage || !file.imageUrl) return null;
+    
+    return (
+      <div className="image-preview-container">
+        <div className="image-preview-header">
+          <h3>{file.name}</h3>
+          <p>Image • {file.path}</p>
+        </div>
+        <div className="image-preview">
+          <img 
+            src={file.imageUrl} 
+            alt={file.name}
+            style={{ maxWidth: '100%', maxHeight: '80vh', objectFit: 'contain' }}
+            onError={(e) => {
+              e.target.style.display = 'none';
+              e.target.nextSibling.style.display = 'block';
+            }}
+          />
+          <div style={{ display: 'none', padding: '20px', textAlign: 'center' }}>
+            <p>Unable to display image</p>
+            <p>{file.name}</p>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   const closeTab = (path) => {
@@ -548,7 +606,13 @@ const App = (props) => {
         }
 
         const fileData = await tab.handle.getFile();
-        const content = await fileData.text();
+        let content;
+        
+        if (isImageFile(tab.name)) {
+          content = null; // Don't read images as text
+        } else {
+          content = await fileData.text();
+        }
 
         // Update file contents
         setFileContents((prev) => ({
@@ -556,7 +620,7 @@ const App = (props) => {
           [path]: content,
         }));
 
-        if (tab.type === "code") {
+        if (tab.type === "code" && content) {
           setState((prevState) => ({
             ...prevState,
             code: content.split("\n"),
@@ -586,9 +650,15 @@ const App = (props) => {
             const fileName = parts[parts.length - 1];
             const fileHandle = await currentHandle.getFileHandle(fileName);
 
-            // Read file
+            // Read file (skip for images)
             const fileData = await fileHandle.getFile();
-            const content = await fileData.text();
+            let content;
+            
+            if (isImageFile(tab.name)) {
+              content = null; // Don't read images as text
+            } else {
+              content = await fileData.text();
+            }
 
             // Update tab with new handle
             const updatedTabs = openTabs.map((t) =>
@@ -603,7 +673,7 @@ const App = (props) => {
             // Set content
             setFileContents((prev) => ({ ...prev, [path]: content }));
 
-            if (tab.type === "code") {
+            if (tab.type === "code" && content) {
               setState((prevState) => ({
                 ...prevState,
                 code: content.split("\n"),
@@ -989,27 +1059,31 @@ const App = (props) => {
                     onTabClick={switchTab}
                     onTabClose={closeTab}
                   />
-                  <CodeEditor
-                    code={code}
-                    diffs={diffs}
-                    onResolveDiff={onResolveDiff}
-                    onResolveAllDiffs={onResolveAllDiffs}
-                    onChange={onCodeChange}
-                    language={language}
-                    onSelectLanguage={onSelectLanguage}
-                    isRateLimited={isRateLimited}
-                    waitingForDiffResolution={waitingForDiffResolution}
-                    onSuggestChanges={onSuggestChanges}
-                    onCloseDiffAlert={() =>
-                      setState((prevState) => ({
-                        ...prevState,
-                        waitingForDiffResolution: false,
-                      }))
-                    }
-                    currentFile={currentFile}
-                    onSaveFile={saveCurrentFile}
-                    onCursorMove={setCursorInfo}
-                  />
+                  {currentFile && currentFile.isImage ? (
+                    renderImagePreview(currentFile)
+                  ) : (
+                    <CodeEditor
+                      code={code}
+                      diffs={diffs}
+                      onResolveDiff={onResolveDiff}
+                      onResolveAllDiffs={onResolveAllDiffs}
+                      onChange={onCodeChange}
+                      language={language}
+                      onSelectLanguage={onSelectLanguage}
+                      isRateLimited={isRateLimited}
+                      waitingForDiffResolution={waitingForDiffResolution}
+                      onSuggestChanges={onSuggestChanges}
+                      onCloseDiffAlert={() =>
+                        setState((prevState) => ({
+                          ...prevState,
+                          waitingForDiffResolution: false,
+                        }))
+                      }
+                      currentFile={currentFile}
+                      onSaveFile={saveCurrentFile}
+                      onCursorMove={setCursorInfo}
+                    />
+                  )}
                 </div>
 
                 {/* Conditionally render ChatBot */}

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -40,17 +40,44 @@ const ChatMessage = ({
           components={{
             code({ node, inline, className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || "");
-              return !inline && match ? (
-                <SyntaxHighlighter
-                  style={dracula}
-                  language={match[1]}
-                  PreTag="div"
-                  className="codeBlock"
-                  {...props}
-                >
-                  {String(children).replace(/\n$/, "")}
-                </SyntaxHighlighter>
-              ) : (
+              const codeString = String(children).replace(/\n$/, "");
+              
+              if (!inline && match) {
+                return (
+                  <div className="code-block-container">
+                    <div className="code-block-header">
+                      <span className="code-language">{match[1]}</span>
+                      <button
+                        className="copy-code-btn"
+                        onClick={() => {
+                          navigator.clipboard.writeText(codeString);
+                          // Show brief feedback
+                          const btn = event.target;
+                          const originalText = btn.textContent;
+                          btn.textContent = 'Copied!';
+                          setTimeout(() => {
+                            btn.textContent = originalText;
+                          }, 1000);
+                        }}
+                        title="Copy code"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                    <SyntaxHighlighter
+                      style={dracula}
+                      language={match[1]}
+                      PreTag="div"
+                      className="codeBlock"
+                      {...props}
+                    >
+                      {codeString}
+                    </SyntaxHighlighter>
+                  </div>
+                );
+              }
+              
+              return (
                 <code className={className} {...props}>
                   {children}
                 </code>

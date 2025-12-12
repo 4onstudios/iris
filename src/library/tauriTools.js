@@ -522,15 +522,13 @@ export const tauriTools = {
     console.log("📦 All args:", args);
 
     try {
-      // ✅ WEB MODE: Use window.workspaceStructure
+      // ✅ WEB/TAURI MODE: Use window.workspaceStructure or window.tauriWorkspaceStructure
       if (
-        isWebMode &&
         typeof window !== "undefined" &&
-        window.workspaceStructure
+        (window.workspaceStructure || window.tauriWorkspaceStructure)
       ) {
-        console.log("🌐 Using web workspace structure");
-
-        const structure = window.workspaceStructure;
+        const structure = window.tauriWorkspaceStructure || window.workspaceStructure;
+        console.log("📦 Using cached workspace structure:", structure.name);
 
         // Count files and directories
         let fileCount = 0;
@@ -564,7 +562,7 @@ export const tauriTools = {
           dirCount,
           directoryTree: includeTree ? structure.children : null,
           projectTypes: [], // Could detect from file names
-          isWebWorkspace: true,
+          isCachedStructure: true,
         };
       }
 

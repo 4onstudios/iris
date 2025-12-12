@@ -140,6 +140,12 @@ const ChatBot = ({ auth, isExpanded }) => {
     newMessages
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
+    console.log("📋 Initial Parameters:");
+    console.log("  - initialMessage:", initialMessage);
+    console.log("  - modelId:", modelId);
+    console.log("  - filesInContext:", filesInContext?.length || 0, "files");
+    console.log("  - workspaceRoot:", workspaceRoot);
+    console.log("  - isTauri:", isTauri());
 
     let conversationMessages = [
       {
@@ -155,6 +161,15 @@ const ChatBot = ({ auth, isExpanded }) => {
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
       console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
+      console.log("📤 Sending request to /api/agent/chat");
+      console.log("📋 Request payload:", {
+        message: conversationMessages[conversationMessages.length - 1].content,
+        conversationHistory: conversationMessages,
+        modelId,
+        filesInContext: filesInContext?.length || 0,
+        workspaceRoot,
+        isTauri: isTauri(),
+      });
 
       try {
         // Streaming disabled for now - use standard axios request
@@ -173,8 +188,17 @@ const ChatBot = ({ auth, isExpanded }) => {
           { signal: abortSignal }
         );
 
+        console.log("📥 Raw API Response:", {
+          status: response.status,
+          success: response.data.success,
+          hasResponse: !!response.data.response,
+          hasToolCalls: !!response.data.toolCalls,
+          toolCallsLength: response.data.toolCalls?.length || 0,
+          fullData: response.data
+        });
+
         if (!response.data.success) {
-          console.error("❌ API call failed");
+          console.error("❌ API call failed:", response.data.error);
           return {
             success: false,
             error: response.data.error || "Unknown error",
@@ -184,8 +208,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         const aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
 
-        console.log("💬 AI Response:", aiResponse.substring(0, 100) + "...");
-        console.log("🔧 Tool Calls:", toolCalls?.length || 0);
+        console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
+        console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
+        console.log("🔧 Tool Calls Details:", toolCalls);
 
         // ✨ Simulate streaming by displaying text progressively
         await simulateStreaming(aiResponse, newMessages, setMessages);
@@ -193,6 +218,11 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
+          console.log("🔍 DEBUG: Why no tool calls?");
+          console.log("  - toolCalls is null/undefined:", !toolCalls);
+          console.log("  - toolCalls.length === 0:", toolCalls?.length === 0);
+          console.log("  - toolCalls value:", toolCalls);
+          console.log("  - response.data structure:", Object.keys(response.data));
 
           // Add assistant response to history
           conversationMessages.push({
@@ -377,6 +407,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔄 Continuing conversation with tool results...");
       } catch (error) {
         console.error("❌ Error in conversation loop:", error);
+        console.error("🔍 Error details:");
+        console.error("  - error.message:", error.message);
+        console.error("  - error.stack:", error.stack);
+        console.error("  - error.response:", error.response?.data);
         console.groupEnd();
         return {
           success: false,
@@ -636,52 +670,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         filesWithContent.push(...filesInContext);
       }
 
-      // ✅ Build workspace structure (NAMES ONLY, NO CONTENT)
-      let workspaceStructureInfo = null;
-      const structure = window.workspaceStructure;
-
-      if (structure) {
-        console.log("📊 Building workspace structure tree (names only)");
-
-        const formatTree = (node, prefix = "", isLast = true, depth = 0) => {
-          if (!node || depth > 4) return "";
-
-          let result = "";
-          const connector = isLast ? "└── " : "├── ";
-          const extension = isLast ? "    " : "│   ";
-
-          result += prefix + connector + node.name;
-          if (node.type === "folder") result += "/";
-          result += "\n";
-
-          if (node.children && node.children.length > 0 && depth < 4) {
-            const sorted = [...node.children].sort((a, b) => {
-              if (a.type === b.type) return a.name.localeCompare(b.name);
-              return a.type === "folder" ? -1 : 1;
-            });
-            sorted.forEach((child, index) => {
-              result += formatTree(
-                child,
-                prefix + extension,
-                index === sorted.length - 1,
-                depth + 1
-              );
-            });
-          }
-          return result;
-        };
-
-        workspaceStructureInfo = {
-          name: structure.name,
-          tree: formatTree(structure),
-          note: "Use readFile, listDirectory, searchFiles tools to explore and read files as needed",
-        };
-      }
-
-      console.log("📊 Workspace structure info:", {
-        hasStructure: !!workspaceStructureInfo,
-        treeLength: workspaceStructureInfo?.tree?.length || 0,
-      });
+      // AI discover to discover workspace structure - using tools
+      const workspaceStructureInfo = null;
+      console.log("📊 Workspace structure: Will be discovered by AI using tools");
       console.groupEnd();
 
       console.log("🚀 Starting AI conversation with tool execution...");
