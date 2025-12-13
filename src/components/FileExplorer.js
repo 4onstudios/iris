@@ -452,8 +452,6 @@ const FileExplorer = () => {
         console.log("📍 Reading from:", file.path);
 
         try {
-          const fileConfig = getFileConfig(file.name);
-
           // Don't read image files as text
           if (isImageFile(file.name)) {
             content = null; // Images don't need text content
@@ -550,6 +548,10 @@ const FileExplorer = () => {
           // For web, create blob URL from file handle
           const fileData = await fileHandle.getFile();
           imageUrl = URL.createObjectURL(fileData);
+
+          // Store URL for cleanup
+          if (!window.blobUrls) window.blobUrls = new Set();
+          window.blobUrls.add(imageUrl);
         }
 
         openFile({

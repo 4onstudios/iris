@@ -1,18 +1,13 @@
-import React, { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
-
-import Button from "../components/Button";
 import Spinner from "../components/Spinner";
-import RateLimitMessage from "./RateLimitMessage";
 import DiffSummary, { DiffSummaryGroup } from "../components/DiffSummary";
 import RegexSearchResults from "../components/RegexSearchResults";
-import ToolStatus, { ToolStatusGroup } from "../components/ToolStatus";
+import { ToolStatusGroup } from "../components/ToolStatus";
 
 import { Refresh } from "../components/icons";
-import { Integrate } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 
@@ -49,7 +44,7 @@ const ChatMessage = ({
                       <span className="code-language">{match[1]}</span>
                       <button
                         className="copy-code-btn"
-                        onClick={() => {
+                        onClick={(event) => {
                           navigator.clipboard.writeText(codeString);
                           // Show brief feedback
                           const btn = event.target;

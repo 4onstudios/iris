@@ -658,7 +658,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         filesWithContent.push(...filesInContext);
       }
 
-      // AI discover to discover workspace structure - using tools
+      // AI will discover workspace structure - using tools
       const workspaceStructureInfo = null;
       console.log("📊 Workspace structure: Will be discovered by AI using tools");
       console.groupEnd();

@@ -240,23 +240,23 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background-color: #282a36;
+    background-color: var(--color-bg-tertiary);
     padding: 8px 12px;
     border-radius: 6px 6px 0 0;
-    border-bottom: 1px solid #44475a;
+    border-bottom: 1px solid var(--color-border);
 }
 
 .code-language {
     font-size: 12px;
-    color: #8be9fd;
+    color: var(--color-primary-light);
     font-weight: 500;
     text-transform: uppercase;
 }
 
 .copy-code-btn {
     background: none;
-    border: 1px solid #6272a4;
-    color: #f8f8f2;
+    border: 1px solid var(--color-border);
+    color: var(--color-text-primary);
     padding: 4px 8px;
     border-radius: 4px;
     font-size: 11px;
@@ -265,8 +265,8 @@
 }
 
 .copy-code-btn:hover {
-    background-color: #6272a4;
-    color: #ffffff;
+    background-color: var(--color-bg-input);
+    color: var(--color-text-inverse);
 }
 
 .code-block-container .codeBlock {

@@ -41,7 +41,6 @@ export const WorkspaceProvider = ({ children }) => {
         path: file.path,
         type: file.type,
         size: file.size,
-        handle: file.handle,
         content: file.content,
         isImage: file.isImage,
         needsHandleRestore: true,

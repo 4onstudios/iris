@@ -1,5 +1,6 @@
 export const getFileConfig = (filename) => {
-  const ext = filename.split('.').pop()?.toLowerCase() || '';
+  const lastDot = filename.lastIndexOf('.');
+  const ext = (lastDot > 0) ? filename.slice(lastDot + 1).toLowerCase() : '';
   
   const configs = {
     // JavaScript/TypeScript

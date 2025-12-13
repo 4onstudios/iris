@@ -321,7 +321,7 @@ You have access to a complete development toolkit:
           semanticRecall: true,
           workingMemory: { enabled: true },
         },
-        embedder: fastembed,
+        // embedder: fastembed,
         vector: new LibSQLVector({
           id: options.vectorId || "custom-coding-agent-vector",
           connectionUrl: options.dbUrl || "file:./mastra.db",
