@@ -521,10 +521,10 @@ const FileExplorer = () => {
             content = null;
           } else {
             content = await fileData.text();
+            console.log(`✅ Read ${content.length} chars`);
           }
 
           await saveFileHandle(file.path, fileHandle);
-          console.log(`✅ Read ${content.length} chars`);
         } catch (handleError) {
           console.error("❌ File handle error:", handleError);
           alert(`File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`);
