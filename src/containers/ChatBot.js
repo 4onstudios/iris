@@ -110,31 +110,44 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
   };
 
-  // Simulate streaming by progressively displaying text
+  // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (text, newMessages, setMessages) => {
-    const words = text.split(" ");
-    const chunkSize = 3; // Display 3 words at a time
-    const delayMs = 30; // Delay between chunks
+    const chars = text.split("");
+    const chunkSize = 5; // Display 5 characters at a time for smoother appearance
+    const delayMs = 15; // Shorter delay for more natural feel
 
     let displayedText = "";
 
-    for (let i = 0; i < words.length; i += chunkSize) {
-      const chunk = words.slice(i, i + chunkSize).join(" ") + " ";
+    for (let i = 0; i < chars.length; i += chunkSize) {
+      const chunk = chars.slice(i, i + chunkSize).join("");
       displayedText += chunk;
 
       setMessages([
         ...newMessages.slice(0, newMessages.length - 1),
         {
-          message: displayedText,
+          message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
           isUserSubmitted: false,
           isComplete: false,
           isLoading: true,
+          isStreaming: true,
         },
       ]);
 
       // Small delay to create typing effect
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
+
+    // Final update without cursor
+    setMessages([
+      ...newMessages.slice(0, newMessages.length - 1),
+      {
+        message: text,
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: false,
+        isStreaming: false,
+      },
+    ]);
   };
 
   // Add this function to handle iterative AI conversations with tool execution
@@ -159,7 +172,8 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     let continueLoop = true;
     let iterationCount = 0;
-    const maxIterations = 10;
+    const maxIterations = 10; // Reasonable limit to prevent infinite loops
+    let toolResultIterations = 0; // Track iterations after tool results
 
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
@@ -240,6 +254,15 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
         console.log("🔧 Tool Calls Details:", toolCalls);
 
+        // Warn if too many tool calls in single response
+        if (toolCalls && toolCalls.length > 8) {
+          console.warn(
+            "⚠️ AI requested",
+            toolCalls.length,
+            "tools - this may indicate looping"
+          );
+        }
+
         // ✨ Simulate streaming by displaying text progressively
         await simulateStreaming(aiResponse, newMessages, setMessages);
 
@@ -260,6 +283,46 @@ const ChatBot = ({ auth, isExpanded }) => {
             response: aiResponse,
             conversationHistory: conversationMessages,
           };
+        }
+
+        // Check if we just processed tool results in previous iteration
+        // If the last message was tool results and AI responds with more tools, FORCE STOP
+        const previousMessage =
+          conversationMessages[conversationMessages.length - 1];
+        if (
+          previousMessage &&
+          previousMessage.role === "user" &&
+          previousMessage.content.includes("Tool execution results:")
+        ) {
+          toolResultIterations++;
+          console.warn(
+            `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`
+          );
+
+          // STRICT: Only allow ONE more iteration after tool results, then FORCE STOP
+          if (toolResultIterations >= 1) {
+            console.warn(
+              "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response."
+            );
+
+            // Add the assistant response even though it has tool calls
+            conversationMessages.push({
+              role: "assistant",
+              content: aiResponse || "Task completed.",
+              toolCalls: [],
+            });
+
+            continueLoop = false;
+            console.groupEnd();
+            return {
+              success: true,
+              response: aiResponse || "Task completed. Max iterations reached.",
+              conversationHistory: conversationMessages,
+            };
+          }
+        } else {
+          // Reset counter if we're not in tool result loop
+          toolResultIterations = 0;
         }
 
         // Add assistant response with tool calls to history (before execution)
@@ -458,7 +521,24 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
 
     if (iterationCount >= maxIterations) {
-      console.warn("⚠️ Max iterations reached");
+      console.warn("⚠️ Max iterations reached - stopping conversation");
+
+      // Find the last assistant message with actual content
+      for (let i = conversationMessages.length - 1; i >= 0; i--) {
+        if (
+          conversationMessages[i].role === "assistant" &&
+          conversationMessages[i].content &&
+          conversationMessages[i].content.trim().length > 0
+        ) {
+          console.log("📝 Returning last valid assistant response");
+          console.groupEnd();
+          return {
+            success: true,
+            response: conversationMessages[i].content,
+            conversationHistory: conversationMessages,
+          };
+        }
+      }
     }
 
     console.groupEnd();
@@ -467,9 +547,9 @@ const ChatBot = ({ auth, isExpanded }) => {
     return {
       success: true,
       response:
-        finalMessage.role === "assistant"
+        finalMessage.role === "assistant" && finalMessage.content
           ? finalMessage.content
-          : "Max iterations reached",
+          : "Task completed.",
       conversationHistory: conversationMessages,
     };
   };
