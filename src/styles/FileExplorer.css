@@ -11,6 +11,40 @@
   padding: 8px 16px;
   border-bottom: 1px solid var(--color-border);
   background-color: var(--color-bg-secondary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.file-explorer-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.open-folder-btn,
+.refresh-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s ease;
+}
+
+.open-folder-btn:hover,
+.refresh-btn:hover {
+  background-color: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.open-folder-btn:disabled,
+.refresh-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .file-explorer-title {
@@ -101,6 +135,10 @@
 .file-icon {
   color: var(--color-text-secondary);
   flex-shrink: 0;
+  font-size: 14px;
+  display: inline-block;
+  width: 16px;
+  text-align: center;
 }
 
 .folder-name,

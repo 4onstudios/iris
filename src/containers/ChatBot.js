@@ -16,11 +16,16 @@ import "../styles/ChatBot.css";
 import { isTauri } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 
+// Only enable verbose logging in development mode
+const isDevelopment = process.env.NODE_ENV !== 'production';
+
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
 
-  // Debug: Log whenever currentFile changes
-  console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+  // Debug: Log whenever currentFile changes (dev only)
+  if (isDevelopment) {
+    console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+  }
 
   const [messages, setMessages] = useState([
     {
@@ -41,8 +46,10 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   // Auto-add current file to context when it changes
   useEffect(() => {
-    console.log("🤖 ChatBot useEffect triggered");
-    console.log("   - currentFile:", currentFile?.path);
+    if (isDevelopment) {
+      console.log("🤖 ChatBot useEffect triggered");
+      console.log("   - currentFile:", currentFile?.path);
+    }
 
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
@@ -70,7 +77,9 @@ const ChatBot = ({ auth, isExpanded }) => {
             currentFile.cursorInfo?.startLine ||
             existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
-            console.log("📝 Updating cursor info for:", currentFile.path);
+            if (isDevelopment) {
+              console.log("📝 Updating cursor info for:", currentFile.path);
+            }
             // We need to find the index in the filtered list (newFiles)
             const newIndex = newFiles.findIndex(
               (f) => f.path === currentFile.path
@@ -85,10 +94,12 @@ const ChatBot = ({ auth, isExpanded }) => {
           return newFiles;
         } else {
           // File does not exist - add it as auto
-          console.log(
-            "📌 Auto-adding current file to context (auto):",
-            currentFile.path
-          );
+          if (isDevelopment) {
+            console.log(
+              "📌 Auto-adding current file to context (auto):",
+              currentFile.path
+            );
+          }
           return [{ ...currentFile, isAuto: true }, ...newFiles];
         }
       });
@@ -155,6 +166,28 @@ const ChatBot = ({ auth, isExpanded }) => {
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
       console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
+      console.log("📤 Sending request to /api/agent/chat");
+      
+      // Only log sensitive payload details in development
+      if (isDevelopment) {
+        console.log("📋 Request payload:", {
+          message: conversationMessages[conversationMessages.length - 1].content,
+          conversationHistory: conversationMessages,
+          modelId,
+          filesInContext: filesInContext?.length || 0,
+          workspaceRoot,
+          isTauri: isTauri(),
+        });
+      } else {
+        // In production, only log non-sensitive metadata
+        console.log("📋 Request metadata:", {
+          messageLength: conversationMessages[conversationMessages.length - 1].content?.length,
+          historyCount: conversationMessages.length,
+          modelId,
+          filesCount: filesInContext?.length || 0,
+          isTauri: isTauri(),
+        });
+      }
 
       try {
         // Streaming disabled for now - use standard axios request
@@ -173,8 +206,26 @@ const ChatBot = ({ auth, isExpanded }) => {
           { signal: abortSignal }
         );
 
+        if (isDevelopment) {
+          console.log("📥 Raw API Response:", {
+            status: response.status,
+            success: response.data.success,
+            hasResponse: !!response.data.response,
+            hasToolCalls: !!response.data.toolCalls,
+            toolCallsLength: response.data.toolCalls?.length || 0,
+            fullData: response.data
+          });
+        } else {
+          console.log("📥 API Response:", {
+            status: response.status,
+            success: response.data.success,
+            hasToolCalls: !!response.data.toolCalls,
+            toolCallsLength: response.data.toolCalls?.length || 0,
+          });
+        }
+
         if (!response.data.success) {
-          console.error("❌ API call failed");
+          console.error("❌ API call failed:", response.data.error);
           return {
             success: false,
             error: response.data.error || "Unknown error",
@@ -184,8 +235,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         const aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
 
-        console.log("💬 AI Response:", aiResponse.substring(0, 100) + "...");
-        console.log("🔧 Tool Calls:", toolCalls?.length || 0);
+        console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
+        console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
+        console.log("🔧 Tool Calls Details:", toolCalls);
 
         // ✨ Simulate streaming by displaying text progressively
         await simulateStreaming(aiResponse, newMessages, setMessages);
@@ -193,7 +245,6 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
-
           // Add assistant response to history
           conversationMessages.push({
             role: "assistant",
@@ -227,13 +278,21 @@ const ChatBot = ({ auth, isExpanded }) => {
             !toolCall.name ||
             typeof toolCall.name !== "string"
           ) {
-            console.error("❌ Invalid tool call structure:", toolCall);
+            if (isDevelopment) {
+              console.error("❌ Invalid tool call structure:", toolCall);
+            }
             continue; // Skip invalid tool calls
           }
 
           const { name, args } = toolCall;
           console.group(`🔧 Executing Tool: ${name}`);
-          console.log("📥 Args:", args);
+          
+          // Only log sensitive args in development
+          if (isDevelopment) {
+            console.log("📥 Args:", args);
+          } else {
+            console.log("📥 Args keys:", Object.keys(args || {}));
+          }
 
           // Show tool execution status in real-time
           const currentToolStatus = {
@@ -277,20 +336,26 @@ const ChatBot = ({ auth, isExpanded }) => {
 
             // For getWorkspaceInfo, override workspacePath if not absolute
             if (name === "getWorkspaceInfo") {
-              console.log("🔧 getWorkspaceInfo - checking workspacePath");
-              console.log("  args:", args);
-              console.log("  workspaceRoot:", workspaceRoot);
+              if (isDevelopment) {
+                console.log("🔧 getWorkspaceInfo - checking workspacePath");
+                console.log("  args:", args);
+                console.log("  workspaceRoot:", workspaceRoot);
+              }
 
               if (args.workspacePath) {
                 const isAbsolutePath =
                   args.workspacePath.startsWith("/") ||
-                  args.workspacePath.match(/^[A-Za-z]:\\/);
-                console.log("  isAbsolutePath:", isAbsolutePath);
+                  args.workspacePath.match(/^[A-Za-z]:\\//);
+                if (isDevelopment) {
+                  console.log("  isAbsolutePath:", isAbsolutePath);
+                }
 
                 if (!isAbsolutePath && workspaceRoot) {
-                  console.log(
-                    `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`
-                  );
+                  if (isDevelopment) {
+                    console.log(
+                      `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`
+                    );
+                  }
                   enhancedArgs.workspacePath = workspaceRoot;
                 } else if (!isAbsolutePath && !workspaceRoot) {
                   console.warn(
@@ -299,10 +364,12 @@ const ChatBot = ({ auth, isExpanded }) => {
                 }
               } else if (workspaceRoot) {
                 // If no workspacePath provided at all, use workspaceRoot
-                console.log(
-                  "🔧 No workspacePath provided, using workspaceRoot:",
-                  workspaceRoot
-                );
+                if (isDevelopment) {
+                  console.log(
+                    "🔧 No workspacePath provided, using workspaceRoot:",
+                    workspaceRoot
+                  );
+                }
                 enhancedArgs.workspacePath = workspaceRoot;
               }
             }
@@ -377,6 +444,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔄 Continuing conversation with tool results...");
       } catch (error) {
         console.error("❌ Error in conversation loop:", error);
+        console.error("🔍 Error details:");
+        console.error("  - error.message:", error.message);
+        console.error("  - error.stack:", error.stack);
+        console.error("  - error.response:", error.response?.data);
         console.groupEnd();
         return {
           success: false,
@@ -526,10 +597,12 @@ const ChatBot = ({ auth, isExpanded }) => {
         workspaceRootPath = "/Users/uka.osim/iris";
       }
 
-      console.group("📂 Workspace & Files Context");
-      console.log("📁 Workspace Root:", workspaceRootPath);
-      console.log("🖥️ Is Tauri:", isTauri());
-      console.log("📋 User-selected files:", filesInContext.length, "files");
+      if (isDevelopment) {
+        console.group("📂 Workspace & Files Context");
+        console.log("📁 Workspace Root:", workspaceRootPath);
+        console.log("🖥️ Is Tauri:", isTauri());
+        console.log("📋 User-selected files:", filesInContext.length, "files");
+      }
 
       // ✅ Process user-selected files from context panel
       const filesWithContent = [];
@@ -561,11 +634,13 @@ const ChatBot = ({ auth, isExpanded }) => {
             try {
               const { readTextFile } = await import("@tauri-apps/api/fs");
               const content = await readTextFile(file.path);
-              console.log(
-                "✅ Tauri file read successfully:",
-                content.length,
-                "chars"
-              );
+              if (isDevelopment) {
+                console.log(
+                  "✅ Tauri file read successfully:",
+                  content.length,
+                  "chars"
+                );
+              }
 
               filesWithContent.push({
                 name: file.name,
@@ -636,52 +711,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         filesWithContent.push(...filesInContext);
       }
 
-      // ✅ Build workspace structure (NAMES ONLY, NO CONTENT)
-      let workspaceStructureInfo = null;
-      const structure = window.workspaceStructure;
-
-      if (structure) {
-        console.log("📊 Building workspace structure tree (names only)");
-
-        const formatTree = (node, prefix = "", isLast = true, depth = 0) => {
-          if (!node || depth > 4) return "";
-
-          let result = "";
-          const connector = isLast ? "└── " : "├── ";
-          const extension = isLast ? "    " : "│   ";
-
-          result += prefix + connector + node.name;
-          if (node.type === "folder") result += "/";
-          result += "\n";
-
-          if (node.children && node.children.length > 0 && depth < 4) {
-            const sorted = [...node.children].sort((a, b) => {
-              if (a.type === b.type) return a.name.localeCompare(b.name);
-              return a.type === "folder" ? -1 : 1;
-            });
-            sorted.forEach((child, index) => {
-              result += formatTree(
-                child,
-                prefix + extension,
-                index === sorted.length - 1,
-                depth + 1
-              );
-            });
-          }
-          return result;
-        };
-
-        workspaceStructureInfo = {
-          name: structure.name,
-          tree: formatTree(structure),
-          note: "Use readFile, listDirectory, searchFiles tools to explore and read files as needed",
-        };
-      }
-
-      console.log("📊 Workspace structure info:", {
-        hasStructure: !!workspaceStructureInfo,
-        treeLength: workspaceStructureInfo?.tree?.length || 0,
-      });
+      // AI will discover workspace structure - using tools
+      const workspaceStructureInfo = null;
+      console.log("📊 Workspace structure: Will be discovered by AI using tools");
       console.groupEnd();
 
       console.log("🚀 Starting AI conversation with tool execution...");

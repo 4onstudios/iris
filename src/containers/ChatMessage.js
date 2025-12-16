@@ -1,18 +1,13 @@
-import React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
-
-import Button from "../components/Button";
 import Spinner from "../components/Spinner";
-import RateLimitMessage from "./RateLimitMessage";
 import DiffSummary, { DiffSummaryGroup } from "../components/DiffSummary";
 import RegexSearchResults from "../components/RegexSearchResults";
-import ToolStatus, { ToolStatusGroup } from "../components/ToolStatus";
+import { ToolStatusGroup } from "../components/ToolStatus";
 
 import { Refresh } from "../components/icons";
-import { Integrate } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 
@@ -40,17 +35,44 @@ const ChatMessage = ({
           components={{
             code({ node, inline, className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || "");
-              return !inline && match ? (
-                <SyntaxHighlighter
-                  style={dracula}
-                  language={match[1]}
-                  PreTag="div"
-                  className="codeBlock"
-                  {...props}
-                >
-                  {String(children).replace(/\n$/, "")}
-                </SyntaxHighlighter>
-              ) : (
+              const codeString = String(children).replace(/\n$/, "");
+
+              if (!inline && match) {
+                return (
+                  <div className="code-block-container">
+                    <div className="code-block-header">
+                      <span className="code-language">{match[1]}</span>
+                      <button
+                        className="copy-code-btn"
+                        onClick={(event) => {
+                          navigator.clipboard.writeText(codeString);
+                          // Show brief feedback
+                          const btn = event.currentTarget;
+                          const originalText = btn.textContent;
+                          btn.textContent = "Copied!";
+                          setTimeout(() => {
+                            btn.textContent = originalText;
+                          }, 1000);
+                        }}
+                        title="Copy code"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                    <SyntaxHighlighter
+                      style={dracula}
+                      language={match[1]}
+                      PreTag="div"
+                      className="codeBlock"
+                      {...props}
+                    >
+                      {codeString}
+                    </SyntaxHighlighter>
+                  </div>
+                );
+              }
+
+              return (
                 <code className={className} {...props}>
                   {children}
                 </code>

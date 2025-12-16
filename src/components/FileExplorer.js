@@ -1,5 +1,4 @@
 import React, { useState, useContext, useRef, useEffect } from "react";
-import { Files, Folder, FolderOpen, ChevronRight } from "./icons";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
@@ -10,6 +9,7 @@ import {
   saveFileHandle,
 } from "../library/fileSystemDB";
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
+import { getFileConfig, isImageFile } from "../library/fileTypes";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());
@@ -53,6 +53,19 @@ const FileExplorer = () => {
     "android",
     "ios",
   ];
+
+  // Cleanup blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (window.blobUrls) {
+        console.log(`🧹 Cleaning up ${window.blobUrls.size} blob URLs`);
+        window.blobUrls.forEach((url) => {
+          URL.revokeObjectURL(url);
+        });
+        window.blobUrls.clear();
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const loadPreviousFolder = async () => {
@@ -146,10 +159,6 @@ const FileExplorer = () => {
     const timer = setTimeout(loadPreviousFolder, 500);
     return () => clearTimeout(timer);
   }, []);
-
-  // ============================================
-  // REPLACE YOUR loadTauriFolder FUNCTION WITH THIS
-  // ============================================
 
   const loadTauriFolder = async (folderPath) => {
     console.group("📂 loadTauriFolder");
@@ -371,7 +380,10 @@ const FileExplorer = () => {
         } else if (folder._handle) {
           // Web mode
           for await (const entry of folder._handle.values()) {
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
+            if (
+              IGNORE_FOLDERS.includes(entry.name) &&
+              entry.kind === "directory"
+            ) {
               continue;
             }
 
@@ -455,8 +467,13 @@ const FileExplorer = () => {
         console.log("📍 Reading from:", file.path);
 
         try {
-          content = await tauriFS.readFile(file.path);
-          console.log(`✅ Read ${content.length} chars`);
+          // Don't read image files as text
+          if (isImageFile(file.name)) {
+            content = null; // Images don't need text content
+          } else {
+            content = await tauriFS.readFile(file.path);
+            console.log(`✅ Read ${content.length} chars`);
+          }
 
           fileHandle = {
             path: file.path,
@@ -471,9 +488,15 @@ const FileExplorer = () => {
       } else if (fileHandleCache[file.path] instanceof File) {
         // Safari
         console.log("📱 Safari mode");
-        content = await fileHandleCache[file.path].text();
+
+        if (isImageFile(file.name)) {
+          content = null;
+        } else {
+          content = await fileHandleCache[file.path].text();
+          console.log(`✅ Read ${content.length} chars`);
+        }
+
         fileHandle = fileHandleCache[file.path];
-        console.log(`✅ Read ${content.length} chars`);
       } else if (directoryHandle) {
         // Web
         console.log("🌐 Web mode");
@@ -490,44 +513,171 @@ const FileExplorer = () => {
           return await currentHandle.getFileHandle(fileName);
         };
 
-        fileHandle = await getFileHandleFromPath(directoryHandle, file.path);
+        try {
+          fileHandle = await getFileHandleFromPath(directoryHandle, file.path);
 
-        const permission = await fileHandle.queryPermission({ mode: "read" });
+          const permission = await fileHandle.queryPermission({ mode: "read" });
 
-        if (permission !== "granted") {
-          const newPermission = await fileHandle.requestPermission({
-            mode: "read",
-          });
-          if (newPermission !== "granted") {
-            alert("Permission denied");
+          if (permission !== "granted") {
+            const newPermission = await fileHandle.requestPermission({
+              mode: "read",
+            });
+            if (newPermission !== "granted") {
+              alert("Permission denied");
+              console.groupEnd();
+              return;
+            }
+          }
+
+          const fileData = await fileHandle.getFile();
+
+          // Don't read image files as text
+          if (isImageFile(file.name)) {
+            content = null;
+          } else {
+            content = await fileData.text();
+            console.log(`✅ Read ${content.length} chars`);
+          }
+
+          await saveFileHandle(file.path, fileHandle);
+        } catch (handleError) {
+          console.error("❌ File handle error:", handleError);
+
+          // Attempt automatic restoration before showing error
+          console.log("🔄 Attempting automatic handle restoration...");
+
+          try {
+            // Try to reload the directory handle from IndexedDB
+            const restoredHandle = await loadDirectoryHandle();
+
+            if (restoredHandle) {
+              console.log("✅ Directory handle restored from IndexedDB");
+
+              // Request permission if needed
+              let permission = "granted";
+              if (typeof restoredHandle.queryPermission === "function") {
+                permission = await restoredHandle.queryPermission({
+                  mode: "readwrite",
+                });
+
+                if (permission !== "granted") {
+                  permission = await restoredHandle.requestPermission({
+                    mode: "readwrite",
+                  });
+                }
+              }
+
+              if (permission === "granted") {
+                // Retry getting the file handle with restored directory handle
+                fileHandle = await getFileHandleFromPath(
+                  restoredHandle,
+                  file.path
+                );
+                const fileData = await fileHandle.getFile();
+
+                if (isImageFile(file.name)) {
+                  content = null;
+                } else {
+                  content = await fileData.text();
+                  console.log(
+                    `✅ Read ${content.length} chars after restoration`
+                  );
+                }
+
+                // Update the directory handle state
+                setDirectoryHandle(restoredHandle);
+                await saveFileHandle(file.path, fileHandle);
+
+                console.log("✅ File handle successfully restored and read");
+              } else {
+                throw new Error("Permission denied after restoration attempt");
+              }
+            } else {
+              throw new Error("No directory handle available for restoration");
+            }
+          } catch (restorationError) {
+            console.error("❌ Restoration failed:", restorationError);
+            alert(
+              `File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`
+            );
             console.groupEnd();
             return;
           }
         }
-
-        const fileData = await fileHandle.getFile();
-        content = await fileData.text();
-
-        await saveFileHandle(file.path, fileHandle);
-        console.log(`✅ Read ${content.length} chars`);
       } else {
         throw new Error("No directory handle");
       }
 
-      openFile({
-        name: file.name,
-        path: file.path,
-        content: content,
-        handle: fileHandle,
-      });
+      const fileConfig = getFileConfig(file.name);
+
+      // Handle image files differently
+      if (isImageFile(file.name)) {
+        let imageUrl;
+
+        if (isTauriApp) {
+          // For Tauri, create a file URL
+          imageUrl = `file://${file.path}`;
+        } else {
+          // For web, create blob URL from file handle
+          const fileData = await fileHandle.getFile();
+          imageUrl = URL.createObjectURL(fileData);
+
+          // Store URL for cleanup
+          if (!window.blobUrls) window.blobUrls = new Set();
+          window.blobUrls.add(imageUrl);
+          console.log(`📸 Created blob URL for ${file.name}:`, imageUrl);
+        }
+
+        openFile({
+          name: file.name,
+          path: file.path,
+          content: null,
+          handle: fileHandle,
+          language: fileConfig.language,
+          fileType: fileConfig,
+          isImage: true,
+          imageUrl: imageUrl,
+          blobUrl: isTauriApp ? null : imageUrl, // Store for cleanup
+        });
+      } else {
+        openFile({
+          name: file.name,
+          path: file.path,
+          content: content,
+          handle: fileHandle,
+          language: fileConfig.language,
+          fileType: fileConfig,
+        });
+      }
 
       console.log("✅ Opened");
     } catch (err) {
       console.error("❌ Error:", err);
-      alert(`Error: ${err.message}`);
+      if (err.message.includes("not found") || err.message.includes("handle")) {
+        alert(
+          `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`
+        );
+      } else {
+        alert(`Error: ${err.message}`);
+      }
     }
 
     console.groupEnd();
+  };
+
+  const refreshCurrentFolder = async () => {
+    if (!fileStructure) {
+      alert("No folder is currently open");
+      return;
+    }
+
+    console.log("🔄 Refreshing current folder...");
+
+    if (isTauriApp && directoryPath) {
+      await loadTauriFolder(directoryPath);
+    } else if (directoryHandle) {
+      await loadFolderFromHandle(directoryHandle);
+    }
   };
 
   const handleFolderSelect = async (event) => {
@@ -705,11 +855,14 @@ const FileExplorer = () => {
         console.error("❌ CRITICAL: File node missing path!", node);
       }
 
+      const fileConfig = getFileConfig(node.name);
+
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""
-            }`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             console.log("🖱️ File clicked in render:", {
@@ -722,7 +875,9 @@ const FileExplorer = () => {
           draggable="true"
           onDragStart={(e) => handleDragStart(e, node)}
         >
-          <Files className="file-icon" width={16} height={16} />
+          <span className="file-icon" style={{ color: fileConfig.color }}>
+            {fileConfig.icon}
+          </span>
           <span className="file-name">{node.name}</span>
         </div>
       );
@@ -800,20 +955,32 @@ const FileExplorer = () => {
             </span>
           )}
         </span>
-        <button
-          className="open-folder-btn"
-          onClick={() => {
-            if (isTauriApp || isFileSystemAccessSupported) {
-              handleFolderSelect();
-            } else {
-              folderInputRef.current?.click();
-            }
-          }}
-          title={isTauriApp ? "Open Folder (Native)" : "Open Folder"}
-          disabled={isLoading}
-        >
-          <Folder width={16} height={16} />
-        </button>
+        <div className="file-explorer-buttons">
+          {fileStructure && (
+            <button
+              className="refresh-btn"
+              onClick={refreshCurrentFolder}
+              title="Refresh folder"
+              disabled={isLoading}
+            >
+              <Refresh width={16} height={16} />
+            </button>
+          )}
+          <button
+            className="open-folder-btn"
+            onClick={() => {
+              if (isTauriApp || isFileSystemAccessSupported) {
+                handleFolderSelect();
+              } else {
+                folderInputRef.current?.click();
+              }
+            }}
+            title={isTauriApp ? "Open Folder (Native)" : "Open Folder"}
+            disabled={isLoading}
+          >
+            <Folder width={16} height={16} />
+          </button>
+        </div>
 
         <input
           ref={folderInputRef}
