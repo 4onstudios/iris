@@ -529,7 +529,9 @@ const App = (props) => {
             style={{ maxWidth: '100%', maxHeight: '80vh', objectFit: 'contain' }}
             onError={(e) => {
               e.target.style.display = 'none';
-              e.target.nextSibling.style.display = 'block';
+              if (e.target.nextSibling) {
+                e.target.nextSibling.style.display = 'block';
+              }
             }}
           />
           <div style={{ display: 'none', padding: '20px', textAlign: 'center' }}>
