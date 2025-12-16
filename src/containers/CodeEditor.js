@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Controlled as CodeMirror } from "react-codemirror2";
-import Select from "react-select";
 
 import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
@@ -147,6 +146,8 @@ const CodeEditor = ({
   const [showTrailingSpaces, setShowTrailingSpaces] = useState(false);
   const [wordWrap, setWordWrap] = useState(false);
   const [foldGutterEnabled, setFoldGutterEnabled] = useState(true);
+  const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const languageDropdownRef = useRef(null);
 
   /* Utilities */
   // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
@@ -366,6 +367,32 @@ const CodeEditor = ({
     return {};
   };
 
+  // Handle language selection from status bar
+  const handleLanguageSelect = (lang) => {
+    onSelectLanguage(lang);
+    setShowLanguageDropdown(false);
+  };
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (
+        languageDropdownRef.current &&
+        !languageDropdownRef.current.contains(event.target)
+      ) {
+        setShowLanguageDropdown(false);
+      }
+    };
+
+    if (showLanguageDropdown) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [showLanguageDropdown]);
+
   /* Lifecycle Methods */
   useEffect(() => {
     deleteDiffsFromEditor(diffs);
@@ -450,34 +477,6 @@ const CodeEditor = ({
                 </button>
               </div>
             )}
-            <Select
-              classNamePrefix="languageDropdown"
-              isClearable={false}
-              options={LANGUAGES}
-              onChange={onSelectLanguage}
-              defaultValue={language}
-              styles={{
-                control: (provided, state) => ({
-                  ...provided,
-                  boxShadow: "none",
-                  cursor: "pointer",
-                  borderRadius: "5px !important",
-                }),
-                menu: (provided, state) => ({
-                  ...provided,
-                  backgroundColor: "#202030",
-                }),
-                option: (provided, state) => ({
-                  ...provided,
-                  fontFamily:
-                    "'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace",
-                  fontSize: "16px",
-                  fontWeight: "500",
-                  backgroundColor: state.isFocused ? "#279AF1" : "transparent",
-                  cursor: "pointer",
-                }),
-              }}
-            />
             {diffs.length != 0 ? (
               <div id="diffOptions">
                 <Button
@@ -643,7 +642,35 @@ const CodeEditor = ({
         </div>
         <div className="status-bar-right">
           <span className="status-item">{totalLines} lines</span>
-          <span className="status-item">{language.label}</span>
+          <span
+            className="status-item language-selector"
+            onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+          >
+            {language.label}
+          </span>
+          {showLanguageDropdown && (
+            <div className="language-dropdown-menu" ref={languageDropdownRef}>
+              <div className="language-dropdown-header">
+                Select Language Mode
+              </div>
+              <div className="language-dropdown-list">
+                {LANGUAGES.map((lang) => (
+                  <div
+                    key={lang.value}
+                    className={`language-dropdown-item ${
+                      language.value === lang.value ? "active" : ""
+                    }`}
+                    onClick={() => handleLanguageSelect(lang)}
+                  >
+                    <span className="language-name">{lang.label}</span>
+                    {language.value === lang.value && (
+                      <span className="language-checkmark">✓</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <span className="status-item">UTF-8</span>
           <span className="status-item">Spaces: 2</span>
         </div>
