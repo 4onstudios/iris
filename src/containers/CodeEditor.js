@@ -374,6 +374,50 @@ const CodeEditor = ({
     setShowLanguageDropdown(false);
   };
 
+  // Add indentation guides programmatically
+  const addIndentationGuides = () => {
+    if (!codeMirrorRef.current) return;
+
+    const cm = codeMirrorRef.current;
+    const charWidth = cm.defaultCharWidth();
+    const spaceWidth = charWidth * 2; // 2 spaces per indent
+
+    // Remove existing guides
+    const existingGuides = document.querySelectorAll(".indent-guide");
+    existingGuides.forEach((guide) => guide.remove());
+
+    const lineCount = cm.lineCount();
+
+    for (let i = 0; i < lineCount; i++) {
+      const line = cm.getLine(i);
+      if (!line) continue;
+
+      // Count leading spaces
+      const leadingSpaces = line.match(/^(\s*)/)[0].length;
+
+      if (leadingSpaces >= 2) {
+        const lineElement = cm.getLineHandle(i);
+        const coords = cm.charCoords({ line: i, ch: 0 }, "local");
+
+        // Add guides for each indentation level
+        for (let indent = 2; indent <= leadingSpaces; indent += 2) {
+          const guide = document.createElement("div");
+          guide.className = "indent-guide";
+          guide.style.left = `${coords.left + indent * charWidth}px`;
+          guide.style.top = `${coords.top}px`;
+          guide.style.height = `${cm.defaultTextHeight()}px`;
+
+          const scrollerElement = cm.getScrollerElement();
+          const linesElement =
+            scrollerElement.querySelector(".CodeMirror-lines");
+          if (linesElement) {
+            linesElement.appendChild(guide);
+          }
+        }
+      }
+    }
+  };
+
   // Close dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -410,6 +454,13 @@ const CodeEditor = ({
   useEffect(() => {
     addGitChangeMarkers();
   }, [gitChanges]);
+
+  // Add indentation guides when code changes
+  useEffect(() => {
+    if (codeMirrorRef.current) {
+      addIndentationGuides();
+    }
+  }, [code]);
 
   // If current file is an image, show image viewer
   if (currentFile?.type === "image") {

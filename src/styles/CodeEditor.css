@@ -231,36 +231,20 @@
   position: relative;
 }
 
-/* Indentation guides - aligned to 2 spaces (matching editor config) */
-.CodeMirror-lines::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 25px;
-  bottom: 0;
-  width: calc(100% - 25px);
-  background-image: 
-    linear-gradient(
-      to right,
-      rgba(255, 255, 255, 0.07) 0,
-      rgba(255, 255, 255, 0.07) 1px,
-      transparent 1px
-    ),
-    repeating-linear-gradient(
-      to right,
-      transparent,
-      transparent calc(2ch - 1px),
-      rgba(255, 255, 255, 0.07) calc(2ch - 1px),
-      rgba(255, 255, 255, 0.07) 2ch
-    );
-  pointer-events: none;
-  z-index: 0;
-}
-
 .CodeMirror-line {
   padding-left: 5px !important;
   position: relative;
-  z-index: 1;
+}
+
+/* Indentation guide elements added by JS */
+.indent-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-color: rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .CodeMirror-linenumber {
