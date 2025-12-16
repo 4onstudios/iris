@@ -33,6 +33,7 @@ import {
   useFileTracking,
   useSmartContext,
 } from "../library/observabilityHooks";
+import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
@@ -67,7 +68,9 @@ const App = (props) => {
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [currentFile, setCurrentFile] = useState(null);
   const [cursorInfo, setCursorInfo] = useState(null);
-  const [isRestoringFiles, setIsRestoringFiles] = useState(true);
+  const [isRestoringFiles, setIsRestoringFiles] = useState(
+    persistedData.openTabs && persistedData.openTabs.length > 0
+  );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
@@ -269,10 +272,14 @@ const App = (props) => {
         }
       } catch (err) {
         console.error("Error restoring session:", err);
+        console.error("Error stack:", err.stack);
         // Still show tabs so user can manually reopen them
         setOpenTabs(persistedData.openTabs);
         setActiveTab(persistedData.activeTab);
       } finally {
+        console.log(
+          "✅ Restoration complete, setting isRestoringFiles to false"
+        );
         setIsRestoringFiles(false);
       }
     };
@@ -331,7 +338,7 @@ const App = (props) => {
             if (isImageFile(name)) {
               fileContent = null; // Don't read images as text
             } else {
-              const { readTextFile } = await import("@tauri-apps/api/fs");
+              const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
               console.log(
                 `✅ Tauri file reloaded (${fileContent.length} chars)`
@@ -452,7 +459,7 @@ const App = (props) => {
         if (isImageFile(name)) {
           fileContent = null; // Don't read images as text
         } else {
-          const { readTextFile } = await import("@tauri-apps/api/fs");
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
           fileContent = await readTextFile(handle.path);
           console.log(`✅ Fetched (${fileContent.length} chars)`);
         }
@@ -537,15 +544,8 @@ const App = (props) => {
               objectFit: "contain",
             }}
             onError={(e) => {
-<<<<<<< Updated upstream
-              e.target.style.display = 'none';
-              if (e.target.nextSibling) {
-                e.target.nextSibling.style.display = 'block';
-              }
-=======
               e.target.style.display = "none";
               e.target.nextSibling.style.display = "block";
->>>>>>> Stashed changes
             }}
           />
           <div
@@ -929,7 +929,7 @@ const App = (props) => {
       // Tauri: Use native file writing
       if (isTauri() && currentFile.handle.isTauri) {
         try {
-          const { writeTextFile } = await import("@tauri-apps/api/fs");
+          const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
 
           await writeTextFile(currentFile.handle.path, content);
 

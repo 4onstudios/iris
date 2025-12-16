@@ -24,6 +24,14 @@ export default {
     modules: [path.resolve(__dirname, "src"), "node_modules"],
     fullySpecified: false,
   },
+  externals: {
+    // Mark Tauri modules as external so webpack doesn't try to bundle them
+    "@tauri-apps/api/fs": "commonjs @tauri-apps/api/fs",
+    "@tauri-apps/api/dialog": "commonjs @tauri-apps/api/dialog",
+    "@tauri-apps/api/shell": "commonjs @tauri-apps/api/shell",
+    "@tauri-apps/api/clipboard": "commonjs @tauri-apps/api/clipboard",
+    "@tauri-apps/api/notification": "commonjs @tauri-apps/api/notification",
+  },
   plugins: [
     new MiniCssExtractPlugin({
       filename: "[name].[fullhash:8].js",

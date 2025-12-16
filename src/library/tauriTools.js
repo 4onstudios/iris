@@ -1,12 +1,29 @@
-import {
-  readTextFile,
-  readDir,
-  exists,
-  writeTextFile,
-  createDir as mkdir,
-  removeFile as remove,
-  renameFile,
-} from "@tauri-apps/api/fs";
+// Tauri API functions - imported dynamically to avoid build errors in web mode
+import { tauriImport } from "./tauriImport";
+
+let readTextFile, readDir, exists, writeTextFile, mkdir, remove, renameFile;
+let tauriImportsInitialized = false;
+
+// Initialize Tauri imports only when in Tauri environment
+const initTauriImports = async () => {
+  if (tauriImportsInitialized) return; // Already initialized
+
+  if (typeof window !== "undefined" && window.__TAURI__) {
+    try {
+      const fs = await tauriImport("@tauri-apps/api/fs");
+      readTextFile = fs.readTextFile;
+      readDir = fs.readDir;
+      exists = fs.exists;
+      writeTextFile = fs.writeTextFile;
+      mkdir = fs.createDir;
+      remove = fs.removeFile;
+      renameFile = fs.renameFile;
+      tauriImportsInitialized = true;
+    } catch (err) {
+      console.warn("Failed to load Tauri FS API:", err);
+    }
+  }
+};
 
 export const tauriTools = {
   async readFile(args) {
@@ -54,6 +71,9 @@ export const tauriTools = {
         };
       }
     }
+
+    // Initialize Tauri imports if needed
+    if (!readTextFile) await initTauriImports();
 
     try {
       const content = await readTextFile(filePath);
@@ -119,6 +139,9 @@ export const tauriTools = {
         };
       }
     }
+
+    // Initialize Tauri imports if needed
+    if (!writeTextFile) await initTauriImports();
 
     try {
       if (createDirectories) {
@@ -218,6 +241,9 @@ export const tauriTools = {
       }
     }
 
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
+
     try {
       const pathExists = await exists(dirPath);
       if (!pathExists) {
@@ -278,6 +304,9 @@ export const tauriTools = {
 
   async searchFiles(args) {
     const { pattern, filePath, startLine, endLine, cwd } = args;
+
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
 
     try {
       // If specific file path is provided
@@ -527,7 +556,8 @@ export const tauriTools = {
         typeof window !== "undefined" &&
         (window.workspaceStructure || window.tauriWorkspaceStructure)
       ) {
-        const structure = window.tauriWorkspaceStructure || window.workspaceStructure;
+        const structure =
+          window.tauriWorkspaceStructure || window.workspaceStructure;
         console.log("📦 Using cached workspace structure:", structure.name);
 
         // Count files and directories
@@ -567,6 +597,9 @@ export const tauriTools = {
       }
 
       // ✅ TAURI/NATIVE MODE: Use file system APIs
+
+      // Initialize Tauri imports if needed
+      if (!exists) await initTauriImports();
 
       // Validate workspacePath
       if (!workspacePath) {
@@ -694,6 +727,9 @@ export const tauriTools = {
       lineContent,
     } = args;
 
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
+
     try {
       const pathExists = await exists(filePath);
       if (!pathExists) {
@@ -760,6 +796,9 @@ export const tauriTools = {
   async deleteFile(args) {
     const { filePath } = args;
 
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
+
     try {
       const pathExists = await exists(filePath);
       if (!pathExists) {
@@ -786,6 +825,9 @@ export const tauriTools = {
 
   async renameFile(args) {
     const { oldPath, newPath } = args;
+
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
 
     try {
       const pathExists = await exists(oldPath);
@@ -820,6 +862,9 @@ export const tauriTools = {
 
   async createDirectory(args) {
     const { dirPath, recursive = true } = args;
+
+    // Initialize Tauri imports if needed
+    if (!exists) await initTauriImports();
 
     try {
       const pathExists = await exists(dirPath);

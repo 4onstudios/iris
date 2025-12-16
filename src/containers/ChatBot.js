@@ -15,9 +15,9 @@ import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import "../styles/ChatBot.css";
 import { isTauri } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
-
+import { tauriImport } from "../library/tauriImport";
 // Only enable verbose logging in development mode
-const isDevelopment = process.env.NODE_ENV !== 'production';
+const isDevelopment = process.env.NODE_ENV !== "production";
 
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
@@ -53,7 +53,6 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
-
         const existingIndex = prev.findIndex(
           (f) => f.path === currentFile.path
         );
@@ -66,7 +65,6 @@ const ChatBot = ({ auth, isExpanded }) => {
         );
 
         if (existingIndex !== -1) {
-
           const existingFile = prev[existingIndex];
 
           // Check if we need to update cursor info
@@ -74,7 +72,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
             existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
             existingFile.cursorInfo?.startLine !==
-            currentFile.cursorInfo?.startLine ||
+              currentFile.cursorInfo?.startLine ||
             existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
             if (isDevelopment) {
@@ -167,11 +165,12 @@ const ChatBot = ({ auth, isExpanded }) => {
       iterationCount++;
       console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
       console.log("📤 Sending request to /api/agent/chat");
-      
+
       // Only log sensitive payload details in development
       if (isDevelopment) {
         console.log("📋 Request payload:", {
-          message: conversationMessages[conversationMessages.length - 1].content,
+          message:
+            conversationMessages[conversationMessages.length - 1].content,
           conversationHistory: conversationMessages,
           modelId,
           filesInContext: filesInContext?.length || 0,
@@ -181,7 +180,9 @@ const ChatBot = ({ auth, isExpanded }) => {
       } else {
         // In production, only log non-sensitive metadata
         console.log("📋 Request metadata:", {
-          messageLength: conversationMessages[conversationMessages.length - 1].content?.length,
+          messageLength:
+            conversationMessages[conversationMessages.length - 1].content
+              ?.length,
           historyCount: conversationMessages.length,
           modelId,
           filesCount: filesInContext?.length || 0,
@@ -213,7 +214,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             hasResponse: !!response.data.response,
             hasToolCalls: !!response.data.toolCalls,
             toolCallsLength: response.data.toolCalls?.length || 0,
-            fullData: response.data
+            fullData: response.data,
           });
         } else {
           console.log("📥 API Response:", {
@@ -286,7 +287,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
           const { name, args } = toolCall;
           console.group(`🔧 Executing Tool: ${name}`);
-          
+
           // Only log sensitive args in development
           if (isDevelopment) {
             console.log("📥 Args:", args);
@@ -345,7 +346,7 @@ const ChatBot = ({ auth, isExpanded }) => {
               if (args.workspacePath) {
                 const isAbsolutePath =
                   args.workspacePath.startsWith("/") ||
-                  args.workspacePath.match(/^[A-Za-z]:\\//);
+                  args.workspacePath.match(/^[A-Za-z]:[/\\]/);
                 if (isDevelopment) {
                   console.log("  isAbsolutePath:", isAbsolutePath);
                 }
@@ -518,24 +519,24 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     const newMessages = isRegeneration
       ? [
-        ...messages.slice(0, messages.length - 1),
-        {
-          message: "",
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-        },
-      ]
+          ...messages.slice(0, messages.length - 1),
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ]
       : [
-        ...messages,
-        { message, isUserSubmitted: true, isComplete: false },
-        {
-          message: "",
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-        },
-      ];
+          ...messages,
+          { message, isUserSubmitted: true, isComplete: false },
+          {
+            message: "",
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ];
 
     console.log("📨 New messages array length:", newMessages.length);
 
@@ -632,7 +633,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           // Tauri mode: read file using Tauri API
           if (isTauri()) {
             try {
-              const { readTextFile } = await import("@tauri-apps/api/fs");
+              const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               const content = await readTextFile(file.path);
               if (isDevelopment) {
                 console.log(
@@ -713,7 +714,9 @@ const ChatBot = ({ auth, isExpanded }) => {
 
       // AI will discover workspace structure - using tools
       const workspaceStructureInfo = null;
-      console.log("📊 Workspace structure: Will be discovered by AI using tools");
+      console.log(
+        "📊 Workspace structure: Will be discovered by AI using tools"
+      );
       console.groupEnd();
 
       console.log("🚀 Starting AI conversation with tool execution...");
@@ -769,10 +772,11 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.error("Response data:", error.response?.data);
         console.error("Status code:", error.response?.status);
 
-        let errorMessage = `Error: ${error.response?.data?.error ||
+        let errorMessage = `Error: ${
+          error.response?.data?.error ||
           error.message ||
           "Failed to generate response"
-          }`;
+        }`;
 
         if (error.response?.status === 413) {
           errorMessage +=

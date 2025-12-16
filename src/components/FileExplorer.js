@@ -10,6 +10,7 @@ import {
 } from "../library/fileSystemDB";
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
 import { getFileConfig, isImageFile } from "../library/fileTypes";
+import { Folder, FolderOpen, Refresh, ChevronRight } from "./icons";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());

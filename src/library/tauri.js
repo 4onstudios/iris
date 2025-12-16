@@ -1,6 +1,7 @@
 /**
  * Tauri Integration Utilities (v1)
  */
+import { tauriImport } from "./tauriImport";
 
 export const isTauri = () => {
   return window.__TAURI__ !== undefined;
@@ -14,7 +15,7 @@ export const fileSystem = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { readTextFile } = await import("@tauri-apps/api/fs");
+    const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
     return await readTextFile(path);
   },
 
@@ -22,7 +23,7 @@ export const fileSystem = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { writeTextFile } = await import("@tauri-apps/api/fs");
+    const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
     return await writeTextFile(path, content);
   },
 
@@ -30,13 +31,13 @@ export const fileSystem = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { readDir } = await import("@tauri-apps/api/fs");
+    const { readDir } = await tauriImport("@tauri-apps/api/fs");
     return await readDir(path, options);
   },
 
   exists: async (path) => {
     if (!isTauri()) return false;
-    const { exists } = await import("@tauri-apps/api/fs");
+    const { exists } = await tauriImport("@tauri-apps/api/fs");
     return await exists(path);
   },
 
@@ -44,7 +45,7 @@ export const fileSystem = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { createDir } = await import("@tauri-apps/api/fs");
+    const { createDir } = await tauriImport("@tauri-apps/api/fs");
     return await createDir(path, options);
   },
 
@@ -52,15 +53,17 @@ export const fileSystem = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { removeFile, removeDir } = await import("@tauri-apps/api/fs");
-    return options.recursive ? await removeDir(path, options) : await removeFile(path);
+    const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
+    return options.recursive
+      ? await removeDir(path, options)
+      : await removeFile(path);
   },
 
   rename: async (oldPath, newPath) => {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { renameFile } = await import("@tauri-apps/api/fs");
+    const { renameFile } = await tauriImport("@tauri-apps/api/fs");
     return await renameFile(oldPath, newPath);
   },
 };
@@ -86,7 +89,7 @@ export const dialog = {
         input.click();
       });
     }
-    const { open } = await import("@tauri-apps/api/dialog");
+    const { open } = await tauriImport("@tauri-apps/api/dialog");
     return await open(options);
   },
 
@@ -94,7 +97,7 @@ export const dialog = {
     if (!isTauri()) {
       throw new Error("Save dialog only available in desktop app");
     }
-    const { save } = await import("@tauri-apps/api/dialog");
+    const { save } = await tauriImport("@tauri-apps/api/dialog");
     return await save(options);
   },
 
@@ -103,7 +106,9 @@ export const dialog = {
       alert(message);
       return;
     }
-    const { message: showMessage } = await import("@tauri-apps/api/dialog");
+    const { message: showMessage } = await tauriImport(
+      "@tauri-apps/api/dialog"
+    );
     return await showMessage(message, options);
   },
 
@@ -111,7 +116,9 @@ export const dialog = {
     if (!isTauri()) {
       return confirm(message);
     }
-    const { confirm: showConfirm } = await import("@tauri-apps/api/dialog");
+    const { confirm: showConfirm } = await tauriImport(
+      "@tauri-apps/api/dialog"
+    );
     return await showConfirm(message, options);
   },
 };
@@ -125,7 +132,7 @@ export const shell = {
       window.open(url, "_blank");
       return;
     }
-    const { open } = await import("@tauri-apps/api/shell");
+    const { open } = await tauriImport("@tauri-apps/api/shell");
     return await open(url);
   },
 };
@@ -141,7 +148,7 @@ export const clipboard = {
       }
       return;
     }
-    const { writeText } = await import("@tauri-apps/api/clipboard");
+    const { writeText } = await tauriImport("@tauri-apps/api/clipboard");
     return await writeText(text);
   },
 
@@ -152,7 +159,7 @@ export const clipboard = {
       }
       return "";
     }
-    const { readText } = await import("@tauri-apps/api/clipboard");
+    const { readText } = await tauriImport("@tauri-apps/api/clipboard");
     return await readText();
   },
 };
@@ -168,7 +175,9 @@ export const notifications = {
       }
       return;
     }
-    const { sendNotification } = await import("@tauri-apps/api/notification");
+    const { sendNotification } = await tauriImport(
+      "@tauri-apps/api/notification"
+    );
     return await sendNotification({ title, body });
   },
 
@@ -179,7 +188,9 @@ export const notifications = {
       }
       return "denied";
     }
-    const { isPermissionGranted, requestPermission } = await import("@tauri-apps/api/notification");
+    const { isPermissionGranted, requestPermission } = await tauriImport(
+      "@tauri-apps/api/notification"
+    );
     let permission = await isPermissionGranted();
     if (!permission) {
       permission = await requestPermission();
