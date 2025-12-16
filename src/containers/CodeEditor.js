@@ -380,42 +380,70 @@ const CodeEditor = ({
 
     const cm = codeMirrorRef.current;
     const charWidth = cm.defaultCharWidth();
-    const spaceWidth = charWidth * 2; // 2 spaces per indent
+    const lineHeight = cm.defaultTextHeight();
 
     // Remove existing guides
     const existingGuides = document.querySelectorAll(".indent-guide");
     existingGuides.forEach((guide) => guide.remove());
 
     const lineCount = cm.lineCount();
+    const indentColumns = new Map(); // Track continuous indent columns
 
+    // First pass: identify all indent levels and their ranges
     for (let i = 0; i < lineCount; i++) {
       const line = cm.getLine(i);
       if (!line) continue;
 
-      // Count leading spaces
       const leadingSpaces = line.match(/^(\s*)/)[0].length;
 
-      if (leadingSpaces >= 2) {
-        const lineElement = cm.getLineHandle(i);
-        const coords = cm.charCoords({ line: i, ch: 0 }, "local");
-
-        // Add guides for each indentation level
-        for (let indent = 2; indent <= leadingSpaces; indent += 2) {
-          const guide = document.createElement("div");
-          guide.className = "indent-guide";
-          guide.style.left = `${coords.left + indent * charWidth}px`;
-          guide.style.top = `${coords.top}px`;
-          guide.style.height = `${cm.defaultTextHeight()}px`;
-
-          const scrollerElement = cm.getScrollerElement();
-          const linesElement =
-            scrollerElement.querySelector(".CodeMirror-lines");
-          if (linesElement) {
-            linesElement.appendChild(guide);
-          }
+      // Track each indent level
+      for (let indent = 2; indent <= leadingSpaces; indent += 2) {
+        if (!indentColumns.has(indent)) {
+          indentColumns.set(indent, []);
         }
+        indentColumns.get(indent).push(i);
       }
     }
+
+    // Second pass: create continuous guide lines
+    indentColumns.forEach((lines, indent) => {
+      if (lines.length === 0) return;
+
+      // Group consecutive lines
+      const groups = [];
+      let currentGroup = [lines[0]];
+
+      for (let i = 1; i < lines.length; i++) {
+        if (lines[i] === lines[i - 1] + 1) {
+          currentGroup.push(lines[i]);
+        } else {
+          groups.push(currentGroup);
+          currentGroup = [lines[i]];
+        }
+      }
+      groups.push(currentGroup);
+
+      // Create a guide for each continuous group
+      groups.forEach((group) => {
+        const startLine = group[0];
+        const endLine = group[group.length - 1];
+
+        const startCoords = cm.charCoords({ line: startLine, ch: 0 }, "local");
+        const endCoords = cm.charCoords({ line: endLine + 1, ch: 0 }, "local");
+
+        const guide = document.createElement("div");
+        guide.className = "indent-guide";
+        guide.style.left = `${startCoords.left + indent * charWidth}px`;
+        guide.style.top = `${startCoords.top}px`;
+        guide.style.height = `${endCoords.top - startCoords.top}px`;
+
+        const scrollerElement = cm.getScrollerElement();
+        const linesElement = scrollerElement.querySelector(".CodeMirror-lines");
+        if (linesElement) {
+          linesElement.appendChild(guide);
+        }
+      });
+    });
   };
 
   // Close dropdown when clicking outside
