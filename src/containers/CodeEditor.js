@@ -147,6 +147,7 @@ const CodeEditor = ({
   const [wordWrap, setWordWrap] = useState(false);
   const [foldGutterEnabled, setFoldGutterEnabled] = useState(true);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const [showRuler, setShowRuler] = useState(false);
   const languageDropdownRef = useRef(null);
 
   /* Utilities */
@@ -562,6 +563,11 @@ const CodeEditor = ({
                   "Ctrl-G": "findNext",
                   "Shift-Ctrl-G": "findPrev",
                   "Alt-Cmd-F": "replace",
+                  // Code folding shortcuts
+                  "Cmd-Alt-[": "foldCode",
+                  "Ctrl-Alt-[": "foldCode",
+                  "Cmd-Alt-]": "unfoldCode",
+                  "Ctrl-Alt-]": "unfoldCode",
                 },
                 // Hints
                 hintOptions: {
@@ -588,8 +594,8 @@ const CodeEditor = ({
                 indentWithTabs: false,
                 smartIndent: true,
                 electricChars: true,
-                // Rulers for guide lines
-                rulers: [{ column: 80, lineStyle: "dashed" }],
+                // Rulers - subtle guide line
+                rulers: showRuler ? [{ column: 80, lineStyle: "dashed" }] : [],
               }}
               onBeforeChange={onChange}
               onChange={onChange}
@@ -647,6 +653,13 @@ const CodeEditor = ({
             onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
           >
             {language.label}
+          </span>
+          <span
+            className="status-item ruler-toggle"
+            onClick={() => setShowRuler(!showRuler)}
+            title={showRuler ? "Hide Ruler" : "Show Ruler at Column 80"}
+          >
+            {showRuler ? "📏" : "📐"}
           </span>
           {showLanguageDropdown && (
             <div className="language-dropdown-menu" ref={languageDropdownRef}>
