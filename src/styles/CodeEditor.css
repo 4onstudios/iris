@@ -486,3 +486,379 @@
   font-weight: 500;
   color: var(--color-text-primary);
 }
+
+/* ========================================
+   VS Code Feature Enhancements
+   ======================================== */
+
+/* Code Folding Gutter */
+.CodeMirror-foldgutter {
+  width: 16px;
+}
+
+.CodeMirror-foldgutter-open,
+.CodeMirror-foldgutter-folded {
+  cursor: pointer;
+  color: var(--color-text-tertiary);
+  transition: color 0.2s ease;
+}
+
+.CodeMirror-foldgutter-open:hover,
+.CodeMirror-foldgutter-folded:hover {
+  color: var(--color-text-primary);
+}
+
+.CodeMirror-foldgutter-open:after {
+  content: "\25BC"; /* Down arrow */
+  font-size: 10px;
+}
+
+.CodeMirror-foldgutter-folded:after {
+  content: "\25B6"; /* Right arrow */
+  font-size: 10px;
+}
+
+/* Folded code indicator */
+.CodeMirror-foldmarker {
+  color: var(--color-primary);
+  text-shadow: 0 0 2px rgba(39, 154, 241, 0.5);
+  cursor: pointer;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(39, 154, 241, 0.15);
+  border: 1px solid rgba(39, 154, 241, 0.3);
+  margin: 0 3px;
+  transition: all 0.2s ease;
+}
+
+.CodeMirror-foldmarker:hover {
+  background: rgba(39, 154, 241, 0.25);
+  border-color: rgba(39, 154, 241, 0.5);
+}
+
+/* Search Dialog */
+.CodeMirror-dialog {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: var(--color-bg-secondary);
+  border-bottom: 2px solid var(--color-border);
+  z-index: 15;
+  padding: 12px 20px;
+  overflow: hidden;
+  color: var(--color-text-primary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+}
+
+.CodeMirror-dialog-top {
+  border-bottom: 2px solid var(--color-primary);
+  top: 0;
+}
+
+.CodeMirror-dialog-bottom {
+  border-top: 2px solid var(--color-primary);
+  bottom: 0;
+}
+
+.CodeMirror-dialog input {
+  border: 1px solid var(--color-border);
+  outline: none;
+  background: var(--color-bg-primary);
+  width: 20em;
+  color: var(--color-text-primary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  margin: 0 5px;
+  transition: border-color 0.2s ease;
+}
+
+.CodeMirror-dialog input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+.CodeMirror-dialog button {
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  background: var(--color-primary);
+  color: white;
+  border: none;
+  padding: 6px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  margin-left: 8px;
+  transition: opacity 0.2s ease;
+}
+
+.CodeMirror-dialog button:hover {
+  opacity: 0.85;
+}
+
+/* Search match highlighting */
+.cm-searching {
+  background-color: rgba(255, 255, 0, 0.4);
+  border-bottom: 2px solid rgba(255, 255, 0, 0.8);
+}
+
+/* Autocomplete/Hints */
+.CodeMirror-hints {
+  position: absolute;
+  z-index: 10;
+  overflow: hidden;
+  list-style: none;
+  margin: 0;
+  padding: 4px 0;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  max-height: 20em;
+  overflow-y: auto;
+  min-width: 200px;
+}
+
+.CodeMirror-hint {
+  margin: 0;
+  padding: 6px 12px;
+  border-radius: 0;
+  white-space: pre;
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.CodeMirror-hint-active {
+  background: var(--color-primary);
+  color: white;
+}
+
+.CodeMirror-hint:hover {
+  background: var(--color-bg-hover);
+}
+
+/* Linting */
+.CodeMirror-lint-markers {
+  width: 16px;
+}
+
+.CodeMirror-lint-tooltip {
+  background-color: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-primary);
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  overflow: hidden;
+  padding: 8px 12px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  max-width: 400px;
+}
+
+.CodeMirror-lint-message-error,
+.CodeMirror-lint-message-warning {
+  padding-left: 20px;
+  background-position: left center;
+  background-repeat: no-repeat;
+}
+
+.CodeMirror-lint-mark-error {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 3L3 0L6 3Z' fill='%23f14c4c'/%3E%3C/svg%3E");
+  background-position: left bottom;
+  background-repeat: repeat-x;
+  padding-bottom: 3px;
+}
+
+.CodeMirror-lint-mark-warning {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='3'%3E%3Cpath d='M0 3L3 0L6 3Z' fill='%23cca700'/%3E%3C/svg%3E");
+  background-position: left bottom;
+  background-repeat: repeat-x;
+  padding-bottom: 3px;
+}
+
+.CodeMirror-lint-marker-error,
+.CodeMirror-lint-marker-warning {
+  cursor: pointer;
+  display: inline-block;
+  height: 16px;
+  width: 16px;
+  vertical-align: middle;
+  position: relative;
+}
+
+.CodeMirror-lint-marker-error {
+  color: var(--color-status-error);
+}
+
+.CodeMirror-lint-marker-warning {
+  color: #cca700;
+}
+
+.CodeMirror-lint-marker-error::before {
+  content: "⚠";
+  font-size: 14px;
+}
+
+.CodeMirror-lint-marker-warning::before {
+  content: "⚠";
+  font-size: 14px;
+}
+
+/* Trailing spaces */
+.cm-trailingspace {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Ccircle cx='2' cy='2' r='1' fill='%23888'/%3E%3C/svg%3E");
+  background-position: center;
+  background-repeat: no-repeat;
+}
+
+/* Rulers */
+.CodeMirror-ruler {
+  border-left: 1px dashed rgba(128, 128, 128, 0.3);
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+/* Simple scrollbars */
+.CodeMirror-simplescroll-horizontal div,
+.CodeMirror-simplescroll-vertical div {
+  position: absolute;
+  background: rgba(128, 128, 128, 0.3);
+  border-radius: 8px;
+  transition: background-color 0.2s ease;
+}
+
+.CodeMirror-simplescroll-horizontal div:hover,
+.CodeMirror-simplescroll-vertical div:hover {
+  background: rgba(128, 128, 128, 0.5);
+}
+
+.CodeMirror-simplescroll-horizontal {
+  height: 12px;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+
+.CodeMirror-simplescroll-vertical {
+  width: 12px;
+  top: 0;
+  bottom: 0;
+  right: 0;
+}
+
+.CodeMirror-simplescroll-horizontal div {
+  height: 100%;
+  min-width: 30px;
+}
+
+.CodeMirror-simplescroll-vertical div {
+  width: 100%;
+  min-height: 30px;
+}
+
+.CodeMirror-overlayscroll .CodeMirror-scrollbar-filler,
+.CodeMirror-overlayscroll .CodeMirror-gutter-filler {
+  display: none;
+}
+
+/* Multiple selections */
+.cm-searching-secondary {
+  background-color: rgba(255, 255, 0, 0.2);
+  border: 1px solid rgba(255, 255, 0, 0.4);
+}
+
+.CodeMirror-selectedtext {
+  background: transparent;
+}
+
+/* Line wrapping indicator */
+.CodeMirror-wrap pre {
+  word-wrap: break-word;
+  white-space: pre-wrap;
+  word-break: normal;
+}
+
+/* Panel styling */
+.CodeMirror-panel {
+  position: relative;
+  background: var(--color-bg-secondary);
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  padding: 8px;
+}
+
+.CodeMirror-panel-top {
+  border-bottom: 1px solid var(--color-border);
+  border-top: none;
+}
+
+.CodeMirror-panel-bottom {
+  border-top: 1px solid var(--color-border);
+  border-bottom: none;
+}
+
+/* File info header enhancement */
+.current-file-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+
+.file-path {
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+  padding: 6px 12px;
+  background: var(--color-bg-secondary);
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+}
+
+/* Enhanced keyboard shortcut indicators */
+.CodeMirror-hints kbd,
+.CodeMirror-dialog kbd {
+  display: inline-block;
+  padding: 2px 6px;
+  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.2);
+  margin: 0 2px;
+}
+
+/* Enhanced indentation guides */
+.CodeMirror-lines {
+  position: relative;
+}
+
+/* Tab size indicator in status bar */
+.status-item.tab-size {
+  cursor: pointer;
+}
+
+.status-item.tab-size:hover {
+  color: var(--color-primary);
+}
+
+/* Format on save indicator */
+.format-on-save-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  background: rgba(39, 154, 241, 0.15);
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--color-primary);
+}

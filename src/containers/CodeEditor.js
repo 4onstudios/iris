@@ -14,11 +14,90 @@ import "codemirror/lib/codemirror.css";
 import "codemirror/mode/python/python";
 import "codemirror/mode/javascript/javascript";
 import "codemirror/mode/clike/clike";
+import "codemirror/mode/ruby/ruby";
+import "codemirror/mode/php/php";
+import "codemirror/mode/r/r";
+import "codemirror/mode/shell/shell";
+import "codemirror/mode/go/go";
+import "codemirror/mode/perl/perl";
+import "codemirror/mode/haskell/haskell";
+import "codemirror/mode/rust/rust";
+import "codemirror/mode/sql/sql";
+import "codemirror/mode/swift/swift";
+import "codemirror/mode/xml/xml";
+import "codemirror/mode/css/css";
+import "codemirror/mode/htmlmixed/htmlmixed";
+import "codemirror/mode/markdown/markdown";
+import "codemirror/mode/yaml/yaml";
+import "codemirror/mode/dockerfile/dockerfile";
+import "codemirror/mode/toml/toml";
 
 // CodeMirror addons for enhanced editing
 import "codemirror/addon/edit/matchbrackets";
 import "codemirror/addon/edit/closebrackets";
+import "codemirror/addon/edit/closetag";
+import "codemirror/addon/edit/matchtags";
 import "codemirror/addon/selection/active-line";
+
+// Code folding
+import "codemirror/addon/fold/foldcode";
+import "codemirror/addon/fold/foldgutter";
+import "codemirror/addon/fold/brace-fold";
+import "codemirror/addon/fold/xml-fold";
+import "codemirror/addon/fold/indent-fold";
+import "codemirror/addon/fold/markdown-fold";
+import "codemirror/addon/fold/comment-fold";
+import "codemirror/addon/fold/foldgutter.css";
+
+// Search and replace
+import "codemirror/addon/search/search";
+import "codemirror/addon/search/searchcursor";
+import "codemirror/addon/search/jump-to-line";
+import "codemirror/addon/dialog/dialog";
+import "codemirror/addon/dialog/dialog.css";
+
+// Autocomplete/hints
+import "codemirror/addon/hint/show-hint";
+import "codemirror/addon/hint/show-hint.css";
+import "codemirror/addon/hint/javascript-hint";
+import "codemirror/addon/hint/anyword-hint";
+import "codemirror/addon/hint/css-hint";
+import "codemirror/addon/hint/html-hint";
+import "codemirror/addon/hint/sql-hint";
+import "codemirror/addon/hint/xml-hint";
+
+// Linting
+import "codemirror/addon/lint/lint";
+import "codemirror/addon/lint/lint.css";
+import "codemirror/addon/lint/javascript-lint";
+
+// Comments
+import "codemirror/addon/comment/comment";
+import "codemirror/addon/comment/continuecomment";
+
+// Multiple cursors and selections
+import "codemirror/keymap/sublime";
+
+// Display addons
+import "codemirror/addon/display/autorefresh";
+import "codemirror/addon/display/placeholder";
+import "codemirror/addon/display/rulers";
+import "codemirror/addon/display/panel";
+
+// Trailing spaces
+import "codemirror/addon/edit/trailingspace";
+
+// Scroll addons
+import "codemirror/addon/scroll/annotatescrollbar";
+import "codemirror/addon/scroll/simplescrollbars";
+import "codemirror/addon/scroll/simplescrollbars.css";
+
+// Multiple selections
+import "codemirror/addon/selection/mark-selection";
+import "codemirror/addon/selection/selection-pointer";
+
+// Wrap
+import "codemirror/addon/wrap/hardwrap";
 
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116 },
@@ -65,6 +144,9 @@ const CodeEditor = ({
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
+  const [showTrailingSpaces, setShowTrailingSpaces] = useState(false);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [foldGutterEnabled, setFoldGutterEnabled] = useState(true);
 
   /* Utilities */
   // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
@@ -444,7 +526,71 @@ const CodeEditor = ({
                 styleActiveLine: true,
                 matchBrackets: true,
                 autoCloseBrackets: true,
-                gutters: ["CodeMirror-linenumbers", "git-changes"],
+                autoCloseTags: true,
+                matchTags: { bothTags: true },
+                gutters: foldGutterEnabled
+                  ? [
+                      "CodeMirror-linenumbers",
+                      "CodeMirror-foldgutter",
+                      "git-changes",
+                    ]
+                  : ["CodeMirror-linenumbers", "git-changes"],
+                foldGutter: foldGutterEnabled,
+                foldOptions: {
+                  widget: "\u22ef",
+                  minFoldSize: 2,
+                },
+                // Search
+                search: true,
+                // Autocomplete
+                extraKeys: {
+                  "Ctrl-Space": "autocomplete",
+                  "Cmd-/": "toggleComment",
+                  "Ctrl-/": "toggleComment",
+                  "Alt-G": "jumpToLine",
+                  "Cmd-D": "selectNextOccurrence",
+                  "Ctrl-D": "selectNextOccurrence",
+                  F3: "findNext",
+                  "Shift-F3": "findPrev",
+                  "Cmd-F": "find",
+                  "Ctrl-F": "find",
+                  "Cmd-H": "replace",
+                  "Ctrl-H": "replace",
+                  "Shift-Cmd-H": "replaceAll",
+                  "Shift-Ctrl-H": "replaceAll",
+                  "Cmd-G": "findNext",
+                  "Shift-Cmd-G": "findPrev",
+                  "Ctrl-G": "findNext",
+                  "Shift-Ctrl-G": "findPrev",
+                  "Alt-Cmd-F": "replace",
+                },
+                // Hints
+                hintOptions: {
+                  completeSingle: false,
+                  alignWithWord: true,
+                  closeCharacters: /[\s()\[\]{};:>,]/,
+                  closeOnUnfocus: true,
+                },
+                // Linting (when available)
+                lint: true,
+                // Display
+                autoRefresh: true,
+                scrollbarStyle: "simple",
+                // Trailing spaces
+                showTrailingSpace: showTrailingSpaces,
+                // Line wrapping
+                lineWrapping: wordWrap,
+                // Multiple selections
+                showCursorWhenSelecting: true,
+                styleSelectedText: true,
+                // Indentation
+                indentUnit: 2,
+                tabSize: 2,
+                indentWithTabs: false,
+                smartIndent: true,
+                electricChars: true,
+                // Rulers for guide lines
+                rulers: [{ column: 80, lineStyle: "dashed" }],
               }}
               onBeforeChange={onChange}
               onChange={onChange}
@@ -452,6 +598,20 @@ const CodeEditor = ({
               editorDidMount={(editor) => {
                 codeMirrorRef.current = editor;
                 onCursorActivity(editor);
+
+                // Add keyboard shortcut for formatting
+                editor.setOption("extraKeys", {
+                  ...editor.getOption("extraKeys"),
+                  "Shift-Alt-F": function (cm) {
+                    // Auto-indent all lines
+                    const totalLines = cm.lineCount();
+                    cm.operation(function () {
+                      for (let i = 0; i < totalLines; i++) {
+                        cm.indentLine(i);
+                      }
+                    });
+                  },
+                });
               }}
             />
           </div>
