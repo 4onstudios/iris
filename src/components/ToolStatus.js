@@ -16,11 +16,14 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
         return { action: "Read", file: baseName, detail: "" };
       case "writeFile":
       case "create_file":
-        return { action: "Created", file: baseName, detail: "" };
+        const createdLines = result?.linesAdded
+          ? `+${result.linesAdded} -0`
+          : "";
+        return { action: "Created", file: baseName, detail: createdLines };
       case "editFile":
       case "replace_string_in_file":
         const linesChanged =
-          result?.linesAdded || result?.linesRemoved
+          result?.linesAdded !== undefined || result?.linesRemoved !== undefined
             ? `+${result.linesAdded || 0} -${result.linesRemoved || 0}`
             : "";
         return { action: "Edited", file: baseName, detail: linesChanged };

@@ -48,12 +48,17 @@ export async function writeFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
+    // Count lines for display
+    const lineCount = content.split("\n").length;
+
     return {
       success: true,
       filePath: absolutePath,
       size: stats.size,
       created: stats.birthtime,
       modified: stats.mtime,
+      linesAdded: lineCount,
+      linesRemoved: 0,
     };
   } catch (error) {
     return {

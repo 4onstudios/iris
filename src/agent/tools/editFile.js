@@ -99,14 +99,20 @@ export async function editFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
+    // Calculate line changes
+    const oldLines = currentContent.split("\n").length;
+    const newLines = updatedContent.split("\n").length;
+    const linesAdded = Math.max(0, newLines - oldLines);
+    const linesRemoved = Math.max(0, oldLines - newLines);
+
     return {
       success: true,
       filePath: absolutePath,
       size: stats.size,
       modified: stats.mtime,
-      linesChanged: oldContent
-        ? currentContent.split("\n").length - updatedContent.split("\n").length
-        : (endLine || startLine) - startLine + 1,
+      linesAdded,
+      linesRemoved,
+      linesChanged: newLines - oldLines,
     };
   } catch (error) {
     return {
