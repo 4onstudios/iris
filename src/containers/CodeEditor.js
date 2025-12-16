@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Controlled as CodeMirror } from "react-codemirror2";
-import Select from "react-select";
 
 import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
@@ -14,11 +13,90 @@ import "codemirror/lib/codemirror.css";
 import "codemirror/mode/python/python";
 import "codemirror/mode/javascript/javascript";
 import "codemirror/mode/clike/clike";
+import "codemirror/mode/ruby/ruby";
+import "codemirror/mode/php/php";
+import "codemirror/mode/r/r";
+import "codemirror/mode/shell/shell";
+import "codemirror/mode/go/go";
+import "codemirror/mode/perl/perl";
+import "codemirror/mode/haskell/haskell";
+import "codemirror/mode/rust/rust";
+import "codemirror/mode/sql/sql";
+import "codemirror/mode/swift/swift";
+import "codemirror/mode/xml/xml";
+import "codemirror/mode/css/css";
+import "codemirror/mode/htmlmixed/htmlmixed";
+import "codemirror/mode/markdown/markdown";
+import "codemirror/mode/yaml/yaml";
+import "codemirror/mode/dockerfile/dockerfile";
+import "codemirror/mode/toml/toml";
 
 // CodeMirror addons for enhanced editing
 import "codemirror/addon/edit/matchbrackets";
 import "codemirror/addon/edit/closebrackets";
+import "codemirror/addon/edit/closetag";
+import "codemirror/addon/edit/matchtags";
 import "codemirror/addon/selection/active-line";
+
+// Code folding
+import "codemirror/addon/fold/foldcode";
+import "codemirror/addon/fold/foldgutter";
+import "codemirror/addon/fold/brace-fold";
+import "codemirror/addon/fold/xml-fold";
+import "codemirror/addon/fold/indent-fold";
+import "codemirror/addon/fold/markdown-fold";
+import "codemirror/addon/fold/comment-fold";
+import "codemirror/addon/fold/foldgutter.css";
+
+// Search and replace
+import "codemirror/addon/search/search";
+import "codemirror/addon/search/searchcursor";
+import "codemirror/addon/search/jump-to-line";
+import "codemirror/addon/dialog/dialog";
+import "codemirror/addon/dialog/dialog.css";
+
+// Autocomplete/hints
+import "codemirror/addon/hint/show-hint";
+import "codemirror/addon/hint/show-hint.css";
+import "codemirror/addon/hint/javascript-hint";
+import "codemirror/addon/hint/anyword-hint";
+import "codemirror/addon/hint/css-hint";
+import "codemirror/addon/hint/html-hint";
+import "codemirror/addon/hint/sql-hint";
+import "codemirror/addon/hint/xml-hint";
+
+// Linting
+import "codemirror/addon/lint/lint";
+import "codemirror/addon/lint/lint.css";
+import "codemirror/addon/lint/javascript-lint";
+
+// Comments
+import "codemirror/addon/comment/comment";
+import "codemirror/addon/comment/continuecomment";
+
+// Multiple cursors and selections
+import "codemirror/keymap/sublime";
+
+// Display addons
+import "codemirror/addon/display/autorefresh";
+import "codemirror/addon/display/placeholder";
+import "codemirror/addon/display/rulers";
+import "codemirror/addon/display/panel";
+
+// Trailing spaces
+import "codemirror/addon/edit/trailingspace";
+
+// Scroll addons
+import "codemirror/addon/scroll/annotatescrollbar";
+import "codemirror/addon/scroll/simplescrollbars";
+import "codemirror/addon/scroll/simplescrollbars.css";
+
+// Multiple selections
+import "codemirror/addon/selection/mark-selection";
+import "codemirror/addon/selection/selection-pointer";
+
+// Wrap
+import "codemirror/addon/wrap/hardwrap";
 
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116 },
@@ -65,6 +143,12 @@ const CodeEditor = ({
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
+  const [showTrailingSpaces, setShowTrailingSpaces] = useState(false);
+  const [wordWrap, setWordWrap] = useState(false);
+  const [foldGutterEnabled, setFoldGutterEnabled] = useState(true);
+  const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const [showRuler, setShowRuler] = useState(false);
+  const languageDropdownRef = useRef(null);
 
   /* Utilities */
   // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
@@ -284,6 +368,104 @@ const CodeEditor = ({
     return {};
   };
 
+  // Handle language selection from status bar
+  const handleLanguageSelect = (lang) => {
+    onSelectLanguage(lang);
+    setShowLanguageDropdown(false);
+  };
+
+  // Add indentation guides programmatically
+  const addIndentationGuides = () => {
+    if (!codeMirrorRef.current) return;
+
+    const cm = codeMirrorRef.current;
+    const charWidth = cm.defaultCharWidth();
+    const lineHeight = cm.defaultTextHeight();
+
+    // Remove existing guides
+    const existingGuides = document.querySelectorAll(".indent-guide");
+    existingGuides.forEach((guide) => guide.remove());
+
+    const lineCount = cm.lineCount();
+    const indentColumns = new Map(); // Track continuous indent columns
+
+    // First pass: identify all indent levels and their ranges
+    for (let i = 0; i < lineCount; i++) {
+      const line = cm.getLine(i);
+      if (!line) continue;
+
+      const leadingSpaces = line.match(/^(\s*)/)[0].length;
+
+      // Track each indent level
+      for (let indent = 2; indent <= leadingSpaces; indent += 2) {
+        if (!indentColumns.has(indent)) {
+          indentColumns.set(indent, []);
+        }
+        indentColumns.get(indent).push(i);
+      }
+    }
+
+    // Second pass: create continuous guide lines
+    indentColumns.forEach((lines, indent) => {
+      if (lines.length === 0) return;
+
+      // Group consecutive lines
+      const groups = [];
+      let currentGroup = [lines[0]];
+
+      for (let i = 1; i < lines.length; i++) {
+        if (lines[i] === lines[i - 1] + 1) {
+          currentGroup.push(lines[i]);
+        } else {
+          groups.push(currentGroup);
+          currentGroup = [lines[i]];
+        }
+      }
+      groups.push(currentGroup);
+
+      // Create a guide for each continuous group
+      groups.forEach((group) => {
+        const startLine = group[0];
+        const endLine = group[group.length - 1];
+
+        const startCoords = cm.charCoords({ line: startLine, ch: 0 }, "local");
+        const endCoords = cm.charCoords({ line: endLine + 1, ch: 0 }, "local");
+
+        const guide = document.createElement("div");
+        guide.className = "indent-guide";
+        guide.style.left = `${startCoords.left + indent * charWidth}px`;
+        guide.style.top = `${startCoords.top}px`;
+        guide.style.height = `${endCoords.top - startCoords.top}px`;
+
+        const scrollerElement = cm.getScrollerElement();
+        const linesElement = scrollerElement.querySelector(".CodeMirror-lines");
+        if (linesElement) {
+          linesElement.appendChild(guide);
+        }
+      });
+    });
+  };
+
+  // Close dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (
+        languageDropdownRef.current &&
+        !languageDropdownRef.current.contains(event.target)
+      ) {
+        setShowLanguageDropdown(false);
+      }
+    };
+
+    if (showLanguageDropdown) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [showLanguageDropdown]);
+
   /* Lifecycle Methods */
   useEffect(() => {
     deleteDiffsFromEditor(diffs);
@@ -300,6 +482,13 @@ const CodeEditor = ({
   useEffect(() => {
     addGitChangeMarkers();
   }, [gitChanges]);
+
+  // Add indentation guides when code changes
+  useEffect(() => {
+    if (codeMirrorRef.current) {
+      addIndentationGuides();
+    }
+  }, [code]);
 
   // If current file is an image, show image viewer
   if (currentFile?.type === "image") {
@@ -368,34 +557,6 @@ const CodeEditor = ({
                 </button>
               </div>
             )}
-            <Select
-              classNamePrefix="languageDropdown"
-              isClearable={false}
-              options={LANGUAGES}
-              onChange={onSelectLanguage}
-              defaultValue={language}
-              styles={{
-                control: (provided, state) => ({
-                  ...provided,
-                  boxShadow: "none",
-                  cursor: "pointer",
-                  borderRadius: "5px !important",
-                }),
-                menu: (provided, state) => ({
-                  ...provided,
-                  backgroundColor: "#202030",
-                }),
-                option: (provided, state) => ({
-                  ...provided,
-                  fontFamily:
-                    "'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace",
-                  fontSize: "16px",
-                  fontWeight: "500",
-                  backgroundColor: state.isFocused ? "#279AF1" : "transparent",
-                  cursor: "pointer",
-                }),
-              }}
-            />
             {diffs.length != 0 ? (
               <div id="diffOptions">
                 <Button
@@ -444,7 +605,76 @@ const CodeEditor = ({
                 styleActiveLine: true,
                 matchBrackets: true,
                 autoCloseBrackets: true,
-                gutters: ["CodeMirror-linenumbers", "git-changes"],
+                autoCloseTags: true,
+                matchTags: { bothTags: true },
+                gutters: foldGutterEnabled
+                  ? [
+                      "CodeMirror-linenumbers",
+                      "CodeMirror-foldgutter",
+                      "git-changes",
+                    ]
+                  : ["CodeMirror-linenumbers", "git-changes"],
+                foldGutter: foldGutterEnabled,
+                foldOptions: {
+                  widget: "\u22ef",
+                  minFoldSize: 2,
+                },
+                // Search
+                search: true,
+                // Autocomplete
+                extraKeys: {
+                  "Ctrl-Space": "autocomplete",
+                  "Cmd-/": "toggleComment",
+                  "Ctrl-/": "toggleComment",
+                  "Alt-G": "jumpToLine",
+                  "Cmd-D": "selectNextOccurrence",
+                  "Ctrl-D": "selectNextOccurrence",
+                  F3: "findNext",
+                  "Shift-F3": "findPrev",
+                  "Cmd-F": "find",
+                  "Ctrl-F": "find",
+                  "Cmd-H": "replace",
+                  "Ctrl-H": "replace",
+                  "Shift-Cmd-H": "replaceAll",
+                  "Shift-Ctrl-H": "replaceAll",
+                  "Cmd-G": "findNext",
+                  "Shift-Cmd-G": "findPrev",
+                  "Ctrl-G": "findNext",
+                  "Shift-Ctrl-G": "findPrev",
+                  "Alt-Cmd-F": "replace",
+                  // Code folding shortcuts
+                  "Cmd-Alt-[": "foldCode",
+                  "Ctrl-Alt-[": "foldCode",
+                  "Cmd-Alt-]": "unfoldCode",
+                  "Ctrl-Alt-]": "unfoldCode",
+                },
+                // Hints
+                hintOptions: {
+                  completeSingle: false,
+                  alignWithWord: true,
+                  closeCharacters: /[\s()\[\]{};:>,]/,
+                  closeOnUnfocus: true,
+                },
+                // Linting (when available)
+                lint: true,
+                // Display
+                autoRefresh: true,
+                scrollbarStyle: "simple",
+                // Trailing spaces
+                showTrailingSpace: showTrailingSpaces,
+                // Line wrapping
+                lineWrapping: wordWrap,
+                // Multiple selections
+                showCursorWhenSelecting: true,
+                styleSelectedText: true,
+                // Indentation
+                indentUnit: 2,
+                tabSize: 2,
+                indentWithTabs: false,
+                smartIndent: true,
+                electricChars: true,
+                // Rulers - subtle guide line
+                rulers: showRuler ? [{ column: 80, lineStyle: "dashed" }] : [],
               }}
               onBeforeChange={onChange}
               onChange={onChange}
@@ -452,6 +682,20 @@ const CodeEditor = ({
               editorDidMount={(editor) => {
                 codeMirrorRef.current = editor;
                 onCursorActivity(editor);
+
+                // Add keyboard shortcut for formatting
+                editor.setOption("extraKeys", {
+                  ...editor.getOption("extraKeys"),
+                  "Shift-Alt-F": function (cm) {
+                    // Auto-indent all lines
+                    const totalLines = cm.lineCount();
+                    cm.operation(function () {
+                      for (let i = 0; i < totalLines; i++) {
+                        cm.indentLine(i);
+                      }
+                    });
+                  },
+                });
               }}
             />
           </div>
@@ -483,7 +727,42 @@ const CodeEditor = ({
         </div>
         <div className="status-bar-right">
           <span className="status-item">{totalLines} lines</span>
-          <span className="status-item">{language.label}</span>
+          <span
+            className="status-item language-selector"
+            onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+          >
+            {language.label}
+          </span>
+          <span
+            className="status-item ruler-toggle"
+            onClick={() => setShowRuler(!showRuler)}
+            title={showRuler ? "Hide Ruler" : "Show Ruler at Column 80"}
+          >
+            {showRuler ? "📏" : "📐"}
+          </span>
+          {showLanguageDropdown && (
+            <div className="language-dropdown-menu" ref={languageDropdownRef}>
+              <div className="language-dropdown-header">
+                Select Language Mode
+              </div>
+              <div className="language-dropdown-list">
+                {LANGUAGES.map((lang) => (
+                  <div
+                    key={lang.value}
+                    className={`language-dropdown-item ${
+                      language.value === lang.value ? "active" : ""
+                    }`}
+                    onClick={() => handleLanguageSelect(lang)}
+                  >
+                    <span className="language-name">{lang.label}</span>
+                    {language.value === lang.value && (
+                      <span className="language-checkmark">✓</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           <span className="status-item">UTF-8</span>
           <span className="status-item">Spaces: 2</span>
         </div>
