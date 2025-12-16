@@ -224,7 +224,7 @@ const App = (props) => {
             // Read file content (skip for images)
             const fileData = await handle.getFile();
             let content;
-            
+
             if (isImageFile(tab.name)) {
               content = null; // Don't read images as text
             } else {
@@ -239,7 +239,7 @@ const App = (props) => {
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
-              if (content && !isImageFile(tab.name)) {
+              if (content) {
                 setState((prev) => ({
                   ...prev,
                   code: content.split("\n"),
@@ -327,13 +327,15 @@ const App = (props) => {
           // Tauri mode
           if (handle.isTauri) {
             console.log("🖥️  Reloading Tauri file:", handle.path);
-            
+
             if (isImageFile(name)) {
               fileContent = null; // Don't read images as text
             } else {
               const { readTextFile } = await import("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
-              console.log(`✅ Tauri file reloaded (${fileContent.length} chars)`);
+              console.log(
+                `✅ Tauri file reloaded (${fileContent.length} chars)`
+              );
             }
           } else {
             // Web mode
@@ -357,12 +359,15 @@ const App = (props) => {
 
             console.log("Reading file...");
             const fileData = await handle.getFile();
-            
+
             if (isImageFile(name)) {
               fileContent = null; // Don't read images as text
             } else {
               fileContent = await fileData.text();
-              console.log("File read successfully, length:", fileContent.length);
+              console.log(
+                "File read successfully, length:",
+                fileContent.length
+              );
             }
 
             // Save handle
@@ -389,7 +394,7 @@ const App = (props) => {
           const updatedTab = { ...existingTab, handle, type: fileType };
           setCurrentFile(updatedTab);
 
-          if (fileType === "code" && fileContent) {
+          if (fileContent) {
             console.log(
               "Setting code in editor, lines:",
               fileContent.split("\n").length
@@ -443,7 +448,7 @@ const App = (props) => {
 
       if (handle && handle.isTauri) {
         console.log("🖥️  Fetching Tauri file:", handle.path);
-        
+
         if (isImageFile(name)) {
           fileContent = null; // Don't read images as text
         } else {
@@ -480,7 +485,7 @@ const App = (props) => {
     setActiveTab(path);
     setFileContents((prev) => ({ ...prev, [path]: fileContent }));
 
-    if (fileType === "code" && fileContent) {
+    if (fileContent) {
       console.log("Setting code in editor");
       setState((prevState) => ({
         ...prevState,
@@ -515,7 +520,7 @@ const App = (props) => {
   // Render image preview for image files
   const renderImagePreview = (file) => {
     if (!file.isImage || !file.imageUrl) return null;
-    
+
     return (
       <div className="image-preview-container">
         <div className="image-preview-header">
@@ -523,18 +528,29 @@ const App = (props) => {
           <p>Image • {file.path}</p>
         </div>
         <div className="image-preview">
-          <img 
-            src={file.imageUrl} 
+          <img
+            src={file.imageUrl}
             alt={file.name}
-            style={{ maxWidth: '100%', maxHeight: '80vh', objectFit: 'contain' }}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "80vh",
+              objectFit: "contain",
+            }}
             onError={(e) => {
+<<<<<<< Updated upstream
               e.target.style.display = 'none';
               if (e.target.nextSibling) {
                 e.target.nextSibling.style.display = 'block';
               }
+=======
+              e.target.style.display = "none";
+              e.target.nextSibling.style.display = "block";
+>>>>>>> Stashed changes
             }}
           />
-          <div style={{ display: 'none', padding: '20px', textAlign: 'center' }}>
+          <div
+            style={{ display: "none", padding: "20px", textAlign: "center" }}
+          >
             <p>Unable to display image</p>
             <p>{file.name}</p>
           </div>
@@ -544,6 +560,20 @@ const App = (props) => {
   };
 
   const closeTab = (path) => {
+    // Find the tab being closed
+    const closingTab = openTabs.find((tab) => tab.path === path);
+
+    // Revoke blob URL if it exists to prevent memory leaks
+    if (closingTab?.blobUrl) {
+      console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
+      URL.revokeObjectURL(closingTab.blobUrl);
+
+      // Remove from tracking set
+      if (window.blobUrls) {
+        window.blobUrls.delete(closingTab.blobUrl);
+      }
+    }
+
     const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
     setOpenTabs(newOpenTabs);
 
@@ -557,7 +587,7 @@ const App = (props) => {
         setActiveTab(newActiveTab);
         const newActiveFile = newOpenTabs[newOpenTabs.length - 1];
 
-        if (fileContents[newActiveTab] && newActiveFile.type === "code") {
+        if (fileContents[newActiveTab]) {
           setState((prevState) => ({
             ...prevState,
             code: fileContents[newActiveTab].split("\n"),
@@ -589,7 +619,7 @@ const App = (props) => {
     setCurrentFile(tab);
 
     // If we already have content, use it
-    if (fileContents[path] && tab.type === "code") {
+    if (fileContents[path]) {
       setState((prevState) => ({
         ...prevState,
         code: fileContents[path].split("\n"),
@@ -609,7 +639,7 @@ const App = (props) => {
 
         const fileData = await tab.handle.getFile();
         let content;
-        
+
         if (isImageFile(tab.name)) {
           content = null; // Don't read images as text
         } else {
@@ -622,7 +652,7 @@ const App = (props) => {
           [path]: content,
         }));
 
-        if (tab.type === "code" && content) {
+        if (content) {
           setState((prevState) => ({
             ...prevState,
             code: content.split("\n"),
@@ -655,7 +685,7 @@ const App = (props) => {
             // Read file (skip for images)
             const fileData = await fileHandle.getFile();
             let content;
-            
+
             if (isImageFile(tab.name)) {
               content = null; // Don't read images as text
             } else {
@@ -675,7 +705,7 @@ const App = (props) => {
             // Set content
             setFileContents((prev) => ({ ...prev, [path]: content }));
 
-            if (tab.type === "code" && content) {
+            if (content) {
               setState((prevState) => ({
                 ...prevState,
                 code: content.split("\n"),
@@ -1039,8 +1069,9 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                  }`}
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel

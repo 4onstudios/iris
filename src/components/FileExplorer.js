@@ -54,6 +54,19 @@ const FileExplorer = () => {
     "ios",
   ];
 
+  // Cleanup blob URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (window.blobUrls) {
+        console.log(`🧹 Cleaning up ${window.blobUrls.size} blob URLs`);
+        window.blobUrls.forEach((url) => {
+          URL.revokeObjectURL(url);
+        });
+        window.blobUrls.clear();
+      }
+    };
+  }, []);
+
   useEffect(() => {
     const loadPreviousFolder = async () => {
       console.group("📂 Loading Previous Folder");
@@ -367,7 +380,10 @@ const FileExplorer = () => {
         } else if (folder._handle) {
           // Web mode
           for await (const entry of folder._handle.values()) {
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
+            if (
+              IGNORE_FOLDERS.includes(entry.name) &&
+              entry.kind === "directory"
+            ) {
               continue;
             }
 
@@ -526,9 +542,67 @@ const FileExplorer = () => {
           await saveFileHandle(file.path, fileHandle);
         } catch (handleError) {
           console.error("❌ File handle error:", handleError);
-          alert(`File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`);
-          console.groupEnd();
-          return;
+
+          // Attempt automatic restoration before showing error
+          console.log("🔄 Attempting automatic handle restoration...");
+
+          try {
+            // Try to reload the directory handle from IndexedDB
+            const restoredHandle = await loadDirectoryHandle();
+
+            if (restoredHandle) {
+              console.log("✅ Directory handle restored from IndexedDB");
+
+              // Request permission if needed
+              let permission = "granted";
+              if (typeof restoredHandle.queryPermission === "function") {
+                permission = await restoredHandle.queryPermission({
+                  mode: "readwrite",
+                });
+
+                if (permission !== "granted") {
+                  permission = await restoredHandle.requestPermission({
+                    mode: "readwrite",
+                  });
+                }
+              }
+
+              if (permission === "granted") {
+                // Retry getting the file handle with restored directory handle
+                fileHandle = await getFileHandleFromPath(
+                  restoredHandle,
+                  file.path
+                );
+                const fileData = await fileHandle.getFile();
+
+                if (isImageFile(file.name)) {
+                  content = null;
+                } else {
+                  content = await fileData.text();
+                  console.log(
+                    `✅ Read ${content.length} chars after restoration`
+                  );
+                }
+
+                // Update the directory handle state
+                setDirectoryHandle(restoredHandle);
+                await saveFileHandle(file.path, fileHandle);
+
+                console.log("✅ File handle successfully restored and read");
+              } else {
+                throw new Error("Permission denied after restoration attempt");
+              }
+            } else {
+              throw new Error("No directory handle available for restoration");
+            }
+          } catch (restorationError) {
+            console.error("❌ Restoration failed:", restorationError);
+            alert(
+              `File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`
+            );
+            console.groupEnd();
+            return;
+          }
         }
       } else {
         throw new Error("No directory handle");
@@ -551,6 +625,7 @@ const FileExplorer = () => {
           // Store URL for cleanup
           if (!window.blobUrls) window.blobUrls = new Set();
           window.blobUrls.add(imageUrl);
+          console.log(`📸 Created blob URL for ${file.name}:`, imageUrl);
         }
 
         openFile({
@@ -562,6 +637,7 @@ const FileExplorer = () => {
           fileType: fileConfig,
           isImage: true,
           imageUrl: imageUrl,
+          blobUrl: isTauriApp ? null : imageUrl, // Store for cleanup
         });
       } else {
         openFile({
@@ -578,7 +654,9 @@ const FileExplorer = () => {
     } catch (err) {
       console.error("❌ Error:", err);
       if (err.message.includes("not found") || err.message.includes("handle")) {
-        alert(`File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`);
+        alert(
+          `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`
+        );
       } else {
         alert(`Error: ${err.message}`);
       }
@@ -782,8 +860,9 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""
-            }`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             console.log("🖱️ File clicked in render:", {

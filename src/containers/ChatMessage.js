@@ -47,9 +47,9 @@ const ChatMessage = ({
                         onClick={(event) => {
                           navigator.clipboard.writeText(codeString);
                           // Show brief feedback
-                          const btn = event.target;
+                          const btn = event.currentTarget;
                           const originalText = btn.textContent;
-                          btn.textContent = 'Copied!';
+                          btn.textContent = "Copied!";
                           setTimeout(() => {
                             btn.textContent = originalText;
                           }, 1000);
