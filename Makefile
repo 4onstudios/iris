@@ -15,6 +15,7 @@ build:
 	npm i --legacy-peer-deps
 
 build-desktop:
+	@rm -rf src-tauri/target/release/bundle
 	npm run tauri:build
 
 test:
