@@ -1,66 +1,78 @@
-import React from "react";
+import React, { useState } from "react";
 import "../styles/ToolStatus.css";
 
 /**
  * VS Code-style tool execution status indicator
- * Shows "Reading file.js", "Updating file.js", etc.
+ * Shows "✓ Reading file.js", "✓ Edited file.js", etc.
  */
-const ToolStatus = ({ toolName, args, isExecuting = true }) => {
+const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
   const getStatusMessage = () => {
     const fileName = args?.filePath || args?.path || args?.dirPath || "";
     const baseName = fileName.split("/").pop();
 
     switch (toolName) {
       case "readFile":
-        return { icon: "📖", action: "Reading", file: baseName };
+      case "read_file":
+        return { action: "Read", file: baseName, detail: "" };
       case "writeFile":
-        return { icon: "✏️", action: "Creating", file: baseName };
+      case "create_file":
+        return { action: "Created", file: baseName, detail: "" };
       case "editFile":
-        return { icon: "📝", action: "Updating", file: baseName };
+      case "replace_string_in_file":
+        const linesChanged =
+          result?.linesAdded || result?.linesRemoved
+            ? `+${result.linesAdded || 0} -${result.linesRemoved || 0}`
+            : "";
+        return { action: "Edited", file: baseName, detail: linesChanged };
       case "deleteFile":
-        return { icon: "🗑️", action: "Deleting", file: baseName };
+        return { action: "Deleted", file: baseName, detail: "" };
       case "renameFile":
-        return { icon: "📛", action: "Renaming", file: baseName };
+        return { action: "Renamed", file: baseName, detail: "" };
       case "listDirectory":
-        return { icon: "📂", action: "Listing", file: baseName || "directory" };
+      case "list_dir":
+        return { action: "Listed", file: baseName || "directory", detail: "" };
       case "createDirectory":
+      case "create_directory":
         return {
-          icon: "📁",
-          action: "Creating",
+          action: "Created directory",
           file: baseName || "directory",
+          detail: "",
         };
       case "searchFiles":
+      case "grep_search":
+      case "semantic_search":
         return {
-          icon: "🔍",
-          action: "Searching",
-          file: args?.pattern || "files",
+          action: "Searched for text in",
+          file: args?.includePattern || "files",
+          detail: "",
         };
       case "grepSearch":
         return {
-          icon: "🔎",
-          action: "Searching",
+          action: "Searched for text",
           file: args?.searchText || "text",
+          detail: "",
         };
       case "regexSearch":
         return {
-          icon: "🔍",
-          action: "Searching",
+          action: "Searched for pattern",
           file: args?.pattern || "pattern",
+          detail: "",
         };
       case "getSymbols":
-        return { icon: "🔣", action: "Analyzing", file: baseName };
+        return { action: "Analyzed", file: baseName, detail: "" };
       case "getWorkspaceInfo":
-        return { icon: "📊", action: "Analyzing", file: "workspace" };
+        return { action: "Analyzed", file: "workspace", detail: "" };
       case "runTerminalCommand":
+      case "run_in_terminal":
         return {
-          icon: "⚡",
-          action: "Running",
+          action: "Ran command",
           file: args?.command || "command",
+          detail: "",
         };
       case "applyDiff":
-        return { icon: "🔀", action: "Applying", file: "diff" };
+        return { action: "Applied diff to", file: baseName, detail: "" };
       default:
-        return { icon: "⚙️", action: "Executing", file: toolName };
+        return { action: "Executed", file: toolName, detail: "" };
     }
   };
 
@@ -68,36 +80,54 @@ const ToolStatus = ({ toolName, args, isExecuting = true }) => {
 
   return (
     <div className={`tool-status ${isExecuting ? "executing" : "completed"}`}>
-      <span className="tool-icon">{status.icon}</span>
-      <span className="tool-action">{status.action}</span>
-      <span className="tool-file">{status.file}</span>
-      {isExecuting && (
-        <span className="tool-spinner">
-          <span className="dot"></span>
-          <span className="dot"></span>
-          <span className="dot"></span>
-        </span>
-      )}
+      <span className="tool-checkmark">{isExecuting ? "○" : "✓"}</span>
+      <span className="tool-description">
+        {status.action}{" "}
+        {status.file && <span className="tool-file-name">{status.file}</span>}
+        {status.detail && <span className="tool-detail">{status.detail}</span>}
+      </span>
     </div>
   );
 };
 
 /**
- * Component to show multiple tool executions in sequence
+ * Component to show multiple tool executions in sequence with collapsible sections
  */
-export const ToolStatusGroup = ({ tools }) => {
+export const ToolStatusGroup = ({ tools, title = "Activity" }) => {
+  const [isExpanded, setIsExpanded] = useState(true);
+
   if (!tools || tools.length === 0) return null;
+
+  const completedTools = tools.filter((t) => !t.isExecuting);
+  const summary =
+    completedTools.length > 0
+      ? `${completedTools.length} ${
+          completedTools.length === 1 ? "action" : "actions"
+        } completed`
+      : "Processing...";
 
   return (
     <div className="tool-status-group">
-      {tools.map((tool, index) => (
-        <ToolStatus
-          key={index}
-          toolName={tool.name}
-          args={tool.args}
-          isExecuting={tool.isExecuting}
-        />
-      ))}
+      <div
+        className="tool-status-header"
+        onClick={() => setIsExpanded(!isExpanded)}
+      >
+        <span className="tool-status-toggle">{isExpanded ? "▼" : "▶"}</span>
+        <span className="tool-status-summary">{summary}</span>
+      </div>
+      {isExpanded && (
+        <div className="tool-status-list">
+          {tools.map((tool, index) => (
+            <ToolStatus
+              key={index}
+              toolName={tool.name}
+              args={tool.args}
+              isExecuting={tool.isExecuting}
+              result={tool.result}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 };

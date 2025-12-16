@@ -26,7 +26,16 @@ const ChatMessage = ({
 
   const renderMessage = () => {
     if (isLoading) {
-      return <Spinner />;
+      return (
+        <div className="thinking-indicator">
+          <span className="thinking-text">Thinking</span>
+          <span className="thinking-dots">
+            <span className="dot">.</span>
+            <span className="dot">.</span>
+            <span className="dot">.</span>
+          </span>
+        </div>
+      );
     }
 
     return (
@@ -127,6 +136,7 @@ const ChatMessage = ({
       name: toolResult.name || toolResult.tool,
       args: toolResult.args,
       isExecuting: !toolResult.result || isLoading,
+      result: toolResult.result,
     }));
 
     return <ToolStatusGroup tools={executingTools} />;

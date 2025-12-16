@@ -1,115 +1,92 @@
 .tool-status {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background-color: var(--color-bg-tertiary);
-  border-left: 3px solid var(--color-primary);
-  border-radius: 4px;
-  margin: 8px 0;
-  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  gap: 10px;
+  padding: 4px 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
   font-size: 13px;
   color: var(--color-text-secondary);
-  transition: all 0.3s ease;
+  line-height: 1.6;
 }
 
-.tool-status.executing {
-  border-left-color: var(--color-primary);
-  animation: pulse 2s ease-in-out infinite;
+.tool-status.executing .tool-checkmark {
+  color: var(--color-text-tertiary);
+  opacity: 0.5;
 }
 
-.tool-status.completed {
-  border-left-color: var(--color-git-added);
-  opacity: 0.7;
+.tool-status.completed .tool-checkmark {
+  color: #89D185;
 }
 
-@keyframes pulse {
-  0%, 100% {
-    border-left-color: var(--color-primary);
-    background-color: var(--color-bg-tertiary);
-  }
-  50% {
-    border-left-color: var(--color-primary-hover);
-    background-color: rgba(0, 132, 255, 0.1);
-  }
-}
-
-.tool-icon {
-  font-size: 16px;
+.tool-checkmark {
+  font-size: 14px;
   flex-shrink: 0;
-}
-
-.tool-action {
-  font-weight: 500;
-  color: var(--color-text-primary);
-}
-
-.tool-file {
-  color: var(--color-primary);
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  width: 16px;
+  display: inline-block;
 }
 
-.tool-spinner {
-  display: inline-flex;
-  gap: 4px;
-  margin-left: auto;
+.tool-description {
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
 }
 
-.tool-spinner .dot {
-  width: 4px;
-  height: 4px;
-  background-color: var(--color-primary);
-  border-radius: 50%;
-  animation: bounce 1.4s ease-in-out infinite;
+.tool-file-name {
+  color: var(--color-text-primary);
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 12px;
 }
 
-.tool-spinner .dot:nth-child(1) {
-  animation-delay: -0.32s;
-}
-
-.tool-spinner .dot:nth-child(2) {
-  animation-delay: -0.16s;
-}
-
-@keyframes bounce {
-  0%, 80%, 100% {
-    transform: scale(0);
-    opacity: 0.5;
-  }
-  40% {
-    transform: scale(1);
-    opacity: 1;
-  }
+.tool-detail {
+  color: #89D185;
+  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-size: 12px;
+  margin-left: 4px;
 }
 
 /* Group Styles */
 .tool-status-group {
-  margin: 12px 0;
-  padding: 12px;
-  background-color: var(--color-bg-secondary);
-  border-radius: 6px;
-  border: 1px solid var(--color-border);
+  margin: 16px 0;
+  padding: 0;
+  background-color: transparent;
+}
+
+.tool-status-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+  user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.tool-status-header:hover {
+  color: var(--color-text-primary);
+}
+
+.tool-status-toggle {
+  font-size: 10px;
+  color: var(--color-text-tertiary);
+  transition: transform 0.2s ease;
+}
+
+.tool-status-summary {
+  color: var(--color-text-secondary);
+}
+
+.tool-status-list {
+  padding: 8px 0;
+  padding-left: 14px;
 }
 
 .tool-status-group .tool-status {
-  margin: 6px 0;
-}
-
-.tool-status-group .tool-status:first-child {
-  margin-top: 0;
-}
-
-.tool-status-group .tool-status:last-child {
-  margin-bottom: 0;
-}
-
-/* Compact view for multiple tools */
-.tool-status-group .tool-status {
-  padding: 6px 12px;
-  font-size: 12px;
+  margin: 2px 0;
 }
 
 /* Responsive */
@@ -118,11 +95,7 @@
     flex-wrap: wrap;
   }
 
-  .tool-file {
+  .tool-file-name {
     max-width: 100%;
-  }
-
-  .tool-spinner {
-    margin-left: 0;
   }
 }

@@ -27,15 +27,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
   }
 
-  const [messages, setMessages] = useState([
-    {
-      message:
-        "I'm an AI coding agent with access to file system tools. I can read, write, search files, and execute commands. How can I help you?",
-      isUserSubmitted: false,
-      isComplete: false,
-      isLoading: false,
-    },
-  ]);
+  const [messages, setMessages] = useState([]);
 
   const [responseFinished, setResponseFinished] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
@@ -44,6 +36,7 @@ const ChatBot = ({ auth, isExpanded }) => {
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
 
+  // Auto-add current file to context when it changes
   // Auto-add current file to context when it changes
   useEffect(() => {
     if (isDevelopment) {
@@ -102,7 +95,14 @@ const ChatBot = ({ auth, isExpanded }) => {
         }
       });
     }
-  }, [currentFile]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    currentFile?.path,
+    currentFile?.cursorInfo?.line,
+    currentFile?.cursorInfo?.col,
+    currentFile?.cursorInfo?.startLine,
+    currentFile?.cursorInfo?.endLine,
+  ]);
 
   const scrollToBottom = () => {
     if (messagesEnd.current) {
@@ -866,14 +866,13 @@ const ChatBot = ({ auth, isExpanded }) => {
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
-        <AiAgent className="chatbot-ai-icon" width={32} height={32} />
+        <AiAgent className="chatbot-ai-icon" width={28} height={28} />
         <div className="chatbot-header-text">
-          <h3>AI Assistant</h3>
-          <p>Agentic coding assistance</p>
+          <h3>Chat</h3>
         </div>
       </div>
 
-      {messages.length === 1 && !messages[0].isUserSubmitted ? (
+      {messages.length === 0 ? (
         <WelcomeBackdrop />
       ) : (
         <div id="messages">
@@ -906,7 +905,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         <TextField
           onSubmit={onSendMessage}
-          placeholder="Ask me to help with your code..."
+          placeholder="Describe what to build next"
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={isGenerating}
         />

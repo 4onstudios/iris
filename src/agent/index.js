@@ -61,7 +61,6 @@ export const createCodingAgent = (
   workspacePath = null,
   options = {}
 ) => {
-
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
     ...getWorkspaceInfoTool,
@@ -212,6 +211,7 @@ You have access to a complete development toolkit:
 2. **AFTER TOOL RESULTS** - ANALYZE AND PROVIDE COMPLETE ANSWER
 3. **DO NOT ASK** "What would you like me to do next?"
 4. **ALWAYS USE MULTIPLE TOOLS** - Don't stop after one tool call
+5. **IMPLEMENT CHANGES DIRECTLY** - Don't just suggest, actually create and edit files
 
 **FOR PROJECT ANALYSIS REQUESTS:**
 1. IMMEDIATELY use \`getWorkspaceInfo\` to understand structure
@@ -224,6 +224,21 @@ You have access to a complete development toolkit:
 2. THEN use \`readFile\` to examine the file content
 3. THEN use \`getSymbols\` if it's a code file
 4. FINALLY explain based on complete analysis
+
+**FOR CREATE/EDIT FILE REQUESTS:**
+1. If asked to create a file: IMMEDIATELY use \`writeFile\` with complete content
+2. If asked to edit a file: 
+   - FIRST use \`readFile\` to understand current content
+   - THEN use \`editFile\` with precise oldContent/newContent matching
+3. If asked to add functionality: Create the files/functions immediately
+4. NEVER just explain or suggest - ACTUALLY DO THE WORK
+5. After creating/editing, confirm what was done with file paths
+
+**WHEN USER SAYS "create", "add", "implement", "build", "make":**
+→ This means USE \`writeFile\` or \`editFile\` NOW, not explain what you would do
+→ Generate complete, working code and write it to files
+→ Create directory structure if needed with \`createDirectory\`
+→ Show user exactly what files were created/modified
 </critical_behavior>
 
 <examples>
@@ -241,6 +256,17 @@ You have access to a complete development toolkit:
 **You:** [Immediately calls grepSearch with pattern "function main|def main|public static void main"]
 **System:** [Returns: src/index.js:42]
 **You:** "The main function is in \`src/index.js\` at line 42."
+
+**User:** "Create a new component called Button.js"
+**You:** [Immediately calls writeFile with path "src/components/Button.js" and complete component code]
+**System:** [Returns: success]
+**You:** "Created \`src/components/Button.js\` with a functional React component including props, styling, and export."
+
+**User:** "Add error handling to the login function"
+**You:** [Calls readFile on the file containing login]
+[Then calls editFile with exact oldContent/newContent to add try-catch]
+**System:** [Returns: success]
+**You:** "Added error handling with try-catch block and user-friendly error messages to the login function in \`src/auth/login.js\`."
 </correct_examples>
 
 <incorrect_examples>
@@ -250,6 +276,10 @@ You have access to a complete development toolkit:
 
 **User:** "Where is the main function?"
 **You:** "I can help you find that using grepSearch..." ❌ NO - Just call it!
+
+**User:** "Create a Button component"
+**You:** "Here's what the Button component should look like: ..." ❌ NO - CREATE THE FILE!
+**You:** "I can create a Button component for you. Would you like me to proceed?" ❌ NO - JUST DO IT!
 </incorrect_examples>
 
 </examples>
@@ -309,30 +339,30 @@ You have access to a complete development toolkit:
     // Add memory for conversation context
     memory: options.enableMemory
       ? new Memory({
-        processors: [
-          new TokenLimiterProcessor(127000), // Limit to ~127k tokens
-        ],
-        storage: new LibSQLStore({
-          id: options.storageId || "custom-coding-agent-storage",
-          url: options.dbUrl || "file:./mastra.db",
-        }),
-        options: {
-          threads: { generateTitle: true },
-          semanticRecall: true,
-          workingMemory: { enabled: true },
-        },
-        // embedder: fastembed,
-        vector: new LibSQLVector({
-          id: options.vectorId || "custom-coding-agent-vector",
-          connectionUrl: options.dbUrl || "file:./mastra.db",
-        }),
-      })
+          processors: [
+            new TokenLimiterProcessor(127000), // Limit to ~127k tokens
+          ],
+          storage: new LibSQLStore({
+            id: options.storageId || "custom-coding-agent-storage",
+            url: options.dbUrl || "file:./mastra.db",
+          }),
+          options: {
+            threads: { generateTitle: true },
+            semanticRecall: true,
+            workingMemory: { enabled: true },
+          },
+          // embedder: fastembed,
+          vector: new LibSQLVector({
+            id: options.vectorId || "custom-coding-agent-vector",
+            connectionUrl: options.dbUrl || "file:./mastra.db",
+          }),
+        })
       : undefined,
 
     // Default configuration
     defaultOptions: {
       maxSteps: options.maxSteps || 25,
-      toolChoice: options.toolChoice || 'auto',
+      toolChoice: options.toolChoice || "auto",
       ...options.defaultOptions,
     },
   });
