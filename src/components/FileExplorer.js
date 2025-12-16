@@ -1,5 +1,4 @@
 import React, { useState, useContext, useRef, useEffect } from "react";
-import { Files, Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
