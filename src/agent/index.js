@@ -332,7 +332,7 @@ You have access to a complete development toolkit:
     // Default configuration
     defaultOptions: {
       maxSteps: options.maxSteps || 25,
-      toolChoice: options.toolChoice || 'required',
+      toolChoice: options.toolChoice || 'auto',
       ...options.defaultOptions,
     },
   });
