@@ -151,6 +151,12 @@ export const Events = {
   AGENT_COMPLETE: "agent:complete",
   AGENT_ERROR: "agent:error",
   AGENT_STEP: "agent:step",
+  
+  // Session events
+  SESSION_CREATED: "session:created",
+  SESSION_DELETED: "session:deleted",
+  SESSION_MESSAGE: "session:message",
+  TOOL_CALL: "session:tool_call",
 };
 
 export default EventBus;

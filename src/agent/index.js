@@ -23,6 +23,7 @@ import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
 import findFileContentTool from "./tools/fileContent.js";
 import regexSearchTool from "./tools/regexSearch.js";
+import queryKnowledgeGraphTool from "./tools/queryKnowledgeGraph.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 
 /**
@@ -137,6 +138,15 @@ export const createCodingAgent = (
     regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
   );
 
+  const wrappedQueryKnowledgeGraph = wrapTool(
+    queryKnowledgeGraphTool,
+    async (p) =>
+      queryKnowledgeGraphTool.execute({
+        ...p,
+        filePath: resolvePath(p.filePath),
+      })
+  );
+
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
     ...runTerminalCommandTool,
@@ -200,12 +210,18 @@ You have access to a complete development toolkit:
 • \`getSymbols\` - Extract functions, classes, methods, variables from code
   - Use AFTER finding file, before reading entire file
   - More efficient for understanding code structure
+• \`queryKnowledgeGraph\` - Get deep code insights from parsed files
+  - Use AFTER reading a file to get component analysis, relationships, dependencies
+  - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
+  - Provides intelligent code context without re-reading files
 </project_understanding>
 
 <file_operations>
 • \`readFile\` - Read file contents for analysis, debugging, understanding
   - ONLY use after you know the exact file path
   - Don't read unnecessary files - be selective
+  - Automatically parses code files with knowledge graph for enhanced analysis
+  - Returns component breakdown, token count, and relationships
 • \`listDirectory\` - Explore directory contents and structure
   - Use when you need to see folder structure
   - Less efficient than searchFiles for finding specific files
@@ -765,6 +781,7 @@ User: "Fix the error in server.js"
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
       applyDiff: applyDiffTool,
+      queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
     },
 
     // Add memory for conversation context
