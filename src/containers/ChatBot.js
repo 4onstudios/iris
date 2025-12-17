@@ -565,8 +565,12 @@ const ChatBot = ({ auth, isExpanded }) => {
             `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`
           );
 
-          // STRICT: Only allow ONE more iteration after tool results, then FORCE STOP
-          if (toolResultIterations >= 1) {
+          // For informational questions, allow agent to continue reading files (e.g., readFile after searchFiles)
+          // For action requests, be more strict about stopping
+          const maxIterationsAfterResults = userWantsToAct ? 1 : 2;
+
+          // STRICT: Only allow limited iterations after tool results, then FORCE STOP
+          if (toolResultIterations >= maxIterationsAfterResults) {
             console.warn(
               "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response."
             );

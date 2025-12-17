@@ -89,21 +89,15 @@ const Header = ({
             <img src="./images/logo.png" />
           </Link>
         </div>
-        {/* <p className="head-links">File</p>
-        <p className="head-links">Edit</p>
-        <p className="head-links">Selection</p>
-        <p className="head-links">View</p>
-        <p className="head-links">Go</p>
-        <p{!workspaceName && (
-            <button
-              className="open-folder-btn"
-              onClick={onOpenFolder}
-              title="Open Folder (Web File System Access)"
-            >
-              📁 Open Folder
-            </button>
-          )}
-           className="head-links">Run</p> */}
+        {!workspaceName && (
+          <button
+            className="open-folder-btn"
+            onClick={onOpenFolder}
+            title="Open Folder (Web File System Access)"
+          >
+            📁 Open Folder
+          </button>
+        )}
       </div>
 
       <div className="buttons">
