@@ -59,40 +59,39 @@
 
 .terminal-resize-handle {
   position: absolute;
-  top: -2px;
-  /* Expand hit area slightly above */
+  top: -3px;
   left: 0;
   right: 0;
-  height: 6px;
-  /* Larger hit area */
+  height: 8px;
   cursor: ns-resize;
   background: transparent;
   z-index: 100;
-  /* Ensure it's above terminal content */
-  transition: background 0.2s ease;
+  transition: background 0.15s ease;
 }
 
 .terminal-resize-handle::before {
   content: '';
   position: absolute;
-  top: 2px;
+  top: 3px;
   left: 50%;
   transform: translateX(-50%);
-  width: 40px;
-  height: 2px;
+  width: 60px;
+  height: 3px;
   background: var(--color-border);
-  border-radius: 2px;
-  opacity: 0;
-  transition: opacity 0.2s ease;
+  border-radius: 3px;
+  opacity: 0.5;
+  transition: all 0.2s ease;
 }
 
 .terminal-resize-handle:hover {
-  background: rgba(var(--color-primary-rgb, 14, 165, 233), 0.1);
+  background: rgba(0, 132, 255, 0.05);
 }
 
 .terminal-resize-handle:hover::before {
   opacity: 1;
   background: var(--color-primary);
+  width: 80px;
+  height: 4px;
 }
 
 .terminal-resize-handle:active {

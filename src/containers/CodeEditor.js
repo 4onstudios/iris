@@ -1,5 +1,62 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Controlled as CodeMirror } from "react-codemirror2";
+
+// CodeMirror 6
+import { EditorState, Compartment, RangeSet } from "@codemirror/state";
+import {
+  EditorView,
+  keymap,
+  lineNumbers,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  drawSelection,
+  dropCursor,
+  rectangularSelection,
+  crosshairCursor,
+  gutters,
+} from "@codemirror/view";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+} from "@codemirror/commands";
+import {
+  indentOnInput,
+  syntaxHighlighting,
+  HighlightStyle,
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  foldCode,
+  unfoldCode,
+  foldInside,
+  foldNodeProp,
+  codeFolding,
+} from "@codemirror/language";
+import {
+  closeBrackets,
+  closeBracketsKeymap,
+  autocompletion,
+  completionKeymap,
+} from "@codemirror/autocomplete";
+import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
+import { lintKeymap } from "@codemirror/lint";
+import { tags as t } from "@lezer/highlight";
+
+// Language modes
+import { python } from "@codemirror/lang-python";
+import { javascript } from "@codemirror/lang-javascript";
+import { java } from "@codemirror/lang-java";
+import { cpp } from "@codemirror/lang-cpp";
+import { php } from "@codemirror/lang-php";
+import { rust } from "@codemirror/lang-rust";
+import { sql } from "@codemirror/lang-sql";
+import { xml } from "@codemirror/lang-xml";
+import { html } from "@codemirror/lang-html";
+import { css } from "@codemirror/lang-css";
+import { markdown } from "@codemirror/lang-markdown";
+import { json } from "@codemirror/lang-json";
+import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 
 import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
@@ -8,117 +65,182 @@ import Alert from "../components/Alert";
 import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
-import "codemirror/lib/codemirror.css";
+import { fa } from "zod/v4/locales";
 
-import "codemirror/mode/python/python";
-import "codemirror/mode/javascript/javascript";
-import "codemirror/mode/clike/clike";
-import "codemirror/mode/ruby/ruby";
-import "codemirror/mode/php/php";
-import "codemirror/mode/r/r";
-import "codemirror/mode/shell/shell";
-import "codemirror/mode/go/go";
-import "codemirror/mode/perl/perl";
-import "codemirror/mode/haskell/haskell";
-import "codemirror/mode/rust/rust";
-import "codemirror/mode/sql/sql";
-import "codemirror/mode/swift/swift";
-import "codemirror/mode/xml/xml";
-import "codemirror/mode/css/css";
-import "codemirror/mode/htmlmixed/htmlmixed";
-import "codemirror/mode/markdown/markdown";
-import "codemirror/mode/yaml/yaml";
-import "codemirror/mode/dockerfile/dockerfile";
-import "codemirror/mode/toml/toml";
+// Custom theme using CSS variables
+const customTheme = EditorView.baseTheme({
+  ".cm-gutters": {
+    backgroundColor: "#2D2D30",
+    color: "#858585",
+    border: "none",
+    borderRight: "1px solid #454545",
+  },
+  ".cm-lineNumbers .cm-gutterElement": {
+    padding: "0 8px",
+    minWidth: "3ch",
+    textAlign: "right",
+    color: "#858585",
+  },
+  ".cm-lineNumbers .cm-gutterElement[style*='visibility: hidden']": {
+    display: "none",
+  },
+  ".cm-activeLineGutter": {
+    backgroundColor: "#3E3E42",
+  },
+  "&": {
+    backgroundColor: "var(--color-bg-primary)",
+    color: "var(--color-text-primary)",
+    height: "100%",
+  },
+  ".cm-content": {
+    caretColor: "var(--color-text-primary)",
+    fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
+    fontSize: "14px",
+  },
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeftColor: "var(--color-text-primary)",
+    borderLeftWidth: "2px",
+  },
+  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
+    {
+      backgroundColor: "rgba(86, 156, 214, 0.35)",
+    },
+  ".cm-activeLine": {
+    backgroundColor: "rgba(255, 255, 255, 0.05)",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "rgba(255, 255, 0, 0.3)",
+    outline: "1px solid rgba(255, 255, 0, 0.5)",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "rgba(255, 165, 0, 0.5)",
+  },
+  ".cm-matchingBracket": {
+    backgroundColor: "rgba(128, 128, 128, 0.3)",
+    outline: "1px solid rgba(128, 128, 128, 0.5)",
+  },
+  ".cm-nonmatchingBracket": {
+    backgroundColor: "rgba(255, 0, 0, 0.3)",
+  },
+  ".cm-scroller": {
+    fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
+    lineHeight: "1.5",
+  },
+});
 
-// CodeMirror addons for enhanced editing
-import "codemirror/addon/edit/matchbrackets";
-import "codemirror/addon/edit/closebrackets";
-import "codemirror/addon/edit/closetag";
-import "codemirror/addon/edit/matchtags";
-import "codemirror/addon/selection/active-line";
-
-// Code folding
-import "codemirror/addon/fold/foldcode";
-import "codemirror/addon/fold/foldgutter";
-import "codemirror/addon/fold/brace-fold";
-import "codemirror/addon/fold/xml-fold";
-import "codemirror/addon/fold/indent-fold";
-import "codemirror/addon/fold/markdown-fold";
-import "codemirror/addon/fold/comment-fold";
-import "codemirror/addon/fold/foldgutter.css";
-
-// Search and replace
-import "codemirror/addon/search/search";
-import "codemirror/addon/search/searchcursor";
-import "codemirror/addon/search/jump-to-line";
-import "codemirror/addon/dialog/dialog";
-import "codemirror/addon/dialog/dialog.css";
-
-// Autocomplete/hints
-import "codemirror/addon/hint/show-hint";
-import "codemirror/addon/hint/show-hint.css";
-import "codemirror/addon/hint/javascript-hint";
-import "codemirror/addon/hint/anyword-hint";
-import "codemirror/addon/hint/css-hint";
-import "codemirror/addon/hint/html-hint";
-import "codemirror/addon/hint/sql-hint";
-import "codemirror/addon/hint/xml-hint";
-
-// Linting
-import "codemirror/addon/lint/lint";
-import "codemirror/addon/lint/lint.css";
-import "codemirror/addon/lint/javascript-lint";
-
-// Comments
-import "codemirror/addon/comment/comment";
-import "codemirror/addon/comment/continuecomment";
-
-// Multiple cursors and selections
-import "codemirror/keymap/sublime";
-
-// Display addons
-import "codemirror/addon/display/autorefresh";
-import "codemirror/addon/display/placeholder";
-import "codemirror/addon/display/rulers";
-import "codemirror/addon/display/panel";
-
-// Trailing spaces
-import "codemirror/addon/edit/trailingspace";
-
-// Scroll addons
-import "codemirror/addon/scroll/annotatescrollbar";
-import "codemirror/addon/scroll/simplescrollbars";
-import "codemirror/addon/scroll/simplescrollbars.css";
-
-// Multiple selections
-import "codemirror/addon/selection/mark-selection";
-import "codemirror/addon/selection/selection-pointer";
-
-// Wrap
-import "codemirror/addon/wrap/hardwrap";
+// Custom syntax highlighting using CSS variables
+const customHighlightStyle = HighlightStyle.define([
+  { tag: t.keyword, color: "var(--color-syntax-keyword)" },
+  {
+    tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName],
+    color: "var(--color-syntax-variable)",
+  },
+  {
+    tag: [t.function(t.variableName), t.labelName],
+    color: "var(--color-syntax-function)",
+  },
+  {
+    tag: [t.color, t.constant(t.name), t.standard(t.name)],
+    color: "var(--color-syntax-variable)",
+  },
+  {
+    tag: [t.definition(t.name), t.separator],
+    color: "var(--color-syntax-variable)",
+  },
+  {
+    tag: [
+      t.typeName,
+      t.className,
+      t.number,
+      t.changed,
+      t.annotation,
+      t.modifier,
+      t.self,
+      t.namespace,
+    ],
+    color: "var(--color-syntax-number)",
+  },
+  {
+    tag: [
+      t.operator,
+      t.operatorKeyword,
+      t.url,
+      t.escape,
+      t.regexp,
+      t.link,
+      t.special(t.string),
+    ],
+    color: "var(--color-syntax-operator)",
+  },
+  { tag: [t.meta, t.comment], color: "var(--color-syntax-comment)" },
+  { tag: t.strong, fontWeight: "bold" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through" },
+  {
+    tag: t.link,
+    color: "var(--color-syntax-keyword)",
+    textDecoration: "underline",
+  },
+  { tag: t.heading, fontWeight: "bold", color: "var(--color-syntax-keyword)" },
+  {
+    tag: [t.atom, t.bool, t.special(t.variableName)],
+    color: "var(--color-syntax-number)",
+  },
+  {
+    tag: [t.processingInstruction, t.string, t.inserted],
+    color: "var(--color-syntax-string)",
+  },
+  { tag: t.invalid, color: "var(--color-status-error)" },
+  { tag: t.tagName, color: "var(--color-syntax-tag)" },
+  { tag: t.attributeName, color: "var(--color-syntax-attribute)" },
+]);
 
 const LANGUAGES = [
-  { label: "Python", value: "python", compilerId: 116 },
-  { label: "JavaScript", value: "javascript", compilerId: 112 },
-  { label: "Node.js", value: "javascript", compilerId: 56 },
-  { label: "Java", value: "clike", compilerId: 10 },
-  { label: "Ruby", value: "ruby", compilerId: 17 },
-  { label: "PHP", value: "php", compilerId: 29 },
-  { label: "C++", value: "clike", compilerId: 1 },
-  { label: "C", value: "clike", compilerId: 11 },
-  { label: "R", value: "r", compilerId: 117 },
-  { label: "Bash", value: "shell", compilerId: 28 },
-  { label: "C#", value: "clike", compilerId: 86 },
-  { label: "Objective-C", value: "clike", compilerId: 43 },
-  { label: "Go", value: "go", compilerId: 114 },
-  { label: "Perl", value: "perl", compilerId: 54 },
-  { label: "Scala", value: "clike", compilerId: 39 },
-  { label: "Haskell", value: "haskell", compilerId: 21 },
-  { label: "Kotlin", value: "clike", compilerId: 47 },
-  { label: "Rust", value: "rust", compilerId: 93 },
-  { label: "SQL", value: "sql", compilerId: 52 },
-  { label: "Swift", value: "swift", compilerId: 85 },
+  { label: "Python", value: "python", compilerId: 116, mode: () => python() },
+  {
+    label: "JavaScript",
+    value: "javascript",
+    compilerId: 112,
+    mode: () => javascript(),
+  },
+  {
+    label: "Node.js",
+    value: "javascript",
+    compilerId: 56,
+    mode: () => javascript(),
+  },
+  { label: "Java", value: "java", compilerId: 10, mode: () => java() },
+  { label: "Ruby", value: "ruby", compilerId: 17, mode: null },
+  { label: "PHP", value: "php", compilerId: 29, mode: () => php() },
+  { label: "C++", value: "cpp", compilerId: 1, mode: () => cpp() },
+  { label: "C", value: "c", compilerId: 11, mode: () => cpp() },
+  { label: "R", value: "r", compilerId: 117, mode: null },
+  { label: "Bash", value: "shell", compilerId: 28, mode: null },
+  { label: "C#", value: "csharp", compilerId: 86, mode: null },
+  {
+    label: "Objective-C",
+    value: "objectivec",
+    compilerId: 43,
+    mode: () => cpp(),
+  },
+  { label: "Go", value: "go", compilerId: 114, mode: null },
+  { label: "Perl", value: "perl", compilerId: 54, mode: null },
+  { label: "Scala", value: "scala", compilerId: 39, mode: () => java() },
+  { label: "Haskell", value: "haskell", compilerId: 21, mode: null },
+  { label: "Kotlin", value: "kotlin", compilerId: 47, mode: () => java() },
+  { label: "Rust", value: "rust", compilerId: 93, mode: () => rust() },
+  { label: "SQL", value: "sql", compilerId: 52, mode: () => sql() },
+  { label: "Swift", value: "swift", compilerId: 85, mode: null },
+  { label: "XML", value: "xml", compilerId: null, mode: () => xml() },
+  { label: "HTML", value: "html", compilerId: null, mode: () => html() },
+  { label: "CSS", value: "css", compilerId: null, mode: () => css() },
+  { label: "JSON", value: "json", compilerId: null, mode: () => json() },
+  {
+    label: "Markdown",
+    value: "markdown",
+    compilerId: null,
+    mode: () => markdown(),
+  },
 ];
 
 const CodeEditor = ({
@@ -138,312 +260,20 @@ const CodeEditor = ({
   onCursorMove,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
-  const codeMirrorRef = useRef(null);
-  const [gitChanges, setGitChanges] = useState({});
+  const editorRef = useRef(null);
+  const editorViewRef = useRef(null);
+  const languageCompartment = useRef(new Compartment());
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
-  const [showTrailingSpaces, setShowTrailingSpaces] = useState(false);
-  const [wordWrap, setWordWrap] = useState(false);
-  const [foldGutterEnabled, setFoldGutterEnabled] = useState(true);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
   const languageDropdownRef = useRef(null);
-
-  /* Utilities */
-  // ... (all utility functions should be converted to use the useRef and useState hooks where necessary)
-
-  const createWidget = (insertLineNum, isAboveLine, onClickUseMe) => {
-    let widget = document.createElement("div");
-    widget.className = isAboveLine
-      ? "useMeHeader oldCodeHeader"
-      : "useMeHeader newCodeHeader";
-
-    let useMeButton = document.createElement("div");
-    useMeButton.className = isAboveLine
-      ? "useMeButton oldCodeButton"
-      : "useMeButton newCodeButton";
-    useMeButton.innerHTML = "Use me";
-    useMeButton.onclick = onClickUseMe;
-
-    let label = document.createElement("span");
-    label.className = "useMeLabel";
-    label.innerHTML = isAboveLine ? "your code" : "fixed code";
-
-    widget.appendChild(useMeButton);
-    widget.appendChild(label);
-
-    return codeMirrorRef.current.addLineWidget(insertLineNum, widget, {
-      above: isAboveLine,
-    });
-  };
-
-  const addDiffWidgets = (diff, onResolveDiff) => {
-    const { oldLines, newLines, mergeLine } = diff;
-
-    const oldCodeStart = oldLines.at(0);
-    const newCodeEnd = newLines.at(-1);
-
-    const onUseOldCode = () => {
-      let linesToDelete = newLines;
-      linesToDelete.push(mergeLine);
-
-      onResolveDiff(diff, linesToDelete, oldCodeStart);
-    };
-    const onUseNewCode = () => {
-      let linesToDelete = oldLines;
-      linesToDelete.push(mergeLine);
-
-      onResolveDiff(diff, linesToDelete, newCodeEnd);
-    };
-
-    const oldCodeWidgetInsertLine =
-      oldLines.length === 0 ? mergeLine : oldCodeStart;
-    const newCodeWidgetInsertLine =
-      newLines.length === 0 ? mergeLine : newCodeEnd;
-
-    diff.oldCodeWidget = createWidget(
-      oldCodeWidgetInsertLine,
-      true,
-      onUseOldCode
-    );
-    diff.newCodeWidget = createWidget(
-      newCodeWidgetInsertLine,
-      false,
-      onUseNewCode
-    );
-  };
-
-  const deleteDiffWidgets = (diff) => {
-    diff.oldCodeWidget?.clear();
-    diff.newCodeWidget?.clear();
-  };
-
-  const addLineHighlights = (diff) => {
-    const { oldLines, newLines, mergeLine } = diff;
-
-    oldLines.forEach((lineNum, index) => {
-      let className = index === 0 ? "firstOldLine" : "oldLine";
-      codeMirrorRef.current.addLineClass(lineNum, "wrap", className);
-    });
-    newLines.forEach((lineNum, index) => {
-      let className = index === newLines.length - 1 ? "lastNewLine" : "newLine";
-      codeMirrorRef.current.addLineClass(lineNum, "wrap", className);
-    });
-
-    if (mergeLine !== -1) {
-      let className = "mergeLine";
-      if (oldLines.length === 0 && newLines.length === 0) {
-        className += " both";
-      } else if (oldLines.length === 0) {
-        className += " first";
-      } else if (newLines.length === 0) {
-        className += " last";
-      }
-
-      codeMirrorRef.current.addLineClass(mergeLine, "wrap", className);
-    }
-  };
-
-  const deleteLineHighlights = (diff) => {
-    const { oldLines, newLines, mergeLine } = diff;
-
-    oldLines.forEach((oldLine, index) => {
-      codeMirrorRef.current.removeLineClass(oldLine, "wrap", "oldLine");
-      codeMirrorRef.current.removeLineClass(oldLine, "wrap", "firstOldLine");
-    });
-    newLines.forEach((newLine, index) => {
-      codeMirrorRef.current.removeLineClass(newLine, "wrap", "newLine");
-      codeMirrorRef.current.removeLineClass(newLine, "wrap", "lastNewLine");
-    });
-
-    if (mergeLine !== -1) {
-      let className = "mergeLine";
-      if (oldLines.length === 0 && newLines.length === 0) {
-        className += " both";
-      } else if (oldLines.length === 0) {
-        className += " first";
-      } else if (newLines.length === 0) {
-        className += " last";
-      }
-
-      codeMirrorRef.current.removeLineClass(mergeLine, "wrap", className);
-    }
-  };
-
-  const addDiffsToEditor = (diffs, onResolveDiff) => {
-    diffs.forEach((diff, index) => {
-      addLineHighlights(diff);
-      addDiffWidgets(diff, onResolveDiff);
-    });
-  };
-
-  const deleteDiffsFromEditor = (diffs) => {
-    diffs.forEach((diff, index) => {
-      deleteLineHighlights(diff);
-      deleteDiffWidgets(diff);
-    });
-  };
-
-  const renderPaywall = () => {
-    if (isRateLimited) {
-      return <RateLimitMessage className="debugPaywall" />;
-    }
-  };
-
-  /* Event Handlers */
-
-  const onFocus = () => {
-    codeMirrorRef.current.focus();
-  };
-
-  const onCursorActivity = (editor) => {
-    const cursor = editor.getCursor();
-    const selection = editor.getSelection();
-    const doc = editor.getDoc();
-
-    const position = {
-      line: cursor.line + 1,
-      col: cursor.ch + 1,
-    };
-
-    // Calculate start and end lines
-    let startLine = cursor.line + 1;
-    let endLine = cursor.line + 1;
-
-    if (editor.somethingSelected()) {
-      const sel = editor.listSelections()[0]; // Get primary selection
-      // CodeMirror lines are 0-indexed, we want 1-indexed
-      startLine = Math.min(sel.anchor.line, sel.head.line) + 1;
-      endLine = Math.max(sel.anchor.line, sel.head.line) + 1;
-    }
-
-    setCursorPosition(position);
-
-    if (selection) {
-      const lines = selection.split("\n").length;
-      setSelectionInfo({
-        chars: selection.length,
-        lines: lines,
-      });
-    } else {
-      setSelectionInfo({ chars: 0, lines: 0 });
-    }
-
-    setTotalLines(doc.lineCount());
-
-    // Notify parent component about cursor movement
-    if (onCursorMove) {
-      onCursorMove({
-        ...position,
-        startLine,
-        endLine,
-      });
-    }
-  };
-
-  // Add git change markers to gutter
-  const addGitChangeMarkers = () => {
-    if (!codeMirrorRef.current || !currentFile) return;
-
-    // Clear existing markers
-    codeMirrorRef.current.clearGutter("git-changes");
-
-    // Add markers for changed, added, or deleted lines
-    Object.entries(gitChanges).forEach(([lineNum, changeType]) => {
-      const marker = document.createElement("div");
-      marker.className = `git-change-marker git-${changeType}`;
-      codeMirrorRef.current.setGutterMarker(
-        parseInt(lineNum),
-        "git-changes",
-        marker
-      );
-    });
-  };
-
-  // Simulate git changes detection (you'll want to integrate with actual git)
-  const detectGitChanges = () => {
-    // This is a placeholder - integrate with your git system
-    // For now, just return empty object
-    return {};
-  };
 
   // Handle language selection from status bar
   const handleLanguageSelect = (lang) => {
     onSelectLanguage(lang);
     setShowLanguageDropdown(false);
-  };
-
-  // Add indentation guides programmatically
-  const addIndentationGuides = () => {
-    if (!codeMirrorRef.current) return;
-
-    const cm = codeMirrorRef.current;
-    const charWidth = cm.defaultCharWidth();
-    const lineHeight = cm.defaultTextHeight();
-
-    // Remove existing guides
-    const existingGuides = document.querySelectorAll(".indent-guide");
-    existingGuides.forEach((guide) => guide.remove());
-
-    const lineCount = cm.lineCount();
-    const indentColumns = new Map(); // Track continuous indent columns
-
-    // First pass: identify all indent levels and their ranges
-    for (let i = 0; i < lineCount; i++) {
-      const line = cm.getLine(i);
-      if (!line) continue;
-
-      const leadingSpaces = line.match(/^(\s*)/)[0].length;
-
-      // Track each indent level
-      for (let indent = 2; indent <= leadingSpaces; indent += 2) {
-        if (!indentColumns.has(indent)) {
-          indentColumns.set(indent, []);
-        }
-        indentColumns.get(indent).push(i);
-      }
-    }
-
-    // Second pass: create continuous guide lines
-    indentColumns.forEach((lines, indent) => {
-      if (lines.length === 0) return;
-
-      // Group consecutive lines
-      const groups = [];
-      let currentGroup = [lines[0]];
-
-      for (let i = 1; i < lines.length; i++) {
-        if (lines[i] === lines[i - 1] + 1) {
-          currentGroup.push(lines[i]);
-        } else {
-          groups.push(currentGroup);
-          currentGroup = [lines[i]];
-        }
-      }
-      groups.push(currentGroup);
-
-      // Create a guide for each continuous group
-      groups.forEach((group) => {
-        const startLine = group[0];
-        const endLine = group[group.length - 1];
-
-        const startCoords = cm.charCoords({ line: startLine, ch: 0 }, "local");
-        const endCoords = cm.charCoords({ line: endLine + 1, ch: 0 }, "local");
-
-        const guide = document.createElement("div");
-        guide.className = "indent-guide";
-        guide.style.left = `${startCoords.left + indent * charWidth}px`;
-        guide.style.top = `${startCoords.top}px`;
-        guide.style.height = `${endCoords.top - startCoords.top}px`;
-
-        const scrollerElement = cm.getScrollerElement();
-        const linesElement = scrollerElement.querySelector(".CodeMirror-lines");
-        if (linesElement) {
-          linesElement.appendChild(guide);
-        }
-      });
-    });
   };
 
   // Close dropdown when clicking outside
@@ -466,29 +296,171 @@ const CodeEditor = ({
     };
   }, [showLanguageDropdown]);
 
-  /* Lifecycle Methods */
+  // Initialize CodeMirror 6
   useEffect(() => {
-    deleteDiffsFromEditor(diffs);
-    addDiffsToEditor(diffs, onResolveDiff);
-  }, [diffs, onResolveDiff]);
+    if (!editorRef.current) return;
 
-  useEffect(() => {
-    if (currentFile) {
-      const changes = detectGitChanges();
-      setGitChanges(changes);
-    }
-  }, [currentFile]);
+    // Get language mode
+    const langMode = language.mode ? language.mode() : [];
 
-  useEffect(() => {
-    addGitChangeMarkers();
-  }, [gitChanges]);
+    console.log(
+      "Initializing editor with language:",
+      language.label,
+      language.value
+    );
+    console.log("Language mode:", langMode);
 
-  // Add indentation guides when code changes
+    // Create update listener for cursor and selection
+    const updateListener = EditorView.updateListener.of((update) => {
+      if (update.selectionSet || update.docChanged) {
+        const state = update.state;
+        const selection = state.selection.main;
+        const doc = state.doc;
+
+        // Get cursor position (1-indexed)
+        const line = doc.lineAt(selection.head);
+        const position = {
+          line: line.number,
+          col: selection.head - line.from + 1,
+        };
+
+        setCursorPosition(position);
+        setTotalLines(doc.lines);
+
+        // Calculate selection info
+        if (selection.empty) {
+          setSelectionInfo({ chars: 0, lines: 0 });
+        } else {
+          const from = Math.min(selection.from, selection.to);
+          const to = Math.max(selection.from, selection.to);
+          const selectedText = doc.sliceString(from, to);
+          const lines = doc.lineAt(from).number;
+          const lineTo = doc.lineAt(to).number;
+
+          setSelectionInfo({
+            chars: selectedText.length,
+            lines: lineTo - lines + 1,
+          });
+
+          // Notify parent about cursor movement
+          if (onCursorMove) {
+            onCursorMove({
+              ...position,
+              startLine: lines,
+              endLine: lineTo,
+            });
+          }
+        }
+      }
+
+      // Handle document changes
+      if (update.docChanged && onChange) {
+        const newCode = update.state.doc.toString();
+        onChange(null, null, newCode);
+      }
+    });
+
+    // Create editor state
+    const startState = EditorState.create({
+      doc: Array.isArray(code) ? code.join("\n") : code || "",
+      extensions: [
+        gutters({ fixed: true }),
+        lineNumbers(),
+        indentationMarkers({
+          colors: {
+            light: "rgba(117, 117, 117, 0.15)",
+            dark: "rgba(133, 133, 133, 0.12)",
+            activeLight: "rgba(117, 117, 117, 0.25)",
+            activeDark: "rgba(133, 133, 133, 0.2)",
+          },
+          thickness: 1,
+          hideFirstIndent: false,
+        }),
+        codeFolding(),
+        foldGutter(),
+        highlightActiveLineGutter(),
+        highlightActiveLine(),
+        history(),
+        drawSelection(),
+        dropCursor(),
+        indentOnInput(),
+        syntaxHighlighting(customHighlightStyle),
+        bracketMatching({ afterCursor: true }),
+        closeBrackets(),
+        autocompletion(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightSelectionMatches(),
+        keymap.of([
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...searchKeymap,
+          ...historyKeymap,
+          ...foldKeymap,
+          ...completionKeymap,
+          ...lintKeymap,
+          indentWithTab,
+        ]),
+        customTheme,
+        languageCompartment.current.of(langMode),
+        updateListener,
+        EditorView.lineWrapping,
+      ],
+    });
+
+    // Create editor view
+    const view = new EditorView({
+      state: startState,
+      parent: editorRef.current,
+    });
+
+    editorViewRef.current = view;
+
+    return () => {
+      view.destroy();
+    };
+  }, []); // Only run on mount
+
+  // Update editor when code changes externally
   useEffect(() => {
-    if (codeMirrorRef.current) {
-      addIndentationGuides();
+    if (!editorViewRef.current) return;
+
+    const view = editorViewRef.current;
+    const currentCode = view.state.doc.toString();
+    const newCode = Array.isArray(code) ? code.join("\n") : code || "";
+
+    if (currentCode !== newCode) {
+      view.dispatch({
+        changes: {
+          from: 0,
+          to: currentCode.length,
+          insert: newCode,
+        },
+      });
     }
   }, [code]);
+
+  // Update language mode when language changes
+  useEffect(() => {
+    if (!editorViewRef.current) return;
+
+    const view = editorViewRef.current;
+    const langMode = language.mode ? language.mode() : [];
+
+    console.log("Updating language to:", language.label, language.value);
+    console.log("New language mode:", langMode);
+
+    // Reconfigure language using compartment
+    view.dispatch({
+      effects: languageCompartment.current.reconfigure(langMode),
+    });
+  }, [language]);
+
+  const renderPaywall = () => {
+    if (isRateLimited) {
+      return <RateLimitMessage className="debugPaywall" />;
+    }
+  };
 
   // If current file is an image, show image viewer
   if (currentFile?.type === "image") {
@@ -592,111 +564,14 @@ const CodeEditor = ({
                 ? "codeMirrorContainer"
                 : "rateLimitedCodeMirrorContainer"
             }
-            onClick={onFocus}
           >
             {renderPaywall()}
-            <CodeMirror
-              className={`codeEditor ${isRateLimited ? "blocked" : ""}`}
-              value={Array.isArray(code) ? code.join("\n") : code || ""}
-              options={{
-                mode: language.value,
-                theme: "dracula",
-                lineNumbers: true,
-                styleActiveLine: true,
-                matchBrackets: true,
-                autoCloseBrackets: true,
-                autoCloseTags: true,
-                matchTags: { bothTags: true },
-                gutters: foldGutterEnabled
-                  ? [
-                      "CodeMirror-linenumbers",
-                      "CodeMirror-foldgutter",
-                      "git-changes",
-                    ]
-                  : ["CodeMirror-linenumbers", "git-changes"],
-                foldGutter: foldGutterEnabled,
-                foldOptions: {
-                  widget: "\u22ef",
-                  minFoldSize: 2,
-                },
-                // Search
-                search: true,
-                // Autocomplete
-                extraKeys: {
-                  "Ctrl-Space": "autocomplete",
-                  "Cmd-/": "toggleComment",
-                  "Ctrl-/": "toggleComment",
-                  "Alt-G": "jumpToLine",
-                  "Cmd-D": "selectNextOccurrence",
-                  "Ctrl-D": "selectNextOccurrence",
-                  F3: "findNext",
-                  "Shift-F3": "findPrev",
-                  "Cmd-F": "find",
-                  "Ctrl-F": "find",
-                  "Cmd-H": "replace",
-                  "Ctrl-H": "replace",
-                  "Shift-Cmd-H": "replaceAll",
-                  "Shift-Ctrl-H": "replaceAll",
-                  "Cmd-G": "findNext",
-                  "Shift-Cmd-G": "findPrev",
-                  "Ctrl-G": "findNext",
-                  "Shift-Ctrl-G": "findPrev",
-                  "Alt-Cmd-F": "replace",
-                  // Code folding shortcuts
-                  "Cmd-Alt-[": "foldCode",
-                  "Ctrl-Alt-[": "foldCode",
-                  "Cmd-Alt-]": "unfoldCode",
-                  "Ctrl-Alt-]": "unfoldCode",
-                },
-                // Hints
-                hintOptions: {
-                  completeSingle: false,
-                  alignWithWord: true,
-                  closeCharacters: /[\s()\[\]{};:>,]/,
-                  closeOnUnfocus: true,
-                },
-                // Linting (when available)
-                lint: true,
-                // Display
-                autoRefresh: true,
-                scrollbarStyle: "simple",
-                // Trailing spaces
-                showTrailingSpace: showTrailingSpaces,
-                // Line wrapping
-                lineWrapping: wordWrap,
-                // Multiple selections
-                showCursorWhenSelecting: true,
-                styleSelectedText: true,
-                // Indentation
-                indentUnit: 2,
-                tabSize: 2,
-                indentWithTabs: false,
-                smartIndent: true,
-                electricChars: true,
-                // Rulers - subtle guide line
-                rulers: showRuler ? [{ column: 80, lineStyle: "dashed" }] : [],
-              }}
-              onBeforeChange={onChange}
-              onChange={onChange}
-              onCursorActivity={onCursorActivity}
-              editorDidMount={(editor) => {
-                codeMirrorRef.current = editor;
-                onCursorActivity(editor);
-
-                // Add keyboard shortcut for formatting
-                editor.setOption("extraKeys", {
-                  ...editor.getOption("extraKeys"),
-                  "Shift-Alt-F": function (cm) {
-                    // Auto-indent all lines
-                    const totalLines = cm.lineCount();
-                    cm.operation(function () {
-                      for (let i = 0; i < totalLines; i++) {
-                        cm.indentLine(i);
-                      }
-                    });
-                  },
-                });
-              }}
+            <div
+              ref={editorRef}
+              className={`codeEditor cm6-editor ${
+                isRateLimited ? "blocked" : ""
+              }`}
+              style={{ height: "100%", width: "100%" }}
             />
           </div>
         </div>
