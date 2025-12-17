@@ -44,6 +44,10 @@ router.post("/chat", async (req, res) => {
   console.log("Message:", req.body.message?.substring(0, 100));
   console.log("FilesInContext:", req.body.filesInContext);
 
+  // Set longer timeout for this specific route (5 minutes)
+  req.setTimeout(5 * 60 * 1000);
+  res.setTimeout(5 * 60 * 1000);
+
   try {
     const {
       message,
@@ -163,6 +167,14 @@ router.post("/chat", async (req, res) => {
     // Construct prompt from history if available to maintain context
     let prompt;
     if (conversationHistory && conversationHistory.length > 0) {
+      // Check if the last message contains tool results
+      const lastMessage = conversationHistory[conversationHistory.length - 1];
+      const hasToolResults =
+        lastMessage &&
+        lastMessage.content &&
+        (lastMessage.content.includes("Tool execution results:") ||
+          lastMessage.content.includes("Tool:"));
+
       // Format history as a transcript
       prompt = conversationHistory
         .map((m) => {
@@ -171,18 +183,40 @@ router.post("/chat", async (req, res) => {
         })
         .join("\n\n");
       prompt += `\n\n${contextInfo}`;
+
+      // If tool results were just provided, explicitly ask for a response
+      if (hasToolResults) {
+        prompt += `\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.`;
+      }
     } else {
       prompt = `${message}${contextInfo}`;
     }
 
     // Generate response with agent
-    // maxSteps: 1 means get ONE response with tool calls, don't execute them in a loop
-    // The frontend will handle the iterative execution
+    // When tools are executed on frontend (web or Tauri), we need to handle continuation
+    // - If conversation history contains tool results, we want a TEXT RESPONSE, not more tools
+    // - Otherwise, get tool calls and return them to frontend
+
+    // Check if last message contains tool results (indicates continuation after tool execution)
+    const lastMessage = messages[messages.length - 1];
+    const hasToolResults = lastMessage?.content?.includes(
+      "Tool execution results:"
+    );
 
     // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
-    const result = await agent.generate(prompt, {
+    const generateOptions = {
       maxSteps: isWebWorkspace ? 1 : 5,
-    });
+    };
+
+    // If we have tool results, we want final text response without more tool calls
+    // Set maxSteps to 1 and disable tool usage to force text response
+    if (hasToolResults) {
+      generateOptions.maxSteps = 1;
+      // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
+      // and tool results in history, it should provide text response
+    }
+
+    const result = await agent.generate(prompt, generateOptions);
 
     console.log("=== AGENT RESULT ===");
     console.log("Text:", result.text);

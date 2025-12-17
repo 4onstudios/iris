@@ -37,6 +37,7 @@ import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
+import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -79,6 +80,9 @@ const App = (props) => {
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
   const { queryContext } = useSmartContext();
   const { updateCurrentFile } = useWorkspace();
+
+  // Knowledge graph integration
+  const { parseFile, getCodeSummary } = useKnowledgeGraph();
 
   /* Sync current file with workspace context */
   useEffect(() => {
@@ -483,6 +487,19 @@ const App = (props) => {
 
     // Track file open event
     trackFileOpen({ name, path, content: fileContent });
+
+    // Parse file with knowledge graph (async, don't block)
+    if (fileContent && fileType === "code") {
+      parseFile(path, fileContent)
+        .then((result) => {
+          if (result?.success) {
+            console.log("📊 Knowledge graph parsed:", path);
+          }
+        })
+        .catch((err) => {
+          console.error("Knowledge graph parse error:", err);
+        });
+    }
 
     // Add to open tabs
     const newTab = { name, path, type: fileType, handle };

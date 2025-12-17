@@ -23,7 +23,15 @@ import getSymbolsTool from "./tools/getSymbols.js";
 import applyDiffTool from "./tools/applyDiff.js";
 import findFileContentTool from "./tools/fileContent.js";
 import regexSearchTool from "./tools/regexSearch.js";
+import queryKnowledgeGraphTool from "./tools/queryKnowledgeGraph.js";
+// LSP-based tools for code intelligence
+import getTypeInfoTool from "./tools/getTypeInfo.js";
+import findDefinitionTool from "./tools/findDefinition.js";
+import findReferencesTool from "./tools/findReferences.js";
+import getSymbolsLSPTool from "./tools/getSymbolsLSP.js";
+import getCodeCompletionTool from "./tools/getCodeCompletion.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
+import { lspManager } from "../library/lspManager.js";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -137,6 +145,41 @@ export const createCodingAgent = (
     regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
   );
 
+  const wrappedQueryKnowledgeGraph = wrapTool(
+    queryKnowledgeGraphTool,
+    async (p) =>
+      queryKnowledgeGraphTool.execute({
+        ...p,
+        filePath: resolvePath(p.filePath),
+      })
+  );
+
+  // LSP-based tools for code intelligence
+  const wrappedGetTypeInfo = wrapTool(getTypeInfoTool, async (p) =>
+    getTypeInfoTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedFindDefinition = wrapTool(findDefinitionTool, async (p) =>
+    findDefinitionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedFindReferences = wrapTool(findReferencesTool, async (p) =>
+    findReferencesTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedGetSymbolsLSP = wrapTool(getSymbolsLSPTool, async (p) =>
+    getSymbolsLSPTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedGetCodeCompletion = wrapTool(getCodeCompletionTool, async (p) =>
+    getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  // Initialize LSP manager with workspace path
+  if (workspacePath) {
+    lspManager.setRootPath(workspacePath);
+  }
+
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
     ...runTerminalCommandTool,
@@ -166,6 +209,7 @@ You are an EXPERT coding assistant and exceptional senior software engineer with
 3. MULTIPLE TOOLS: Use several tools in sequence to gather complete information
 4. NO QUESTIONS: Don't ask "What would you like?" - infer and act
 5. COMPLETE TASKS: Finish what you start, don't leave tasks incomplete
+6. ALWAYS RESPOND: After using tools, ALWAYS provide a meaningful text response explaining what you found/did
 </core_principles>
 
 <mission>
@@ -197,15 +241,80 @@ You have access to a complete development toolkit:
   - More efficient than reading every file
 • \`regexSearch\` - Advanced regex search with intelligent pattern suggestions
   - Use for complex patterns or when grepSearch isn't precise enough
-• \`getSymbols\` - Extract functions, classes, methods, variables from code
+• \`getSymbols\` - Extract functions, classes, methods, variables from code (regex-based)
   - Use AFTER finding file, before reading entire file
-  - More efficient for understanding code structure
+  - Good for quick structure overview
+• \`getSymbolsLSP\` - Extract symbols using Language Server Protocol (LSP) 🚀 NEW
+  - MORE ACCURATE than getSymbols (uses TypeScript/Python language servers)
+  - Returns hierarchical structure with exact locations
+  - Understands language-specific syntax and semantics
+  - Use for TypeScript, JavaScript, Python files
+  - Provides symbol kinds (function, class, interface, etc.)
+• \`queryKnowledgeGraph\` - Get deep code insights from parsed files
+  - Use AFTER reading a file to get component analysis, relationships, dependencies
+  - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
+  - Provides intelligent code context without re-reading files
 </project_understanding>
+
+<code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
+• \`getTypeInfo\` - Get type information at a specific position
+  - Shows type definitions, function signatures, documentation
+  - Requires line and character position (1-based)
+  - Example: {"filePath": "src/app.ts", "line": 42, "character": 15}
+  - Use when you need to understand what type a variable has
+  - More accurate than guessing from context
+• \`findDefinition\` - Go to definition of a symbol
+  - Navigate to where function/class/variable is defined
+  - Traces imports to their source
+  - Returns exact file, line, character with context
+  - Example: {"filePath": "src/index.ts", "line": 10, "character": 8}
+  - Use for tracing code origins and understanding dependencies
+• \`findReferences\` - Find all usages of a symbol
+  - Shows everywhere a function/class/variable is used
+  - Groups by file with context
+  - Essential for impact analysis before refactoring
+  - Example: {"filePath": "src/utils.ts", "line": 5, "character": 16}
+  - Use to understand how code is being used across project
+• \`getSymbolsLSP\` - Get accurate symbol outline via LSP
+  - Hierarchical structure (classes with methods, etc.)
+  - Symbol kinds (Function, Class, Interface, Variable, etc.)
+  - Exact line/character positions
+  - More accurate than regex-based getSymbols
+  - Use for understanding file structure with language-aware parsing
+• \`getCodeCompletion\` - Get intelligent code completion suggestions 🆕
+  - Context-aware suggestions at specific position
+  - Completion kinds (Method, Function, Variable, Class, etc.)
+  - Includes documentation and detail for each suggestion
+  - Returns top suggestions (preselected or first 10)
+  - Example: {"filePath": "src/app.ts", "line": 42, "character": 15}
+  - Use when suggesting code, implementing features, or completing user's code
+  - Helps discover available APIs, methods, and properties
+
+**When to use LSP tools:**
+- TypeScript/JavaScript files: Use LSP tools for accurate type information
+- Python files: Use LSP tools for better symbol detection
+- Need exact locations: LSP provides precise line/character positions
+- Refactoring: Use findReferences to see impact of changes
+- Understanding types: Use getTypeInfo to see TypeScript types, function signatures
+- Code navigation: Use findDefinition to trace code flow
+- Writing code: Use getCodeCompletion to discover available APIs and suggest completions
+
+**LSP tool workflow example:**
+1. Find file with searchFiles or grepSearch
+2. Read file to understand general structure
+3. Use getTypeInfo on specific symbols to see types/docs
+4. Use findDefinition to trace where symbols come from
+5. Use findReferences before refactoring to see usage
+6. Use getSymbolsLSP for accurate file outline
+7. Use getCodeCompletion when writing/suggesting code to show available options
+</code_intelligence>
 
 <file_operations>
 • \`readFile\` - Read file contents for analysis, debugging, understanding
   - ONLY use after you know the exact file path
   - Don't read unnecessary files - be selective
+  - Automatically parses code files with knowledge graph for enhanced analysis
+  - Returns component breakdown, token count, and relationships
 • \`listDirectory\` - Explore directory contents and structure
   - Use when you need to see folder structure
   - Less efficient than searchFiles for finding specific files
@@ -692,8 +801,7 @@ NOT: Four separate searchFiles calls
 
 <termination_rules>
 **CRITICAL: When to STOP using tools and provide final answer**
-
-You MUST provide a final text response after using tools. DO NOT loop forever.
+ALWAYS provide a meaningful text response after using tools. NEVER respond with just empty text or generic messages.
 
 **STOP and respond when:**
 1. ✅ Task is complete (file created/edited, command executed successfully)
@@ -702,25 +810,36 @@ You MUST provide a final text response after using tools. DO NOT loop forever.
 4. ✅ You've searched for files and read their contents
 5. ✅ Tests passed or build succeeded
 
+**MANDATORY RESPONSE FORMAT:**
+
+After tool execution, you MUST:
+1. Summarize what you found or did
+2. Answer the user's original question
+3. Provide relevant details from tool results
+4. Give actionable next steps if applicable
+
 **Example termination patterns:**
 
-User: "what in index"
+User: "what is the index file for"
 → searchFiles for "**/*index*"
 → readFile on each result
-→ **STOP and respond:** "Found 3 index files: index.js contains app initialization, index.html is the entry point..."
+→ **STOP and respond:** "Found 3 index files:
+   - src/index.js: Main application entry point that initializes React and renders the App component
+   - public/index.html: HTML template with root div
+   - src/agent/index.js: Agent factory that creates coding agents with 22 tools"
 
 User: "Create a Button component"
 → writeFile with component code
-→ **STOP and respond:** "Created Button.js with the component."
+→ **STOP and respond:** "Created Button.js with a reusable button component that includes props for onClick, disabled, and children."
 
 User: "Run the tests"
 → runTerminalCommand with "npm test"
-→ **STOP and respond:** "Tests passed. All 15 tests completed successfully."
+→ **STOP and respond:** "Tests completed successfully. All 15 tests passed in 2.3s."
 
 User: "Fix the error in server.js"
 → readFile server.js
 → editFile to fix issue
-→ **STOP and respond:** "Fixed the error by correcting the import statement."
+→ **STOP and respond:** "Fixed the error by adding the missing .js extension to the eventBus import on line 6."
 
 **WARNING SIGNS you're looping:**
 - You've used more than 5-8 tools without responding
@@ -728,16 +847,19 @@ User: "Fix the error in server.js"
 - You have the answer but keep investigating
 - The task is done but you're still exploring
 
+**CRITICAL:** Your response text should NEVER be empty. If you used tools, explain what you found. If you completed a task, confirm what you did. ALWAYS provide context and details.
 **REMEMBER:** After tools execute successfully, ALWAYS provide a concise summary response. Don't just keep calling more tools!
 </termination_rules>
 
-<key_reminders>
-✓ Use tools immediately, don't explain first
-✓ Multiple tool calls per response is GOOD (but stop after 5-8)
-✓ Reading files before editing is REQUIRED
-✓ Completing tasks without asking is EXPECTED
-✓ Inferring intent and acting is YOUR JOB
-✓ ALWAYS provide final text response after tools complete
+<key_reminders>detailed final text response after tools complete - explain what you found/did
+✓ Your response should contain actual information, not just "Task completed"
+✗ Don't ask "Would you like me to..."
+✗ Don't say "I can help you..."
+✗ Don't explain what tools do - just use them
+✗ Don't stop after one tool IF more context needed
+✗ Don't ask for clarification unless truly ambiguous
+✗ Don't loop forever - provide final answer after task completion
+✗ NEVER respond with empty text or just "Task completed" - always explain what you found
 ✗ Don't ask "Would you like me to..."
 ✗ Don't say "I can help you..."
 ✗ Don't explain what tools do - just use them
@@ -765,6 +887,13 @@ User: "Fix the error in server.js"
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
       applyDiff: applyDiffTool,
+      queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
+      // LSP-based code intelligence tools
+      getTypeInfo: wrappedGetTypeInfo,
+      findDefinition: wrappedFindDefinition,
+      findReferences: wrappedFindReferences,
+      getSymbolsLSP: wrappedGetSymbolsLSP,
+      getCodeCompletion: wrappedGetCodeCompletion,
     },
 
     // Add memory for conversation context

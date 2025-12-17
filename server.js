@@ -13,6 +13,9 @@ const __dirname = path.dirname(__filename);
 const port = process.env.PORT || 8080;
 const app = express();
 
+// Increase timeout for long-running agent operations (LSP, large codebases)
+const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+
 // Parse JSON bodies
 app.use(express.json());
 
@@ -36,6 +39,10 @@ app.get("*", (req, res) => {
   res.sendFile(index);
 });
 
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`Server running on port ${port}`);
+  console.log(`Request timeout set to ${TIMEOUT_MS / 1000} seconds`);
 });
+
+// Set timeout for all requests
+server.timeout = TIMEOUT_MS;

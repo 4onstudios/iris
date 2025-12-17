@@ -3,8 +3,8 @@
  * Implements intelligent context caching and relationship tracking
  */
 
-import { eventBus, Events } from "./eventBus";
-import { createDefaultMatcher } from "./patternMatcher";
+import { eventBus, Events } from "./eventBus.js";
+import { createDefaultMatcher } from "./patternMatcher.js";
 
 /**
  * Knowledge Node - Represents a piece of code context
