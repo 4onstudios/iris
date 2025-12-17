@@ -27,7 +27,24 @@ const ChatBot = ({ auth, isExpanded }) => {
     console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
   }
 
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => {
+    // Load conversation history from localStorage on mount (like VS Code)
+    if (typeof window !== 'undefined') {
+      try {
+        const savedMessages = localStorage.getItem('iris_conversation_history');
+        if (savedMessages) {
+          const parsed = JSON.parse(savedMessages);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            console.log('📂 Restored conversation history:', parsed.length, 'messages');
+            return parsed;
+          }
+        }
+      } catch (error) {
+        console.error('Failed to load conversation history:', error);
+      }
+    }
+    return [];
+  });
 
   const [responseFinished, setResponseFinished] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
@@ -35,6 +52,19 @@ const ChatBot = ({ auth, isExpanded }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
+
+  // Save conversation history to localStorage whenever messages change (like VS Code)
+  useEffect(() => {
+    if (messages.length > 0) {
+      try {
+        // Only save non-loading messages to avoid saving incomplete states
+        const messagesToSave = messages.filter(m => !m.isLoading);
+        localStorage.setItem('iris_conversation_history', JSON.stringify(messagesToSave));
+      } catch (error) {
+        console.error('Failed to save conversation history:', error);
+      }
+    }
+  }, [messages]);
 
   // Auto-add current file to context when it changes
   // Auto-add current file to context when it changes
@@ -163,12 +193,42 @@ const ChatBot = ({ auth, isExpanded }) => {
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
-    let conversationMessages = [
-      {
-        role: "user",
-        content: initialMessage,
-      },
-    ];
+    // Build conversation history from existing messages state
+    // This maintains context across multiple user interactions (like VS Code)
+    let conversationMessages = [];
+    
+    // Extract conversation history from messages state
+    // Skip the last message (current loading placeholder) and the new user message
+    const existingMessages = newMessages.slice(0, -2);
+    for (const msg of existingMessages) {
+      if (msg.isUserSubmitted) {
+        conversationMessages.push({
+          role: "user",
+          content: msg.message,
+        });
+      } else if (!msg.isLoading && msg.message) {
+        // Add assistant responses (skip loading placeholders)
+        conversationMessages.push({
+          role: "assistant",
+          content: msg.message,
+          toolCalls: msg.toolCalls || [],
+        });
+      }
+    }
+    
+    // Add the current user message
+    conversationMessages.push({
+      role: "user",
+      content: initialMessage,
+    });
+
+    if (isDevelopment) {
+      console.log("📜 Conversation history:", {
+        totalMessages: conversationMessages.length,
+        userMessages: conversationMessages.filter(m => m.role === "user").length,
+        assistantMessages: conversationMessages.filter(m => m.role === "assistant").length,
+      });
+    }
 
     let continueLoop = true;
     let iterationCount = 0;
@@ -901,6 +961,12 @@ const ChatBot = ({ auth, isExpanded }) => {
     onSendMessage(lastQuery, true);
   };
 
+  const onClearChat = () => {
+    setMessages([]);
+    localStorage.removeItem('iris_conversation_history');
+    console.log('🗑️ Conversation history cleared');
+  };
+
   const onContinueAction = (action, data) => {
     console.log("Continue action:", action, data);
     // Send the action as a new message to the AI
@@ -955,6 +1021,15 @@ const ChatBot = ({ auth, isExpanded }) => {
         <AiAgent className="chatbot-ai-icon" width={28} height={28} />
         <div className="chatbot-header-text">
           <h3>Chat</h3>
+          {messages.length > 0 && (
+            <button 
+              className="clear-chat-button" 
+              onClick={onClearChat}
+              title="Clear conversation history"
+            >
+              Clear
+            </button>
+          )}
         </div>
       </div>
 
