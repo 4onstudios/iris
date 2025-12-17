@@ -29,18 +29,22 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const [messages, setMessages] = useState(() => {
     // Load conversation history from localStorage on mount (like VS Code)
-    if (typeof window !== 'undefined') {
+    if (typeof window !== "undefined") {
       try {
-        const savedMessages = localStorage.getItem('iris_conversation_history');
+        const savedMessages = localStorage.getItem("iris_conversation_history");
         if (savedMessages) {
           const parsed = JSON.parse(savedMessages);
           if (Array.isArray(parsed) && parsed.length > 0) {
-            console.log('📂 Restored conversation history:', parsed.length, 'messages');
+            console.log(
+              "📂 Restored conversation history:",
+              parsed.length,
+              "messages"
+            );
             return parsed;
           }
         }
       } catch (error) {
-        console.error('Failed to load conversation history:', error);
+        console.error("Failed to load conversation history:", error);
       }
     }
     return [];
@@ -58,10 +62,13 @@ const ChatBot = ({ auth, isExpanded }) => {
     if (messages.length > 0) {
       try {
         // Only save non-loading messages to avoid saving incomplete states
-        const messagesToSave = messages.filter(m => !m.isLoading);
-        localStorage.setItem('iris_conversation_history', JSON.stringify(messagesToSave));
+        const messagesToSave = messages.filter((m) => !m.isLoading);
+        localStorage.setItem(
+          "iris_conversation_history",
+          JSON.stringify(messagesToSave)
+        );
       } catch (error) {
-        console.error('Failed to save conversation history:', error);
+        console.error("Failed to save conversation history:", error);
       }
     }
   }, [messages]);
@@ -196,7 +203,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     // Build conversation history from existing messages state
     // This maintains context across multiple user interactions (like VS Code)
     let conversationMessages = [];
-    
+
     // Extract conversation history from messages state
     // Skip the last message (current loading placeholder) and the new user message
     const existingMessages = newMessages.slice(0, -2);
@@ -215,7 +222,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         });
       }
     }
-    
+
     // Add the current user message
     conversationMessages.push({
       role: "user",
@@ -225,8 +232,11 @@ const ChatBot = ({ auth, isExpanded }) => {
     if (isDevelopment) {
       console.log("📜 Conversation history:", {
         totalMessages: conversationMessages.length,
-        userMessages: conversationMessages.filter(m => m.role === "user").length,
-        assistantMessages: conversationMessages.filter(m => m.role === "assistant").length,
+        userMessages: conversationMessages.filter((m) => m.role === "user")
+          .length,
+        assistantMessages: conversationMessages.filter(
+          (m) => m.role === "assistant"
+        ).length,
       });
     }
 
@@ -963,8 +973,8 @@ const ChatBot = ({ auth, isExpanded }) => {
 
   const onClearChat = () => {
     setMessages([]);
-    localStorage.removeItem('iris_conversation_history');
-    console.log('🗑️ Conversation history cleared');
+    localStorage.removeItem("iris_conversation_history");
+    console.log("🗑️ Conversation history cleared");
   };
 
   const onContinueAction = (action, data) => {
@@ -1022,8 +1032,8 @@ const ChatBot = ({ auth, isExpanded }) => {
         <div className="chatbot-header-text">
           <h3>Chat</h3>
           {messages.length > 0 && (
-            <button 
-              className="clear-chat-button" 
+            <button
+              className="clear-chat-button"
               onClick={onClearChat}
               title="Clear conversation history"
             >
