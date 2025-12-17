@@ -3,7 +3,7 @@
       display: flex;
       height: 100%;
       width: 100%;
-      background-color: var(--color-bg-secondary);
+      background-color: var(--color-bg-primary);
       color: var(--color-text-primary);
 
     }
@@ -17,7 +17,7 @@
 
     /* Expandable Panel */
     .sidebar-panel {
-      background-color: var(--color-bg-secondary);
+      background-color: var(--color-bg-primary);
       border-left: 1px solid var(--color-border);
       transition: width 0.3s ease;
 
