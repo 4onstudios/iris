@@ -218,9 +218,9 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceStructure,
             isTauri: isTauri(),
           },
-          { 
+          {
             signal: abortSignal,
-            timeout: 5 * 60 * 1000 // 5 minutes timeout for long-running operations
+            timeout: 5 * 60 * 1000, // 5 minutes timeout for long-running operations
           }
         );
 
@@ -311,7 +311,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             // Add the assistant response even though it has tool calls
             conversationMessages.push({
               role: "assistant",
-              content: aiResponse || "Task completed.",
+              content: aiResponse || "Tools executed. Please check results above.",
               toolCalls: [],
             });
 
@@ -319,7 +319,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             console.groupEnd();
             return {
               success: true,
-              response: aiResponse || "Task completed. Max iterations reached.",
+              response: aiResponse || "Tool execution completed. Check results above for details.",
               conversationHistory: conversationMessages,
             };
           }
@@ -552,7 +552,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       response:
         finalMessage.role === "assistant" && finalMessage.content
           ? finalMessage.content
-          : "Task completed.",
+          : "Tools executed successfully. Check the results above for details.",
       conversationHistory: conversationMessages,
     };
   };
