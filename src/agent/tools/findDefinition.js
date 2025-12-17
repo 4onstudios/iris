@@ -3,9 +3,9 @@
  * Uses LSP to find where a symbol is defined (go to definition)
  */
 
-import { lspManager } from '../../library/lspManager.js';
-import fs from 'fs/promises';
-import path from 'path';
+import { lspManager } from "../../library/lspManager.js";
+import fs from "fs/promises";
+import path from "path";
 
 const findDefinitionTool = {
   name: "findDefinition",
@@ -24,18 +24,18 @@ Use this when you need to:
     properties: {
       filePath: {
         type: "string",
-        description: "Absolute path to the file containing the symbol"
+        description: "Absolute path to the file containing the symbol",
       },
       line: {
         type: "number",
-        description: "Line number (1-based) where the symbol is located"
+        description: "Line number (1-based) where the symbol is located",
       },
       character: {
         type: "number",
-        description: "Character position (1-based) within the line"
-      }
+        description: "Character position (1-based) within the line",
+      },
     },
-    required: ["filePath", "line", "character"]
+    required: ["filePath", "line", "character"],
   },
 
   async execute({ filePath, line, character }) {
@@ -44,27 +44,36 @@ Use this when you need to:
       await fs.access(filePath);
 
       // Get definition from LSP
-      const definitions = await lspManager.getDefinition(filePath, line, character);
+      const definitions = await lspManager.getDefinition(
+        filePath,
+        line,
+        character
+      );
 
-      if (!definitions || (Array.isArray(definitions) && definitions.length === 0)) {
+      if (
+        !definitions ||
+        (Array.isArray(definitions) && definitions.length === 0)
+      ) {
         return {
           success: false,
           message: `No definition found for symbol at ${filePath}:${line}:${character}`,
           filePath,
-          position: { line, character }
+          position: { line, character },
         };
       }
 
       // Handle both single location and array of locations
-      const locations = Array.isArray(definitions) ? definitions : [definitions];
+      const locations = Array.isArray(definitions)
+        ? definitions
+        : [definitions];
 
       // Parse locations
-      const parsedLocations = locations.map(loc => {
+      const parsedLocations = locations.map((loc) => {
         const uri = loc.uri || loc.targetUri;
         const range = loc.range || loc.targetRange;
-        
+
         // Convert file:// URI to path
-        const definitionPath = uri.replace('file://', '');
+        const definitionPath = uri.replace("file://", "");
 
         return {
           filePath: definitionPath,
@@ -72,25 +81,28 @@ Use this when you need to:
           character: range.start.character + 1,
           endLine: range.end.line + 1,
           endCharacter: range.end.character + 1,
-          range
+          range,
         };
       });
 
       // Read context from definition location
       const primaryLocation = parsedLocations[0];
       let context = null;
-      
+
       try {
-        const fileContent = await fs.readFile(primaryLocation.filePath, 'utf-8');
-        const lines = fileContent.split('\n');
-        
+        const fileContent = await fs.readFile(
+          primaryLocation.filePath,
+          "utf-8"
+        );
+        const lines = fileContent.split("\n");
+
         // Get 3 lines before and after for context
         const startLine = Math.max(0, primaryLocation.line - 4);
         const endLine = Math.min(lines.length, primaryLocation.line + 3);
-        
-        context = lines.slice(startLine, endLine).join('\n');
+
+        context = lines.slice(startLine, endLine).join("\n");
       } catch (err) {
-        console.warn('Could not read definition context:', err.message);
+        console.warn("Could not read definition context:", err.message);
       }
 
       return {
@@ -100,17 +112,17 @@ Use this when you need to:
         definitions: parsedLocations,
         primaryDefinition: primaryLocation,
         context,
-        count: parsedLocations.length
+        count: parsedLocations.length,
       };
     } catch (error) {
       return {
         success: false,
         error: error.message,
         filePath,
-        position: { line, character }
+        position: { line, character },
       };
     }
-  }
+  },
 };
 
 export default findDefinitionTool;

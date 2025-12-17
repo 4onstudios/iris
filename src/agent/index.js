@@ -29,6 +29,7 @@ import getTypeInfoTool from "./tools/getTypeInfo.js";
 import findDefinitionTool from "./tools/findDefinition.js";
 import findReferencesTool from "./tools/findReferences.js";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP.js";
+import getCodeCompletionTool from "./tools/getCodeCompletion.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 
@@ -170,6 +171,10 @@ export const createCodingAgent = (
     getSymbolsLSPTool.execute({ ...p, filePath: resolvePath(p.filePath) })
   );
 
+  const wrappedGetCodeCompletion = wrapTool(getCodeCompletionTool, async (p) =>
+    getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
   // Initialize LSP manager with workspace path
   if (workspacePath) {
     lspManager.setRootPath(workspacePath);
@@ -275,6 +280,14 @@ You have access to a complete development toolkit:
   - Exact line/character positions
   - More accurate than regex-based getSymbols
   - Use for understanding file structure with language-aware parsing
+• \`getCodeCompletion\` - Get intelligent code completion suggestions 🆕
+  - Context-aware suggestions at specific position
+  - Completion kinds (Method, Function, Variable, Class, etc.)
+  - Includes documentation and detail for each suggestion
+  - Returns top suggestions (preselected or first 10)
+  - Example: {"filePath": "src/app.ts", "line": 42, "character": 15}
+  - Use when suggesting code, implementing features, or completing user's code
+  - Helps discover available APIs, methods, and properties
 
 **When to use LSP tools:**
 - TypeScript/JavaScript files: Use LSP tools for accurate type information
@@ -283,6 +296,7 @@ You have access to a complete development toolkit:
 - Refactoring: Use findReferences to see impact of changes
 - Understanding types: Use getTypeInfo to see TypeScript types, function signatures
 - Code navigation: Use findDefinition to trace code flow
+- Writing code: Use getCodeCompletion to discover available APIs and suggest completions
 
 **LSP tool workflow example:**
 1. Find file with searchFiles or grepSearch
@@ -291,6 +305,7 @@ You have access to a complete development toolkit:
 4. Use findDefinition to trace where symbols come from
 5. Use findReferences before refactoring to see usage
 6. Use getSymbolsLSP for accurate file outline
+7. Use getCodeCompletion when writing/suggesting code to show available options
 </code_intelligence>
 
 <file_operations>
@@ -864,6 +879,12 @@ User  // LSP-based code intelligence tools
       runTerminalCommand: wrappedRunTerminalCommand,
       applyDiff: applyDiffTool,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
+      // LSP-based code intelligence tools
+      getTypeInfo: wrappedGetTypeInfo,
+      findDefinition: wrappedFindDefinition,
+      findReferences: wrappedFindReferences,
+      getSymbolsLSP: wrappedGetSymbolsLSP,
+      getCodeCompletion: wrappedGetCodeCompletion,
     },
 
     // Add memory for conversation context

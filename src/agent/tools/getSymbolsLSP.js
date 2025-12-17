@@ -4,8 +4,8 @@
  * More accurate than regex-based parsing
  */
 
-import { lspManager } from '../../library/lspManager.js';
-import fs from 'fs/promises';
+import { lspManager } from "../../library/lspManager.js";
+import fs from "fs/promises";
 
 const getSymbolsLSPTool = {
   name: "getSymbolsLSP",
@@ -27,10 +27,10 @@ Use this for:
     properties: {
       filePath: {
         type: "string",
-        description: "Absolute path to the file to analyze"
-      }
+        description: "Absolute path to the file to analyze",
+      },
     },
-    required: ["filePath"]
+    required: ["filePath"],
   },
 
   async execute({ filePath }) {
@@ -45,38 +45,38 @@ Use this for:
         return {
           success: false,
           message: `No symbols found in ${filePath}`,
-          filePath
+          filePath,
         };
       }
 
       // Convert symbol kinds to readable names
       const symbolKindNames = {
-        1: 'File',
-        2: 'Module',
-        3: 'Namespace',
-        4: 'Package',
-        5: 'Class',
-        6: 'Method',
-        7: 'Property',
-        8: 'Field',
-        9: 'Constructor',
-        10: 'Enum',
-        11: 'Interface',
-        12: 'Function',
-        13: 'Variable',
-        14: 'Constant',
-        15: 'String',
-        16: 'Number',
-        17: 'Boolean',
-        18: 'Array',
-        19: 'Object',
-        20: 'Key',
-        21: 'Null',
-        22: 'EnumMember',
-        23: 'Struct',
-        24: 'Event',
-        25: 'Operator',
-        26: 'TypeParameter'
+        1: "File",
+        2: "Module",
+        3: "Namespace",
+        4: "Package",
+        5: "Class",
+        6: "Method",
+        7: "Property",
+        8: "Field",
+        9: "Constructor",
+        10: "Enum",
+        11: "Interface",
+        12: "Function",
+        13: "Variable",
+        14: "Constant",
+        15: "String",
+        16: "Number",
+        17: "Boolean",
+        18: "Array",
+        19: "Object",
+        20: "Key",
+        21: "Null",
+        22: "EnumMember",
+        23: "Struct",
+        24: "Event",
+        25: "Operator",
+        26: "TypeParameter",
       };
 
       // Parse symbols recursively
@@ -91,7 +91,7 @@ Use this for:
           character: selectionRange.start.character + 1,
           endLine: range.end.line + 1,
           endCharacter: range.end.character + 1,
-          detail: symbol.detail || undefined
+          detail: symbol.detail || undefined,
         };
 
         // Parse children recursively
@@ -105,7 +105,7 @@ Use this for:
       const parsedSymbols = symbols.map(parseSymbol);
 
       // Flatten symbols for summary (without children)
-      const flattenSymbols = (symbols, prefix = '') => {
+      const flattenSymbols = (symbols, prefix = "") => {
         const result = [];
         for (const symbol of symbols) {
           const fullName = prefix ? `${prefix}.${symbol.name}` : symbol.name;
@@ -113,7 +113,7 @@ Use this for:
             name: fullName,
             kind: symbol.kind,
             line: symbol.line,
-            detail: symbol.detail
+            detail: symbol.detail,
           });
 
           if (symbol.children) {
@@ -127,7 +127,7 @@ Use this for:
 
       // Group by kind
       const symbolsByKind = {};
-      flatSymbols.forEach(symbol => {
+      flatSymbols.forEach((symbol) => {
         if (!symbolsByKind[symbol.kind]) {
           symbolsByKind[symbol.kind] = [];
         }
@@ -141,19 +141,19 @@ Use this for:
         hierarchical: parsedSymbols,
         flat: flatSymbols,
         byKind: symbolsByKind,
-        summary: Object.keys(symbolsByKind).map(kind => ({
+        summary: Object.keys(symbolsByKind).map((kind) => ({
           kind,
-          count: symbolsByKind[kind].length
-        }))
+          count: symbolsByKind[kind].length,
+        })),
       };
     } catch (error) {
       return {
         success: false,
         error: error.message,
-        filePath
+        filePath,
       };
     }
-  }
+  },
 };
 
 export default getSymbolsLSPTool;

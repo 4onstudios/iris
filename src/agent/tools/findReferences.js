@@ -3,9 +3,9 @@
  * Uses LSP to find all references to a symbol in the workspace
  */
 
-import { lspManager } from '../../library/lspManager.js';
-import fs from 'fs/promises';
-import path from 'path';
+import { lspManager } from "../../library/lspManager.js";
+import fs from "fs/promises";
+import path from "path";
 
 const findReferencesTool = {
   name: "findReferences",
@@ -24,23 +24,24 @@ Use this when you need to:
     properties: {
       filePath: {
         type: "string",
-        description: "Absolute path to the file containing the symbol"
+        description: "Absolute path to the file containing the symbol",
       },
       line: {
         type: "number",
-        description: "Line number (1-based) where the symbol is located"
+        description: "Line number (1-based) where the symbol is located",
       },
       character: {
         type: "number",
-        description: "Character position (1-based) within the line"
+        description: "Character position (1-based) within the line",
       },
       includeDeclaration: {
         type: "boolean",
-        description: "Whether to include the declaration in results (default: true)",
-        default: true
-      }
+        description:
+          "Whether to include the declaration in results (default: true)",
+        default: true,
+      },
     },
-    required: ["filePath", "line", "character"]
+    required: ["filePath", "line", "character"],
   },
 
   async execute({ filePath, line, character, includeDeclaration = true }) {
@@ -50,9 +51,9 @@ Use this when you need to:
 
       // Get references from LSP
       const references = await lspManager.getReferences(
-        filePath, 
-        line, 
-        character, 
+        filePath,
+        line,
+        character,
         includeDeclaration
       );
 
@@ -62,7 +63,7 @@ Use this when you need to:
           message: `No references found for symbol at ${filePath}:${line}:${character}`,
           filePath,
           position: { line, character },
-          count: 0
+          count: 0,
         };
       }
 
@@ -72,9 +73,9 @@ Use this when you need to:
       for (const ref of references) {
         const uri = ref.uri;
         const range = ref.range;
-        
+
         // Convert file:// URI to path
-        const refPath = uri.replace('file://', '');
+        const refPath = uri.replace("file://", "");
 
         if (!referencesByFile.has(refPath)) {
           referencesByFile.set(refPath, []);
@@ -85,7 +86,7 @@ Use this when you need to:
           character: range.start.character + 1,
           endLine: range.end.line + 1,
           endCharacter: range.end.character + 1,
-          range
+          range,
         });
       }
 
@@ -95,31 +96,31 @@ Use this when you need to:
 
       for (const [refPath, locations] of fileEntries) {
         try {
-          const fileContent = await fs.readFile(refPath, 'utf-8');
-          const lines = fileContent.split('\n');
+          const fileContent = await fs.readFile(refPath, "utf-8");
+          const lines = fileContent.split("\n");
 
-          const locationsWithContext = locations.map(loc => {
+          const locationsWithContext = locations.map((loc) => {
             // Get context line
-            const contextLine = lines[loc.line - 1] || '';
-            
+            const contextLine = lines[loc.line - 1] || "";
+
             return {
               ...loc,
-              context: contextLine.trim()
+              context: contextLine.trim(),
             };
           });
 
           filesWithContext.push({
             filePath: refPath,
             references: locationsWithContext,
-            count: locationsWithContext.length
+            count: locationsWithContext.length,
           });
         } catch (err) {
-          console.warn('Could not read reference context:', err.message);
+          console.warn("Could not read reference context:", err.message);
           filesWithContext.push({
             filePath: refPath,
             references: locations,
             count: locations.length,
-            error: 'Could not read file'
+            error: "Could not read file",
           });
         }
       }
@@ -136,17 +137,17 @@ Use this when you need to:
         totalFiles,
         files: filesWithContext,
         hasMore: totalFiles > 5,
-        allFiles: Array.from(referencesByFile.keys())
+        allFiles: Array.from(referencesByFile.keys()),
       };
     } catch (error) {
       return {
         success: false,
         error: error.message,
         filePath,
-        position: { line, character }
+        position: { line, character },
       };
     }
-  }
+  },
 };
 
 export default findReferencesTool;

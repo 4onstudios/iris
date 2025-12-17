@@ -3,8 +3,8 @@
  * Uses LSP to retrieve type information for a symbol at a specific position
  */
 
-import { lspManager } from '../../library/lspManager.js';
-import fs from 'fs/promises';
+import { lspManager } from "../../library/lspManager.js";
+import fs from "fs/promises";
 
 const getTypeInfoTool = {
   name: "getTypeInfo",
@@ -23,18 +23,18 @@ Use this when you need to:
     properties: {
       filePath: {
         type: "string",
-        description: "Absolute path to the file"
+        description: "Absolute path to the file",
       },
       line: {
         type: "number",
-        description: "Line number (1-based) where the symbol is located"
+        description: "Line number (1-based) where the symbol is located",
       },
       character: {
         type: "number",
-        description: "Character position (1-based) within the line"
-      }
+        description: "Character position (1-based) within the line",
+      },
     },
-    required: ["filePath", "line", "character"]
+    required: ["filePath", "line", "character"],
   },
 
   async execute({ filePath, line, character }) {
@@ -50,20 +50,20 @@ Use this when you need to:
           success: false,
           message: `No type information available at ${filePath}:${line}:${character}`,
           filePath,
-          position: { line, character }
+          position: { line, character },
         };
       }
 
       // Extract content (can be string or MarkupContent)
-      let content = '';
-      if (typeof hoverInfo.contents === 'string') {
+      let content = "";
+      if (typeof hoverInfo.contents === "string") {
         content = hoverInfo.contents;
       } else if (hoverInfo.contents.value) {
         content = hoverInfo.contents.value;
       } else if (Array.isArray(hoverInfo.contents)) {
-        content = hoverInfo.contents.map(c => 
-          typeof c === 'string' ? c : c.value || ''
-        ).join('\n\n');
+        content = hoverInfo.contents
+          .map((c) => (typeof c === "string" ? c : c.value || ""))
+          .join("\n\n");
       }
 
       return {
@@ -72,17 +72,17 @@ Use this when you need to:
         position: { line, character },
         range: hoverInfo.range,
         typeInfo: content,
-        raw: hoverInfo
+        raw: hoverInfo,
       };
     } catch (error) {
       return {
         success: false,
         error: error.message,
         filePath,
-        position: { line, character }
+        position: { line, character },
       };
     }
-  }
+  },
 };
 
 export default getTypeInfoTool;

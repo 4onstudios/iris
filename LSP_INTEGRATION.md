@@ -7,6 +7,7 @@ We've integrated **Language Server Protocol (LSP)** support to provide IDE-quali
 ## What is LSP?
 
 LSP enables:
+
 - **Type information** - See exact TypeScript types, function signatures
 - **Go to definition** - Navigate to where symbols are defined
 - **Find references** - See all usages of a function/class/variable
@@ -16,11 +17,13 @@ LSP enables:
 ## Supported Languages
 
 ### Currently Integrated:
+
 - ✅ **TypeScript** (`typescript-language-server`)
 - ✅ **JavaScript** (`typescript-language-server`)
 - ✅ **Python** (`pyright`)
 
 ### Can Be Added:
+
 - Java (jdtls)
 - Go (gopls)
 - Rust (rust-analyzer)
@@ -29,11 +32,13 @@ LSP enables:
 ## New Tools
 
 ### 1. `getTypeInfo`
+
 Get type information at a specific position in a file.
 
 **Use Case:** Understanding variable types, function signatures, API contracts
 
 **Example:**
+
 ```javascript
 {
   filePath: "/Users/user/project/src/app.ts",
@@ -43,6 +48,7 @@ Get type information at a specific position in a file.
 ```
 
 **Returns:**
+
 ```javascript
 {
   success: true,
@@ -53,11 +59,13 @@ Get type information at a specific position in a file.
 ```
 
 ### 2. `findDefinition`
+
 Find where a symbol is defined (go to definition).
 
 **Use Case:** Tracing code origins, understanding dependencies
 
 **Example:**
+
 ```javascript
 {
   filePath: "/Users/user/project/src/index.ts",
@@ -67,6 +75,7 @@ Find where a symbol is defined (go to definition).
 ```
 
 **Returns:**
+
 ```javascript
 {
   success: true,
@@ -82,11 +91,13 @@ Find where a symbol is defined (go to definition).
 ```
 
 ### 3. `findReferences`
+
 Find all references to a symbol in the workspace.
 
 **Use Case:** Impact analysis before refactoring, understanding how code is used
 
 **Example:**
+
 ```javascript
 {
   filePath: "/Users/user/project/src/utils.ts",
@@ -97,6 +108,7 @@ Find all references to a symbol in the workspace.
 ```
 
 **Returns:**
+
 ```javascript
 {
   success: true,
@@ -119,18 +131,21 @@ Find all references to a symbol in the workspace.
 ```
 
 ### 4. `getSymbolsLSP`
+
 Get accurate symbol outline using LSP (replaces regex-based `getSymbols`).
 
 **Use Case:** Understanding file structure with language-aware parsing
 
 **Example:**
+
 ```javascript
 {
-  filePath: "/Users/user/project/src/UserService.ts"
+  filePath: "/Users/user/project/src/UserService.ts";
 }
 ```
 
 **Returns:**
+
 ```javascript
 {
   success: true,
@@ -161,11 +176,56 @@ Get accurate symbol outline using LSP (replaces regex-based `getSymbols`).
 }
 ```
 
+### 5. `getCodeCompletion` 🆕
+
+Get intelligent code completion suggestions at a specific position.
+
+**Use Case:** Discovering available APIs, auto-completing code, suggesting next tokens
+
+**Example:**
+
+```javascript
+{
+  filePath: "/Users/user/project/src/app.ts",
+  line: 42,
+  character: 15
+}
+```
+
+**Returns:**
+
+```javascript
+{
+  success: true,
+  topSuggestions: [
+    {
+      label: "map",
+      kind: "Method",
+      insertText: "map",
+      detail: "(method) Array<T>.map<U>(callbackfn: ...): U[]",
+      documentation: "Calls a defined callback function on each element..."
+    },
+    // ... up to 10 top suggestions
+  ],
+  allSuggestions: [...], // up to 50 completions
+  byKind: {
+    "Method": [...],
+    "Function": [...],
+    "Variable": [...]
+  },
+  summary: {
+    totalSuggestions: 47,
+    kinds: ["Method", "Function", "Property"]
+  }
+}
+```
+
 ## Architecture
 
 ### LSP Manager (`src/library/lspManager.js`)
 
 The LSP manager:
+
 - Spawns language servers on demand
 - Manages multiple language server instances
 - Handles JSON-RPC 2.0 communication
@@ -174,6 +234,7 @@ The LSP manager:
 **Key Components:**
 
 1. **LSPClient** - JSON-RPC communication with language server
+
    - Parses LSP protocol messages
    - Handles requests/responses/notifications
    - Manages pending requests
@@ -218,38 +279,46 @@ Language servers are spawned using `npx` which ensures they're available without
 
 ```javascript
 // 1. Find a file
-searchFiles({ pattern: "**/UserService.ts" })
+searchFiles({ pattern: "**/UserService.ts" });
 
 // 2. Read it for context
-readFile({ filePath: "/path/to/UserService.ts" })
+readFile({ filePath: "/path/to/UserService.ts" });
 
 // 3. Get accurate symbol structure via LSP
-getSymbolsLSP({ filePath: "/path/to/UserService.ts" })
+getSymbolsLSP({ filePath: "/path/to/UserService.ts" });
 // Returns: Class UserService with methods getUser, createUser, etc.
 
 // 4. Get type info for specific symbol
-getTypeInfo({ 
+getTypeInfo({
   filePath: "/path/to/UserService.ts",
   line: 12,
-  character: 10
-})
+  character: 10,
+});
 // Returns: "getUser(id: string): Promise<User>"
 
 // 5. Find where getUser is defined
 findDefinition({
   filePath: "/path/to/app.ts",
   line: 42,
-  character: 20
-})
+  character: 20,
+});
 // Returns: Definition in UserService.ts:12
 
 // 6. Before refactoring, check all usages
 findReferences({
   filePath: "/path/to/UserService.ts",
   line: 12,
-  character: 10
-})
+  character: 10,
+});
 // Returns: All 15 places where getUser is called
+
+// 7. Get intelligent code completion
+getCodeCompletion({
+  filePath: "/path/to/app.ts",
+  line: 45,
+  character: 8,
+});
+// Returns: { topSuggestions: [{ label: "map", kind: "Method" }, ...] }
 ```
 
 ## Benefits Over OpenCode
@@ -279,19 +348,22 @@ While OpenCode has LSP support, our implementation provides:
 ## Future Enhancements
 
 ### Additional Languages:
+
 - Java: `jdtls` (Eclipse JDT Language Server)
 - Go: `gopls`
 - Rust: `rust-analyzer`
 - C/C++: `clangd`
 
 ### Advanced Features:
-- **Code completion** - Intelligent autocomplete
+
+- ✅ **Code completion** - Intelligent autocomplete (IMPLEMENTED)
 - **Diagnostics** - Real-time error detection
 - **Code actions** - Quick fixes, refactorings
 - **Semantic tokens** - Syntax highlighting info
 - **Workspace symbols** - Search across entire workspace
 
 ### Performance Optimizations:
+
 - **Persistent servers** - Keep servers running between requests
 - **Caching** - Cache type info for frequently accessed symbols
 - **Batch requests** - Send multiple LSP requests at once
@@ -299,6 +371,7 @@ While OpenCode has LSP support, our implementation provides:
 ## Comparison: Regex vs LSP
 
 ### Old Way (Regex-based `getSymbols`):
+
 ```javascript
 // Regex pattern matching - brittle, language-agnostic
 const functionPattern = /function\s+(\w+)/g;
@@ -308,9 +381,10 @@ const functionPattern = /function\s+(\w+)/g;
 ```
 
 ### New Way (LSP-based `getSymbolsLSP`):
+
 ```javascript
 // Language server - accurate, context-aware
-getSymbolsLSP({ filePath: "app.ts" })
+getSymbolsLSP({ filePath: "app.ts" });
 // ✅ Knows all function types (regular, arrow, async)
 // ✅ Understands class hierarchies
 // ✅ Provides exact locations
@@ -321,14 +395,21 @@ getSymbolsLSP({ filePath: "app.ts" })
 
 With LSP integration, we now match OpenCode's code intelligence:
 
-| Feature | OpenCode | Iris (Before) | Iris (Now) |
-|---------|----------|---------------|------------|
-| Type Info | ✅ LSP | ❌ Regex | ✅ LSP |
-| Go to Definition | ✅ LSP | ❌ Manual | ✅ LSP |
-| Find References | ✅ LSP | ❌ Grep | ✅ LSP |
-| Symbol Outline | ✅ LSP | 🟡 Regex | ✅ LSP |
-| Code Completion | ✅ LSP | ❌ None | 🚧 Ready |
-| Diagnostics | ✅ LSP | ❌ None | 🚧 Ready |
+| Feature          | OpenCode | Iris (Before) | Iris (Now)  |
+| ---------------- | -------- | ------------- | ----------- |
+| Type Info        | ✅ LSP   | ❌ Regex      | ✅ LSP      |
+| Go to Definition | ✅ LSP   | ❌ Manual     | ✅ LSP      |
+| Find References  | ✅ LSP   | ❌ Grep       | ✅ LSP      |
+| Symbol Outline   | ✅ LSP   | 🟡 Regex      | ✅ LSP      |
+| Code Completion  | ✅ LSP   | ❌ None       | 🚧 Ready    |
+| Feature          | Iris     | OpenCode      | Status      |
+| ---------        | ------   | ----------    | --------    |
+| Type Information | ✅ LSP   | ✅ LSP        | ✅ Complete |
+| Go to Definition | ✅ LSP   | ✅ LSP        | ✅ Complete |
+| Find References  | ✅ LSP   | ✅ LSP        | ✅ Complete |
+| Symbol Outline   | ✅ LSP   | ✅ LSP        | ✅ Complete |
+| Code Completion  | ✅ LSP   | ✅ LSP        | ✅ Complete |
+| Diagnostics      | ✅ LSP   | ❌ None       | 🚧 Ready    |
 
 ## Contributing
 
@@ -340,6 +421,7 @@ To add support for a new language:
 4. Test with the new language
 
 Example for Java:
+
 ```javascript
 case 'java':
   serverProcess = spawn('npx', ['jdtls', '--stdio'], {
