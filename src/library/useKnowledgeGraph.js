@@ -4,8 +4,8 @@
  */
 
 import { useEffect, useCallback } from "react";
-import { knowledgeGraph } from "./knowledgeGraph";
-import { eventBus, Events } from "./eventBus";
+import { knowledgeGraph } from "./knowledgeGraph.js";
+import { eventBus, Events } from "./eventBus.js";
 
 /**
  * Hook to integrate knowledge graph with file operations

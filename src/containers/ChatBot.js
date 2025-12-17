@@ -218,7 +218,10 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceStructure,
             isTauri: isTauri(),
           },
-          { signal: abortSignal }
+          { 
+            signal: abortSignal,
+            timeout: 5 * 60 * 1000 // 5 minutes timeout for long-running operations
+          }
         );
 
         if (isDevelopment) {

@@ -44,6 +44,10 @@ router.post("/chat", async (req, res) => {
   console.log("Message:", req.body.message?.substring(0, 100));
   console.log("FilesInContext:", req.body.filesInContext);
 
+  // Set longer timeout for this specific route (5 minutes)
+  req.setTimeout(5 * 60 * 1000);
+  res.setTimeout(5 * 60 * 1000);
+
   try {
     const {
       message,
