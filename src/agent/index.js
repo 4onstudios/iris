@@ -24,7 +24,13 @@ import applyDiffTool from "./tools/applyDiff.js";
 import findFileContentTool from "./tools/fileContent.js";
 import regexSearchTool from "./tools/regexSearch.js";
 import queryKnowledgeGraphTool from "./tools/queryKnowledgeGraph.js";
+// LSP-based tools for code intelligence
+import getTypeInfoTool from "./tools/getTypeInfo.js";
+import findDefinitionTool from "./tools/findDefinition.js";
+import findReferencesTool from "./tools/findReferences.js";
+import getSymbolsLSPTool from "./tools/getSymbolsLSP.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
+import { lspManager } from "../library/lspManager.js";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -147,6 +153,28 @@ export const createCodingAgent = (
       })
   );
 
+  // LSP-based tools for code intelligence
+  const wrappedGetTypeInfo = wrapTool(getTypeInfoTool, async (p) =>
+    getTypeInfoTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedFindDefinition = wrapTool(findDefinitionTool, async (p) =>
+    findDefinitionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedFindReferences = wrapTool(findReferencesTool, async (p) =>
+    findReferencesTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  const wrappedGetSymbolsLSP = wrapTool(getSymbolsLSPTool, async (p) =>
+    getSymbolsLSPTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+  );
+
+  // Initialize LSP manager with workspace path
+  if (workspacePath) {
+    lspManager.setRootPath(workspacePath);
+  }
+
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
     ...runTerminalCommandTool,
@@ -207,14 +235,63 @@ You have access to a complete development toolkit:
   - More efficient than reading every file
 • \`regexSearch\` - Advanced regex search with intelligent pattern suggestions
   - Use for complex patterns or when grepSearch isn't precise enough
-• \`getSymbols\` - Extract functions, classes, methods, variables from code
+• \`getSymbols\` - Extract functions, classes, methods, variables from code (regex-based)
   - Use AFTER finding file, before reading entire file
-  - More efficient for understanding code structure
+  - Good for quick structure overview
+• \`getSymbolsLSP\` - Extract symbols using Language Server Protocol (LSP) 🚀 NEW
+  - MORE ACCURATE than getSymbols (uses TypeScript/Python language servers)
+  - Returns hierarchical structure with exact locations
+  - Understands language-specific syntax and semantics
+  - Use for TypeScript, JavaScript, Python files
+  - Provides symbol kinds (function, class, interface, etc.)
 • \`queryKnowledgeGraph\` - Get deep code insights from parsed files
   - Use AFTER reading a file to get component analysis, relationships, dependencies
   - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
   - Provides intelligent code context without re-reading files
 </project_understanding>
+
+<code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
+• \`getTypeInfo\` - Get type information at a specific position
+  - Shows type definitions, function signatures, documentation
+  - Requires line and character position (1-based)
+  - Example: {"filePath": "src/app.ts", "line": 42, "character": 15}
+  - Use when you need to understand what type a variable has
+  - More accurate than guessing from context
+• \`findDefinition\` - Go to definition of a symbol
+  - Navigate to where function/class/variable is defined
+  - Traces imports to their source
+  - Returns exact file, line, character with context
+  - Example: {"filePath": "src/index.ts", "line": 10, "character": 8}
+  - Use for tracing code origins and understanding dependencies
+• \`findReferences\` - Find all usages of a symbol
+  - Shows everywhere a function/class/variable is used
+  - Groups by file with context
+  - Essential for impact analysis before refactoring
+  - Example: {"filePath": "src/utils.ts", "line": 5, "character": 16}
+  - Use to understand how code is being used across project
+• \`getSymbolsLSP\` - Get accurate symbol outline via LSP
+  - Hierarchical structure (classes with methods, etc.)
+  - Symbol kinds (Function, Class, Interface, Variable, etc.)
+  - Exact line/character positions
+  - More accurate than regex-based getSymbols
+  - Use for understanding file structure with language-aware parsing
+
+**When to use LSP tools:**
+- TypeScript/JavaScript files: Use LSP tools for accurate type information
+- Python files: Use LSP tools for better symbol detection
+- Need exact locations: LSP provides precise line/character positions
+- Refactoring: Use findReferences to see impact of changes
+- Understanding types: Use getTypeInfo to see TypeScript types, function signatures
+- Code navigation: Use findDefinition to trace code flow
+
+**LSP tool workflow example:**
+1. Find file with searchFiles or grepSearch
+2. Read file to understand general structure
+3. Use getTypeInfo on specific symbols to see types/docs
+4. Use findDefinition to trace where symbols come from
+5. Use findReferences before refactoring to see usage
+6. Use getSymbolsLSP for accurate file outline
+</code_intelligence>
 
 <file_operations>
 • \`readFile\` - Read file contents for analysis, debugging, understanding
@@ -733,7 +810,12 @@ User: "Run the tests"
 → runTerminalCommand with "npm test"
 → **STOP and respond:** "Tests passed. All 15 tests completed successfully."
 
-User: "Fix the error in server.js"
+User  // LSP-based code intelligence tools
+      getTypeInfo: wrappedGetTypeInfo,
+      findDefinition: wrappedFindDefinition,
+      findReferences: wrappedFindReferences,
+      getSymbolsLSP: wrappedGetSymbolsLSP,
+    : "Fix the error in server.js"
 → readFile server.js
 → editFile to fix issue
 → **STOP and respond:** "Fixed the error by correcting the import statement."

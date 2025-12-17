@@ -25,36 +25,40 @@ export const AgentConfigSchema = z.object({
   mode: AgentMode,
   native: z.boolean().default(false),
   hidden: z.boolean().default(false),
-  
+
   // Model configuration
-  model: z.object({
-    providerID: z.string(),
-    modelID: z.string(),
-  }).optional(),
-  
+  model: z
+    .object({
+      providerID: z.string(),
+      modelID: z.string(),
+    })
+    .optional(),
+
   // Behavior settings
   temperature: z.number().min(0).max(2).optional(),
   topP: z.number().min(0).max(1).optional(),
   maxSteps: z.number().int().positive().default(25),
-  
+
   // Tool permissions
   tools: z.record(z.boolean()).default({}),
-  
+
   // Permission system
-  permission: z.object({
-    edit: PermissionLevel.default("allow"),
-    terminal: z.record(z.string(), PermissionLevel).default({ "*": "allow" }),
-    fileRead: PermissionLevel.default("allow"),
-    fileWrite: PermissionLevel.default("allow"),
-    fileDelete: PermissionLevel.default("ask"),
-  }).default({}),
-  
+  permission: z
+    .object({
+      edit: PermissionLevel.default("allow"),
+      terminal: z.record(z.string(), PermissionLevel).default({ "*": "allow" }),
+      fileRead: PermissionLevel.default("allow"),
+      fileWrite: PermissionLevel.default("allow"),
+      fileDelete: PermissionLevel.default("ask"),
+    })
+    .default({}),
+
   // Custom prompt
   prompt: z.string().optional(),
-  
+
   // UI settings
   color: z.string().optional(),
-  
+
   // Additional options
   options: z.record(z.any()).default({}),
 });
@@ -91,7 +95,7 @@ export const BUILTIN_AGENTS = {
     maxSteps: 25,
     color: "#4CAF50",
   },
-  
+
   // Planning agent with restricted permissions
   plan: {
     name: "plan",
@@ -137,7 +141,7 @@ export const BUILTIN_AGENTS = {
 
 You CANNOT modify files or execute commands. Focus on analysis and recommendations.`,
   },
-  
+
   // Research subagent for complex searches
   research: {
     name: "research",
@@ -175,7 +179,7 @@ Your role is to:
 
 Use multiple search strategies to find relevant information. Be thorough but efficient.`,
   },
-  
+
   // Review subagent for code review
   review: {
     name: "review",
@@ -220,7 +224,7 @@ export class AgentRegistry {
     this.agents = new Map();
     this.loadBuiltinAgents();
   }
-  
+
   /**
    * Load built-in agent configurations
    */
@@ -229,7 +233,7 @@ export class AgentRegistry {
       this.register(config);
     }
   }
-  
+
   /**
    * Register a new agent
    */
@@ -238,115 +242,115 @@ export class AgentRegistry {
     this.agents.set(validated.name, validated);
     return validated;
   }
-  
+
   /**
    * Get an agent by name
    */
   get(name) {
     return this.agents.get(name);
   }
-  
+
   /**
    * List all agents
    */
   list(options = {}) {
     const { mode, hideNative } = options;
     let agents = Array.from(this.agents.values());
-    
+
     if (mode) {
-      agents = agents.filter(a => a.mode === mode || a.mode === "all");
+      agents = agents.filter((a) => a.mode === mode || a.mode === "all");
     }
-    
+
     if (hideNative) {
-      agents = agents.filter(a => !a.native);
+      agents = agents.filter((a) => !a.native);
     }
-    
+
     return agents;
   }
-  
+
   /**
    * Get primary agents (can be selected as main agent)
    */
   getPrimaryAgents() {
-    return this.list({ mode: "primary" }).filter(a => !a.hidden);
+    return this.list({ mode: "primary" }).filter((a) => !a.hidden);
   }
-  
+
   /**
    * Get subagents (can be invoked by primary agents)
    */
   getSubagents() {
-    return this.list({ mode: "subagent" }).filter(a => !a.hidden);
+    return this.list({ mode: "subagent" }).filter((a) => !a.hidden);
   }
-  
+
   /**
    * Check if a tool is enabled for an agent
    */
   isToolEnabled(agentName, toolName) {
     const agent = this.get(agentName);
     if (!agent) return false;
-    
+
     // Check explicit tool configuration
     if (toolName in agent.tools) {
       return agent.tools[toolName];
     }
-    
+
     // Default to true if not specified
     return true;
   }
-  
+
   /**
    * Check permission level for an action
    */
   checkPermission(agentName, action, context = {}) {
     const agent = this.get(agentName);
     if (!agent) return "deny";
-    
+
     const { permission } = agent;
-    
+
     switch (action) {
       case "edit":
         return permission.edit;
-        
+
       case "fileRead":
         return permission.fileRead;
-        
+
       case "fileWrite":
         return permission.fileWrite;
-        
+
       case "fileDelete":
         return permission.fileDelete;
-        
+
       case "terminal": {
         const { command } = context;
         if (!command) return "deny";
-        
+
         // Check specific command patterns
         for (const [pattern, level] of Object.entries(permission.terminal)) {
           if (pattern === "*") continue;
-          
+
           // Simple glob matching
           const regex = new RegExp("^" + pattern.replace(/\*/g, ".*") + "$");
           if (regex.test(command)) {
             return level;
           }
         }
-        
+
         // Fall back to wildcard
         return permission.terminal["*"] || "deny";
       }
-      
+
       default:
         return "deny";
     }
   }
-  
+
   /**
    * Merge agent configuration with overrides
    */
   mergeConfig(baseName, overrides) {
     const base = this.get(baseName);
     if (!base) return null;
-    
+
     return AgentConfigSchema.parse({
       ...base,
       ...overrides,

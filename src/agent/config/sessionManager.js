@@ -4,7 +4,7 @@
  * Tracks conversation context, agent state, and execution history
  */
 
-import { eventBus, Events } from '../eventBus';
+import { eventBus, Events } from "../eventBus";
 
 /**
  * Session state
@@ -14,22 +14,22 @@ export class SessionContext {
     this.sessionId = sessionId;
     this.created = Date.now();
     this.lastActivity = Date.now();
-    
+
     // Agent configuration
-    this.agentName = options.agentName || 'build';
+    this.agentName = options.agentName || "build";
     this.model = options.model || null;
-    
+
     // Conversation state
     this.messages = [];
     this.toolCalls = [];
     this.fileAccess = new Map(); // Track accessed files
     this.commandHistory = [];
-    
+
     // Context tracking
     this.workingFiles = new Set(); // Files currently being worked on
     this.relevantFiles = new Set(); // Files relevant to conversation
     this.activeTask = null;
-    
+
     // Metrics
     this.stats = {
       messageCount: 0,
@@ -40,7 +40,7 @@ export class SessionContext {
       tokensUsed: 0,
     };
   }
-  
+
   /**
    * Add a message to the session
    */
@@ -51,13 +51,13 @@ export class SessionContext {
     });
     this.stats.messageCount++;
     this.lastActivity = Date.now();
-    
+
     eventBus.emit(Events.SESSION_MESSAGE, {
       sessionId: this.sessionId,
       message,
     });
   }
-  
+
   /**
    * Record a tool call
    */
@@ -69,30 +69,30 @@ export class SessionContext {
       timestamp: Date.now(),
       success: result.success !== false,
     };
-    
+
     this.toolCalls.push(call);
     this.stats.toolCallCount++;
     this.lastActivity = Date.now();
-    
+
     // Track specific tool usage
     switch (toolName) {
-      case 'readFile':
+      case "readFile":
         this.stats.fileReads++;
         if (params.filePath) {
-          this.trackFileAccess(params.filePath, 'read');
+          this.trackFileAccess(params.filePath, "read");
         }
         break;
-        
-      case 'writeFile':
-      case 'editFile':
+
+      case "writeFile":
+      case "editFile":
         this.stats.fileWrites++;
         if (params.filePath) {
-          this.trackFileAccess(params.filePath, 'write');
+          this.trackFileAccess(params.filePath, "write");
           this.workingFiles.add(params.filePath);
         }
         break;
-        
-      case 'runTerminalCommand':
+
+      case "runTerminalCommand":
         this.stats.commandsExecuted++;
         if (params.command) {
           this.commandHistory.push({
@@ -103,7 +103,7 @@ export class SessionContext {
         }
         break;
     }
-    
+
     eventBus.emit(Events.TOOL_CALL, {
       sessionId: this.sessionId,
       toolName,
@@ -111,7 +111,7 @@ export class SessionContext {
       result,
     });
   }
-  
+
   /**
    * Track file access
    */
@@ -125,22 +125,22 @@ export class SessionContext {
         lastAccess: Date.now(),
       });
     }
-    
+
     const access = this.fileAccess.get(filePath);
     access.lastAccess = Date.now();
-    
-    if (accessType === 'read') {
+
+    if (accessType === "read") {
       access.reads++;
-    } else if (accessType === 'write') {
+    } else if (accessType === "write") {
       access.writes++;
     }
-    
+
     // Mark as relevant if accessed multiple times
     if (access.reads + access.writes > 1) {
       this.relevantFiles.add(filePath);
     }
   }
-  
+
   /**
    * Set active task
    */
@@ -150,17 +150,18 @@ export class SessionContext {
       startTime: Date.now(),
     };
   }
-  
+
   /**
    * Complete active task
    */
   completeTask() {
     if (this.activeTask) {
       this.activeTask.endTime = Date.now();
-      this.activeTask.duration = this.activeTask.endTime - this.activeTask.startTime;
+      this.activeTask.duration =
+        this.activeTask.endTime - this.activeTask.startTime;
     }
   }
-  
+
   /**
    * Get session summary
    */
@@ -178,16 +179,16 @@ export class SessionContext {
       activeTask: this.activeTask,
     };
   }
-  
+
   /**
    * Get context for AI
    */
   getAIContext(options = {}) {
     const { maxMessages = 10, includeToolCalls = false } = options;
-    
+
     // Get recent messages
     const recentMessages = this.messages.slice(-maxMessages);
-    
+
     // Build context
     const context = {
       session: {
@@ -199,18 +200,18 @@ export class SessionContext {
       workingFiles: Array.from(this.workingFiles),
       relevantFiles: Array.from(this.relevantFiles),
     };
-    
+
     if (includeToolCalls) {
       context.recentToolCalls = this.toolCalls.slice(-10);
     }
-    
+
     if (this.activeTask) {
       context.activeTask = this.activeTask;
     }
-    
+
     return context;
   }
-  
+
   /**
    * Export session data
    */
@@ -241,36 +242,38 @@ export class SessionManager {
     this.sessions = new Map();
     this.activeSessionId = null;
   }
-  
+
   /**
    * Create a new session
    */
   createSession(options = {}) {
     const sessionId = options.sessionId || this.generateSessionId();
     const session = new SessionContext(sessionId, options);
-    
+
     this.sessions.set(sessionId, session);
     this.activeSessionId = sessionId;
-    
+
     eventBus.emit(Events.SESSION_CREATED, { sessionId });
-    
+
     return session;
   }
-  
+
   /**
    * Get a session
    */
   getSession(sessionId) {
     return this.sessions.get(sessionId);
   }
-  
+
   /**
    * Get active session
    */
   getActiveSession() {
-    return this.activeSessionId ? this.sessions.get(this.activeSessionId) : null;
+    return this.activeSessionId
+      ? this.sessions.get(this.activeSessionId)
+      : null;
   }
-  
+
   /**
    * Set active session
    */
@@ -281,49 +284,50 @@ export class SessionManager {
     }
     return false;
   }
-  
+
   /**
    * List all sessions
    */
   listSessions() {
-    return Array.from(this.sessions.values()).map(s => s.getSummary());
+    return Array.from(this.sessions.values()).map((s) => s.getSummary());
   }
-  
+
   /**
    * Delete a session
    */
   deleteSession(sessionId) {
     const deleted = this.sessions.delete(sessionId);
-    
+
     if (deleted && this.activeSessionId === sessionId) {
       this.activeSessionId = null;
     }
-    
+
     if (deleted) {
       eventBus.emit(Events.SESSION_DELETED, { sessionId });
     }
-    
+
     return deleted;
   }
-  
+
   /**
    * Clear old sessions
    */
-  clearOldSessions(maxAge = 24 * 60 * 60 * 1000) { // 24 hours
+  clearOldSessions(maxAge = 24 * 60 * 60 * 1000) {
+    // 24 hours
     const now = Date.now();
     const toDelete = [];
-    
+
     for (const [sessionId, session] of this.sessions.entries()) {
       if (now - session.lastActivity > maxAge) {
         toDelete.push(sessionId);
       }
     }
-    
-    toDelete.forEach(id => this.deleteSession(id));
-    
+
+    toDelete.forEach((id) => this.deleteSession(id));
+
     return toDelete.length;
   }
-  
+
   /**
    * Generate session ID
    */

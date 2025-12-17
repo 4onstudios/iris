@@ -46,6 +46,7 @@
     "glob": "^13.0.0",
     "mastra": "^0.18.5",
     "mixpanel-browser": "^2.45.0",
+    "pyright": "^1.1.407",
     "react": "^16.13.0",
     "react-dom": "^16.13.0",
     "react-markdown": "^8.0.7",
@@ -54,6 +55,7 @@
     "react-select": "^5.7.0",
     "react-syntax-highlighter": "^15.5.0",
     "remark-gfm": "^3.0.1",
+    "typescript-language-server": "^4.4.1",
     "web-vitals": "^2.1.4",
     "zod": "^3.25.76"
   },
