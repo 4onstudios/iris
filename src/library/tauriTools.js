@@ -303,7 +303,72 @@ export const tauriTools = {
   },
 
   async searchFiles(args) {
-    const { pattern, filePath, startLine, endLine, cwd } = args;
+    const {
+      pattern,
+      filePath,
+      startLine,
+      endLine,
+      cwd,
+      isWebMode = false,
+    } = args;
+
+    // Web Mode Support
+    if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
+      try {
+        // Helper to search files recursively
+        const searchDir = async (dirHandle, currentPath = "", depth = 0) => {
+          if (depth > 3) return [];
+
+          const matches = [];
+          for await (const entry of dirHandle.values()) {
+            const fullPath = currentPath
+              ? `${currentPath}/${entry.name}`
+              : entry.name;
+
+            // Skip common ignore patterns
+            if (
+              ["node_modules", ".git", "dist", "build"].includes(entry.name)
+            ) {
+              continue;
+            }
+
+            if (entry.kind === "directory") {
+              const subMatches = await searchDir(entry, fullPath, depth + 1);
+              matches.push(...subMatches);
+            } else if (entry.kind === "file") {
+              // Simple pattern matching
+              const matchPattern = pattern
+                .replace(/\*\*/g, ".*")
+                .replace(/\*/g, "[^/]*");
+              const regex = new RegExp(matchPattern);
+
+              if (regex.test(entry.name) || regex.test(fullPath)) {
+                matches.push({
+                  path: fullPath,
+                  relativePath: fullPath,
+                  name: entry.name,
+                });
+              }
+            }
+          }
+          return matches;
+        };
+
+        const files = await searchDir(window.directoryHandle);
+
+        return {
+          success: true,
+          pattern,
+          count: files.length,
+          files,
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: `Web Search Error: ${err.message}`,
+        };
+      }
+    }
 
     // Initialize Tauri imports if needed
     if (!exists) await initTauriImports();
@@ -436,7 +501,81 @@ export const tauriTools = {
       cwd,
       caseSensitive = false,
       maxResults = 100,
+      isWebMode = false,
     } = args;
+
+    // Web Mode Support
+    if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
+      try {
+        const results = [];
+        const searchPattern = caseSensitive
+          ? new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+          : new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+        // Helper to search files recursively
+        const searchInDir = async (dirHandle, currentPath = "", depth = 0) => {
+          if (depth > 3 || results.length >= maxResults) return;
+
+          for await (const entry of dirHandle.values()) {
+            if (results.length >= maxResults) break;
+
+            const fullPath = currentPath
+              ? `${currentPath}/${entry.name}`
+              : entry.name;
+
+            // Skip common ignore patterns
+            if (
+              ["node_modules", ".git", "dist", "build"].includes(entry.name)
+            ) {
+              continue;
+            }
+
+            if (entry.kind === "directory") {
+              await searchInDir(entry, fullPath, depth + 1);
+            } else if (entry.kind === "file") {
+              try {
+                const file = await entry.getFile();
+                const content = await file.text();
+                const lines = content.split("\n");
+
+                const matches = [];
+                lines.forEach((line, index) => {
+                  if (searchPattern.test(line)) {
+                    matches.push({
+                      lineNumber: index + 1,
+                      line: line.trim(),
+                    });
+                  }
+                });
+
+                if (matches.length > 0) {
+                  results.push({
+                    filePath: fullPath,
+                    matches,
+                  });
+                }
+              } catch (err) {
+                // Skip files that can't be read
+              }
+            }
+          }
+        };
+
+        await searchInDir(window.directoryHandle);
+
+        return {
+          success: true,
+          searchText,
+          results,
+          totalMatches: results.reduce((sum, r) => sum + r.matches.length, 0),
+        };
+      } catch (err) {
+        return {
+          success: false,
+          error: `Web Grep Error: ${err.message}`,
+        };
+      }
+    }
 
     try {
       if (!searchText) {

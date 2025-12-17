@@ -200,9 +200,51 @@ const ChatBot = ({ auth, isExpanded }) => {
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
+    // Helper function to extract tool results from conversation history
+    const extractToolResults = (conversationMessages) => {
+      const toolResultsToReturn = [];
+      // Look through conversation history for the last tool execution
+      for (let i = conversationMessages.length - 1; i >= 0; i--) {
+        const msg = conversationMessages[i];
+        if (
+          msg.role === "assistant" &&
+          msg.toolCalls &&
+          msg.toolCalls.length > 0
+        ) {
+          // Found the tool calls - extract results if they exist
+          msg.toolCalls.forEach((tc) => {
+            if (tc && tc.result) {
+              // Tool call structure: {name, args/arguments, result}
+              const toolName = tc.name || tc.function?.name;
+              const toolArgs =
+                tc.args || tc.arguments || tc.function?.arguments;
+
+              if (toolName) {
+                toolResultsToReturn.push({
+                  tool: toolName,
+                  name: toolName,
+                  args:
+                    typeof toolArgs === "string"
+                      ? JSON.parse(toolArgs)
+                      : toolArgs,
+                  result: tc.result,
+                });
+              }
+            }
+          });
+          break;
+        }
+      }
+      return toolResultsToReturn;
+    };
+
     // Build conversation history from existing messages state
     // This maintains context across multiple user interactions (like VS Code)
     let conversationMessages = [];
+
+    // Track if the previous assistant message was waiting for user input
+    // If so, we should NOT trigger clarification detection again for direct responses
+    let previousWasWaitingForInput = false;
 
     // Extract conversation history from messages state
     // Skip the last message (current loading placeholder) and the new user message
@@ -220,7 +262,36 @@ const ChatBot = ({ auth, isExpanded }) => {
           content: msg.message,
           toolCalls: msg.toolCalls || [],
         });
+
+        // Check if this message was waiting for user input
+        // If isComplete is false and it's the last assistant message, it was waiting
+        if (
+          msg.isComplete === false &&
+          msg.toolResults &&
+          msg.toolResults.length > 0
+        ) {
+          previousWasWaitingForInput = true;
+        }
       }
+    }
+
+    // Check if the current user message is a NEW question vs a response to clarification
+    // If it's a new question (contains action verbs, longer message), reset the flag
+    const isNewQuestion =
+      initialMessage.length > 30 ||
+      /\b(add|create|refactor|update|change|fix|build|implement|make|write|generate|show|explain|how|what|why)\b/i.test(
+        initialMessage
+      );
+
+    if (isNewQuestion) {
+      // User is asking a new question, not just responding to file selection
+      // Reset the flag so clarification detection runs normally
+      previousWasWaitingForInput = false;
+      console.log("🆕 Detected new question - clarification detection enabled");
+    } else if (previousWasWaitingForInput) {
+      console.log(
+        "📝 User responding to previous clarification - skipping clarification detection"
+      );
     }
 
     // Add the current user message
@@ -244,6 +315,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     let iterationCount = 0;
     const maxIterations = 10; // Reasonable limit to prevent infinite loops
     let toolResultIterations = 0; // Track iterations after tool results
+    let lastAIResponse = ""; // Track the last valid AI response
 
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
@@ -320,8 +392,13 @@ const ChatBot = ({ auth, isExpanded }) => {
           };
         }
 
-        const aiResponse = response.data.response;
+        let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+
+        // Always track the latest AI response
+        if (aiResponse && aiResponse.trim().length > 0) {
+          lastAIResponse = aiResponse;
+        }
 
         console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
@@ -336,8 +413,103 @@ const ChatBot = ({ auth, isExpanded }) => {
           );
         }
 
+        // Check if previous message contained tool results
+        const previousMessage =
+          conversationMessages[conversationMessages.length - 1];
+        const previousHadToolResults =
+          previousMessage &&
+          previousMessage.role === "user" &&
+          previousMessage.content.includes("Tool execution results:");
+
+        // Track if we're overriding to ask for clarification
+        let needsUserClarification = false;
+
+        // Check if the original user question implies they want to DO something (not just ask about files)
+        const userWantsToAct =
+          /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
+            initialMessage
+          );
+
+        console.log(
+          "🎯 userWantsToAct:",
+          userWantsToAct,
+          "for message:",
+          initialMessage
+        );
+
+        // If agent returns empty/minimal response with tool calls after seeing tool results,
+        // treat it as asking for clarification (Mastra behavior issue)
+        // BUT: Skip this if:
+        // 1. User just responded to a previous clarification request, OR
+        // 2. User's question is just asking ABOUT files (what/show/find/list), not asking to work on them
+        if (
+          !previousWasWaitingForInput && // Don't ask again if user just responded
+          userWantsToAct && // Only ask for clarification if user wants to DO something
+          previousHadToolResults &&
+          toolCalls &&
+          toolCalls.length > 0 &&
+          (!aiResponse || aiResponse.trim().length < 10)
+        ) {
+          console.warn(
+            "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed"
+          );
+          // Override response to be helpful
+          aiResponse =
+            "I found the files. Please let me know which one you'd like me to focus on, or provide more details about what you'd like to do.";
+          lastAIResponse = aiResponse;
+
+          // Clear tool calls so we wait for user input instead of executing them
+          toolCalls.length = 0;
+          console.log("🔧 Cleared tool calls - waiting for user clarification");
+
+          // Add assistant response to history (no tool calls)
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+
+          // STOP immediately and wait for user input
+          // Don't update UI here - let the calling code handle it with waitingForUserInput flag
+          console.log("🛑 STOPPED - Waiting for user input");
+          continueLoop = false;
+          console.groupEnd();
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: true, // Keep interactive - waiting for user to choose
+            toolResults: extractToolResults(conversationMessages),
+          };
+        }
+
         // ✨ Simulate streaming by displaying text progressively
         await simulateStreaming(aiResponse, newMessages, setMessages);
+
+        // Check if agent is asking the user to choose or providing options
+        // Keywords that indicate user input is needed
+        // BUT: Only stop if the user actually wants to DO something (not just asking about files)
+        const isAskingForChoice =
+          needsUserClarification || // We overrode the response to ask for clarification
+          (userWantsToAct && // Only treat as question if user wants to act
+            aiResponse &&
+            (/which (one|file|option|index)/i.test(aiResponse) ||
+              /please (choose|select|specify|clarify|tell me)/i.test(
+                aiResponse
+              ) ||
+              /would you like (me )?to/i.test(aiResponse) ||
+              /do you want/i.test(aiResponse) ||
+              /can you (clarify|specify|tell me)/i.test(aiResponse) ||
+              /\?\s*$/m.test(aiResponse))); // Ends with a question mark
+
+        console.log(
+          "❓ isAskingForChoice:",
+          isAskingForChoice,
+          "needsUserClarification:",
+          needsUserClarification,
+          "userWantsToAct:",
+          userWantsToAct
+        );
 
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
@@ -355,18 +527,39 @@ const ChatBot = ({ auth, isExpanded }) => {
             success: true,
             response: aiResponse,
             conversationHistory: conversationMessages,
+            waitingForUserInput: needsUserClarification, // Keep interactive if asking for clarification
+          };
+        }
+
+        // If agent is asking for user choice/input, STOP and wait for user response
+        if (isAskingForChoice && aiResponse && aiResponse.trim().length > 0) {
+          console.log(
+            "❓ Agent is asking for user input - stopping auto-execution"
+          );
+          console.log("🔧 Tool calls will be held until user responds");
+
+          // Add assistant response to history (with tool calls, but won't execute)
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [], // Don't include tool calls - wait for user to respond
+          });
+
+          continueLoop = false;
+          console.groupEnd();
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: true, // Flag to indicate we're waiting for user
+            toolResults: extractToolResults(conversationMessages),
           };
         }
 
         // Check if we just processed tool results in previous iteration
         // If the last message was tool results and AI responds with more tools, FORCE STOP
-        const previousMessage =
-          conversationMessages[conversationMessages.length - 1];
-        if (
-          previousMessage &&
-          previousMessage.role === "user" &&
-          previousMessage.content.includes("Tool execution results:")
-        ) {
+        // (reusing previousMessage from above)
+        if (previousHadToolResults) {
           toolResultIterations++;
           console.warn(
             `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`
@@ -381,19 +574,47 @@ const ChatBot = ({ auth, isExpanded }) => {
             // Add the assistant response even though it has tool calls
             conversationMessages.push({
               role: "assistant",
-              content:
-                aiResponse || "Tools executed. Please check results above.",
+              content: aiResponse,
               toolCalls: [],
             });
 
             continueLoop = false;
             console.groupEnd();
+
+            // For informational questions, don't wait for user input
+            // Just return the response (the tool results are already shown)
+            const shouldWaitForInput = userWantsToAct; // Only wait if user wants to DO something
+
+            // If AI didn't provide a response, construct one from the tool results for informational questions
+            let finalResponse = aiResponse;
+            if (!finalResponse || finalResponse.trim().length < 10) {
+              if (!userWantsToAct) {
+                // For informational questions, construct a helpful response from the tool results
+                const toolResults = extractToolResults(conversationMessages);
+                if (toolResults.length > 0 && toolResults[0].result?.files) {
+                  const files = toolResults[0].result.files;
+                  const fileList = files.map((f) => `- ${f.path}`).join("\n");
+                  finalResponse = `I found ${files.length} index file${
+                    files.length > 1 ? "s" : ""
+                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
+                } else {
+                  finalResponse =
+                    "Based on the search results above, those are the files found. Let me know if you need more information!";
+                }
+              } else {
+                // For action requests, ask for clarification
+                finalResponse = "Please clarify what you'd like me to do.";
+              }
+            }
+
             return {
               success: true,
-              response:
-                aiResponse ||
-                "Tool execution completed. Check results above for details.",
+              response: finalResponse,
               conversationHistory: conversationMessages,
+              waitingForUserInput: shouldWaitForInput, // Only wait if user wants to act
+              toolResults: shouldWaitForInput
+                ? extractToolResults(conversationMessages)
+                : [], // Only preserve if waiting
             };
           }
         } else {
@@ -577,11 +798,23 @@ const ChatBot = ({ auth, isExpanded }) => {
         // Check if we should continue based on tool results
         const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
         if (allToolsFailed) {
-          console.warn("⚠️ All tools failed - stopping conversation");
-          break;
+          console.warn(
+            "⚠️ All tools failed - letting agent respond to failures"
+          );
+          // Don't break - let the agent see the failures and respond appropriately
         }
 
         console.log("🔄 Continuing conversation with tool results...");
+        console.log(
+          "📊 Current conversation length:",
+          conversationMessages.length
+        );
+        console.log(
+          "🎯 Next iteration will send tool results to agent for final response"
+        );
+
+        // Loop will continue to next iteration
+        // DON'T set continueLoop = false here - let it continue
       } catch (error) {
         console.error("❌ Error in conversation loop:", error);
         console.error("🔍 Error details:");
@@ -598,34 +831,14 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     if (iterationCount >= maxIterations) {
       console.warn("⚠️ Max iterations reached - stopping conversation");
-
-      // Find the last assistant message with actual content
-      for (let i = conversationMessages.length - 1; i >= 0; i--) {
-        if (
-          conversationMessages[i].role === "assistant" &&
-          conversationMessages[i].content &&
-          conversationMessages[i].content.trim().length > 0
-        ) {
-          console.log("📝 Returning last valid assistant response");
-          console.groupEnd();
-          return {
-            success: true,
-            response: conversationMessages[i].content,
-            conversationHistory: conversationMessages,
-          };
-        }
-      }
     }
 
     console.groupEnd();
 
-    const finalMessage = conversationMessages[conversationMessages.length - 1];
+    // Use the last AI response we received (agent always provides a response)
     return {
       success: true,
-      response:
-        finalMessage.role === "assistant" && finalMessage.content
-          ? finalMessage.content
-          : "Tools executed successfully. Check the results above for details.",
+      response: lastAIResponse,
       conversationHistory: conversationMessages,
     };
   };
@@ -895,13 +1108,24 @@ const ChatBot = ({ auth, isExpanded }) => {
         // Don't show tool execution details - keep it clean and human-friendly
         // The AI response already incorporates the tool results naturally
 
+        // If waiting for user input, keep message interactive (not complete)
+        const isWaitingForInput = result.waitingForUserInput === true;
+
+        // Get tool results from the function return value
+        const existingToolResults = result.toolResults || [];
+
+        console.log("✅ AI conversation complete...............");
+        console.log("🎯 isWaitingForInput:", isWaitingForInput);
+        console.log("📦 Tool results to preserve:", existingToolResults.length);
+
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
             message: responseText,
             isUserSubmitted: false,
-            isComplete: true,
+            isComplete: !isWaitingForInput, // Keep interactive if waiting for input
             isLoading: false,
+            toolResults: existingToolResults, // Preserve tool results from return value
           },
         ]);
       } else {

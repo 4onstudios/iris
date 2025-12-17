@@ -193,13 +193,30 @@ router.post("/chat", async (req, res) => {
     }
 
     // Generate response with agent
-    // maxSteps: 1 means get ONE response with tool calls, don't execute them in a loop
-    // The frontend will handle the iterative execution
+    // When tools are executed on frontend (web or Tauri), we need to handle continuation
+    // - If conversation history contains tool results, we want a TEXT RESPONSE, not more tools
+    // - Otherwise, get tool calls and return them to frontend
+
+    // Check if last message contains tool results (indicates continuation after tool execution)
+    const lastMessage = messages[messages.length - 1];
+    const hasToolResults = lastMessage?.content?.includes(
+      "Tool execution results:"
+    );
 
     // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
-    const result = await agent.generate(prompt, {
+    const generateOptions = {
       maxSteps: isWebWorkspace ? 1 : 5,
-    });
+    };
+
+    // If we have tool results, we want final text response without more tool calls
+    // Set maxSteps to 1 and disable tool usage to force text response
+    if (hasToolResults) {
+      generateOptions.maxSteps = 1;
+      // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
+      // and tool results in history, it should provide text response
+    }
+
+    const result = await agent.generate(prompt, generateOptions);
 
     console.log("=== AGENT RESULT ===");
     console.log("Text:", result.text);

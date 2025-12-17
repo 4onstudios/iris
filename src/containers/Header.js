@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
@@ -16,6 +17,7 @@ const Header = ({
   onToggleTerminal,
 }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
+  const { workspaceName, updateWorkspace } = useWorkspace();
 
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
@@ -35,6 +37,39 @@ const Header = ({
         returnTo: window.location.pathname,
       },
     });
+  };
+
+  const onOpenFolder = async () => {
+    try {
+      // Check if File System Access API is supported
+      if (!window.showDirectoryPicker) {
+        alert(
+          "Your browser doesn't support folder access. Please use Chrome, Edge, or Opera 86+."
+        );
+        return;
+      }
+
+      // Open directory picker
+      const directoryHandle = await window.showDirectoryPicker({
+        mode: "readwrite", // Request write permission
+        startIn: "documents",
+      });
+
+      // Store the directory handle globally for tools to use
+      window.directoryHandle = directoryHandle;
+
+      // Update workspace context
+      const folderName = directoryHandle.name;
+      updateWorkspace(`/workspace/${folderName}`, folderName);
+
+      console.log("✅ Folder opened successfully:", folderName);
+      console.log("📂 Directory handle stored in window.directoryHandle");
+    } catch (error) {
+      if (error.name !== "AbortError") {
+        console.error("❌ Failed to open folder:", error);
+        alert(`Failed to open folder: ${error.message}`);
+      }
+    }
   };
 
   return (
@@ -59,7 +94,16 @@ const Header = ({
         <p className="head-links">Selection</p>
         <p className="head-links">View</p>
         <p className="head-links">Go</p>
-        <p className="head-links">Run</p> */}
+        <p{!workspaceName && (
+            <button
+              className="open-folder-btn"
+              onClick={onOpenFolder}
+              title="Open Folder (Web File System Access)"
+            >
+              📁 Open Folder
+            </button>
+          )}
+           className="head-links">Run</p> */}
       </div>
 
       <div className="buttons">

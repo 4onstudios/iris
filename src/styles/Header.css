@@ -41,6 +41,43 @@
   transform: scale(1.05);
 }
 
+.workspace-name {
+  display: flex;
+  align-items: center;
+  padding: 4px 12px;
+  background-color: var(--color-bg-tertiary);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+}
+
+.open-folder-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background-color: var(--color-primary);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.open-folder-btn:hover {
+  background-color: var(--color-primary-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.open-folder-btn:active {
+  transform: translateY(0);
+}
+
 .transparent {
   background-color: transparent !important;
   border-bottom: none;
