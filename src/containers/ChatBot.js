@@ -311,7 +311,8 @@ const ChatBot = ({ auth, isExpanded }) => {
             // Add the assistant response even though it has tool calls
             conversationMessages.push({
               role: "assistant",
-              content: aiResponse || "Tools executed. Please check results above.",
+              content:
+                aiResponse || "Tools executed. Please check results above.",
               toolCalls: [],
             });
 
@@ -319,7 +320,9 @@ const ChatBot = ({ auth, isExpanded }) => {
             console.groupEnd();
             return {
               success: true,
-              response: aiResponse || "Tool execution completed. Check results above for details.",
+              response:
+                aiResponse ||
+                "Tool execution completed. Check results above for details.",
               conversationHistory: conversationMessages,
             };
           }

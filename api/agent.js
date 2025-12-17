@@ -167,6 +167,14 @@ router.post("/chat", async (req, res) => {
     // Construct prompt from history if available to maintain context
     let prompt;
     if (conversationHistory && conversationHistory.length > 0) {
+      // Check if the last message contains tool results
+      const lastMessage = conversationHistory[conversationHistory.length - 1];
+      const hasToolResults =
+        lastMessage &&
+        lastMessage.content &&
+        (lastMessage.content.includes("Tool execution results:") ||
+          lastMessage.content.includes("Tool:"));
+
       // Format history as a transcript
       prompt = conversationHistory
         .map((m) => {
@@ -175,6 +183,11 @@ router.post("/chat", async (req, res) => {
         })
         .join("\n\n");
       prompt += `\n\n${contextInfo}`;
+
+      // If tool results were just provided, explicitly ask for a response
+      if (hasToolResults) {
+        prompt += `\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.`;
+      }
     } else {
       prompt = `${message}${contextInfo}`;
     }
