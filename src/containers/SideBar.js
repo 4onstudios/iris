@@ -11,10 +11,17 @@ import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
 
-const Sidebar = () => {
+const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState("files");
   const [previousTab, setPreviousTab] = useState(null);
+
+  // Sync with parent state
+  useEffect(() => {
+    if (parentExpanded !== undefined && parentExpanded !== isExpanded) {
+      setIsExpanded(parentExpanded);
+    }
+  }, [parentExpanded]);
 
   // Persist sidebar state
   useEffect(() => {
@@ -43,18 +50,25 @@ const Sidebar = () => {
   ];
 
   const handleTabClick = (tabId) => {
+    let newExpanded;
     if (activeTab === tabId && isExpanded) {
       // Clicking the same active tab collapses sidebar
-      setIsExpanded(false);
+      newExpanded = false;
       setPreviousTab(tabId);
     } else if (activeTab === tabId && !isExpanded) {
       // Clicking collapsed active tab expands it
-      setIsExpanded(true);
+      newExpanded = true;
     } else {
       // Switching to different tab
       setActiveTab(tabId);
-      setIsExpanded(true);
+      newExpanded = true;
       setPreviousTab(activeTab);
+    }
+    
+    setIsExpanded(newExpanded);
+    // Notify parent of state change
+    if (onExpandedChange) {
+      onExpandedChange(newExpanded);
     }
   };
 

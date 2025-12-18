@@ -8,6 +8,7 @@ const ResizablePanel = ({
   defaultWidth = 300,
   side = "left",
   storageKey = null,
+  forceWidth = null,
 }) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
@@ -21,6 +22,9 @@ const ResizablePanel = ({
   };
 
   const [width, setWidth] = useState(getSavedWidth());
+  
+  // Use forceWidth if provided
+  const actualWidth = forceWidth !== null ? forceWidth : width;
   const [isDragging, setIsDragging] = useState(false);
   const panelRef = useRef(null);
 
@@ -80,7 +84,7 @@ const ResizablePanel = ({
     <div
       ref={panelRef}
       className={`resizable-panel ${side}`}
-      style={{ width: `${width}px` }}
+      style={{ width: `${actualWidth}px` }}
     >
       <div className="panel-content">{children}</div>
       <div className={`resize-handle ${side}`} onMouseDown={handleMouseDown}>

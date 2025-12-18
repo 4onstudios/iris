@@ -96,15 +96,16 @@ const customTheme = EditorView.baseTheme({
     caretColor: "var(--color-text-primary)",
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
     fontSize: "14px",
+    paddingBottom: "150px",
   },
   ".cm-cursor, .cm-dropCursor": {
     borderLeftColor: "var(--color-text-primary)",
     borderLeftWidth: "2px",
   },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-    {
-      backgroundColor: "rgba(86, 156, 214, 0.35)",
-    },
+  {
+    backgroundColor: "rgba(86, 156, 214, 0.35)",
+  },
   ".cm-activeLine": {
     backgroundColor: "rgba(255, 255, 255, 0.05)",
   },
@@ -125,6 +126,7 @@ const customTheme = EditorView.baseTheme({
   ".cm-scroller": {
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
     lineHeight: "1.5",
+    paddingBottom: "300px",
   },
 });
 
@@ -258,6 +260,7 @@ const CodeEditor = ({
   currentFile,
   onSaveFile,
   onCursorMove,
+  isSidebarVisible,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const editorRef = useRef(null);
@@ -456,6 +459,43 @@ const CodeEditor = ({
     });
   }, [language]);
 
+  // Resize editor when sidebar visibility changes
+  useEffect(() => {
+    if (!editorViewRef.current) return;
+
+    const resizeEditor = () => {
+      if (editorViewRef.current) {
+        // Force a complete remeasure
+        editorViewRef.current.requestMeasure();
+        // Also dispatch a resize event
+        window.dispatchEvent(new Event('resize'));
+      }
+    };
+
+    // Multiple resize attempts with different delays
+    const timer1 = setTimeout(resizeEditor, 50);
+    const timer2 = setTimeout(resizeEditor, 150);
+    const timer3 = setTimeout(resizeEditor, 300);
+
+    return () => {
+      clearTimeout(timer1);
+      clearTimeout(timer2);
+      clearTimeout(timer3);
+    };
+  }, [isSidebarVisible]);
+
+  // Global resize listener for window resize events
+  useEffect(() => {
+    const handleResize = () => {
+      if (editorViewRef.current) {
+        editorViewRef.current.requestMeasure();
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
   const renderPaywall = () => {
     if (isRateLimited) {
       return <RateLimitMessage className="debugPaywall" />;
@@ -568,9 +608,8 @@ const CodeEditor = ({
             {renderPaywall()}
             <div
               ref={editorRef}
-              className={`codeEditor cm6-editor ${
-                isRateLimited ? "blocked" : ""
-              }`}
+              className={`codeEditor cm6-editor ${isRateLimited ? "blocked" : ""
+                }`}
               style={{ height: "100%", width: "100%" }}
             />
           </div>
@@ -624,9 +663,8 @@ const CodeEditor = ({
                 {LANGUAGES.map((lang) => (
                   <div
                     key={lang.value}
-                    className={`language-dropdown-item ${
-                      language.value === lang.value ? "active" : ""
-                    }`}
+                    className={`language-dropdown-item ${language.value === lang.value ? "active" : ""
+                      }`}
                     onClick={() => handleLanguageSelect(lang)}
                   >
                     <span className="language-name">{lang.label}</span>
