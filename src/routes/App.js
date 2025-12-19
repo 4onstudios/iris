@@ -118,7 +118,7 @@ const App = (props) => {
     }, 2500);
 
     return () => clearInterval(intervalId);
-  }, [currentFile?.path, currentFile?.handle?.path]);
+  }, [currentFile?.path, currentFile?.handle?.path, fileContents[currentFile?.path]]);
 
   /* Sync current file with workspace context */
   useEffect(() => {
