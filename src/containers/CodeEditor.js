@@ -96,6 +96,7 @@ const customTheme = EditorView.baseTheme({
     caretColor: "var(--color-text-primary)",
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
     fontSize: "14px",
+    paddingBottom: "150px",
   },
   ".cm-cursor, .cm-dropCursor": {
     borderLeftColor: "var(--color-text-primary)",
@@ -125,6 +126,7 @@ const customTheme = EditorView.baseTheme({
   ".cm-scroller": {
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
     lineHeight: "1.5",
+    paddingBottom: "300px",
   },
 });
 
@@ -258,6 +260,7 @@ const CodeEditor = ({
   currentFile,
   onSaveFile,
   onCursorMove,
+  isSidebarVisible,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const editorRef = useRef(null);
@@ -455,6 +458,41 @@ const CodeEditor = ({
       effects: languageCompartment.current.reconfigure(langMode),
     });
   }, [language]);
+
+  // Resize editor when sidebar visibility changes or container resizes
+  useEffect(() => {
+    if (!editorRef.current || !editorViewRef.current) return;
+
+    const resizeEditor = () => {
+      if (editorViewRef.current) {
+        editorViewRef.current.requestMeasure();
+      }
+    };
+
+    // Use ResizeObserver to detect when resize is actually complete
+    const resizeObserver = new ResizeObserver(() => {
+      // Use requestAnimationFrame to ensure resize happens on next paint
+      requestAnimationFrame(resizeEditor);
+    });
+
+    resizeObserver.observe(editorRef.current);
+
+    return () => {
+      resizeObserver.disconnect();
+    };
+  }, [isSidebarVisible]);
+
+  // Global resize listener for window resize events
+  useEffect(() => {
+    const handleResize = () => {
+      if (editorViewRef.current) {
+        editorViewRef.current.requestMeasure();
+      }
+    };
+
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   const renderPaywall = () => {
     if (isRateLimited) {

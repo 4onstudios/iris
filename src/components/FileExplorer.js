@@ -10,7 +10,7 @@ import {
 } from "../library/fileSystemDB";
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
 import { getFileConfig, isImageFile } from "../library/fileTypes";
-import { Folder, FolderOpen, Refresh, ChevronRight } from "./icons";
+import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 
 const FileExplorer = () => {
   const [expandedFolders, setExpandedFolders] = useState(new Set());
@@ -21,7 +21,7 @@ const FileExplorer = () => {
   const [fileHandleCache, setFileHandleCache] = useState({});
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
-  const { openFile } = useContext(FileContext);
+  const { openFile, closeAllTabs } = useContext(FileContext);
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef(null);
   const isTauriApp = isTauri();
@@ -691,6 +691,10 @@ const FileExplorer = () => {
         });
 
         if (selected && typeof selected === "string") {
+          // Close all open tabs when opening new folder
+          if (closeAllTabs) {
+            closeAllTabs();
+          }
           await loadTauriFolder(selected);
         }
       } catch (err) {
@@ -721,6 +725,10 @@ const FileExplorer = () => {
       });
 
       if (fileStructure) {
+        // Close all open tabs when opening new folder
+        if (closeAllTabs) {
+          closeAllTabs();
+        }
         updateWorkspace(null, null);
         await new Promise((resolve) => setTimeout(resolve, 100));
         await clearPersistedData();

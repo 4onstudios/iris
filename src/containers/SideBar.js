@@ -11,18 +11,31 @@ import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
 
-const Sidebar = () => {
-  const [isExpanded, setIsExpanded] = useState(true);
+const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
   const [activeTab, setActiveTab] = useState("files");
   const [previousTab, setPreviousTab] = useState(null);
 
-  // Persist sidebar state
+  // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
+  const [isExpanded, setIsExpanded] = useState(() => {
+    if (parentExpanded !== undefined) {
+      return parentExpanded;
+    }
+    const savedState = localStorage.getItem("sidebarState");
+    if (savedState) {
+      const { expanded } = JSON.parse(savedState);
+      return expanded;
+    }
+    return true;
+  });
+
+  // Load saved tab from localStorage on mount
   useEffect(() => {
     const savedState = localStorage.getItem("sidebarState");
     if (savedState) {
-      const { expanded, tab } = JSON.parse(savedState);
-      setIsExpanded(expanded);
-      setActiveTab(tab);
+      const { tab } = JSON.parse(savedState);
+      if (tab) {
+        setActiveTab(tab);
+      }
     }
   }, []);
 
@@ -43,18 +56,25 @@ const Sidebar = () => {
   ];
 
   const handleTabClick = (tabId) => {
+    let newExpanded;
     if (activeTab === tabId && isExpanded) {
       // Clicking the same active tab collapses sidebar
-      setIsExpanded(false);
+      newExpanded = false;
       setPreviousTab(tabId);
     } else if (activeTab === tabId && !isExpanded) {
       // Clicking collapsed active tab expands it
-      setIsExpanded(true);
+      newExpanded = true;
     } else {
       // Switching to different tab
       setActiveTab(tabId);
-      setIsExpanded(true);
+      newExpanded = true;
       setPreviousTab(activeTab);
+    }
+
+    setIsExpanded(newExpanded);
+    // Notify parent of state change
+    if (onExpandedChange) {
+      onExpandedChange(newExpanded);
     }
   };
 
@@ -141,7 +161,9 @@ const Sidebar = () => {
               <div className="sidebar-content">
                 <div className="sidebar-title">EXTENSIONS</div>
                 <div className="empty-state">
-                  <div style={{ marginBottom: "8px" }}>No extensions installed</div>
+                  <div style={{ marginBottom: "8px" }}>
+                    No extensions installed
+                  </div>
                   <div style={{ fontSize: "12px", opacity: "0.7" }}>
                     Browse the extension marketplace
                   </div>
