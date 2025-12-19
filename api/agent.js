@@ -95,13 +95,23 @@ router.post("/chat", async (req, res) => {
     if (isWebWorkspace) {
       contextInfo += `
 - **Environment:** Web Browser (File System Access API)
-- **Workspace Name:** ${workspacePath.split("/").pop()}
-- **Tools Available:** All file tools work via File System Access API
+- **Workspace Name:** ${workspacePath.split("/").pop()}`;
+
+      // Include workspace structure if provided
+      if (workspaceStructure) {
+        contextInfo += `
+- **Project Structure:**\n\`\`\`
+${formatDirectoryTree(workspaceStructure)}
+\`\`\``;
+      }
+
+      contextInfo += `
 - **IMPORTANT:** 
-  1. Use \`getWorkspaceInfo\` with \`{"includeTree": true}\` to understand project structure
-  2. Use \`readFile\`, \`grepSearch\`, \`searchFiles\` to explore code
-  3. After getting tool results, ANALYZE and ANSWER the user's question
-  4. DO NOT ask "What would you like to do next?" - provide useful information`;
+  1. The project structure is shown above - you can see all files and folders
+  2. To read file contents, ask the user or use the context provided
+  3. File paths are relative to the workspace root (e.g., 'src/index.js')
+  4. After analyzing available information, ANSWER the user's question directly
+  5. DO NOT ask "What would you like to do next?" - provide useful information`;
     } else {
       contextInfo += `
 - **Root Path:** ${workspacePath}

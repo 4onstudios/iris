@@ -1085,11 +1085,34 @@ const ChatBot = ({ auth, isExpanded }) => {
         filesWithContent.push(...filesInContext);
       }
 
-      // AI will discover workspace structure - using tools
-      const workspaceStructureInfo = null;
-      console.log(
-        "📊 Workspace structure: Will be discovered by AI using tools"
-      );
+      // Get workspace structure if available (for web workspaces)
+      // For filesystem-based workspaces, AI will discover it using tools
+      let workspaceStructureInfo = null;
+      if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
+        // Web workspace - use structure from window if available
+        workspaceStructureInfo = window.workspaceStructure || null;
+        if (workspaceStructureInfo) {
+          console.log(
+            "📊 Using workspace structure from window.workspaceStructure"
+          );
+        } else {
+          console.log("⚠️ Web workspace but no structure available");
+        }
+      } else if (isTauri()) {
+        // Tauri workspace - check for structure
+        workspaceStructureInfo = window.tauriWorkspaceStructure || null;
+        if (workspaceStructureInfo) {
+          console.log(
+            "📊 Using workspace structure from window.tauriWorkspaceStructure"
+          );
+        } else {
+          console.log("⚠️ Tauri workspace but no structure available");
+        }
+      } else {
+        console.log(
+          "📊 Filesystem workspace: AI will discover structure using tools"
+        );
+      }
       console.groupEnd();
 
       console.log("🚀 Starting AI conversation with tool execution...");
