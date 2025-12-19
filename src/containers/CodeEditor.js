@@ -103,9 +103,9 @@ const customTheme = EditorView.baseTheme({
     borderLeftWidth: "2px",
   },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-  {
-    backgroundColor: "rgba(86, 156, 214, 0.35)",
-  },
+    {
+      backgroundColor: "rgba(86, 156, 214, 0.35)",
+    },
   ".cm-activeLine": {
     backgroundColor: "rgba(255, 255, 255, 0.05)",
   },
@@ -459,28 +459,26 @@ const CodeEditor = ({
     });
   }, [language]);
 
-  // Resize editor when sidebar visibility changes
+  // Resize editor when sidebar visibility changes or container resizes
   useEffect(() => {
-    if (!editorViewRef.current) return;
+    if (!editorRef.current || !editorViewRef.current) return;
 
     const resizeEditor = () => {
       if (editorViewRef.current) {
-        // Force a complete remeasure
         editorViewRef.current.requestMeasure();
-        // Also dispatch a resize event
-        window.dispatchEvent(new Event('resize'));
       }
     };
 
-    // Multiple resize attempts with different delays
-    const timer1 = setTimeout(resizeEditor, 50);
-    const timer2 = setTimeout(resizeEditor, 150);
-    const timer3 = setTimeout(resizeEditor, 300);
+    // Use ResizeObserver to detect when resize is actually complete
+    const resizeObserver = new ResizeObserver(() => {
+      // Use requestAnimationFrame to ensure resize happens on next paint
+      requestAnimationFrame(resizeEditor);
+    });
+
+    resizeObserver.observe(editorRef.current);
 
     return () => {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
+      resizeObserver.disconnect();
     };
   }, [isSidebarVisible]);
 
@@ -492,8 +490,8 @@ const CodeEditor = ({
       }
     };
 
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   const renderPaywall = () => {
@@ -608,8 +606,9 @@ const CodeEditor = ({
             {renderPaywall()}
             <div
               ref={editorRef}
-              className={`codeEditor cm6-editor ${isRateLimited ? "blocked" : ""
-                }`}
+              className={`codeEditor cm6-editor ${
+                isRateLimited ? "blocked" : ""
+              }`}
               style={{ height: "100%", width: "100%" }}
             />
           </div>
@@ -663,8 +662,9 @@ const CodeEditor = ({
                 {LANGUAGES.map((lang) => (
                   <div
                     key={lang.value}
-                    className={`language-dropdown-item ${language.value === lang.value ? "active" : ""
-                      }`}
+                    className={`language-dropdown-item ${
+                      language.value === lang.value ? "active" : ""
+                    }`}
                     onClick={() => handleLanguageSelect(lang)}
                   >
                     <span className="language-name">{lang.label}</span>

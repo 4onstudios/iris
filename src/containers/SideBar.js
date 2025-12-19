@@ -12,24 +12,30 @@ import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
-  const [isExpanded, setIsExpanded] = useState(true);
   const [activeTab, setActiveTab] = useState("files");
   const [previousTab, setPreviousTab] = useState(null);
 
-  // Sync with parent state
-  useEffect(() => {
-    if (parentExpanded !== undefined && parentExpanded !== isExpanded) {
-      setIsExpanded(parentExpanded);
+  // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
+  const [isExpanded, setIsExpanded] = useState(() => {
+    if (parentExpanded !== undefined) {
+      return parentExpanded;
     }
-  }, [parentExpanded]);
+    const savedState = localStorage.getItem("sidebarState");
+    if (savedState) {
+      const { expanded } = JSON.parse(savedState);
+      return expanded;
+    }
+    return true;
+  });
 
-  // Persist sidebar state
+  // Load saved tab from localStorage on mount
   useEffect(() => {
     const savedState = localStorage.getItem("sidebarState");
     if (savedState) {
-      const { expanded, tab } = JSON.parse(savedState);
-      setIsExpanded(expanded);
-      setActiveTab(tab);
+      const { tab } = JSON.parse(savedState);
+      if (tab) {
+        setActiveTab(tab);
+      }
     }
   }, []);
 
@@ -64,7 +70,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
       newExpanded = true;
       setPreviousTab(activeTab);
     }
-    
+
     setIsExpanded(newExpanded);
     // Notify parent of state change
     if (onExpandedChange) {
@@ -155,7 +161,9 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
               <div className="sidebar-content">
                 <div className="sidebar-title">EXTENSIONS</div>
                 <div className="empty-state">
-                  <div style={{ marginBottom: "8px" }}>No extensions installed</div>
+                  <div style={{ marginBottom: "8px" }}>
+                    No extensions installed
+                  </div>
                   <div style={{ fontSize: "12px", opacity: "0.7" }}>
                     Browse the extension marketplace
                   </div>
