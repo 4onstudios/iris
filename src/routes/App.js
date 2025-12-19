@@ -115,7 +115,7 @@ const App = (props) => {
       } catch (err) {
         console.error('❌ Error reading file:', err);
       }
-    }, 1000);
+    }, 2500);
 
     return () => clearInterval(intervalId);
   }, [currentFile?.path, currentFile?.handle?.path]);
