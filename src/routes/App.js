@@ -85,40 +85,49 @@ const App = (props) => {
   // Knowledge graph integration
   const { parseFile, getCodeSummary } = useKnowledgeGraph();
 
+  // Ref to track current file content without triggering re-renders
+  const fileContentsRef = useRef(fileContents);
+
+  // Keep ref in sync with state
+  useEffect(() => {
+    fileContentsRef.current = fileContents;
+  }, [fileContents]);
+
   // Simple file polling for auto-reload
   useEffect(() => {
     if (!isTauri() || !currentFile?.handle?.isTauri) return;
 
-    console.log('🔍 Setting up file polling for:', currentFile.handle.path);
-    
+    console.log("🔍 Setting up file polling for:", currentFile.handle.path);
+
     const intervalId = setInterval(async () => {
       try {
-        const { readTextFile } = await tauriImport('@tauri-apps/api/fs');
+        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
         const diskContent = await readTextFile(currentFile.handle.path);
-        const currentContent = fileContents[currentFile.path] || '';
-        
+        // Use ref to get current content, avoiding stale closure
+        const currentContent = fileContentsRef.current[currentFile.path] || "";
+
         if (diskContent !== currentContent) {
-          console.log('📝 File content changed, reloading...');
-          
-          setFileContents(prev => ({
+          console.log("📝 File content changed, reloading...");
+
+          setFileContents((prev) => ({
             ...prev,
-            [currentFile.path]: diskContent
+            [currentFile.path]: diskContent,
           }));
-          
-          setState(prev => ({
+
+          setState((prev) => ({
             ...prev,
-            code: diskContent.split('\n')
+            code: diskContent.split("\n"),
           }));
-          
-          console.log('✅ File reloaded automatically');
+
+          console.log("✅ File reloaded automatically");
         }
       } catch (err) {
-        console.error('❌ Error reading file:', err);
+        console.error("❌ Error reading file:", err);
       }
     }, 2500);
 
     return () => clearInterval(intervalId);
-  }, [currentFile?.path, currentFile?.handle?.path, fileContents[currentFile?.path]]);
+  }, [currentFile?.path, currentFile?.handle?.path]);
 
   /* Sync current file with workspace context */
   useEffect(() => {
@@ -158,7 +167,7 @@ const App = (props) => {
         // Handle Tauri vs Web differently
         if (isTauri()) {
           console.log("🖥️ Tauri mode - restoring files from paths");
-          
+
           const restoredContents = {};
           const restoredHandles = {};
           const updatedTabs = [];
@@ -168,12 +177,14 @@ const App = (props) => {
             try {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
-              
+
               let content;
               if (isImageFile(tab.name)) {
                 content = null;
               } else {
-                const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs"
+                );
                 content = await readTextFile(tab.path);
               }
 
@@ -207,13 +218,15 @@ const App = (props) => {
           const allTabs = [...updatedTabs, ...failedTabs];
           if (allTabs.length > 0) {
             setOpenTabs(allTabs);
-            console.log(`✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`);
+            console.log(
+              `✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`
+            );
 
             if (persistedData.activeTab && !activeTab) {
               setActiveTab(persistedData.activeTab);
             }
           }
-          
+
           setIsRestoringFiles(false);
           return;
         }
@@ -237,7 +250,10 @@ const App = (props) => {
           return;
         }
 
-        console.log("🌐 Web mode - directory handle loaded:", directoryHandle.name);
+        console.log(
+          "🌐 Web mode - directory handle loaded:",
+          directoryHandle.name
+        );
 
         // Verify permission
         let permission = await directoryHandle.queryPermission({
@@ -749,7 +765,7 @@ const App = (props) => {
         console.log("Loading content for tab:", path);
 
         let content;
-        
+
         // Handle Tauri files
         if (tab.handle.isTauri) {
           if (isImageFile(tab.name)) {
@@ -766,7 +782,7 @@ const App = (props) => {
           }
 
           const fileData = await tab.handle.getFile();
-          
+
           if (isImageFile(tab.name)) {
             content = null; // Don't read images as text
           } else {
@@ -796,7 +812,7 @@ const App = (props) => {
           // For Tauri, just try to read the file directly
           try {
             console.log("🔄 Attempting to re-read Tauri file...");
-            
+
             let content;
             if (isImageFile(tab.name)) {
               content = null;
@@ -806,7 +822,7 @@ const App = (props) => {
             }
 
             const handle = { path, isTauri: true };
-            
+
             // Update tab with handle
             const updatedTabs = openTabs.map((t) =>
               t.path === path ? { ...t, handle } : t
@@ -841,7 +857,9 @@ const App = (props) => {
               let currentHandle = directoryHandle;
 
               for (let i = 0; i < parts.length - 1; i++) {
-                currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+                currentHandle = await currentHandle.getDirectoryHandle(
+                  parts[i]
+                );
               }
 
               const fileName = parts[parts.length - 1];
@@ -1221,14 +1239,35 @@ const App = (props) => {
     <ObservabilityProvider>
       <AgentProvider>
         <FileContext.Provider
-          value={{ openFile, currentFile, saveCurrentFile, closeAllTabs: () => {
-            setOpenTabs([]);
-            setActiveTab(null);
-            setCurrentFile(null);
-            setFileContents({});
-            setFileHandles({});
-            setState(prev => ({ ...prev, code: ["# Paste your code here"] }));
-          }}}
+          value={{
+            openFile,
+            currentFile,
+            saveCurrentFile,
+            closeAllTabs: () => {
+              // Clean up all blob URLs before clearing tabs
+              openTabs.forEach((tab) => {
+                if (tab.blobUrl) {
+                  console.log(`🧹 Revoking blob URL for ${tab.name}`);
+                  URL.revokeObjectURL(tab.blobUrl);
+
+                  // Remove from tracking set
+                  if (window.blobUrls) {
+                    window.blobUrls.delete(tab.blobUrl);
+                  }
+                }
+              });
+
+              setOpenTabs([]);
+              setActiveTab(null);
+              setCurrentFile(null);
+              setFileContents({});
+              setFileHandles({});
+              setState((prev) => ({
+                ...prev,
+                code: ["# Paste your code here"],
+              }));
+            },
+          }}
         >
           <div className="app">
             <Header
@@ -1255,7 +1294,7 @@ const App = (props) => {
                     storageKey="sidebar"
                     forceWidth={isSidebarPanelExpanded ? null : 48}
                   >
-                    <Sidebar 
+                    <Sidebar
                       isExpanded={isSidebarPanelExpanded}
                       onExpandedChange={(expanded) => {
                         setIsSidebarPanelExpanded(expanded);

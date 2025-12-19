@@ -22,7 +22,7 @@ const ResizablePanel = ({
   };
 
   const [width, setWidth] = useState(getSavedWidth());
-  
+
   // Use forceWidth if provided
   const actualWidth = forceWidth !== null ? forceWidth : width;
   const [isDragging, setIsDragging] = useState(false);
@@ -76,6 +76,9 @@ const ResizablePanel = ({
   }, [isDragging, minWidth, maxWidth, side]);
 
   const handleMouseDown = (e) => {
+    // Disable resizing when forceWidth is set
+    if (forceWidth !== null) return;
+
     e.preventDefault();
     setIsDragging(true);
   };
@@ -87,7 +90,13 @@ const ResizablePanel = ({
       style={{ width: `${actualWidth}px` }}
     >
       <div className="panel-content">{children}</div>
-      <div className={`resize-handle ${side}`} onMouseDown={handleMouseDown}>
+      <div
+        className={`resize-handle ${side} ${
+          forceWidth !== null ? "disabled" : ""
+        }`}
+        onMouseDown={handleMouseDown}
+        style={{ cursor: forceWidth !== null ? "default" : "col-resize" }}
+      >
         <div className="resize-handle-bar" />
       </div>
     </div>
