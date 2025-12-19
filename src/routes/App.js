@@ -214,17 +214,13 @@ const App = (props) => {
           setFileContents(restoredContents);
           setFileHandles(restoredHandles);
 
-          // Show all tabs (including failed ones)
-          const allTabs = [...updatedTabs, ...failedTabs];
+          // Show only successfully restored tabs
+          const allTabs = [...updatedTabs];
           if (allTabs.length > 0) {
             setOpenTabs(allTabs);
             console.log(
               `✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`
             );
-
-            if (persistedData.activeTab && !activeTab) {
-              setActiveTab(persistedData.activeTab);
-            }
           }
 
           setIsRestoringFiles(false);
