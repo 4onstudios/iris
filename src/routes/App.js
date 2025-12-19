@@ -208,10 +208,6 @@ const App = (props) => {
           if (allTabs.length > 0) {
             setOpenTabs(allTabs);
             console.log(`✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`);
-
-            if (persistedData.activeTab && !activeTab) {
-              setActiveTab(persistedData.activeTab);
-            }
           }
           
           setIsRestoringFiles(false);
