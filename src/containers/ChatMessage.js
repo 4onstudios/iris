@@ -7,6 +7,7 @@ import Spinner from "../components/Spinner";
 import DiffSummary, { DiffSummaryGroup } from "../components/DiffSummary";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
+import { eventBus, Events } from "../library/eventBus";
 
 import { Refresh } from "../components/icons";
 
@@ -197,6 +198,9 @@ const ChatMessage = ({
                 onContinueAction("Revert changes", diff);
               }
             }}
+            onOpenDiffTab={(diffData) => {
+              eventBus.emit(Events.OPEN_DIFF_TAB, diffData);
+            }}
           />
         );
       }
@@ -217,6 +221,9 @@ const ChatMessage = ({
             if (onContinueAction) {
               onContinueAction("Revert changes", diff);
             }
+          },
+          onOpenDiffTab: (diffData) => {
+            eventBus.emit(Events.OPEN_DIFF_TAB, diffData);
           },
         }));
 

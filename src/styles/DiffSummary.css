@@ -44,11 +44,34 @@
   white-space: nowrap;
 }
 
+.diff-header-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .diff-stats {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-shrink: 0;
+}
+
+.open-diff-tab-btn {
+  padding: 4px 8px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: 14px;
+  transition: all 0.2s;
+}
+
+.open-diff-tab-btn:hover {
+  background-color: var(--color-accent-blue);
+  color: white;
+  border-color: var(--color-accent-blue);
 }
 
 .lines-added {

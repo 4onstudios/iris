@@ -1,11 +1,10 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
-import { useWorkspace } from "../contexts/WorkspaceContext";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
-import { AiAgent, Menu, Terminal } from "../components/icons";
+import { AiAgent, Menu, Terminal, Settings } from "../components/icons";
 
 import "../styles/Header.css";
 
@@ -15,61 +14,21 @@ const Header = ({
   onToggleSidebar,
   onToggleObservability,
   onToggleTerminal,
+  onToggleSettings,
 }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
-  const { workspaceName, updateWorkspace } = useWorkspace();
 
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
   };
-  const onLogIn = () => {
+
+  const onLogin = () => {
     loginWithRedirect({
       screen_hint: "signup",
       appState: {
         returnTo: window.location.pathname,
       },
     });
-  };
-  const onSignUp = () => {
-    loginWithRedirect({
-      screen_hint: "signup",
-      appState: {
-        returnTo: window.location.pathname,
-      },
-    });
-  };
-
-  const onOpenFolder = async () => {
-    try {
-      // Check if File System Access API is supported
-      if (!window.showDirectoryPicker) {
-        alert(
-          "Your browser doesn't support folder access. Please use Chrome, Edge, or Opera 86+."
-        );
-        return;
-      }
-
-      // Open directory picker
-      const directoryHandle = await window.showDirectoryPicker({
-        mode: "readwrite", // Request write permission
-        startIn: "documents",
-      });
-
-      // Store the directory handle globally for tools to use
-      window.directoryHandle = directoryHandle;
-
-      // Update workspace context
-      const folderName = directoryHandle.name;
-      updateWorkspace(`/workspace/${folderName}`, folderName);
-
-      console.log("✅ Folder opened successfully:", folderName);
-      console.log("📂 Directory handle stored in window.directoryHandle");
-    } catch (error) {
-      if (error.name !== "AbortError") {
-        console.error("❌ Failed to open folder:", error);
-        alert(`Failed to open folder: ${error.message}`);
-      }
-    }
   };
 
   return (
@@ -89,20 +48,20 @@ const Header = ({
             <img src="./images/logo.png" />
           </Link>
         </div>
-        {!workspaceName && (
-          <button
-            className="open-folder-btn"
-            onClick={onOpenFolder}
-            title="Open Folder (Web File System Access)"
-          >
-            📁 Open Folder
-          </button>
-        )}
       </div>
 
       <div className="buttons">
         <div className="linkButtons">
           <ThemeToggle />
+          {onToggleSettings && (
+            <button
+              className="settings-toggle-btn"
+              onClick={onToggleSettings}
+              title="Settings (⌘, / Ctrl+,)"
+            >
+              <Settings width={18} height={18} />
+            </button>
+          )}
           {onToggleTerminal && (
             <button
               className="terminal-toggle-btn"
@@ -138,10 +97,10 @@ const Header = ({
             </Button>
           ) : (
             <>
-              <Button id="signUpButton" isPrimary onClick={onSignUp}>
+              <Button id="signUpButton" isPrimary onClick={onLogin}>
                 Sign up
               </Button>
-              <Button isPrimary={false} onClick={onLogIn}>
+              <Button isPrimary={false} onClick={onLogin}>
                 Log in
               </Button>
             </>
@@ -154,11 +113,9 @@ const Header = ({
             Logout
           </Button>
         ) : (
-          <>
-            <Button isPrimary={false} onClick={onLogIn}>
-              Log in
-            </Button>
-          </>
+          <Button isPrimary={false} onClick={onLogin}>
+            Log in
+          </Button>
         )}
       </div>
     </div>

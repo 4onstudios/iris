@@ -1,12 +1,6 @@
 import React, { useState, useEffect } from "react";
 import "../styles/SideBar.css";
-import {
-  Files,
-  PullRequest,
-  Integrate,
-  Settings,
-  Activity,
-} from "../components/icons";
+import { Files, PullRequest, Integrate, Activity } from "../components/icons";
 import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
@@ -52,7 +46,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
     { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Integrate, label: "Extensions" },
-    { id: "settings", icon: Settings, label: "Settings" },
   ];
 
   const handleTabClick = (tabId) => {

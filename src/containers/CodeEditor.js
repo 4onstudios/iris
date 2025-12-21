@@ -271,7 +271,51 @@ const CodeEditor = ({
   const [totalLines, setTotalLines] = useState(0);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const [showRuler, setShowRuler] = useState(false);
+  const [isModified, setIsModified] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const languageDropdownRef = useRef(null);
+  const initialContentRef = useRef(null);
+  const autoSaveTimeoutRef = useRef(null);
+
+  // Load auto-save settings
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
+  const [autoSaveDelay, setAutoSaveDelay] = useState(2000);
+
+  useEffect(() => {
+    // Load settings from localStorage
+    const loadAutoSaveSettings = () => {
+      try {
+        const enabled = localStorage.getItem("settings.autoSave");
+        const delay = localStorage.getItem("settings.autoSaveDelay");
+
+        if (enabled !== null) {
+          setAutoSaveEnabled(JSON.parse(enabled));
+        }
+        if (delay !== null) {
+          setAutoSaveDelay(parseInt(delay));
+        }
+      } catch (err) {
+        console.error("Error loading auto-save settings:", err);
+      }
+    };
+
+    loadAutoSaveSettings();
+
+    // Listen for settings changes
+    const handleSettingsChange = (event) => {
+      const { key, value } = event.detail;
+      if (key === "autoSave") {
+        setAutoSaveEnabled(value);
+      } else if (key === "autoSaveDelay") {
+        setAutoSaveDelay(value);
+      }
+    };
+
+    window.addEventListener("settingsChanged", handleSettingsChange);
+    return () => {
+      window.removeEventListener("settingsChanged", handleSettingsChange);
+    };
+  }, []);
 
   // Handle language selection from status bar
   const handleLanguageSelect = (lang) => {
@@ -360,6 +404,41 @@ const CodeEditor = ({
       if (update.docChanged && onChange) {
         const newCode = update.state.doc.toString();
         onChange(null, null, newCode);
+
+        // Track modifications
+        if (initialContentRef.current !== null) {
+          const isModifiedNow = newCode !== initialContentRef.current;
+          setIsModified(isModifiedNow);
+
+          // Auto-save if enabled
+          if (
+            autoSaveEnabled &&
+            isModifiedNow &&
+            currentFile?.handle &&
+            onSaveFile
+          ) {
+            // Clear previous timeout
+            if (autoSaveTimeoutRef.current) {
+              clearTimeout(autoSaveTimeoutRef.current);
+            }
+
+            // Set new timeout for auto-save
+            autoSaveTimeoutRef.current = setTimeout(async () => {
+              console.log("🔄 Auto-saving file...");
+              setIsSaving(true);
+              try {
+                await onSaveFile();
+                setIsModified(false);
+                initialContentRef.current = newCode;
+                console.log("✅ Auto-save successful");
+              } catch (err) {
+                console.error("❌ Auto-save failed:", err);
+              } finally {
+                setIsSaving(false);
+              }
+            }, autoSaveDelay);
+          }
+        }
       }
     });
 
@@ -421,6 +500,10 @@ const CodeEditor = ({
 
     return () => {
       view.destroy();
+      // Clean up auto-save timeout
+      if (autoSaveTimeoutRef.current) {
+        clearTimeout(autoSaveTimeoutRef.current);
+      }
     };
   }, []); // Only run on mount
 
@@ -440,8 +523,21 @@ const CodeEditor = ({
           insert: newCode,
         },
       });
+
+      // Update initial content reference when file changes
+      initialContentRef.current = newCode;
+      setIsModified(false);
     }
   }, [code]);
+
+  // Track when a new file is opened
+  useEffect(() => {
+    if (currentFile) {
+      const newCode = Array.isArray(code) ? code.join("\n") : code || "";
+      initialContentRef.current = newCode;
+      setIsModified(false);
+    }
+  }, [currentFile?.path]);
 
   // Update language mode when language changes
   useEffect(() => {
@@ -557,13 +653,35 @@ const CodeEditor = ({
           <div className="codeEditorHeader">
             {currentFile && (
               <div className="current-file-info">
-                <span className="file-path">{currentFile.path}</span>
+                <span className="file-path">
+                  {currentFile.path}
+                  {isModified && <span className="modified-indicator"> ●</span>}
+                </span>
                 <button
-                  className="save-button"
-                  onClick={onSaveFile}
-                  title="Save File (Ctrl+S)"
+                  className={`save-button ${isModified ? "modified" : ""} ${
+                    isSaving ? "saving" : ""
+                  }`}
+                  onClick={async () => {
+                    setIsSaving(true);
+                    try {
+                      await onSaveFile();
+                      setIsModified(false);
+                      initialContentRef.current =
+                        editorViewRef.current.state.doc.toString();
+                    } finally {
+                      setIsSaving(false);
+                    }
+                  }}
+                  title={`Save File (${
+                    navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
+                  }+S)`}
+                  disabled={!isModified || isSaving}
                 >
-                  💾 Save
+                  {isSaving
+                    ? "💾 Saving..."
+                    : isModified
+                    ? "💾 Save*"
+                    : "💾 Saved"}
                 </button>
               </div>
             )}

@@ -145,6 +145,7 @@ export const Events = {
   THEME_CHANGE: "ui:theme:change",
   PANEL_TOGGLE: "ui:panel:toggle",
   TAB_SWITCH: "ui:tab:switch",
+  OPEN_DIFF_TAB: "ui:diff:open",
 
   // Agent events
   AGENT_START: "agent:start",

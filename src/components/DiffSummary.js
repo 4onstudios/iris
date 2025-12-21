@@ -12,6 +12,7 @@ const DiffSummary = ({
   diffContent,
   onAccept,
   onReject,
+  onOpenDiffTab,
   showActions = true,
 }) => {
   const [expanded, setExpanded] = useState(false);
@@ -32,6 +33,20 @@ const DiffSummary = ({
     setExpanded(!expanded);
   };
 
+  const handleOpenInTab = (e) => {
+    e.stopPropagation();
+    if (onOpenDiffTab) {
+      onOpenDiffTab({
+        filePath,
+        diffContent,
+        linesAdded,
+        linesRemoved,
+        onAccept,
+        onReject,
+      });
+    }
+  };
+
   return (
     <div className="diff-summary">
       <div className="diff-header" onClick={toggleExpand}>
@@ -39,10 +54,23 @@ const DiffSummary = ({
           <span className="expand-icon">{expanded ? "▼" : "▶"}</span>
           <span className="file-path">{filePath}</span>
         </div>
-        <div className="diff-stats">
-          {linesAdded > 0 && <span className="lines-added">+{linesAdded}</span>}
-          {linesRemoved > 0 && (
-            <span className="lines-removed">-{linesRemoved}</span>
+        <div className="diff-header-right">
+          <div className="diff-stats">
+            {linesAdded > 0 && (
+              <span className="lines-added">+{linesAdded}</span>
+            )}
+            {linesRemoved > 0 && (
+              <span className="lines-removed">-{linesRemoved}</span>
+            )}
+          </div>
+          {onOpenDiffTab && (
+            <button
+              className="open-diff-tab-btn"
+              onClick={handleOpenInTab}
+              title="Open in diff viewer"
+            >
+              ⧉
+            </button>
           )}
         </div>
       </div>

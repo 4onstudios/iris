@@ -187,6 +187,172 @@ const ChatBot = ({ auth, isExpanded }) => {
     ]);
   };
 
+  // Execute pending tool calls and continue conversation with reset maxSteps
+  const executeToolCallsAndContinue = async (
+    toolCalls,
+    conversationHistory,
+    abortSignal
+  ) => {
+    console.log("🔄 Executing pending tool calls and continuing...");
+
+    // Execute the pending tool calls using the same logic as handleAIConversationWithTools
+    let toolResults = [];
+    for (const toolCall of toolCalls) {
+      const { name, args } = toolCall;
+
+      try {
+        console.log(`🛠️ Executing: ${name}`);
+
+        let result;
+        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
+
+        if (shouldExecuteLocally && tauriTools[name]) {
+          const isWebMode =
+            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
+            (typeof window !== "undefined" && window.directoryHandle);
+
+          const enhancedArgs = {
+            ...(args || {}),
+            isWebMode,
+          };
+
+          // For getWorkspaceInfo, use workspaceRoot if needed
+          if (
+            name === "getWorkspaceInfo" &&
+            workspaceRoot &&
+            !enhancedArgs.workspacePath
+          ) {
+            enhancedArgs.workspacePath = workspaceRoot;
+          }
+
+          result = await tauriTools[name](enhancedArgs);
+        } else {
+          result = {
+            success: false,
+            error: `Tool ${name} is not available for execution`,
+          };
+        }
+
+        toolResults.push({
+          tool: name,
+          name: name,
+          args,
+          result,
+        });
+      } catch (error) {
+        console.error(`❌ Error executing ${name}:`, error);
+        toolResults.push({
+          tool: name,
+          name: name,
+          args,
+          result: `Error: ${error.message}`,
+        });
+      }
+    }
+
+    // Format tool results for the conversation
+    const toolResultsText = toolResults
+      .map((tr) => {
+        const resultStr =
+          typeof tr.result === "object"
+            ? JSON.stringify(tr.result, null, 2)
+            : String(tr.result);
+        return `**Tool:** ${tr.name}\n**Args:** ${JSON.stringify(
+          tr.args,
+          null,
+          2
+        )}\n**Result:**\n\`\`\`\n${resultStr}\n\`\`\``;
+      })
+      .join("\n\n");
+
+    // Build conversation with tool results
+    const conversationMessages = conversationHistory
+      .filter((msg) => !msg.isMaxStepsPrompt && !msg.isLoading) // Exclude the max steps prompt and loading messages
+      .map((msg) => {
+        if (msg.isUserSubmitted) {
+          return { role: "user", content: msg.message };
+        } else if (msg.message) {
+          return {
+            role: "assistant",
+            content: msg.message,
+            toolCalls: msg.toolCalls || [],
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    // Add tool results to conversation
+    conversationMessages.push({
+      role: "user",
+      content: `Tool execution results:\n\n${toolResultsText}\n\nPlease analyze these results and continue with your task.`,
+    });
+
+    // Continue the conversation with maxSteps reset to 25
+    const response = await axios.post(
+      "/api/agent/chat",
+      {
+        message: conversationMessages[conversationMessages.length - 1].content,
+        conversationHistory: conversationMessages,
+        modelId: selectedModel,
+        filesInContext,
+        workspaceRoot,
+        workspaceStructure: window.workspaceStructure,
+        isTauri: isTauri(),
+        maxSteps: 25, // Reset to 25
+      },
+      {
+        signal: abortSignal,
+        timeout: 5 * 60 * 1000,
+      }
+    );
+
+    if (!response.data.success) {
+      throw new Error(response.data.error || "Unknown error");
+    }
+
+    const aiResponse = response.data.response;
+    const newToolCalls = response.data.toolCalls || [];
+    const maxStepsReached = response.data.maxStepsReached || false;
+
+    // Update messages with AI response
+    setMessages((prev) => {
+      const updated = [...prev];
+      updated[updated.length - 1] = {
+        message: aiResponse,
+        isUserSubmitted: false,
+        isComplete: !maxStepsReached,
+        isLoading: false,
+        toolCalls: newToolCalls,
+      };
+      return updated;
+    });
+
+    // If there are new tool calls, check if max steps reached again
+    if (newToolCalls.length > 0 && maxStepsReached) {
+      // Max steps reached again, prompt user again
+      const continueMessage = `🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*`;
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          message: continueMessage,
+          isUserSubmitted: false,
+          isComplete: false,
+          timestamp: new Date().toISOString(),
+          isMaxStepsPrompt: true,
+          pendingToolCalls: newToolCalls,
+        },
+      ]);
+    } else if (newToolCalls.length > 0) {
+      // Continue executing tools through the normal flow
+      // This will be handled by the next iteration of handleAIConversationWithTools
+      console.log("🔄 More tool calls to execute, continuing...");
+    }
+
+    return { success: true };
+  };
+
   // Add this function to handle iterative AI conversations with tool execution
   const handleAIConversationWithTools = async (
     initialMessage,
@@ -348,6 +514,17 @@ const ChatBot = ({ auth, isExpanded }) => {
 
       try {
         // Streaming disabled for now - use standard axios request
+        // Get maxSteps from settings
+        let maxSteps = 25; // Default
+        try {
+          const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
+          if (savedMaxSteps) {
+            maxSteps = parseInt(savedMaxSteps);
+          }
+        } catch (err) {
+          console.warn("Could not load agentMaxSteps setting:", err);
+        }
+
         const response = await axios.post(
           "/api/agent/chat",
           {
@@ -359,6 +536,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceRoot,
             workspaceStructure,
             isTauri: isTauri(),
+            maxSteps, // Send maxSteps from settings
           },
           {
             signal: abortSignal,
@@ -394,6 +572,9 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+        const maxStepsReached = response.data.maxStepsReached || false;
+        const stepsUsed = response.data.stepsUsed || 0;
+        const maxStepsLimit = response.data.maxSteps || maxSteps;
 
         // Always track the latest AI response
         if (aiResponse && aiResponse.trim().length > 0) {
@@ -403,6 +584,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
         console.log("🔧 Tool Calls Details:", toolCalls);
+        console.log(
+          `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`
+        );
 
         // Warn if too many tool calls in single response
         if (toolCalls && toolCalls.length > 8) {
@@ -411,6 +595,44 @@ const ChatBot = ({ auth, isExpanded }) => {
             toolCalls.length,
             "tools - this may indicate looping"
           );
+        }
+
+        // If max steps reached and there are tool calls pending, prompt user to continue
+        if (maxStepsReached && toolCalls.length > 0) {
+          console.log("⚠️ Max steps reached with pending tool calls");
+
+          // Add AI response if available
+          if (aiResponse && aiResponse.trim().length > 0) {
+            // Update last message with AI response
+            setMessages((prev) => {
+              const updated = [...prev];
+              updated[updated.length - 1] = {
+                message: aiResponse,
+                isUserSubmitted: false,
+                isComplete: false,
+                timestamp: new Date().toISOString(),
+              };
+              return updated;
+            });
+          }
+
+          // Prompt user to continue
+          const continueMessage = `🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*`;
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              message: continueMessage,
+              isUserSubmitted: false,
+              isComplete: false,
+              timestamp: new Date().toISOString(),
+              isMaxStepsPrompt: true, // Mark this as a special prompt
+              pendingToolCalls: toolCalls, // Store tool calls to execute if user says yes
+            },
+          ]);
+
+          setIsGenerating(false);
+          return { success: true, needsContinuation: true };
         }
 
         // Check if previous message contained tool results
@@ -889,6 +1111,83 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
 
     console.log("✅ User authenticated - proceeding...");
+
+    // Check if the previous message was a max steps prompt
+    const lastMessage = messages[messages.length - 1];
+    const isMaxStepsPrompt = lastMessage?.isMaxStepsPrompt;
+    const pendingToolCalls = lastMessage?.pendingToolCalls;
+
+    // Check if user wants to continue after max steps reached
+    if (
+      isMaxStepsPrompt &&
+      /^(yes|y|continue|ok|proceed)$/i.test(message.trim())
+    ) {
+      console.log("🔄 User wants to continue - executing pending tool calls");
+
+      // Add user's "yes" message
+      setMessages((prev) => [
+        ...prev,
+        { message, isUserSubmitted: true, isComplete: true },
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]);
+
+      setIsGenerating(true);
+      setResponseFinished(false);
+
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+
+      try {
+        // Execute the pending tool calls with reset maxSteps
+        const toolResults = await executeToolCallsAndContinue(
+          pendingToolCalls,
+          messages,
+          abortController.signal
+        );
+
+        console.log("✅ Tool execution completed, continuing conversation");
+      } catch (error) {
+        console.error("❌ Error continuing after max steps:", error);
+        setMessages((prev) => {
+          const updated = [...prev];
+          updated[updated.length - 1] = {
+            message: `Error continuing: ${error.message}`,
+            isUserSubmitted: false,
+            isComplete: true,
+            isError: true,
+          };
+          return updated;
+        });
+      } finally {
+        setIsGenerating(false);
+        setResponseFinished(true);
+        abortControllerRef.current = null;
+      }
+
+      console.groupEnd();
+      return;
+    }
+
+    // If user says no to max steps prompt, just acknowledge
+    if (isMaxStepsPrompt && /^(no|n|stop|cancel)$/i.test(message.trim())) {
+      console.log("🛑 User chose not to continue");
+      setMessages((prev) => [
+        ...prev,
+        { message, isUserSubmitted: true, isComplete: true },
+        {
+          message: "Okay, stopping here. Feel free to ask me anything else!",
+          isUserSubmitted: false,
+          isComplete: true,
+        },
+      ]);
+      console.groupEnd();
+      return;
+    }
 
     const newMessages = isRegeneration
       ? [
