@@ -16,6 +16,23 @@ const app = express();
 // Increase timeout for long-running agent operations (LSP, large codebases)
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
+// Enable CORS for Tauri desktop app
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+  res.header(
+    "Access-Control-Allow-Headers",
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization"
+  );
+
+  // Handle preflight requests
+  if (req.method === "OPTIONS") {
+    return res.sendStatus(200);
+  }
+
+  next();
+});
+
 // Parse JSON bodies
 app.use(express.json());
 

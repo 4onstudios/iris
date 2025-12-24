@@ -8,6 +8,7 @@ import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import Button from "../components/Button";
 import { useWorkspace } from "../contexts/WorkspaceContext";
+import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
@@ -20,12 +21,15 @@ import { tauriImport } from "../library/tauriImport";
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 const ChatBot = ({ auth, isExpanded }) => {
-  const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
+  const { workspaceRoot, currentFile } = useWorkspace();
 
   // Debug: Log whenever currentFile changes (dev only)
   if (isDevelopment) {
     console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
   }
+
+  // Context store instance (persists across renders and accumulates knowledge)
+  const contextStoreRef = useRef(null);
 
   const [messages, setMessages] = useState(() => {
     // Load conversation history from localStorage on mount (like VS Code)
@@ -50,7 +54,6 @@ const ChatBot = ({ auth, isExpanded }) => {
     return [];
   });
 
-  const [responseFinished, setResponseFinished] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -69,6 +72,40 @@ const ChatBot = ({ auth, isExpanded }) => {
         );
       } catch (error) {
         console.error("Failed to save conversation history:", error);
+      }
+    }
+  }, [messages]);
+
+  // Initialize context store on mount
+  useEffect(() => {
+    if (!contextStoreRef.current) {
+      contextStoreRef.current = new ContextStore();
+      console.log("📦 ContextStore initialized");
+
+      // Try to restore from localStorage
+      try {
+        const savedContext = localStorage.getItem("iris_context_store");
+        if (savedContext) {
+          const parsed = JSON.parse(savedContext);
+          contextStoreRef.current.import(parsed);
+          console.log(
+            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`
+          );
+        }
+      } catch (error) {
+        console.error("Failed to restore context store:", error);
+      }
+    }
+  }, []);
+
+  // Save context store to localStorage whenever messages change
+  useEffect(() => {
+    if (contextStoreRef.current && contextStoreRef.current.size() > 0) {
+      try {
+        const exported = contextStoreRef.current.export();
+        localStorage.setItem("iris_context_store", JSON.stringify(exported));
+      } catch (error) {
+        console.error("Failed to save context store:", error);
       }
     }
   }, [messages]);
@@ -311,6 +348,70 @@ const ChatBot = ({ auth, isExpanded }) => {
       });
     }
 
+    // Initialize completion tracker for this conversation
+    const completionTracker = new CompletionTracker(10); // max 10 iterations
+    console.log("📊 CompletionTracker initialized");
+
+    // Get or initialize context store
+    const contextStore = contextStoreRef.current;
+
+    // Helper function to accumulate important context from tool results
+    const accumulateContext = (toolResults) => {
+      if (!contextStore) return;
+
+      for (const tr of toolResults) {
+        const { tool, result } = tr;
+
+        // Accumulate file discoveries
+        if (tool === "searchFiles" && result?.files?.length > 0) {
+          const fileList = result.files.map((f) => f.path).join(", ");
+          contextStore.add(
+            `discovered_files_${Date.now()}`,
+            `Found ${result.files.length} files: ${fileList}`,
+            { tool, timestamp: Date.now() }
+          );
+        }
+
+        // Accumulate workspace structure
+        if (tool === "getWorkspaceInfo" && result?.tree) {
+          contextStore.add("workspace_structure", JSON.stringify(result.tree), {
+            tool,
+            timestamp: Date.now(),
+          });
+        }
+
+        // Accumulate file contents for important files
+        if (tool === "readFile" && result?.content) {
+          const filePath = tr.args?.filePath || "unknown";
+          // Only store if it's a configuration or important file
+          if (
+            /package\.json|tsconfig|webpack|vite|\.config\./i.test(filePath)
+          ) {
+            contextStore.add(
+              `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+              result.content.substring(0, 5000), // Limit size
+              { tool, filePath, timestamp: Date.now() }
+            );
+          }
+        }
+
+        // Accumulate LSP information (symbols, definitions)
+        if (tool === "getSymbolsLSP" && result?.symbols) {
+          const filePath = tr.args?.filePath || "unknown";
+          contextStore.add(
+            `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+            JSON.stringify(result.symbols),
+            { tool, filePath, timestamp: Date.now() }
+          );
+        }
+      }
+
+      // Log accumulated contexts
+      if (contextStore.size() > 0) {
+        console.log(`📦 Context store now has ${contextStore.size()} entries`);
+      }
+    };
+
     let continueLoop = true;
     let iterationCount = 0;
     const maxIterations = 10; // Reasonable limit to prevent infinite loops
@@ -319,7 +420,32 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
-      console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
+      const iterationStatus = completionTracker.incrementIteration();
+      console.log(
+        `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`
+      );
+
+      // Check if we should force completion
+      const forceCheck = completionTracker.shouldForceCompletion();
+      if (forceCheck.shouldForce) {
+        console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
+        console.warn(forceCheck.message);
+
+        const report = completionTracker.generateReport();
+        console.groupEnd();
+
+        return {
+          success: true,
+          response:
+            lastAIResponse ||
+            `Task incomplete: ${forceCheck.message}\n\n${report}`,
+          conversationHistory: conversationMessages,
+          forcedCompletion: true,
+          completionReason: forceCheck.reason,
+          completionReport: report,
+        };
+      }
+
       console.log("📤 Sending request to /api/agent/chat");
 
       // Only log sensitive payload details in development
@@ -347,9 +473,25 @@ const ChatBot = ({ auth, isExpanded }) => {
       }
 
       try {
+        // Prepare context summary from accumulated knowledge
+        let contextSummary = null;
+        if (contextStore && contextStore.size() > 0) {
+          const allContexts = contextStore.getAllContexts();
+          contextSummary = allContexts.map((ctx) => ({
+            id: ctx.id,
+            preview: ctx.content.substring(0, 200), // Send preview only
+            timestamp: ctx.timestamp,
+          }));
+        }
+
+        // In Tauri mode, use full URL because there's no proxy
+        const apiUrl = isTauri()
+          ? "http://localhost:8080/api/agent/chat"
+          : "/api/agent/chat";
+
         // Streaming disabled for now - use standard axios request
         const response = await axios.post(
-          "/api/agent/chat",
+          apiUrl,
           {
             message:
               conversationMessages[conversationMessages.length - 1].content,
@@ -359,6 +501,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceRoot,
             workspaceStructure,
             isTauri: isTauri(),
+            contextSummary, // Include accumulated context
           },
           {
             signal: abortSignal,
@@ -386,6 +529,8 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         if (!response.data.success) {
           console.error("❌ API call failed:", response.data.error);
+          completionTracker.recordError();
+
           return {
             success: false,
             error: response.data.error || "Unknown error",
@@ -394,6 +539,14 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+
+        // Track successful action
+        if (aiResponse && aiResponse.trim().length > 0) {
+          completionTracker.recordAction("response");
+        }
+        if (toolCalls && toolCalls.length > 0) {
+          completionTracker.recordAction(`tools:${toolCalls.length}`);
+        }
 
         // Always track the latest AI response
         if (aiResponse && aiResponse.trim().length > 0) {
@@ -514,6 +667,8 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
+          completionTracker.completeTask("Conversation completed successfully");
+
           // Add assistant response to history
           conversationMessages.push({
             role: "assistant",
@@ -522,12 +677,16 @@ const ChatBot = ({ auth, isExpanded }) => {
           });
 
           continueLoop = false;
+          const finalReport = completionTracker.generateReport();
+          console.log("📊 Completion Report:\n", finalReport);
           console.groupEnd();
+
           return {
             success: true,
             response: aiResponse,
             conversationHistory: conversationMessages,
-            waitingForUserInput: needsUserClarification, // Keep interactive if asking for clarification
+            waitingForUserInput: needsUserClarification,
+            completionReport: finalReport,
           };
         }
 
@@ -775,6 +934,9 @@ const ChatBot = ({ auth, isExpanded }) => {
           },
         ]);
 
+        // Accumulate important context from tool results
+        accumulateContext(toolResults);
+
         // Add tool results to conversation
         const toolResultsMessage = toolResults
           .map(
@@ -847,24 +1009,6 @@ const ChatBot = ({ auth, isExpanded }) => {
     };
   };
 
-  // Helper function to get all file paths from workspace structure
-  const getAllFilePaths = (node, currentPath = "") => {
-    const paths = [];
-    const fullPath = currentPath ? `${currentPath}/${node.name}` : node.name;
-
-    if (node.type === "file") {
-      paths.push(fullPath);
-    }
-
-    if (node.children) {
-      for (const child of node.children) {
-        paths.push(...getAllFilePaths(child, fullPath));
-      }
-    }
-
-    return paths;
-  };
-
   const onSendMessage = async (message, isRegeneration = false) => {
     console.group("🚀 onSendMessage Called");
     console.log("📝 Message:", message);
@@ -915,7 +1059,6 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     setMessages(newMessages);
     setIsGenerating(true);
-    setResponseFinished(false);
 
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
@@ -1210,29 +1353,39 @@ const ChatBot = ({ auth, isExpanded }) => {
     }
   };
 
-  const onStopGeneration = () => {
+  const onStopGeneration = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-  };
+  }, []);
 
-  const onRegenerateResponse = () => {
+  const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
     onSendMessage(lastQuery, true);
-  };
+  }, [messages, onSendMessage]);
 
-  const onClearChat = () => {
+  const onClearChat = useCallback(() => {
     setMessages([]);
     localStorage.removeItem("iris_conversation_history");
     console.log("🗑️ Conversation history cleared");
-  };
 
-  const onContinueAction = (action, data) => {
-    console.log("Continue action:", action, data);
-    // Send the action as a new message to the AI
-    onSendMessage(action, false);
-  };
+    // Also clear the context store
+    if (contextStoreRef.current) {
+      contextStoreRef.current.clear();
+      localStorage.removeItem("iris_context_store");
+      console.log("📦 Context store cleared");
+    }
+  }, []);
+
+  const onContinueAction = useCallback(
+    (action, data) => {
+      console.log("Continue action:", action, data);
+      // Send the action as a new message to the AI
+      onSendMessage(action, false);
+    },
+    [onSendMessage]
+  );
 
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
@@ -1254,7 +1407,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         </ChatMessage>
       );
     });
-  }, [messages]);
+  }, [messages, onRegenerateResponse, onContinueAction]);
 
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));
