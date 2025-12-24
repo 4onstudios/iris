@@ -366,7 +366,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         if (tool === "searchFiles" && result?.files?.length > 0) {
           const fileList = result.files.map((f) => f.path).join(", ");
           contextStore.add(
-            `discovered_files_${Date.now()}`,
+            `discovered_files_${tool}`,
             `Found ${result.files.length} files: ${fileList}`,
             { tool, timestamp: Date.now() }
           );
