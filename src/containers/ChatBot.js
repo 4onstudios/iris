@@ -8,6 +8,7 @@ import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import Button from "../components/Button";
 import { useWorkspace } from "../contexts/WorkspaceContext";
+import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
@@ -20,12 +21,15 @@ import { tauriImport } from "../library/tauriImport";
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 const ChatBot = ({ auth, isExpanded }) => {
-  const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
+  const { workspaceRoot, currentFile } = useWorkspace();
 
   // Debug: Log whenever currentFile changes (dev only)
   if (isDevelopment) {
     console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
   }
+
+  // Context store instance (persists across renders and accumulates knowledge)
+  const contextStoreRef = useRef(null);
 
   const [messages, setMessages] = useState(() => {
     // Load conversation history from localStorage on mount (like VS Code)
@@ -50,7 +54,6 @@ const ChatBot = ({ auth, isExpanded }) => {
     return [];
   });
 
-  const [responseFinished, setResponseFinished] = useState(false);
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
@@ -69,6 +72,40 @@ const ChatBot = ({ auth, isExpanded }) => {
         );
       } catch (error) {
         console.error("Failed to save conversation history:", error);
+      }
+    }
+  }, [messages]);
+
+  // Initialize context store on mount
+  useEffect(() => {
+    if (!contextStoreRef.current) {
+      contextStoreRef.current = new ContextStore();
+      console.log("📦 ContextStore initialized");
+
+      // Try to restore from localStorage
+      try {
+        const savedContext = localStorage.getItem("iris_context_store");
+        if (savedContext) {
+          const parsed = JSON.parse(savedContext);
+          contextStoreRef.current.import(parsed);
+          console.log(
+            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`
+          );
+        }
+      } catch (error) {
+        console.error("Failed to restore context store:", error);
+      }
+    }
+  }, []);
+
+  // Save context store to localStorage whenever messages change
+  useEffect(() => {
+    if (contextStoreRef.current && contextStoreRef.current.size() > 0) {
+      try {
+        const exported = contextStoreRef.current.export();
+        localStorage.setItem("iris_context_store", JSON.stringify(exported));
+      } catch (error) {
+        console.error("Failed to save context store:", error);
       }
     }
   }, [messages]);
@@ -311,6 +348,70 @@ const ChatBot = ({ auth, isExpanded }) => {
       });
     }
 
+    // Initialize completion tracker for this conversation
+    const completionTracker = new CompletionTracker(10); // max 10 iterations
+    console.log("📊 CompletionTracker initialized");
+
+    // Get or initialize context store
+    const contextStore = contextStoreRef.current;
+
+    // Helper function to accumulate important context from tool results
+    const accumulateContext = (toolResults) => {
+      if (!contextStore) return;
+
+      for (const tr of toolResults) {
+        const { tool, result } = tr;
+
+        // Accumulate file discoveries
+        if (tool === "searchFiles" && result?.files?.length > 0) {
+          const fileList = result.files.map((f) => f.path).join(", ");
+          contextStore.add(
+            `discovered_files_${tool}`,
+            `Found ${result.files.length} files: ${fileList}`,
+            { tool, timestamp: Date.now() }
+          );
+        }
+
+        // Accumulate workspace structure
+        if (tool === "getWorkspaceInfo" && result?.tree) {
+          contextStore.add("workspace_structure", JSON.stringify(result.tree), {
+            tool,
+            timestamp: Date.now(),
+          });
+        }
+
+        // Accumulate file contents for important files
+        if (tool === "readFile" && result?.content) {
+          const filePath = tr.args?.filePath || "unknown";
+          // Only store if it's a configuration or important file
+          if (
+            /package\.json|tsconfig|webpack|vite|\.config\./i.test(filePath)
+          ) {
+            contextStore.add(
+              `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+              result.content.substring(0, 5000), // Limit size
+              { tool, filePath, timestamp: Date.now() }
+            );
+          }
+        }
+
+        // Accumulate LSP information (symbols, definitions)
+        if (tool === "getSymbolsLSP" && result?.symbols) {
+          const filePath = tr.args?.filePath || "unknown";
+          contextStore.add(
+            `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+            JSON.stringify(result.symbols),
+            { tool, filePath, timestamp: Date.now() }
+          );
+        }
+      }
+
+      // Log accumulated contexts
+      if (contextStore.size() > 0) {
+        console.log(`📦 Context store now has ${contextStore.size()} entries`);
+      }
+    };
+
     let continueLoop = true;
     let iterationCount = 0;
     const maxIterations = 10; // Reasonable limit to prevent infinite loops
@@ -319,7 +420,32 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
-      console.log(`\n🔄 Iteration ${iterationCount}/${maxIterations}`);
+      const iterationStatus = completionTracker.incrementIteration();
+      console.log(
+        `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`
+      );
+
+      // Check if we should force completion
+      const forceCheck = completionTracker.shouldForceCompletion();
+      if (forceCheck.shouldForce) {
+        console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
+        console.warn(forceCheck.message);
+
+        const report = completionTracker.generateReport();
+        console.groupEnd();
+
+        return {
+          success: true,
+          response:
+            lastAIResponse ||
+            `Task incomplete: ${forceCheck.message}\n\n${report}`,
+          conversationHistory: conversationMessages,
+          forcedCompletion: true,
+          completionReason: forceCheck.reason,
+          completionReport: report,
+        };
+      }
+
       console.log("📤 Sending request to /api/agent/chat");
 
       // Only log sensitive payload details in development
@@ -347,9 +473,25 @@ const ChatBot = ({ auth, isExpanded }) => {
       }
 
       try {
+        // Prepare context summary from accumulated knowledge
+        let contextSummary = null;
+        if (contextStore && contextStore.size() > 0) {
+          const allContexts = contextStore.getAllContexts();
+          contextSummary = allContexts.map((ctx) => ({
+            id: ctx.id,
+            preview: ctx.content.substring(0, 200), // Send preview only
+            timestamp: ctx.timestamp,
+          }));
+        }
+
+        // In Tauri mode, use full URL because there's no proxy
+        const apiUrl = isTauri()
+          ? "http://localhost:8080/api/agent/chat"
+          : "/api/agent/chat";
+
         // Streaming disabled for now - use standard axios request
         const response = await axios.post(
-          "/api/agent/chat",
+          apiUrl,
           {
             message:
               conversationMessages[conversationMessages.length - 1].content,
@@ -359,6 +501,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceRoot,
             workspaceStructure,
             isTauri: isTauri(),
+            contextSummary, // Include accumulated context
           },
           {
             signal: abortSignal,
@@ -386,6 +529,8 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         if (!response.data.success) {
           console.error("❌ API call failed:", response.data.error);
+          completionTracker.recordError();
+
           return {
             success: false,
             error: response.data.error || "Unknown error",
@@ -394,6 +539,14 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+
+        // Track successful action
+        if (aiResponse && aiResponse.trim().length > 0) {
+          completionTracker.recordAction("response");
+        }
+        if (toolCalls && toolCalls.length > 0) {
+          completionTracker.recordAction(`tools:${toolCalls.length}`);
+        }
 
         // Always track the latest AI response
         if (aiResponse && aiResponse.trim().length > 0) {
@@ -514,6 +667,8 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
           console.log("✅ No tool calls - conversation complete");
+          completionTracker.completeTask("Conversation completed successfully");
+
           // Add assistant response to history
           conversationMessages.push({
             role: "assistant",
@@ -522,12 +677,16 @@ const ChatBot = ({ auth, isExpanded }) => {
           });
 
           continueLoop = false;
+          const finalReport = completionTracker.generateReport();
+          console.log("📊 Completion Report:\n", finalReport);
           console.groupEnd();
+
           return {
             success: true,
             response: aiResponse,
             conversationHistory: conversationMessages,
-            waitingForUserInput: needsUserClarification, // Keep interactive if asking for clarification
+            waitingForUserInput: needsUserClarification,
+            completionReport: finalReport,
           };
         }
 
@@ -775,6 +934,9 @@ const ChatBot = ({ auth, isExpanded }) => {
           },
         ]);
 
+        // Accumulate important context from tool results
+        accumulateContext(toolResults);
+
         // Add tool results to conversation
         const toolResultsMessage = toolResults
           .map(
@@ -847,392 +1009,402 @@ const ChatBot = ({ auth, isExpanded }) => {
     };
   };
 
-  // Helper function to get all file paths from workspace structure
-  const getAllFilePaths = (node, currentPath = "") => {
-    const paths = [];
-    const fullPath = currentPath ? `${currentPath}/${node.name}` : node.name;
+  const onSendMessage = useCallback(
+    async (message, isRegeneration = false) => {
+      console.group("🚀 onSendMessage Called");
+      console.log("📝 Message:", message);
+      console.log("🔄 Is Regeneration:", isRegeneration);
+      console.log("👤 Auth Status:", auth.isAuthenticated);
 
-    if (node.type === "file") {
-      paths.push(fullPath);
-    }
+      const { isAuthenticated } = auth;
 
-    if (node.children) {
-      for (const child of node.children) {
-        paths.push(...getAllFilePaths(child, fullPath));
-      }
-    }
-
-    return paths;
-  };
-
-  const onSendMessage = async (message, isRegeneration = false) => {
-    console.group("🚀 onSendMessage Called");
-    console.log("📝 Message:", message);
-    console.log("🔄 Is Regeneration:", isRegeneration);
-    console.log("👤 Auth Status:", auth.isAuthenticated);
-
-    const { isAuthenticated } = auth;
-
-    if (!isAuthenticated) {
-      console.warn("⚠️ User not authenticated - showing login message");
-      setMessages([
-        ...messages,
-        { message, isUserSubmitted: true, isComplete: true },
-        {
-          message: "You must be logged in to use the chatbot.",
-          isUserSubmitted: false,
-          isComplete: false,
-        },
-      ]);
-      console.groupEnd();
-      return;
-    }
-
-    console.log("✅ User authenticated - proceeding...");
-
-    const newMessages = isRegeneration
-      ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
-      : [
+      if (!isAuthenticated) {
+        console.warn("⚠️ User not authenticated - showing login message");
+        setMessages([
           ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
+          { message, isUserSubmitted: true, isComplete: true },
           {
-            message: "",
+            message: "You must be logged in to use the chatbot.",
             isUserSubmitted: false,
             isComplete: false,
-            isLoading: true,
           },
-        ];
+        ]);
+        console.groupEnd();
+        return;
+      }
 
-    console.log("📨 New messages array length:", newMessages.length);
+      console.log("✅ User authenticated - proceeding...");
 
-    setMessages(newMessages);
-    setIsGenerating(true);
-    setResponseFinished(false);
+      const newMessages = isRegeneration
+        ? [
+            ...messages.slice(0, messages.length - 1),
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ]
+        : [
+            ...messages,
+            { message, isUserSubmitted: true, isComplete: false },
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ];
 
-    const abortController = new AbortController();
-    abortControllerRef.current = abortController;
+      console.log("📨 New messages array length:", newMessages.length);
 
-    try {
-      // Use workspaceRoot from context if available, otherwise fallback to window.workspaceStructure.name
-      // If neither is available, use null to let the backend decide
-      let workspaceRootPath =
-        workspaceRoot || window.workspaceStructure?.name || null;
+      setMessages(newMessages);
+      setIsGenerating(true);
 
-      // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
-      // we should probably treat it as a web workspace path
-      if (
-        workspaceRootPath &&
-        !workspaceRootPath.includes("/") &&
-        !workspaceRootPath.includes("\\")
-      ) {
-        // It's likely just a name, not a path.
-        // If we are in web mode, we might want to prefix it or leave it null if the backend handles it.
-        // But the issue is the backend tries to use it as a path.
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
 
-        // If we are in a real environment (not web), we should probably use null if it's just a name
-        // so the backend uses process.cwd()
-        if (!window.location.pathname.includes("/workspace/")) {
+      try {
+        // Use workspaceRoot from context if available, otherwise fallback to window.workspaceStructure.name
+        // If neither is available, use null to let the backend decide
+        let workspaceRootPath =
+          workspaceRoot || window.workspaceStructure?.name || null;
+
+        // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
+        // we should probably treat it as a web workspace path
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
+          // It's likely just a name, not a path.
+          // If we are in web mode, we might want to prefix it or leave it null if the backend handles it.
+          // But the issue is the backend tries to use it as a path.
+
+          // If we are in a real environment (not web), we should probably use null if it's just a name
+          // so the backend uses process.cwd()
+          if (!window.location.pathname.includes("/workspace/")) {
+            workspaceRootPath = null;
+          }
+        }
+
+        // If workspaceRootPath is still "social-bot" (or any single name) and we are in a local dev environment,
+        // it's likely incorrect. Let's force it to null to let the backend use process.cwd()
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
           workspaceRootPath = null;
         }
-      }
 
-      // If workspaceRootPath is still "social-bot" (or any single name) and we are in a local dev environment,
-      // it's likely incorrect. Let's force it to null to let the backend use process.cwd()
-      if (
-        workspaceRootPath &&
-        !workspaceRootPath.includes("/") &&
-        !workspaceRootPath.includes("\\")
-      ) {
-        workspaceRootPath = null;
-      }
+        console.log("Workspacerootpath", workspaceRootPath);
 
-      console.log("Workspacerootpath", workspaceRootPath);
+        if (isTauri()) {
+          const savedPath = localStorage.getItem("tauriDirectoryPath");
+          if (savedPath) {
+            workspaceRootPath = savedPath;
+            console.log(
+              "🖥️ Using Tauri workspace path from localStorage:",
+              savedPath
+            );
+          }
+        }
 
-      if (isTauri()) {
-        const savedPath = localStorage.getItem("tauriDirectoryPath");
-        if (savedPath) {
-          workspaceRootPath = savedPath;
+        if (!workspaceRootPath) {
+          workspaceRootPath = "/Users/uka.osim/iris";
+        }
+
+        if (isDevelopment) {
+          console.group("📂 Workspace & Files Context");
+          console.log("📁 Workspace Root:", workspaceRootPath);
+          console.log("🖥️ Is Tauri:", isTauri());
           console.log(
-            "🖥️ Using Tauri workspace path from localStorage:",
-            savedPath
+            "📋 User-selected files:",
+            filesInContext.length,
+            "files"
           );
         }
-      }
 
-      if (!workspaceRootPath) {
-        workspaceRootPath = "/Users/uka.osim/iris";
-      }
+        // ✅ Process user-selected files from context panel
+        const filesWithContent = [];
 
-      if (isDevelopment) {
-        console.group("📂 Workspace & Files Context");
-        console.log("📁 Workspace Root:", workspaceRootPath);
-        console.log("🖥️ Is Tauri:", isTauri());
-        console.log("📋 User-selected files:", filesInContext.length, "files");
-      }
+        if (
+          workspaceRoot &&
+          (workspaceRoot.startsWith("/workspace/") || isTauri())
+        ) {
+          console.group("🔍 Reading user-selected files...");
 
-      // ✅ Process user-selected files from context panel
-      const filesWithContent = [];
+          for (const file of filesInContext) {
+            console.group(`📄 Processing: ${file.name}`);
 
-      if (
-        workspaceRoot &&
-        (workspaceRoot.startsWith("/workspace/") || isTauri())
-      ) {
-        console.group("🔍 Reading user-selected files...");
+            // If file already has content, use it
+            if (file.content) {
+              console.log("✅ Already has content");
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.content.length,
+              });
+              console.groupEnd();
+              continue;
+            }
 
-        for (const file of filesInContext) {
-          console.group(`📄 Processing: ${file.name}`);
+            // Tauri mode: read file using Tauri API
+            if (isTauri()) {
+              try {
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs"
+                );
+                const content = await readTextFile(file.path);
+                if (isDevelopment) {
+                  console.log(
+                    "✅ Tauri file read successfully:",
+                    content.length,
+                    "chars"
+                  );
+                }
 
-          // If file already has content, use it
-          if (file.content) {
-            console.log("✅ Already has content");
-            filesWithContent.push({
-              name: file.name,
-              path: file.path,
-              content: file.content,
-              size: file.content.length,
-            });
-            console.groupEnd();
-            continue;
-          }
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: content,
+                  size: content.length,
+                });
+              } catch (err) {
+                console.error("❌ Failed to read Tauri file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              console.groupEnd();
+              continue;
+            }
 
-          // Tauri mode: read file using Tauri API
-          if (isTauri()) {
-            try {
-              const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-              const content = await readTextFile(file.path);
-              if (isDevelopment) {
+            // Web mode: read from file handle
+            console.log("Path:", file.path);
+            console.log("Has handle:", !!file.handle);
+
+            if (file.handle && typeof file.handle.getFile === "function") {
+              try {
+                const fileObj = await file.handle.getFile();
+                console.log("📥 File object retrieved, size:", fileObj.size);
+
+                const content = await fileObj.text();
                 console.log(
-                  "✅ Tauri file read successfully:",
+                  "✅ Content read successfully, length:",
                   content.length,
                   "chars"
                 );
-              }
 
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: content,
-                size: content.length,
-              });
-            } catch (err) {
-              console.error("❌ Failed to read Tauri file:", err);
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: null,
-                error: err.message,
-              });
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: content,
+                  size: content.length,
+                });
+              } catch (err) {
+                console.error("❌ Failed to read file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+            } else {
+              console.warn("⚠️ No valid handle for file");
+              filesWithContent.push(file);
             }
             console.groupEnd();
-            continue;
           }
 
-          // Web mode: read from file handle
-          console.log("Path:", file.path);
-          console.log("Has handle:", !!file.handle);
-
-          if (file.handle && typeof file.handle.getFile === "function") {
-            try {
-              const fileObj = await file.handle.getFile();
-              console.log("📥 File object retrieved, size:", fileObj.size);
-
-              const content = await fileObj.text();
-              console.log(
-                "✅ Content read successfully, length:",
-                content.length,
-                "chars"
-              );
-
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: content,
-                size: content.length,
-              });
-            } catch (err) {
-              console.error("❌ Failed to read file:", err);
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: null,
-                error: err.message,
-              });
-            }
-          } else {
-            console.warn("⚠️ No valid handle for file");
-            filesWithContent.push(file);
-          }
+          console.log(
+            "✅ User-selected files with content:",
+            filesWithContent.length
+          );
           console.groupEnd();
+        } else {
+          console.log(
+            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is"
+          );
+          filesWithContent.push(...filesInContext);
         }
 
-        console.log(
-          "✅ User-selected files with content:",
-          filesWithContent.length
-        );
+        // Get workspace structure if available (for web workspaces)
+        // For filesystem-based workspaces, AI will discover it using tools
+        let workspaceStructureInfo = null;
+        if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
+          // Web workspace - use structure from window if available
+          workspaceStructureInfo = window.workspaceStructure || null;
+          if (workspaceStructureInfo) {
+            console.log(
+              "📊 Using workspace structure from window.workspaceStructure"
+            );
+          } else {
+            console.log("⚠️ Web workspace but no structure available");
+          }
+        } else if (isTauri()) {
+          // Tauri workspace - check for structure
+          workspaceStructureInfo = window.tauriWorkspaceStructure || null;
+          if (workspaceStructureInfo) {
+            console.log(
+              "📊 Using workspace structure from window.tauriWorkspaceStructure"
+            );
+          } else {
+            console.log("⚠️ Tauri workspace but no structure available");
+          }
+        } else {
+          console.log(
+            "📊 Filesystem workspace: AI will discover structure using tools"
+          );
+        }
         console.groupEnd();
-      } else {
-        console.log(
-          "ℹ️ Not a web/Tauri workspace - using filesInContext as-is"
+
+        console.log("🚀 Starting AI conversation with tool execution...");
+
+        // ✅ Call the conversation handler
+        const result = await handleAIConversationWithTools(
+          message,
+          selectedModel,
+          filesWithContent,
+          workspaceRootPath,
+          workspaceStructureInfo,
+          abortController.signal,
+          setMessages,
+          newMessages
         );
-        filesWithContent.push(...filesInContext);
-      }
 
-      // Get workspace structure if available (for web workspaces)
-      // For filesystem-based workspaces, AI will discover it using tools
-      let workspaceStructureInfo = null;
-      if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
-        // Web workspace - use structure from window if available
-        workspaceStructureInfo = window.workspaceStructure || null;
-        if (workspaceStructureInfo) {
+        if (result.success) {
+          let responseText = result.response;
+
+          // Don't show tool execution details - keep it clean and human-friendly
+          // The AI response already incorporates the tool results naturally
+
+          // If waiting for user input, keep message interactive (not complete)
+          const isWaitingForInput = result.waitingForUserInput === true;
+
+          // Get tool results from the function return value
+          const existingToolResults = result.toolResults || [];
+
+          console.log("✅ AI conversation complete...............");
+          console.log("🎯 isWaitingForInput:", isWaitingForInput);
           console.log(
-            "📊 Using workspace structure from window.workspaceStructure"
+            "📦 Tool results to preserve:",
+            existingToolResults.length
           );
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: responseText,
+              isUserSubmitted: false,
+              isComplete: !isWaitingForInput, // Keep interactive if waiting for input
+              isLoading: false,
+              toolResults: existingToolResults, // Preserve tool results from return value
+            },
+          ]);
         } else {
-          console.log("⚠️ Web workspace but no structure available");
+          throw new Error(result.error);
         }
-      } else if (isTauri()) {
-        // Tauri workspace - check for structure
-        workspaceStructureInfo = window.tauriWorkspaceStructure || null;
-        if (workspaceStructureInfo) {
-          console.log(
-            "📊 Using workspace structure from window.tauriWorkspaceStructure"
-          );
+      } catch (error) {
+        console.group("❌ Error Caught");
+        console.error("Error type:", error.name);
+        console.error("Error message:", error.message);
+
+        if (axios.isCancel(error) || error.name === "CanceledError") {
+          console.warn("🛑 Request was cancelled by user");
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: "_Response cancelled by user._",
+              isUserSubmitted: false,
+              isComplete: true,
+              isLoading: false,
+            },
+          ]);
         } else {
-          console.log("⚠️ Tauri workspace but no structure available");
+          console.error("💥 Unexpected error:", error);
+          console.error("Response data:", error.response?.data);
+          console.error("Status code:", error.response?.status);
+
+          let errorMessage = `Error: ${
+            error.response?.data?.error ||
+            error.message ||
+            "Failed to generate response"
+          }`;
+
+          if (error.response?.status === 413) {
+            errorMessage +=
+              "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
+          }
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: errorMessage,
+              isUserSubmitted: false,
+              isComplete: true,
+              isLoading: false,
+            },
+          ]);
         }
-      } else {
-        console.log(
-          "📊 Filesystem workspace: AI will discover structure using tools"
-        );
+        console.groupEnd();
+      } finally {
+        console.log("🏁 Cleaning up...");
+        setIsGenerating(false);
+        abortControllerRef.current = null;
+        console.log("✅ Cleanup complete");
+        console.groupEnd();
       }
-      console.groupEnd();
+    },
+    [
+      messages,
+      auth,
+      workspaceRoot,
+      filesInContext,
+      selectedModel,
+      handleAIConversationWithTools,
+    ]
+  );
 
-      console.log("🚀 Starting AI conversation with tool execution...");
-
-      // ✅ Call the conversation handler
-      const result = await handleAIConversationWithTools(
-        message,
-        selectedModel,
-        filesWithContent,
-        workspaceRootPath,
-        workspaceStructureInfo,
-        abortController.signal,
-        setMessages,
-        newMessages
-      );
-
-      if (result.success) {
-        let responseText = result.response;
-
-        // Don't show tool execution details - keep it clean and human-friendly
-        // The AI response already incorporates the tool results naturally
-
-        // If waiting for user input, keep message interactive (not complete)
-        const isWaitingForInput = result.waitingForUserInput === true;
-
-        // Get tool results from the function return value
-        const existingToolResults = result.toolResults || [];
-
-        console.log("✅ AI conversation complete...............");
-        console.log("🎯 isWaitingForInput:", isWaitingForInput);
-        console.log("📦 Tool results to preserve:", existingToolResults.length);
-
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: responseText,
-            isUserSubmitted: false,
-            isComplete: !isWaitingForInput, // Keep interactive if waiting for input
-            isLoading: false,
-            toolResults: existingToolResults, // Preserve tool results from return value
-          },
-        ]);
-      } else {
-        throw new Error(result.error);
-      }
-    } catch (error) {
-      console.group("❌ Error Caught");
-      console.error("Error type:", error.name);
-      console.error("Error message:", error.message);
-
-      if (axios.isCancel(error) || error.name === "CanceledError") {
-        console.warn("🛑 Request was cancelled by user");
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: "_Response cancelled by user._",
-            isUserSubmitted: false,
-            isComplete: true,
-            isLoading: false,
-          },
-        ]);
-      } else {
-        console.error("💥 Unexpected error:", error);
-        console.error("Response data:", error.response?.data);
-        console.error("Status code:", error.response?.status);
-
-        let errorMessage = `Error: ${
-          error.response?.data?.error ||
-          error.message ||
-          "Failed to generate response"
-        }`;
-
-        if (error.response?.status === 413) {
-          errorMessage +=
-            "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
-        }
-
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: errorMessage,
-            isUserSubmitted: false,
-            isComplete: true,
-            isLoading: false,
-          },
-        ]);
-      }
-      console.groupEnd();
-    } finally {
-      console.log("🏁 Cleaning up...");
-      setIsGenerating(false);
-      abortControllerRef.current = null;
-      console.log("✅ Cleanup complete");
-      console.groupEnd();
-    }
-  };
-
-  const onStopGeneration = () => {
+  const onStopGeneration = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
     }
-  };
+  }, []);
 
-  const onRegenerateResponse = () => {
+  const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
     onSendMessage(lastQuery, true);
-  };
+  }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
-  const onClearChat = () => {
+  const onClearChat = useCallback(() => {
     setMessages([]);
     localStorage.removeItem("iris_conversation_history");
     console.log("🗑️ Conversation history cleared");
-  };
 
-  const onContinueAction = (action, data) => {
-    console.log("Continue action:", action, data);
-    // Send the action as a new message to the AI
-    onSendMessage(action, false);
-  };
+    // Also clear the context store
+    if (contextStoreRef.current) {
+      contextStoreRef.current.clear();
+      localStorage.removeItem("iris_context_store");
+      console.log("📦 Context store cleared");
+    }
+  }, []);
+
+  const onContinueAction = useCallback(
+    (action, data) => {
+      console.log("Continue action:", action, data);
+      // Send the action as a new message to the AI
+      onSendMessage(action, false);
+    },
+    [onSendMessage]
+  );
 
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
@@ -1254,7 +1426,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         </ChatMessage>
       );
     });
-  }, [messages]);
+  }, [messages, onRegenerateResponse, onContinueAction]);
 
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));

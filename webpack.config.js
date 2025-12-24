@@ -25,6 +25,9 @@ export default {
     fullySpecified: false,
   },
   plugins: [
+    new webpack.ProvidePlugin({
+      React: "react",
+    }),
     new MiniCssExtractPlugin({
       filename: "[name].[fullhash:8].js",
       chunkFilename: "[id].[fullhash:8].js",

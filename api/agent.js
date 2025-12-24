@@ -2,8 +2,16 @@ import express from "express";
 import { createCodingAgent } from "../src/agent/index.js";
 import fs from "fs/promises";
 import path from "path";
+import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils.js";
+import {
+  getEnvironmentSnapshot,
+  formatSnapshotAsMarkdown,
+} from "../src/agent/utils/environmentSnapshot.js";
 
 const router = express.Router();
+
+// Cache environment snapshots per workspace to avoid regenerating
+const envSnapshotCache = new Map();
 
 /**
  * Format directory tree for display
@@ -57,6 +65,7 @@ router.post("/chat", async (req, res) => {
       workspaceRoot,
       workspaceStructure,
       isTauri,
+      contextSummary, // Accumulated context from previous interactions
     } = req.body;
 
     console.log("📨 Request:", {
@@ -83,6 +92,36 @@ router.post("/chat", async (req, res) => {
 
     // Detect if this is a web-based workspace (virtual path)
     const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+    // Generate environment snapshot for first message (non-web workspaces only)
+    let envSnapshotMarkdown = "";
+    const isFirstMessage =
+      !conversationHistory || conversationHistory.length <= 1;
+
+    if (!isWebWorkspace && isFirstMessage) {
+      console.log("📸 Generating environment snapshot for first message...");
+      try {
+        // Check cache first
+        const cacheKey = workspacePath;
+        let snapshot = envSnapshotCache.get(cacheKey);
+
+        if (!snapshot) {
+          snapshot = await getEnvironmentSnapshot(workspacePath);
+          // Cache for 5 minutes
+          envSnapshotCache.set(cacheKey, snapshot);
+          setTimeout(() => envSnapshotCache.delete(cacheKey), 5 * 60 * 1000);
+        }
+
+        envSnapshotMarkdown = formatSnapshotAsMarkdown(snapshot);
+        console.log("✅ Environment snapshot generated");
+      } catch (error) {
+        console.warn(
+          "⚠️ Failed to generate environment snapshot:",
+          error.message
+        );
+        // Continue without snapshot
+      }
+    }
 
     // Create agent with selected model and workspace path
     const agent = createCodingAgent(modelId, workspacePath);
@@ -120,6 +159,28 @@ ${formatDirectoryTree(workspaceStructure)}
   1. When calling getWorkspaceInfo, use: { "workspacePath": "${workspacePath}", "includeTree": true }
   2. All file paths should be relative to: ${workspacePath}
   3. Use relative paths (e.g., 'src/index.js') with file tools`;
+
+      // Add environment snapshot if this is the first message
+      if (envSnapshotMarkdown) {
+        contextInfo += `
+
+${envSnapshotMarkdown}`;
+      }
+    }
+
+    // Add accumulated context summary if available
+    if (contextSummary && contextSummary.length > 0) {
+      contextInfo += `
+
+**ACCUMULATED KNOWLEDGE (from previous interactions):**
+_You have discovered the following in earlier interactions. Use this to avoid repeating searches._
+
+`;
+      for (const ctx of contextSummary.slice(-10)) {
+        // Last 10 contexts only
+        contextInfo += `- ${ctx.id}: ${ctx.preview}...\n`;
+      }
+      contextInfo += `\n_Use this accumulated knowledge to build upon previous work._\n`;
     }
 
     // Add safety check for filesInContext
@@ -233,8 +294,14 @@ ${formatDirectoryTree(workspaceStructure)}
     console.log("Steps:", result.steps?.length || 0);
     console.log("Tool calls:", result.toolCalls?.length || 0);
 
-    // Format response with tool calls if any
+    // Truncate response if it's too long to prevent context overflow
     let responseText = result.text || "";
+    if (responseText.length > 12000) {
+      console.log(
+        `⚠️ Truncating long response: ${responseText.length} chars -> 12000 chars`
+      );
+      responseText = truncateEnvironmentResponse(responseText);
+    }
 
     const toolCalls = [];
 

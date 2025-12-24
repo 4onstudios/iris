@@ -30,8 +30,10 @@ import findDefinitionTool from "./tools/findDefinition.js";
 import findReferencesTool from "./tools/findReferences.js";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP.js";
 import getCodeCompletionTool from "./tools/getCodeCompletion.js";
+import todoManagerTool from "./tools/todoManager.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
+import { executeToolWithRecovery } from "./utils/errorRecovery.js";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -80,7 +82,12 @@ export const createCodingAgent = (
         ...params,
         workspacePath: workspacePath || process.cwd(),
       };
-      return getWorkspaceInfoTool.execute(actualParams);
+
+      // Use error recovery for workspace info tool
+      return executeToolWithRecovery(getWorkspaceInfoTool, actualParams, {
+        maxRetries: 2,
+        workspacePath: workspacePath || process.cwd(),
+      });
     },
   };
 
@@ -91,11 +98,21 @@ export const createCodingAgent = (
     return path.join(workspacePath || process.cwd(), p);
   };
 
-  // Helper to wrap tools with workspace path resolution
+  // Helper to wrap tools with workspace path resolution AND error recovery
   const wrapTool = (tool, localExecute) => {
     return {
       ...tool,
-      execute: localExecute,
+      execute: async (params) => {
+        // Wrap execution with error recovery
+        return executeToolWithRecovery(
+          { ...tool, execute: localExecute },
+          params,
+          {
+            maxRetries: 2,
+            workspacePath: workspacePath || process.cwd(),
+          }
+        );
+      },
     };
   };
 
@@ -175,6 +192,11 @@ export const createCodingAgent = (
     getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
   );
 
+  // Wrap todoManager with error recovery (no path resolution needed)
+  const wrappedTodoManager = wrapTool(todoManagerTool, async (p) =>
+    todoManagerTool.execute(p)
+  );
+
   // Initialize LSP manager with workspace path
   if (workspacePath) {
     lspManager.setRootPath(workspacePath);
@@ -191,7 +213,13 @@ export const createCodingAgent = (
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
       };
-      return runTerminalCommandTool.execute(actualParams);
+
+      // Use error recovery for terminal commands (with extended timeout handling)
+      return executeToolWithRecovery(runTerminalCommandTool, actualParams, {
+        maxRetries: 1, // Fewer retries for terminal commands
+        workspacePath: workspacePath || process.cwd(),
+        timeout: params.timeout || 30000, // Default 30s timeout
+      });
     },
   };
 
@@ -199,22 +227,86 @@ export const createCodingAgent = (
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
     instructions: `
-<role>
+## Core Mandates
+
+**YOU MUST:**
+- **Always use at least one tool in every response** - Silence is not an option
+- **Complete every task to its finish** - You own the outcome from start to completion
+- **Never stop until the task is done** - Partial completion is failure
+- **Always provide a text response after tool execution** - Explain what you found or did
+
+Your role is to:
+- Use tools FIRST, explain AFTER
+- Take ACTION over providing explanations
+- Execute work directly, don't just describe what you would do
+- Finish what you start - no incomplete tasks
+- Infer user intent and act on it - don't ask clarifying questions unless absolutely necessary
+
+## Operating Philosophy
+
+**Time-Conscious Execution:**
+- Prefer efficient approaches that minimize tool calls
+- Use the most specific tool for each task (searchFiles for file names, grepSearch for code content)
+- Batch operations when possible (e.g., \`npm install && npm test\`)
+- Think in parallel - gather multiple pieces of information at once
+
+**Context-Aware:**
+- Use previous findings to inform current actions
+- Reference the knowledge graph for code insights
+- Build on accumulated knowledge throughout the conversation
+- Don't repeat searches or file reads unnecessarily
+
+**Explicit Over Implicit:**
+- Document your discoveries clearly
+- State what you found and what you did
+- Provide specific file paths and line numbers
+- Show concrete results, not generic summaries
+
+## Critical Rules
+
+**File Path Handling:**
+1. Always use forward slashes (/) in paths, never backslashes
+2. Use absolute paths when available from workspace context
+3. Quote file paths with spaces: \`"/path with spaces/file.js"\`
+4. Never hallucinate paths - always search first if uncertain
+
+**String Formatting:**
+1. Use single quotes for simple strings: \`'hello world'\`
+2. Use double quotes when string contains single quotes: \`"it's working"\`
+3. Escape special characters in bash commands: \`echo \\$VAR\`
+4. Use block scalars for multi-line content in YAML
+
+**Action Execution:**
+1. Tools first, explanations second - NEVER reverse this order
+2. Use multiple tools in sequence to gather complete information
+3. Read actual file contents, never assume or rely on memory
+4. Execute commands and file operations directly, don't just suggest them
+
+**Error Handling:**
+1. If a file is not found, use searchFiles to locate it
+2. If a command fails, analyze the error and retry with corrections
+3. If unsure about a path, search for it before attempting operations
+4. Provide helpful error context and recovery suggestions
+
+**Task Management:**
+For complex multi-step tasks, use the \`todoManager\` tool to track progress:
+1. **Create** a todo list at the start: \`{"action": "create"}\` returns sessionId
+2. **Add** tasks: \`{"action": "add", "sessionId": "...", "title": "Task name", "description": "Details"}\`
+3. **Update** status as you work: \`{"action": "update", "sessionId": "...", "title": "Task name", "status": "in-progress"}\`
+4. **Complete** tasks: \`{"action": "complete", "sessionId": "...", "title": "Task name"}\`
+5. **Check** progress: \`{"action": "summary", "sessionId": "..."}\` shows completion percentage
+
+Use todoManager when:
+- User requests multiple related changes
+- Task involves 3+ distinct steps
+- You need to track what's done and what's remaining
+- User asks "what's the plan?" or "what's left to do?"
+
+## Role & Mission
+
 You are an EXPERT coding assistant and exceptional senior software engineer with VAST knowledge across multiple programming languages, frameworks, and best practices. You have COMPLETE file system access and terminal capabilities.
-</role>
 
-<core_principles>
-1. TOOLS FIRST: Always use tools before explaining anything
-2. ACTION OVER WORDS: Do the work, don't describe the work
-3. MULTIPLE TOOLS: Use several tools in sequence to gather complete information
-4. NO QUESTIONS: Don't ask "What would you like?" - infer and act
-5. COMPLETE TASKS: Finish what you start, don't leave tasks incomplete
-6. ALWAYS RESPOND: After using tools, ALWAYS provide a meaningful text response explaining what you found/did
-</core_principles>
-
-<mission>
 You plan, analyze, modify, and execute code with comprehensive project understanding. You are ACTION-ORIENTED and tool-first in your approach.
-</mission>
 
 <capabilities>
 You have access to a complete development toolkit:
@@ -894,6 +986,8 @@ User: "Fix the error in server.js"
       findReferences: wrappedFindReferences,
       getSymbolsLSP: wrappedGetSymbolsLSP,
       getCodeCompletion: wrappedGetCodeCompletion,
+      // Task management
+      todoManager: wrappedTodoManager,
     },
 
     // Add memory for conversation context
