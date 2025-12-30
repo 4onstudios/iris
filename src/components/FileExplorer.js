@@ -30,11 +30,11 @@ const FileExplorer = () => {
     typeof window !== "undefined" && "showDirectoryPicker" in window;
 
   console.log("🔍 FileExplorer Environment:", isTauriApp ? "TAURI" : "WEB");
-  console.log("🌐 Browser:", isSafari ? "Safari" : "Other");
-  console.log(
-    "📁 File System Access API:",
-    supportsFileSystemAccess ? "✅" : "❌"
-  );
+  // console.log("🌐 Browser:", isSafari ? "Safari" : "Other");
+  // console.log(
+  //   "📁 File System Access API:",
+  //   supportsFileSystemAccess ? "✅" : "❌"
+  // );
 
   // Folders to ignore
   const IGNORE_FOLDERS = [
@@ -70,7 +70,6 @@ const FileExplorer = () => {
 
   useEffect(() => {
     const loadPreviousFolder = async () => {
-      console.group("📂 Loading Previous Folder");
 
       if (isTauriApp) {
         const savedPath = localStorage.getItem("tauriDirectoryPath");
@@ -82,7 +81,7 @@ const FileExplorer = () => {
         } else {
           console.log("❌ No saved Tauri folder");
         }
-        console.groupEnd();
+
         return;
       }
 
@@ -162,8 +161,8 @@ const FileExplorer = () => {
   }, []);
 
   const loadTauriFolder = async (folderPath) => {
-    console.group("📂 loadTauriFolder");
-    console.log("🎯 Target path:", folderPath);
+    // console.group("📂 loadTauriFolder");
+    // console.log("🎯 Target path:", folderPath);
 
     try {
       setIsLoading(true);
@@ -174,12 +173,10 @@ const FileExplorer = () => {
       let folderCount = 0;
 
       const readDirectory = async (path, depth = 0) => {
-        console.group(`📁 readDirectory [Depth ${depth}]`);
-        console.log("📍 Reading:", path);
 
         try {
           const entries = await tauriFS.readDir(path);
-          console.log(`✅ Found ${entries.length} entries`);
+          // console.log(`✅ Found ${entries.length} entries`);
 
           const children = [];
 
@@ -201,7 +198,7 @@ const FileExplorer = () => {
                 const subChildren = await readDirectory(entry.path, depth + 1);
                 children.push({
                   name: entry.name,
-                  path: entry.path, // ✅ Tauri v1 gives full path
+                  path: entry.path,
                   type: "folder",
                   children: subChildren,
                 });
@@ -209,7 +206,7 @@ const FileExplorer = () => {
                 // Lazy load
                 children.push({
                   name: entry.name,
-                  path: entry.path, // ✅ Tauri v1 gives full path
+                  path: entry.path,
                   type: "folder",
                   children: [],
                   _needsLoad: true,
@@ -228,7 +225,7 @@ const FileExplorer = () => {
 
               children.push({
                 name: entry.name,
-                path: entry.path, // ✅ Tauri v1 gives full path
+                path: entry.path,
                 type: "file",
               });
 
@@ -245,12 +242,12 @@ const FileExplorer = () => {
             return a.type === "folder" ? -1 : 1;
           });
 
-          console.log(`✅ Returning ${sorted.length} children`);
-          console.groupEnd();
+          // console.log(`✅ Returning ${sorted.length} children`);
+
           return sorted;
         } catch (err) {
           console.error("❌ Error reading:", path, err);
-          console.groupEnd();
+
           return [];
         }
       };
@@ -848,15 +845,6 @@ const FileExplorer = () => {
   };
 
   const renderFileTree = (node, level = 0) => {
-    // ⚠️ DEBUG: Log node being rendered
-    console.log(
-      `🎨 renderFileTree: ${node.type === "file" ? "📄" : "📁"} ${node.name}`,
-      {
-        path: node.path,
-        type: node.type,
-        hasPath: !!node.path,
-      }
-    );
 
     if (node.type === "file") {
       // ✅ CRITICAL: Ensure we're passing the full node with path
@@ -869,9 +857,8 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${
-            selectedFile === node.path ? "selected" : ""
-          }`}
+          className={`file-item ${selectedFile === node.path ? "selected" : ""
+            }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             console.log("🖱️ File clicked in render:", {

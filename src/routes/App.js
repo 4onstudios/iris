@@ -104,21 +104,30 @@ const App = (props) => {
     fileContentsRef.current = fileContents;
   }, [fileContents]);
 
-  // Simple file polling for auto-reload
+  // Smart file polling for auto-reload - only when safe
   useEffect(() => {
     if (!isTauri() || !currentFile?.handle?.isTauri) return;
 
-    console.log("🔍 Setting up file polling for:", currentFile.handle.path);
+    console.log("🔍 Setting up smart file polling for:", currentFile.handle.path);
 
     const intervalId = setInterval(async () => {
       try {
+        // Only poll if editor doesn't have focus or no recent changes
+        const editorHasFocus = document.activeElement?.closest('.cm-editor');
+        const lastChangeTime = window.lastEditorChange || 0;
+        const timeSinceLastChange = Date.now() - lastChangeTime;
+        
+        // Skip polling if editor is focused and recent changes (within 5 seconds)
+        if (editorHasFocus && timeSinceLastChange < 5000) {
+          return;
+        }
+
         const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
         const diskContent = await readTextFile(currentFile.handle.path);
-        // Use ref to get current content, avoiding stale closure
         const currentContent = fileContentsRef.current[currentFile.path] || "";
 
         if (diskContent !== currentContent) {
-          console.log("📝 File content changed, reloading...");
+          console.log("📝 File content changed externally, reloading...");
 
           setFileContents((prev) => ({
             ...prev,
@@ -1154,6 +1163,9 @@ const App = (props) => {
   const onCodeChange = (editor, data, newCode) => {
     const { code, diffs } = state;
     newCode = newCode.split("\n");
+
+    // Track last change time to prevent polling interference
+    window.lastEditorChange = Date.now();
 
     if (code.length !== newCode.length) {
       updateDiffIndexing(diffs, data);

@@ -22,10 +22,10 @@ const isDevelopment = process.env.NODE_ENV !== "production";
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, workspaceName, currentFile } = useWorkspace();
 
-  // Debug: Log whenever currentFile changes (dev only)
-  if (isDevelopment) {
-    console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
-  }
+  // // Debug: Log whenever currentFile changes (dev only)
+  // if (isDevelopment) {
+  //   console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+  // }
 
   const [messages, setMessages] = useState(() => {
     // Load conversation history from localStorage on mount (like VS Code)
@@ -102,7 +102,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
             existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
             existingFile.cursorInfo?.startLine !==
-              currentFile.cursorInfo?.startLine ||
+            currentFile.cursorInfo?.startLine ||
             existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
             if (isDevelopment) {
@@ -820,9 +820,8 @@ const ChatBot = ({ auth, isExpanded }) => {
                 if (toolResults.length > 0 && toolResults[0].result?.files) {
                   const files = toolResults[0].result.files;
                   const fileList = files.map((f) => `- ${f.path}`).join("\n");
-                  finalResponse = `I found ${files.length} index file${
-                    files.length > 1 ? "s" : ""
-                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
+                  finalResponse = `I found ${files.length} index file${files.length > 1 ? "s" : ""
+                    } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
                 } else {
                   finalResponse =
                     "Based on the search results above, those are the files found. Let me know if you need more information!";
@@ -1191,24 +1190,24 @@ const ChatBot = ({ auth, isExpanded }) => {
 
     const newMessages = isRegeneration
       ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
+        ...messages.slice(0, messages.length - 1),
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ]
       : [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ];
+        ...messages,
+        { message, isUserSubmitted: true, isComplete: false },
+        {
+          message: "",
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ];
 
     console.log("📨 New messages array length:", newMessages.length);
 
@@ -1478,11 +1477,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.error("Response data:", error.response?.data);
         console.error("Status code:", error.response?.status);
 
-        let errorMessage = `Error: ${
-          error.response?.data?.error ||
+        let errorMessage = `Error: ${error.response?.data?.error ||
           error.message ||
           "Failed to generate response"
-        }`;
+          }`;
 
         if (error.response?.status === 413) {
           errorMessage +=
