@@ -95,6 +95,25 @@ const App = (props) => {
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
+  // Save original contents to localStorage
+  useEffect(() => {
+    if (Object.keys(originalContents).length > 0) {
+      localStorage.setItem('originalContents', JSON.stringify(originalContents));
+    }
+  }, [originalContents]);
+
+  // Load original contents on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('originalContents');
+      if (saved) {
+        setOriginalContents(JSON.parse(saved));
+      }
+    } catch (err) {
+      console.error('Error loading original contents:', err);
+    }
+  }, []);
+
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
   const { queryContext } = useSmartContext();
@@ -636,9 +655,16 @@ const App = (props) => {
     // Track file open event
     trackFileOpen({ name, path, content: fileContent });
     
-    // Store original content
+    // Store original content with timestamp
     if (fileContent) {
-      setOriginalContents(prev => ({ ...prev, [path]: fileContent }));
+      setOriginalContents(prev => ({ 
+        ...prev, 
+        [path]: {
+          content: fileContent,
+          timestamp: Date.now(),
+          saved: true
+        }
+      }));
     }
 
     // Parse file with knowledge graph (async, don't block)
@@ -1194,7 +1220,8 @@ const App = (props) => {
       trackCodeChange(activeTab, newContent);
 
       // Check if file has changes and show diff
-      const originalContent = originalContents[activeTab];
+      const originalData = originalContents[activeTab];
+      const originalContent = originalData?.content;
       console.log('🔍 Checking diff for:', activeTab);
       console.log('Original exists:', !!originalContent);
       console.log('Content changed:', originalContent !== newContent);
@@ -1216,7 +1243,14 @@ const App = (props) => {
           modifiedContent: newContent,
           onAccept: () => {
             // Accept changes - update original content
-            setOriginalContents(prev => ({ ...prev, [activeTab]: newContent }));
+            setOriginalContents(prev => ({ 
+              ...prev, 
+              [activeTab]: {
+                content: newContent,
+                timestamp: Date.now(),
+                saved: false
+              }
+            }));
             setCurrentDiffData(null);
             console.log('Changes accepted for:', activeTab);
           },
@@ -1291,7 +1325,14 @@ const App = (props) => {
         // Update original content after successful save
         setOriginalContents(prev => {
           console.log('💾 Updating original content after save for:', currentFile.path);
-          return { ...prev, [currentFile.path]: content };
+          return { 
+            ...prev, 
+            [currentFile.path]: {
+              content,
+              timestamp: Date.now(),
+              saved: true
+            }
+          };
         });
         setCurrentDiffData(null); // Clear diff data
       } else {
@@ -1314,12 +1355,20 @@ const App = (props) => {
     const currentContent = state.code.join('\n');
     
     // Get original content from when file was opened
-    let originalContent = originalContents[activeTab];
+    let originalData = originalContents[activeTab];
+    let originalContent = originalData?.content;
     
     // If no original content, use current file contents as baseline
     if (!originalContent) {
       originalContent = fileContents[activeTab] || currentContent;
-      setOriginalContents(prev => ({ ...prev, [activeTab]: originalContent }));
+      setOriginalContents(prev => ({ 
+        ...prev, 
+        [activeTab]: {
+          content: originalContent,
+          timestamp: Date.now(),
+          saved: true
+        }
+      }));
     }
     
     // Check for changes
@@ -1338,7 +1387,14 @@ const App = (props) => {
       originalContent,
       modifiedContent: currentContent,
       onAccept: () => {
-        setOriginalContents(prev => ({ ...prev, [activeTab]: currentContent }));
+        setOriginalContents(prev => ({ 
+          ...prev, 
+          [activeTab]: {
+            content: currentContent,
+            timestamp: Date.now(),
+            saved: false
+          }
+        }));
         setCurrentDiffData(null);
         console.log('Changes accepted');
       },
@@ -1383,6 +1439,51 @@ const App = (props) => {
     
     return { added, removed, diffContent: diffContent.trim() };
   };
+
+  // Restore diff state when switching tabs
+  useEffect(() => {
+    if (activeTab && fileContents[activeTab]) {
+      const originalData = originalContents[activeTab];
+      const originalContent = originalData?.content;
+      const currentContent = fileContents[activeTab];
+      
+      if (originalContent && originalContent !== currentContent) {
+        // File has unsaved changes - restore diff data
+        const { added, removed, diffContent } = calculateDiffWithLibrary(originalContent, currentContent);
+        
+        const diffData = {
+          filePath: activeTab,
+          diffContent,
+          linesAdded: added,
+          linesRemoved: removed,
+          originalContent,
+          modifiedContent: currentContent,
+          onAccept: () => {
+            setOriginalContents(prev => ({ 
+              ...prev, 
+              [activeTab]: {
+                content: currentContent,
+                timestamp: Date.now(),
+                saved: false
+              }
+            }));
+            setCurrentDiffData(null);
+          },
+          onReject: () => {
+            setState(prev => ({ ...prev, code: originalContent.split('\n') }));
+            setFileContents(prev => ({ ...prev, [activeTab]: originalContent }));
+            setCurrentDiffData(null);
+          }
+        };
+        
+        setCurrentDiffData(diffData);
+      } else {
+        setCurrentDiffData(null);
+      }
+    } else {
+      setCurrentDiffData(null);
+    }
+  }, [activeTab, fileContents, originalContents]);
 
   // Quick diff viewer function
   const viewCurrentDiff = () => {
