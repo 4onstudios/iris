@@ -261,6 +261,8 @@ const CodeEditor = ({
   onSaveFile,
   onCursorMove,
   isSidebarVisible,
+  currentDiffData,
+  onViewDiff,
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const editorRef = useRef(null);
@@ -657,6 +659,28 @@ const CodeEditor = ({
                   {currentFile.path}
                   {isModified && <span className="modified-indicator"> ●</span>}
                 </span>
+                {currentDiffData && (
+                  <button
+                    className="diff-indicator-btn"
+                    onClick={onViewDiff}
+                    title={`View Changes (${currentDiffData.linesAdded}+ ${currentDiffData.linesRemoved}-) - Ctrl+D`}
+                    style={{
+                      background: '#007acc',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '4px',
+                      padding: '4px 8px',
+                      fontSize: '11px',
+                      cursor: 'pointer',
+                      marginLeft: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '4px'
+                    }}
+                  >
+                    📊 {currentDiffData.linesAdded}+/{currentDiffData.linesRemoved}-
+                  </button>
+                )}
                 <button
                   className={`save-button ${isModified ? "modified" : ""} ${
                     isSaving ? "saving" : ""
