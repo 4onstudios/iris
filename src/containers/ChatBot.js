@@ -1627,10 +1627,38 @@ const ChatBot = ({ auth, isExpanded }) => {
     [onSendMessage]
   );
 
+  // Handle clicking on file references in chat messages
+  const handleFileClick = useCallback((filePath, lineInfo) => {
+    console.log("📂 File clicked:", filePath, "line:", lineInfo);
+
+    // If we're in a workspace context, emit an event to open the file
+    if (typeof window !== "undefined" && window.eventBus) {
+      window.eventBus.emit("openFile", {
+        path: filePath,
+        line:
+          typeof lineInfo === "string"
+            ? parseInt(lineInfo.replace(/^L?/, ""), 10)
+            : lineInfo,
+      });
+    }
+
+    // Also update current file in context if possible
+    if (filePath) {
+      // This would typically be handled by the workspace context
+      console.log("🎯 Requesting to open:", filePath);
+    }
+  }, []);
+
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
-      const { isUserSubmitted, message, isComplete, isLoading, toolResults } =
-        messagePayload;
+      const {
+        isUserSubmitted,
+        message,
+        isComplete,
+        isLoading,
+        toolResults,
+        codeReferences,
+      } = messagePayload;
 
       return (
         <ChatMessage
@@ -1641,13 +1669,15 @@ const ChatBot = ({ auth, isExpanded }) => {
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
           toolResults={toolResults}
+          codeReferences={codeReferences}
           onContinueAction={onContinueAction}
+          onFileClick={handleFileClick}
         >
           {message}
         </ChatMessage>
       );
     });
-  }, [messages, onRegenerateResponse, onContinueAction]);
+  }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));
