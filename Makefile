@@ -9,7 +9,9 @@ dev:
 	npm start & npm run local
 
 desktop:
-	npm run tauri:dev
+	@lsof -ti:8080 | xargs kill -9 2>/dev/null || true
+	@sleep 1
+	npm start & npm run tauri:dev
 
 build:
 	npm i --legacy-peer-deps

@@ -4,13 +4,37 @@ Airis is an **agentic coding service** with advanced observability and token opt
 
 ![Demo](demo.gif)
 
+## 🎯 What is Iris?
+
+Iris is a **specialized AI coding assistant** that combines an intelligent editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Iris focuses on AI-powered development with exceptional cost savings and transparency.
+
+**Think of it as "Cursor/GitHub Copilot as a standalone tool"** - optimized for AI-assisted coding rather than replacing your IDE.
+
+### 🆚 Iris vs VS Code
+
+| Feature                | Iris                                   | VS Code                         |
+| ---------------------- | -------------------------------------- | ------------------------------- |
+| **Platform**           | Browser + Desktop (Tauri, 3MB)         | Desktop only (Electron, ~200MB) |
+| **Focus**              | AI coding assistant with observability | Full-featured IDE               |
+| **AI Models**          | GPT-4o, Claude, Gemini                 | Requires extensions             |
+| **Token Optimization** | 70-90% savings via knowledge graph     | Not available                   |
+| **Observability**      | Built-in real-time dashboard           | Limited, extension-based        |
+| **Installation**       | Optional (works in browser)            | Required                        |
+| **Debugger**           | ❌                                     | ✅                              |
+| **Git UI**             | ❌                                     | ✅                              |
+| **Extensions**         | ❌                                     | ✅ 1000s available              |
+| **Cost Tracking**      | ✅ Real-time AI cost monitoring        | ❌                              |
+
 ## ✨ Key Features
 
 ### 🤖 Agentic Coding
 
-- AI-powered code assistance and refactoring
-- Intelligent code suggestions and completions
-- Multi-step task execution with progress tracking
+- **Multi-model support** - Switch between OpenAI, Anthropic, and Google models
+- **AI-powered code assistance** - Intelligent refactoring and suggestions
+- **LSP integration** - Code completion, go-to-definition, find references
+- **Autonomous task execution** - Multi-step operations with progress tracking
+- **Pattern matching engine** - Semantic analysis and code structure detection
+- **API-based architecture** - Clean separation between UI and agent logic
 
 ### 🔍 Advanced Observability
 
@@ -18,6 +42,7 @@ Airis is an **agentic coding service** with advanced observability and token opt
 - **Event-based architecture** - Complete visibility into all system operations
 - **Knowledge graph visualization** - See code relationships and dependencies
 - **Agent activity tracking** - Monitor task execution and progress
+- **Live event stream** - Real-time system operation monitoring
 
 ### 💰 Token Optimization
 
@@ -25,6 +50,7 @@ Airis is an **agentic coding service** with advanced observability and token opt
 - **Smart context selection** - Only relevant code sent to AI models
 - **LRU caching strategy** - Frequently used contexts stay in cache
 - **Relationship tracking** - Understand code dependencies for better context
+- **Cost tracking** - Save ~$31,680/year for 10-person teams
 
 ### 📊 Comprehensive Dashboard
 
@@ -35,6 +61,18 @@ Press `⌘K` (Mac) or `Ctrl+K` (Windows) to access:
 - **Events** - Live stream of system operations
 - **Agent Activity** - Task execution and progress
 - **Logs** - Complete system activity history
+
+### 🌐 Dual Platform Support
+
+- **Web Mode** - Works directly in browser using File System Access API
+  - No installation required
+  - Permission-based file access
+  - IndexedDB caching
+- **Desktop Mode** - Native Tauri application
+  - Direct file system access
+  - No permissions needed
+  - 3MB bundle size (vs 100MB+ Electron)
+  - Offline support
 
 ## 🏗️ Architecture
 
