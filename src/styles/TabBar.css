@@ -21,9 +21,13 @@
   user-select: none;
   transition: background-color 0.15s ease;
   white-space: nowrap;
-  min-width: 120px;
-  max-width: 200px;
+  width: fit-content;
   position: relative;
+}
+
+/* Special width for diff tabs to accommodate longer names */
+.tab.diff-tab {
+  width: fit-content;
 }
 
 .tab:hover {
@@ -43,6 +47,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+}
+
+/* Special styling for diff tab names */
+.tab.diff-tab .tab-name {
+  font-style: italic;
+  color: var(--color-accent-blue);
 }
 
 .tab-close {
@@ -73,6 +83,32 @@
   background-color: var(--color-bg-hover);
 }
 
+/* Diff tab styling */
+.tab.diff-tab {
+  background-color: var(--color-diff-addedBg);
+}
+
+.tab.diff-tab.active {
+  background-color: var(--color-bg-primary);
+  border-bottom-color: var(--color-git-added);
+}
+
+.tab-diff-icon {
+  font-size: 14px;
+  color: var(--color-accent-blue);
+  flex-shrink: 0;
+}
+
+.tab-badge {
+  padding: 1px 6px;
+  background-color: var(--color-accent-blue);
+  color: white;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
 /* Scrollbar styling */
 .tab-bar::-webkit-scrollbar {
   height: 4px;
@@ -97,7 +133,7 @@
     max-width: 150px;
     padding: 0 8px;
   }
-  
+
   .tab-name {
     font-size: 12px;
   }

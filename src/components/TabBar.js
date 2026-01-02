@@ -12,10 +12,14 @@ const TabBar = ({ openTabs, activeTab, onTabClick, onTabClose }) => {
       {openTabs.map((tab) => (
         <div
           key={tab.path}
-          className={`tab ${activeTab === tab.path ? "active" : ""}`}
+          className={`tab ${activeTab === tab.path ? "active" : ""} ${
+            tab.isDiff ? "diff-tab" : ""
+          }`}
           onClick={() => onTabClick(tab.path)}
         >
+          {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
           <span className="tab-name">{tab.name}</span>
+          {tab.isDiff && <span className="tab-badge">Changes</span>}
           <button
             className="tab-close"
             onClick={(e) => {

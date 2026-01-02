@@ -23,10 +23,10 @@ const isDevelopment = process.env.NODE_ENV !== "production";
 const ChatBot = ({ auth, isExpanded }) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
-  // Debug: Log whenever currentFile changes (dev only)
-  if (isDevelopment) {
-    console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
-  }
+  // // Debug: Log whenever currentFile changes (dev only)
+  // if (isDevelopment) {
+  //   console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+  // }
 
   // Context store instance (persists across renders and accumulates knowledge)
   const contextStoreRef = useRef(null);
@@ -222,6 +222,172 @@ const ChatBot = ({ auth, isExpanded }) => {
         isStreaming: false,
       },
     ]);
+  };
+
+  // Execute pending tool calls and continue conversation with reset maxSteps
+  const executeToolCallsAndContinue = async (
+    toolCalls,
+    conversationHistory,
+    abortSignal
+  ) => {
+    console.log("🔄 Executing pending tool calls and continuing...");
+
+    // Execute the pending tool calls using the same logic as handleAIConversationWithTools
+    let toolResults = [];
+    for (const toolCall of toolCalls) {
+      const { name, args } = toolCall;
+
+      try {
+        console.log(`🛠️ Executing: ${name}`);
+
+        let result;
+        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
+
+        if (shouldExecuteLocally && tauriTools[name]) {
+          const isWebMode =
+            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
+            (typeof window !== "undefined" && window.directoryHandle);
+
+          const enhancedArgs = {
+            ...(args || {}),
+            isWebMode,
+          };
+
+          // For getWorkspaceInfo, use workspaceRoot if needed
+          if (
+            name === "getWorkspaceInfo" &&
+            workspaceRoot &&
+            !enhancedArgs.workspacePath
+          ) {
+            enhancedArgs.workspacePath = workspaceRoot;
+          }
+
+          result = await tauriTools[name](enhancedArgs);
+        } else {
+          result = {
+            success: false,
+            error: `Tool ${name} is not available for execution`,
+          };
+        }
+
+        toolResults.push({
+          tool: name,
+          name: name,
+          args,
+          result,
+        });
+      } catch (error) {
+        console.error(`❌ Error executing ${name}:`, error);
+        toolResults.push({
+          tool: name,
+          name: name,
+          args,
+          result: `Error: ${error.message}`,
+        });
+      }
+    }
+
+    // Format tool results for the conversation
+    const toolResultsText = toolResults
+      .map((tr) => {
+        const resultStr =
+          typeof tr.result === "object"
+            ? JSON.stringify(tr.result, null, 2)
+            : String(tr.result);
+        return `**Tool:** ${tr.name}\n**Args:** ${JSON.stringify(
+          tr.args,
+          null,
+          2
+        )}\n**Result:**\n\`\`\`\n${resultStr}\n\`\`\``;
+      })
+      .join("\n\n");
+
+    // Build conversation with tool results
+    const conversationMessages = conversationHistory
+      .filter((msg) => !msg.isMaxStepsPrompt && !msg.isLoading) // Exclude the max steps prompt and loading messages
+      .map((msg) => {
+        if (msg.isUserSubmitted) {
+          return { role: "user", content: msg.message };
+        } else if (msg.message) {
+          return {
+            role: "assistant",
+            content: msg.message,
+            toolCalls: msg.toolCalls || [],
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    // Add tool results to conversation
+    conversationMessages.push({
+      role: "user",
+      content: `Tool execution results:\n\n${toolResultsText}\n\nPlease analyze these results and continue with your task.`,
+    });
+
+    // Continue the conversation with maxSteps reset to 25
+    const response = await axios.post(
+      "/api/agent/chat",
+      {
+        message: conversationMessages[conversationMessages.length - 1].content,
+        conversationHistory: conversationMessages,
+        modelId: selectedModel,
+        filesInContext,
+        workspaceRoot,
+        workspaceStructure: window.workspaceStructure,
+        isTauri: isTauri(),
+        maxSteps: 25, // Reset to 25
+      },
+      {
+        signal: abortSignal,
+        timeout: 5 * 60 * 1000,
+      }
+    );
+
+    if (!response.data.success) {
+      throw new Error(response.data.error || "Unknown error");
+    }
+
+    const aiResponse = response.data.response;
+    const newToolCalls = response.data.toolCalls || [];
+    const maxStepsReached = response.data.maxStepsReached || false;
+
+    // Update messages with AI response
+    setMessages((prev) => {
+      const updated = [...prev];
+      updated[updated.length - 1] = {
+        message: aiResponse,
+        isUserSubmitted: false,
+        isComplete: !maxStepsReached,
+        isLoading: false,
+        toolCalls: newToolCalls,
+      };
+      return updated;
+    });
+
+    // If there are new tool calls, check if max steps reached again
+    if (newToolCalls.length > 0 && maxStepsReached) {
+      // Max steps reached again, prompt user again
+      const continueMessage = `🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*`;
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          message: continueMessage,
+          isUserSubmitted: false,
+          isComplete: false,
+          timestamp: new Date().toISOString(),
+          isMaxStepsPrompt: true,
+          pendingToolCalls: newToolCalls,
+        },
+      ]);
+    } else if (newToolCalls.length > 0) {
+      // Continue executing tools through the normal flow
+      // This will be handled by the next iteration of handleAIConversationWithTools
+      console.log("🔄 More tool calls to execute, continuing...");
+    }
+
+    return { success: true };
   };
 
   // Add this function to handle iterative AI conversations with tool execution
@@ -490,6 +656,17 @@ const ChatBot = ({ auth, isExpanded }) => {
           : "/api/agent/chat";
 
         // Streaming disabled for now - use standard axios request
+        // Get maxSteps from settings
+        let maxSteps = 25; // Default
+        try {
+          const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
+          if (savedMaxSteps) {
+            maxSteps = parseInt(savedMaxSteps);
+          }
+        } catch (err) {
+          console.warn("Could not load agentMaxSteps setting:", err);
+        }
+
         const response = await axios.post(
           apiUrl,
           {
@@ -539,6 +716,9 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+        const maxStepsReached = response.data.maxStepsReached || false;
+        const stepsUsed = response.data.stepsUsed || 0;
+        const maxStepsLimit = response.data.maxSteps || maxSteps;
 
         // Track successful action
         if (aiResponse && aiResponse.trim().length > 0) {
@@ -556,6 +736,9 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
         console.log("🔧 Tool Calls Details:", toolCalls);
+        console.log(
+          `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`
+        );
 
         // Warn if too many tool calls in single response
         if (toolCalls && toolCalls.length > 8) {
@@ -564,6 +747,44 @@ const ChatBot = ({ auth, isExpanded }) => {
             toolCalls.length,
             "tools - this may indicate looping"
           );
+        }
+
+        // If max steps reached and there are tool calls pending, prompt user to continue
+        if (maxStepsReached && toolCalls.length > 0) {
+          console.log("⚠️ Max steps reached with pending tool calls");
+
+          // Add AI response if available
+          if (aiResponse && aiResponse.trim().length > 0) {
+            // Update last message with AI response
+            setMessages((prev) => {
+              const updated = [...prev];
+              updated[updated.length - 1] = {
+                message: aiResponse,
+                isUserSubmitted: false,
+                isComplete: false,
+                timestamp: new Date().toISOString(),
+              };
+              return updated;
+            });
+          }
+
+          // Prompt user to continue
+          const continueMessage = `🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*`;
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              message: continueMessage,
+              isUserSubmitted: false,
+              isComplete: false,
+              timestamp: new Date().toISOString(),
+              isMaxStepsPrompt: true, // Mark this as a special prompt
+              pendingToolCalls: toolCalls, // Store tool calls to execute if user says yes
+            },
+          ]);
+
+          setIsGenerating(false);
+          return { success: true, needsContinuation: true };
         }
 
         // Check if previous message contained tool results
@@ -1406,10 +1627,38 @@ const ChatBot = ({ auth, isExpanded }) => {
     [onSendMessage]
   );
 
+  // Handle clicking on file references in chat messages
+  const handleFileClick = useCallback((filePath, lineInfo) => {
+    console.log("📂 File clicked:", filePath, "line:", lineInfo);
+
+    // If we're in a workspace context, emit an event to open the file
+    if (typeof window !== "undefined" && window.eventBus) {
+      window.eventBus.emit("openFile", {
+        path: filePath,
+        line:
+          typeof lineInfo === "string"
+            ? parseInt(lineInfo.replace(/^L?/, ""), 10)
+            : lineInfo,
+      });
+    }
+
+    // Also update current file in context if possible
+    if (filePath) {
+      // This would typically be handled by the workspace context
+      console.log("🎯 Requesting to open:", filePath);
+    }
+  }, []);
+
   const renderChatMessages = useCallback(() => {
     return messages.map((messagePayload, index) => {
-      const { isUserSubmitted, message, isComplete, isLoading, toolResults } =
-        messagePayload;
+      const {
+        isUserSubmitted,
+        message,
+        isComplete,
+        isLoading,
+        toolResults,
+        codeReferences,
+      } = messagePayload;
 
       return (
         <ChatMessage
@@ -1420,13 +1669,15 @@ const ChatBot = ({ auth, isExpanded }) => {
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
           toolResults={toolResults}
+          codeReferences={codeReferences}
           onContinueAction={onContinueAction}
+          onFileClick={handleFileClick}
         >
           {message}
         </ChatMessage>
       );
     });
-  }, [messages, onRegenerateResponse, onContinueAction]);
+  }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => prev.filter((_, i) => i !== index));

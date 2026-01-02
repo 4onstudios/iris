@@ -98,6 +98,12 @@ export function diffCode(oldCode, newCode) {
 }
 
 export function updateDiffIndexing(diffs, updateData) {
+  // Guard against null updateData
+  if (!updateData) {
+    console.warn('updateDiffIndexing called with null updateData');
+    return;
+  }
+  
   const { from, text, to } = updateData;
 
   if (from.line === to.line) {

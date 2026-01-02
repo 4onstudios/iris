@@ -274,9 +274,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       "Tool execution results:"
     );
 
+    // Extract any relevant options from the request body
+    // Note: isWebWorkspace already declared at line 89
+
+    // Get maxSteps from request body or use default
+    let maxSteps = req.body.maxSteps || (isWebWorkspace ? 1 : 25); // Default: 25 for desktop, 1 for web
+
     // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
     const generateOptions = {
-      maxSteps: isWebWorkspace ? 1 : 5,
+      maxSteps: maxSteps,
     };
 
     // If we have tool results, we want final text response without more tool calls
@@ -394,12 +400,23 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     console.log("Final tool calls count:", toolCalls.length);
 
+    // Check if max steps was reached
+    const stepsCount = result.steps?.length || 0;
+    const maxStepsReached = stepsCount >= maxSteps && toolCalls.length > 0;
+
+    console.log(
+      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`
+    );
+
     // ✅ FIX: Return the correct response object
     res.json({
       success: true,
       response: responseText, // Use result.text, not aiResponse.content
       toolCalls: toolCalls, // Use the toolCalls array we built
       model: modelId,
+      maxStepsReached: maxStepsReached, // Indicate if max steps was reached
+      stepsUsed: stepsCount,
+      maxSteps: maxSteps,
     });
   } catch (error) {
     console.error("❌ === AGENT ERROR ===");

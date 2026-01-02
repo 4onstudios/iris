@@ -3,14 +3,14 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
-import Spinner from "../components/Spinner";
-import DiffSummary, { DiffSummaryGroup } from "../components/DiffSummary";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
+import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 
 import { Refresh } from "../components/icons";
 
 import "../styles/ChatMessage.css";
+import "../styles/CodeReference.css";
 
 const ChatMessage = ({
   isLoading,
@@ -20,9 +20,34 @@ const ChatMessage = ({
   isLastMessage,
   onRegenerateResponse,
   toolResults,
+  codeReferences,
   onContinueAction,
+  onFileClick,
 }) => {
   /* Utilities */
+
+  // Helper to detect and extract file path from code block header comment
+  const extractFilePathFromCode = (code) => {
+    // Match patterns like: // file: path/to/file.js or # file: path/to/file.py
+    const fileMatch = code.match(
+      /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*([^\n*]+)/m
+    );
+    if (fileMatch) {
+      return fileMatch[1].trim();
+    }
+    // Match patterns like: // path/to/file.js:L10-L20
+    const pathMatch = code.match(
+      /^(?:\/\/|#|--|\/\*)\s*([\w\-./]+\.[a-z]+)(?::L?(\d+)(?:-L?(\d+))?)?/m
+    );
+    if (pathMatch) {
+      return {
+        path: pathMatch[1],
+        startLine: pathMatch[2] ? parseInt(pathMatch[2]) : null,
+        endLine: pathMatch[3] ? parseInt(pathMatch[3]) : null,
+      };
+    }
+    return null;
+  };
 
   const renderMessage = () => {
     if (isLoading) {
@@ -43,20 +68,48 @@ const ChatMessage = ({
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
+            // Enhanced code block with file path detection
             code({ node, inline, className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || "");
               const codeString = String(children).replace(/\n$/, "");
 
               if (!inline && match) {
+                // Try to extract file path from code
+                const fileInfo = extractFilePathFromCode(codeString);
+                const filePath =
+                  typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
+                const startLine =
+                  typeof fileInfo === "object" ? fileInfo?.startLine : null;
+
+                // Clean code (remove file path comment if present)
+                const cleanCode = codeString.replace(
+                  /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
+                  ""
+                );
+
                 return (
                   <div className="code-block-container">
                     <div className="code-block-header">
-                      <span className="code-language">{match[1]}</span>
+                      {filePath ? (
+                        <span
+                          className="code-file-path"
+                          onClick={() =>
+                            onFileClick && onFileClick(filePath, startLine)
+                          }
+                          title={`Open ${filePath}`}
+                        >
+                          📄 {filePath}
+                          {startLine ? `:${startLine}` : ""}
+                        </span>
+                      ) : (
+                        <span className="code-language">{match[1]}</span>
+                      )}
                       <button
                         className="copy-code-btn"
                         onClick={(event) => {
-                          navigator.clipboard.writeText(codeString);
-                          // Show brief feedback
+                          navigator.clipboard.writeText(
+                            cleanCode || codeString
+                          );
                           const btn = event.currentTarget;
                           const originalText = btn.textContent;
                           btn.textContent = "Copied!";
@@ -74,11 +127,32 @@ const ChatMessage = ({
                       language={match[1]}
                       PreTag="div"
                       className="codeBlock"
+                      showLineNumbers={startLine != null}
+                      startingLineNumber={startLine || 1}
                       {...props}
                     >
-                      {codeString}
+                      {cleanCode || codeString}
                     </SyntaxHighlighter>
                   </div>
+                );
+              }
+
+              // Inline code - check if it looks like a file path
+              const inlineCode = String(children);
+              const filePathPattern =
+                /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
+
+              if (inline && filePathPattern.test(inlineCode)) {
+                const [path, lineRange] = inlineCode.split(":");
+                return (
+                  <span
+                    className="file-reference-badge"
+                    onClick={() => onFileClick && onFileClick(path, lineRange)}
+                    title={`Open ${path}`}
+                  >
+                    <span className="file-icon">📄</span>
+                    {inlineCode}
+                  </span>
                 );
               }
 
@@ -87,6 +161,10 @@ const ChatMessage = ({
                   {children}
                 </code>
               );
+            },
+            // Enhanced paragraph to detect file references
+            p({ children, ...props }) {
+              return <p {...props}>{children}</p>;
             },
           }}
         >
@@ -175,18 +253,23 @@ const ChatMessage = ({
         );
       }
 
-      // Check for file edit results with diff information
+      // Check for file edit results with diff information - use integrated CodeReference
       if (toolResult.name === "editFile" && result?.success && result.diff) {
-        const linesAdded = (result.diff.match(/^\+/gm) || []).length;
-        const linesRemoved = (result.diff.match(/^-/gm) || []).length;
+        const linesAdded = (result.diff.match(/^\+[^+]/gm) || []).length;
+        const linesRemoved = (result.diff.match(/^-[^-]/gm) || []).length;
+        const filePath = toolResult.args?.filePath || "unknown";
 
         return (
-          <DiffSummary
+          <CodeReference
             key={index}
+            filePath={filePath}
+            code={result.newContent || result.content}
+            diffContent={result.diff}
             linesAdded={linesAdded}
             linesRemoved={linesRemoved}
-            filePath={toolResult.args?.filePath || "unknown"}
-            diffContent={result.diff}
+            description="File edited"
+            isCollapsed={false}
+            onFileClick={onFileClick}
             onAccept={(diff) => {
               if (onContinueAction) {
                 onContinueAction("Accept changes", diff);
@@ -201,13 +284,14 @@ const ChatMessage = ({
         );
       }
 
-      // Check for multiple file edits
+      // Check for multiple file edits - use integrated CodeReferenceGroup
       if (result?.files && Array.isArray(result.files)) {
-        const diffs = result.files.map((file) => ({
+        const references = result.files.map((file) => ({
+          filePath: file.path,
+          code: file.newContent || file.content,
+          diffContent: file.diff,
           linesAdded: file.linesAdded || 0,
           linesRemoved: file.linesRemoved || 0,
-          filePath: file.path,
-          diffContent: file.diff,
           onAccept: (diff) => {
             if (onContinueAction) {
               onContinueAction("Accept changes", diff);
@@ -221,19 +305,57 @@ const ChatMessage = ({
         }));
 
         return (
-          <DiffSummaryGroup
+          <CodeReferenceGroup
             key={index}
-            diffs={diffs}
-            onAcceptAll={(diffs) => {
+            references={references}
+            title="Changes Summary"
+            onFileClick={onFileClick}
+            onAcceptAll={(refs) => {
               if (onContinueAction) {
-                onContinueAction("Accept all changes", diffs);
+                onContinueAction("Accept all changes", refs);
               }
             }}
-            onRejectAll={(diffs) => {
+            onRejectAll={(refs) => {
               if (onContinueAction) {
-                onContinueAction("Revert all changes", diffs);
+                onContinueAction("Revert all changes", refs);
               }
             }}
+          />
+        );
+      }
+
+      // Check for code context results (getCodeContext tool)
+      if (
+        (toolResult.name === "getCodeContext" ||
+          toolResult.tool === "getCodeContext") &&
+        result?.success &&
+        result.codeReferences?.length > 0
+      ) {
+        return (
+          <CodeReferenceGroup
+            key={index}
+            references={result.codeReferences}
+            title={result.summary}
+            onFileClick={onFileClick}
+          />
+        );
+      }
+
+      // Check for readFile results - show as code reference
+      if (
+        (toolResult.name === "readFile" || toolResult.tool === "readFile") &&
+        result?.success &&
+        result.content
+      ) {
+        return (
+          <CodeReference
+            key={index}
+            filePath={toolResult.args?.filePath || result.filePath || "unknown"}
+            code={result.content}
+            startLine={toolResult.args?.startLine}
+            endLine={toolResult.args?.endLine}
+            isCollapsed={true}
+            onFileClick={onFileClick}
           />
         );
       }
@@ -242,12 +364,26 @@ const ChatMessage = ({
     });
   };
 
+  // Render code references passed directly to the message
+  const renderCodeReferences = () => {
+    if (!codeReferences || codeReferences.length === 0) return null;
+
+    return (
+      <CodeReferenceGroup
+        references={codeReferences}
+        title="Referenced Code"
+        onFileClick={onFileClick}
+      />
+    );
+  };
+
   /* Lifecycle Methods */
 
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
         {renderMessage()}
+        {renderCodeReferences()}
         {renderToolStatus()}
         {renderToolResults()}
         {renderRegenerateButton()}

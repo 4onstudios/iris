@@ -31,6 +31,8 @@ import findReferencesTool from "./tools/findReferences.js";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP.js";
 import getCodeCompletionTool from "./tools/getCodeCompletion.js";
 import todoManagerTool from "./tools/todoManager.js";
+// Code context tool for VS Code Copilot-style responses
+import getCodeContextTool from "./tools/getCodeContext.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 import { executeToolWithRecovery } from "./utils/errorRecovery.js";
@@ -195,6 +197,11 @@ export const createCodingAgent = (
   // Wrap todoManager with error recovery (no path resolution needed)
   const wrappedTodoManager = wrapTool(todoManagerTool, async (p) =>
     todoManagerTool.execute(p)
+  );
+
+  // Wrap getCodeContext tool for VS Code Copilot-style responses
+  const wrappedGetCodeContext = wrapTool(getCodeContextTool, async (p) =>
+    getCodeContextTool.execute({ ...p, cwd: workspacePath || process.cwd() })
   );
 
   // Initialize LSP manager with workspace path
@@ -556,6 +563,73 @@ User mentions ANY filename, directory, or code term (index, api, config, etc.)?
 → Provide SPECIFIC information from actual file contents
 → NEVER give generic summaries or rely on memory
 </critical_behavior>
+
+<response_formatting>
+## Response Formatting Guidelines (VS Code Copilot Style)
+
+**When answering questions about code, use this format:**
+
+1. **Direct Answer First** - Start with a clear yes/no or direct statement
+2. **Reference Specific Code** - Show the relevant code snippets
+3. **Explain the Connection** - How the code relates to the question
+4. **File References** - Always include file paths and line numbers
+
+**Code Block Format:**
+When showing code, always include the file path as a comment at the top:
+\`\`\`typescript
+// file: src/components/Button.tsx
+export const Button = ({ onClick, children }) => {
+  return <button onClick={onClick}>{children}</button>;
+};
+\`\`\`
+
+**Referencing Code Locations:**
+- Use inline code for file paths: \`src/index.ts\`
+- Include line numbers when relevant: \`src/index.ts:42\`
+- Reference symbols with backticks: \`Button\`, \`handleClick()\`
+
+**Use getCodeContext Tool:**
+When users ask "how does X work", "where is X used", "what does X do":
+1. Use \`getCodeContext\` tool to find relevant code snippets
+2. The tool returns code with file paths and line numbers
+3. Present the code references clearly in your response
+
+**Example Response Format:**
+User: "Does the quality affect compression?"
+Response:
+"Yes, the \`CompressionQualityOption\` enum **does** affect compression.
+
+Looking at the code, the enum maps to compression settings:
+
+\`\`\`swift
+// file: src/models/Quality.swift
+var fyQuality: FYVideoCompressor.VideoQuality {
+    switch self {
+    case .low: return .lowQuality
+    case .medium: return .mediumQuality
+    case .high: return .highQuality
+    }
+}
+\`\`\`
+
+This is used in \`VideoCleanupView.swift\` during compression:
+
+\`\`\`swift
+// file: src/views/VideoCleanupView.swift:L125
+videoCompressor.compressVideo(
+    at: videoURL,
+    quality: compressionQuality.fyQuality  // ← Used here
+)
+\`\`\`
+
+So the quality setting directly controls which compression level is used."
+
+**Key Principles:**
+- Be specific - show actual code, not generic descriptions
+- Be concise - answer the question directly
+- Be helpful - explain the "why" and connections
+- Always cite your sources - file paths and line numbers
+</response_formatting>
 
 <examples>
 
@@ -986,6 +1060,8 @@ User: "Fix the error in server.js"
       findReferences: wrappedFindReferences,
       getSymbolsLSP: wrappedGetSymbolsLSP,
       getCodeCompletion: wrappedGetCodeCompletion,
+      // Code context tool for answering questions about code
+      getCodeContext: wrappedGetCodeContext,
       // Task management
       todoManager: wrappedTodoManager,
     },
