@@ -431,7 +431,7 @@ const CodeEditor = ({
               try {
                 await onSaveFile();
                 setIsModified(false);
-                initialContentRef.current = newCode;
+                // Don't update initialContentRef here to prevent triggering useEffect
                 console.log("✅ Auto-save successful");
               } catch (err) {
                 console.error("❌ Auto-save failed:", err);
@@ -509,7 +509,7 @@ const CodeEditor = ({
     };
   }, []); // Only run on mount
 
-  // Update editor when code changes externally
+  // Update editor when code changes externally (only for new files)
   useEffect(() => {
     if (!editorViewRef.current) return;
 
@@ -517,7 +517,10 @@ const CodeEditor = ({
     const currentCode = view.state.doc.toString();
     const newCode = Array.isArray(code) ? code.join("\n") : code || "";
 
-    if (currentCode !== newCode) {
+    // Only update if this is a completely different file (not just content changes)
+    if (currentCode !== newCode && initialContentRef.current !== newCode) {
+      console.log("🔄 External code change detected, updating editor");
+      
       view.dispatch({
         changes: {
           from: 0,
@@ -530,7 +533,7 @@ const CodeEditor = ({
       initialContentRef.current = newCode;
       setIsModified(false);
     }
-  }, [code]);
+  }, [currentFile?.path]); // Only depend on file path, not code content
 
   // Track when a new file is opened
   useEffect(() => {
