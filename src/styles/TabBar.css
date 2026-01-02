@@ -21,9 +21,13 @@
   user-select: none;
   transition: background-color 0.15s ease;
   white-space: nowrap;
-  min-width: 120px;
-  max-width: 200px;
+  width: fit-content;
   position: relative;
+}
+
+/* Special width for diff tabs to accommodate longer names */
+.tab.diff-tab {
+  width: fit-content;
 }
 
 .tab:hover {
@@ -43,6 +47,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1;
+}
+
+/* Special styling for diff tab names */
+.tab.diff-tab .tab-name {
+  font-style: italic;
+  color: var(--color-accent-blue);
 }
 
 .tab-close {
@@ -123,7 +133,7 @@
     max-width: 150px;
     padding: 0 8px;
   }
-  
+
   .tab-name {
     font-size: 12px;
   }

@@ -134,6 +134,7 @@
 .diff-viewer-content {
   flex: 1;
   overflow: auto;
+  padding-bottom: 50px;
 }
 
 /* Inline diff view */

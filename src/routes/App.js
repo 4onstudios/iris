@@ -88,10 +88,10 @@ const App = (props) => {
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
-  
+
   // Track original file contents
   const [originalContents, setOriginalContents] = useState({});
-  
+
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
@@ -654,11 +654,11 @@ const App = (props) => {
 
     // Track file open event
     trackFileOpen({ name, path, content: fileContent });
-    
+
     // Store original content with timestamp
     if (fileContent) {
-      setOriginalContents(prev => ({ 
-        ...prev, 
+      setOriginalContents(prev => ({
+        ...prev,
         [path]: {
           content: fileContent,
           timestamp: Date.now(),
@@ -717,8 +717,11 @@ const App = (props) => {
 
     // Create a unique path for the diff tab
     const diffPath = `diff://${filePath}`;
-    const fileName = filePath.split("/").pop();
+    const fileName = filePath.split("/").pop().split("\\").pop();
 
+    // Creating VS Code-style diff tab name: <filename> (Working Tree)
+    const diffTabName = `${fileName} (Working Tree)`;
+    console.log("Preparing to open diff tab:", diffTabName);
     console.log("📊 Opening diff tab for:", filePath);
 
     // Check if diff tab already exists
@@ -732,7 +735,7 @@ const App = (props) => {
 
     // Create new diff tab
     const newTab = {
-      name: fileName,
+      name: diffTabName,
       path: diffPath,
       isDiff: true,
     };
@@ -1243,8 +1246,8 @@ const App = (props) => {
           modifiedContent: newContent,
           onAccept: () => {
             // Accept changes - update original content
-            setOriginalContents(prev => ({ 
-              ...prev, 
+            setOriginalContents(prev => ({
+              ...prev,
               [activeTab]: {
                 content: newContent,
                 timestamp: Date.now(),
@@ -1325,8 +1328,8 @@ const App = (props) => {
         // Update original content after successful save
         setOriginalContents(prev => {
           console.log('💾 Updating original content after save for:', currentFile.path);
-          return { 
-            ...prev, 
+          return {
+            ...prev,
             [currentFile.path]: {
               content,
               timestamp: Date.now(),
@@ -1350,19 +1353,19 @@ const App = (props) => {
       alert('Please open a file first');
       return;
     }
-    
+
     // Get current editor content
     const currentContent = state.code.join('\n');
-    
+
     // Get original content from when file was opened
     let originalData = originalContents[activeTab];
     let originalContent = originalData?.content;
-    
+
     // If no original content, use current file contents as baseline
     if (!originalContent) {
       originalContent = fileContents[activeTab] || currentContent;
-      setOriginalContents(prev => ({ 
-        ...prev, 
+      setOriginalContents(prev => ({
+        ...prev,
         [activeTab]: {
           content: originalContent,
           timestamp: Date.now(),
@@ -1370,13 +1373,13 @@ const App = (props) => {
         }
       }));
     }
-    
+
     // Check for changes
     if (originalContent === currentContent) {
       alert('No changes detected in the current file.');
       return;
     }
-    
+
     // Create diff data using diff library
     const { added, removed, diffContent } = calculateDiffWithLibrary(originalContent, currentContent);
     const diffData = {
@@ -1387,8 +1390,8 @@ const App = (props) => {
       originalContent,
       modifiedContent: currentContent,
       onAccept: () => {
-        setOriginalContents(prev => ({ 
-          ...prev, 
+        setOriginalContents(prev => ({
+          ...prev,
           [activeTab]: {
             content: currentContent,
             timestamp: Date.now(),
@@ -1405,21 +1408,21 @@ const App = (props) => {
         console.log('Changes rejected');
       }
     };
-    
+
     openDiffTab(diffData);
   };
-  
+
   // Use diff library for better diff calculation
   const calculateDiffWithLibrary = (original, modified) => {
     const diff = diffLines(original, modified);
-    
+
     let added = 0;
     let removed = 0;
     let diffContent = '';
-    
+
     diff.forEach(part => {
       const lines = part.value.split('\n').filter(line => line !== '');
-      
+
       if (part.added) {
         added += lines.length;
         lines.forEach(line => {
@@ -1436,7 +1439,7 @@ const App = (props) => {
         });
       }
     });
-    
+
     return { added, removed, diffContent: diffContent.trim() };
   };
 
@@ -1446,11 +1449,11 @@ const App = (props) => {
       const originalData = originalContents[activeTab];
       const originalContent = originalData?.content;
       const currentContent = fileContents[activeTab];
-      
+
       if (originalContent && originalContent !== currentContent) {
         // File has unsaved changes - restore diff data
         const { added, removed, diffContent } = calculateDiffWithLibrary(originalContent, currentContent);
-        
+
         const diffData = {
           filePath: activeTab,
           diffContent,
@@ -1459,8 +1462,8 @@ const App = (props) => {
           originalContent,
           modifiedContent: currentContent,
           onAccept: () => {
-            setOriginalContents(prev => ({ 
-              ...prev, 
+            setOriginalContents(prev => ({
+              ...prev,
               [activeTab]: {
                 content: currentContent,
                 timestamp: Date.now(),
@@ -1475,7 +1478,7 @@ const App = (props) => {
             setCurrentDiffData(null);
           }
         };
-        
+
         setCurrentDiffData(diffData);
       } else {
         setCurrentDiffData(null);
