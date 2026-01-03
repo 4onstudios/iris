@@ -5,6 +5,7 @@
 
 import { eventBus, Events } from "./eventBus.js";
 import { createDefaultMatcher } from "./patternMatcher.js";
+import { redact } from "./safetyMiddleware.js";
 
 /**
  * Knowledge Node - Represents a piece of code context
@@ -13,12 +14,25 @@ class KnowledgeNode {
   constructor(id, type, content, metadata = {}) {
     this.id = id;
     this.type = type; // 'file', 'function', 'class', 'import', 'context'
-    this.content = content;
+
+    // 🔒 SECURITY: Redact sensitive info before storing
+    const { output: safeContent, redactions } = redact(content);
+    this.content = safeContent;
+    this.originalContent = null; // Never store original if redacted
+    this.redacted = redactions.length > 0;
+    this.redactionInfo =
+      redactions.length > 0
+        ? {
+            count: redactions.length,
+            types: [...new Set(redactions.map((r) => r.type))],
+          }
+        : null;
+
     this.metadata = metadata;
     this.relationships = new Set();
     this.accessCount = 0;
     this.lastAccessed = Date.now();
-    this.tokenCount = this.estimateTokens(content);
+    this.tokenCount = this.estimateTokens(safeContent);
     this.embedding = null; // For semantic search (future)
   }
 
@@ -100,14 +114,39 @@ class KnowledgeGraph {
     let node = this.nodes.get(id);
 
     if (node) {
-      // Update existing node
-      node.content = content;
+      // Update existing node with redaction
+      const { output: safeContent, redactions } = redact(content);
+      node.content = safeContent;
       node.metadata = { ...node.metadata, ...metadata };
-      node.tokenCount = node.estimateTokens(content);
+      node.tokenCount = node.estimateTokens(safeContent);
+      node.redacted = redactions.length > 0;
+      if (redactions.length > 0) {
+        node.redactionInfo = {
+          count: redactions.length,
+          types: [...new Set(redactions.map((r) => r.type))],
+        };
+
+        // Log redaction event
+        console.warn("[Knowledge Graph] Redacted sensitive data in node:", {
+          nodeId: id,
+          type,
+          redactionCount: redactions.length,
+          types: node.redactionInfo.types,
+        });
+      }
     } else {
-      // Create new node
+      // Create new node (redaction happens in constructor)
       node = new KnowledgeNode(id, type, content, metadata);
       this.nodes.set(id, node);
+
+      if (node.redacted) {
+        console.warn("[Knowledge Graph] Created node with redacted content:", {
+          nodeId: id,
+          type,
+          redactionCount: node.redactionInfo.count,
+          types: node.redactionInfo.types,
+        });
+      }
     }
 
     return node;
