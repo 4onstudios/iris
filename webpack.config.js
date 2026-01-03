@@ -45,6 +45,12 @@ export default {
       "process.env.APP_API": JSON.stringify(process.env.APP_API),
       "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK),
       "process.env.OPENAI_API_KEY": JSON.stringify(process.env.OPENAI_API_KEY),
+      "process.env.ANTHROPIC_API_KEY": JSON.stringify(
+        process.env.ANTHROPIC_API_KEY
+      ),
+      "process.env.HUGGING_API_KEY": JSON.stringify(
+        process.env.HUGGING_API_KEY
+      ),
     }),
   ],
   devServer: {

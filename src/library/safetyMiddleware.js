@@ -4,7 +4,7 @@
  */
 
 // PII Patterns - can be upgraded with stronger libraries like zod-validation or microsoft-presidio
-const PII_PATTERNS = [
+export const PII_PATTERNS = [
   { name: "email", regex: /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi },
   { name: "phone", regex: /\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b/g },
   { name: "credit_card", regex: /\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b/g },
@@ -13,7 +13,7 @@ const PII_PATTERNS = [
 ];
 
 // Secret Patterns - API keys, tokens, etc.
-const SECRET_PATTERNS = [
+export const SECRET_PATTERNS = [
   { name: "openai_key", regex: /sk-[a-zA-Z0-9]{20,}/g },
   { name: "anthropic_key", regex: /sk-ant-[a-zA-Z0-9-_]{20,}/g },
   { name: "aws_key", regex: /AKIA[0-9A-Z]{16}/g },
@@ -33,7 +33,7 @@ const SECRET_PATTERNS = [
  * @param {string} text - Text to scan and redact
  * @returns {{ output: string, redactions: Array<{type: string, value: string, position: number}> }}
  */
-function redact(text) {
+export function redact(text) {
   if (!text || typeof text !== "string") {
     return { output: text, redactions: [] };
   }

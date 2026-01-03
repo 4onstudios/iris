@@ -110,10 +110,24 @@
   gap: 8px;
 }
 
+.model-option-name-with-stars {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
 .model-option-name {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.model-option-stars {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-primary);
 }
 
 .model-option-check {
