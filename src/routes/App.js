@@ -96,18 +96,9 @@ const App = (props) => {
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
-  // Save original contents to localStorage
+  // Persist original contents to localStorage
   useEffect(() => {
-    if (Object.keys(originalContents).length > 0) {
-      localStorage.setItem(
-        "originalContents",
-        JSON.stringify(originalContents)
-      );
-    }
-  }, [originalContents]);
-
-  // Load original contents on mount
-  useEffect(() => {
+    // Load on mount
     try {
       const saved = localStorage.getItem("originalContents");
       if (saved) {
@@ -117,6 +108,16 @@ const App = (props) => {
       console.error("Error loading original contents:", err);
     }
   }, []);
+
+  // Save when original contents change
+  useEffect(() => {
+    if (Object.keys(originalContents).length > 0) {
+      localStorage.setItem(
+        "originalContents",
+        JSON.stringify(originalContents)
+      );
+    }
+  }, [originalContents]);
 
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
@@ -182,22 +183,15 @@ const App = (props) => {
     return () => clearInterval(intervalId);
   }, [currentFile?.path, currentFile?.handle?.path]);
 
-  /* Sync current file with workspace context */
+  /* Sync current file and cursor info with workspace context */
   useEffect(() => {
-    console.log("🔄 Syncing currentFile to WorkspaceContext:", currentFile);
     if (currentFile) {
-      updateCurrentFile(currentFile);
-    }
-  }, [currentFile, updateCurrentFile]);
-
-  /* Update cursor info separately to avoid triggering full re-sync */
-  useEffect(() => {
-    if (currentFile && cursorInfo) {
-      // Debounce cursor updates - only update context with cursor info
-      const fileWithCursor = { ...currentFile, cursorInfo };
+      const fileWithCursor = cursorInfo
+        ? { ...currentFile, cursorInfo }
+        : currentFile;
       updateCurrentFile(fileWithCursor);
     }
-  }, [cursorInfo, currentFile, updateCurrentFile]);
+  }, [currentFile, cursorInfo, updateCurrentFile]);
 
   /* Listen for diff tab open events */
   useEffect(() => {
