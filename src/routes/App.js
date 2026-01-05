@@ -1255,7 +1255,7 @@ const App = (props) => {
           originalContent,
           modifiedContent: newContent,
           onAccept: () => {
-            // Accept changes - update original content
+            // Accept changes - update original content to current
             setOriginalContents((prev) => ({
               ...prev,
               [activeTab]: {
@@ -1265,6 +1265,14 @@ const App = (props) => {
               },
             }));
             setCurrentDiffData(null);
+            // Close diff tab and clear state
+            const diffPath = `diff://${activeTab}`;
+            setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+            setDiffTabs((prev) => {
+              const newDiffTabs = { ...prev };
+              delete newDiffTabs[diffPath];
+              return newDiffTabs;
+            });
             console.log("Changes accepted for:", activeTab);
           },
           onReject: () => {
@@ -1278,6 +1286,14 @@ const App = (props) => {
               [activeTab]: originalContent,
             }));
             setCurrentDiffData(null);
+            // Close diff tab and clear state
+            const diffPath = `diff://${activeTab}`;
+            setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+            setDiffTabs((prev) => {
+              const newDiffTabs = { ...prev };
+              delete newDiffTabs[diffPath];
+              return newDiffTabs;
+            });
             console.log("Changes rejected for:", activeTab);
           },
         };
@@ -1421,12 +1437,28 @@ const App = (props) => {
           },
         }));
         setCurrentDiffData(null);
+        // Close diff tab and clear state
+        const diffPath = `diff://${activeTab}`;
+        setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
         console.log("Changes accepted");
       },
       onReject: () => {
         setState((prev) => ({ ...prev, code: originalContent.split("\n") }));
         setFileContents((prev) => ({ ...prev, [activeTab]: originalContent }));
         setCurrentDiffData(null);
+        // Close diff tab and clear state
+        const diffPath = `diff://${activeTab}`;
+        setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
         console.log("Changes rejected");
       },
     };
@@ -1496,6 +1528,14 @@ const App = (props) => {
               },
             }));
             setCurrentDiffData(null);
+            // Close diff tab and clear state
+            const diffPath = `diff://${activeTab}`;
+            setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+            setDiffTabs((prev) => {
+              const newDiffTabs = { ...prev };
+              delete newDiffTabs[diffPath];
+              return newDiffTabs;
+            });
           },
           onReject: () => {
             setState((prev) => ({
@@ -1507,6 +1547,14 @@ const App = (props) => {
               [activeTab]: originalContent,
             }));
             setCurrentDiffData(null);
+            // Close diff tab and clear state
+            const diffPath = `diff://${activeTab}`;
+            setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+            setDiffTabs((prev) => {
+              const newDiffTabs = { ...prev };
+              delete newDiffTabs[diffPath];
+              return newDiffTabs;
+            });
           },
         };
 
@@ -1518,6 +1566,20 @@ const App = (props) => {
       setCurrentDiffData(null);
     }
   }, [activeTab, fileContents, originalContents]);
+
+  // Auto-open diff tab when file has changes (VS Code behavior)
+  useEffect(() => {
+    if (currentDiffData && activeTab && !activeTab.startsWith("diff://")) {
+      // Only auto-open if we're not already viewing a diff tab
+      const diffPath = `diff://${currentDiffData.filePath}`;
+      const diffTabExists = openTabs.some((tab) => tab.path === diffPath);
+
+      if (!diffTabExists) {
+        // Auto-open diff tab when changes are detected
+        openDiffTab(currentDiffData);
+      }
+    }
+  }, [currentDiffData]);
 
   // Quick diff viewer function
   const viewCurrentDiff = () => {
