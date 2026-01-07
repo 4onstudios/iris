@@ -3,7 +3,9 @@ import React, { useState, createContext, useEffect, useRef } from "react";
 import withAuth from "../auth/withAuth";
 
 import Header from "../containers/Header";
-import CodeEditor from "../containers/CodeEditor";
+import CodeEditor, {
+  detectLanguageFromFilename,
+} from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
@@ -573,6 +575,13 @@ const App = (props) => {
           const updatedTab = { ...existingTab, handle, type: fileType };
           setCurrentFile(updatedTab);
 
+          // Auto-detect language from filename
+          const detectedLanguage = detectLanguageFromFilename(name);
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
+
           if (fileContent) {
             console.log(
               "Setting code in editor, lines:",
@@ -599,6 +608,10 @@ const App = (props) => {
       console.log("✅ Tab has content, switching to it");
       setActiveTab(path);
       setCurrentFile(existingTab);
+
+      // Auto-detect language from filename
+      const detectedLanguage = detectLanguageFromFilename(name);
+      setState((prevState) => ({ ...prevState, language: detectedLanguage }));
 
       if (fileContents[path]) {
         const fileType = getFileType(name);
@@ -696,6 +709,10 @@ const App = (props) => {
         code: fileContent.split("\n"),
       }));
     }
+
+    // Auto-detect language from filename
+    const detectedLanguage = detectLanguageFromFilename(name);
+    setState((prevState) => ({ ...prevState, language: detectedLanguage }));
 
     setCurrentFile(newTab);
 
