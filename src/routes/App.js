@@ -3,7 +3,9 @@ import React, { useState, createContext, useEffect, useRef } from "react";
 import withAuth from "../auth/withAuth";
 
 import Header from "../containers/Header";
-import CodeEditor from "../containers/CodeEditor";
+import CodeEditor, {
+  detectLanguageFromFilename,
+} from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
