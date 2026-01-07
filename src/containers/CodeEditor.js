@@ -65,7 +65,6 @@ import Alert from "../components/Alert";
 import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
-import { fa } from "zod/v4/locales";
 
 // Custom theme using CSS variables
 const customTheme = EditorView.baseTheme({
@@ -595,7 +594,7 @@ const CodeEditor = ({
     };
   }, []); // Only run on mount
 
-  // Update editor when code changes externally (only for new files)
+  // Update editor content when switching files or when code changes externally
   useEffect(() => {
     if (!editorViewRef.current) return;
 
@@ -615,20 +614,11 @@ const CodeEditor = ({
         },
       });
 
-      // Update initial content reference when file changes
+      // Update initial content reference and reset modification state
       initialContentRef.current = newCode;
       setIsModified(false);
     }
-  }, [currentFile?.path]); // Only depend on file path, not code content
-
-  // Track when a new file is opened
-  useEffect(() => {
-    if (currentFile) {
-      const newCode = Array.isArray(code) ? code.join("\n") : code || "";
-      initialContentRef.current = newCode;
-      setIsModified(false);
-    }
-  }, [currentFile?.path]);
+  }, [currentFile?.path, code]);
 
   // Update language mode when language changes
   useEffect(() => {
@@ -646,7 +636,7 @@ const CodeEditor = ({
     });
   }, [language]);
 
-  // Resize editor when sidebar visibility changes or container resizes
+  // Resize editor when sidebar visibility changes, container resizes, or window resizes
   useEffect(() => {
     if (!editorRef.current || !editorViewRef.current) return;
 
@@ -656,30 +646,20 @@ const CodeEditor = ({
       }
     };
 
-    // Use ResizeObserver to detect when resize is actually complete
+    // Use ResizeObserver to detect container size changes
     const resizeObserver = new ResizeObserver(() => {
-      // Use requestAnimationFrame to ensure resize happens on next paint
       requestAnimationFrame(resizeEditor);
     });
-
     resizeObserver.observe(editorRef.current);
+
+    // Also listen for window resize events
+    window.addEventListener("resize", resizeEditor);
 
     return () => {
       resizeObserver.disconnect();
+      window.removeEventListener("resize", resizeEditor);
     };
   }, [isSidebarVisible]);
-
-  // Global resize listener for window resize events
-  useEffect(() => {
-    const handleResize = () => {
-      if (editorViewRef.current) {
-        editorViewRef.current.requestMeasure();
-      }
-    };
-
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, []);
 
   const renderPaywall = () => {
     if (isRateLimited) {
