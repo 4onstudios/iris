@@ -11,8 +11,10 @@ import {
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
 import { getFileConfig, isImageFile } from "../library/fileTypes";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
+import { tauriImport } from "../library/tauriImport";
 
 const FileExplorer = () => {
+  const [contextMenu, setContextMenu] = useState(null);
   const [expandedFolders, setExpandedFolders] = useState(new Set());
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileStructure, setFileStructure] = useState(null);
@@ -159,6 +161,16 @@ const FileExplorer = () => {
     const timer = setTimeout(loadPreviousFolder, 500);
     return () => clearTimeout(timer);
   }, []);
+
+  const handleContextMenu = (e, path, isFolder) => {
+    e.preventDefault();
+    setContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      path: path,
+      isFolder: isFolder,
+    });
+  };
 
   const loadTauriFolder = async (folderPath) => {
     // console.group("📂 loadTauriFolder");
@@ -861,13 +873,9 @@ const FileExplorer = () => {
             }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
-            console.log("🖱️ File clicked in render:", {
-              name: node.name,
-              path: node.path,
-              fullNode: node,
-            });
             handleFileClick(node);
           }}
+          onContextMenu={(e) => handleContextMenu(e, node.path, false)}
           draggable="true"
           onDragStart={(e) => handleDragStart(e, node)}
         >
@@ -889,13 +897,9 @@ const FileExplorer = () => {
           className="folder-item"
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
-            console.log("🖱️ Folder clicked in render:", {
-              name: node.name,
-              path: node.path,
-              hasPath: !!node.path,
-            });
             toggleFolder(node.path);
           }}
+          onContextMenu={(e) => handleContextMenu(e, node.path, true)}
         >
           <ChevronRight
             className={`folder-chevron ${isExpanded ? "expanded" : ""}`}
@@ -940,8 +944,122 @@ const FileExplorer = () => {
 
   const isFileSystemAccessSupported = "showDirectoryPicker" in window;
 
+  const refreshFileStructure = async () => {
+    if (isTauriApp && directoryPath) {
+      await loadTauriFolder(directoryPath);
+    } else if (directoryHandle) {
+      await loadFolderFromHandle(directoryHandle);
+    }
+  };
+
+  const handleCreateNewFile = async (folderPath) => {
+    const fileName = prompt("Enter file name:");
+    if (!fileName) return;
+
+    const newFilePath = `${folderPath}/${fileName}`;
+
+    if (isTauriApp) {
+      // Use Tauri API
+      const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
+      await writeTextFile(newFilePath, "");
+    } else {
+      // Use Web File System API
+      const dirHandle = fileHandleCache[folderPath];
+      if (dirHandle) {
+        await dirHandle.getFileHandle(fileName, { create: true });
+      }
+    }
+
+    // Refresh file tree
+    await refreshFileStructure();
+  };
+
+  const handleCreateNewFolder = async (folderPath) => {
+    const folderName = prompt("Enter folder name:");
+    if (!folderName) return;
+
+    const newFolderPath = `${folderPath}/${folderName}`;
+
+    if (isTauriApp) {
+      const { createDir } = await tauriImport("@tauri-apps/api/fs");
+      await createDir(newFolderPath);
+    } else {
+      const dirHandle = fileHandleCache[folderPath];
+      if (dirHandle) {
+        await dirHandle.getDirectoryHandle(folderName, { create: true });
+      }
+    }
+
+    await refreshFileStructure();
+  };
+
+  const handleDeleteFile = async (filePath) => {
+    if (!confirm(`Delete ${filePath}?`)) return;
+
+    if (isTauriApp) {
+      const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
+      await removeFile(filePath);
+    } else {
+      // This would be for the web
+      await removeDir(filePath, { recursive: true });
+
+    }
+
+    await refreshFileStructure();
+  };
+
+  const renderContextMenu = () => {
+    if (!contextMenu) return null;
+
+    return (
+      <div
+        className="context-menu"
+        style={{
+          position: "fixed",
+          top: `${contextMenu.y}px`,
+          left: `${contextMenu.x}px`,
+        }}
+        onMouseLeave={() => setContextMenu(null)}
+      >
+        {contextMenu.isFolder && (
+          <>
+            <div
+              className="context-menu-item"
+              onClick={() => {
+                handleCreateNewFile(contextMenu.path);
+                setContextMenu(null);
+              }}
+            >
+              📄 New File
+            </div>
+            <div
+              className="context-menu-item"
+              onClick={() => {
+                handleCreateNewFolder(contextMenu.path);
+                setContextMenu(null);
+              }}
+            >
+              📁 New Folder
+            </div>
+            <hr style={{ margin: "5px 0" }} />
+          </>
+        )}
+        <div
+          className="context-menu-item"
+          onClick={() => {
+            handleDeleteFile(contextMenu.path);
+            setContextMenu(null);
+          }}
+        >
+          🗑️ Delete
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="file-explorer">
+      {renderContextMenu()}
       <div className="file-explorer-header">
         <span className="file-explorer-title">
           EXPLORER{" "}
@@ -951,6 +1069,7 @@ const FileExplorer = () => {
             </span>
           )}
         </span>
+
         <div className="file-explorer-buttons">
           {fileStructure && (
             <button
