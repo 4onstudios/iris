@@ -337,8 +337,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 ? toolCallArgs.get(item.toolCallId)
                 : item.args || {};
               // Result can be in different properties depending on AI SDK version
-              const toolResult =
-                item.result || item.output || item.content || item.data;
+              // Use 'in' operator to check property existence, not truthiness
+              // Priority: result > output > content > data
+              let toolResult;
+              if ("result" in item) {
+                toolResult = item.result;
+              } else if ("output" in item) {
+                toolResult = item.output;
+              } else if ("content" in item && item.type === "tool-result") {
+                // Only use content if it's not the type discriminator
+                toolResult = item.content;
+              } else if ("data" in item) {
+                toolResult = item.data;
+              } else {
+                toolResult = undefined;
+              }
               console.log(`  Tool result name: ${item.toolName}`);
               console.log(
                 `  Tool result raw item:`,

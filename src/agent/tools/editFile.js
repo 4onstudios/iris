@@ -1,42 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
-import { diffLines } from "diff";
-
-/**
- * Generate a unified diff string from old and new content
- */
-function generateDiff(oldContent, newContent, filePath) {
-  const changes = diffLines(oldContent, newContent);
-  let diff = `--- a/${path.basename(filePath)}\n+++ b/${path.basename(
-    filePath
-  )}\n`;
-
-  changes.forEach((part) => {
-    const lines = part.value.split("\n").filter(
-      (line, idx, arr) =>
-        // Keep all lines except the last empty one from split
-        idx < arr.length - 1 || line !== ""
-    );
-
-    if (part.added) {
-      lines.forEach((line) => {
-        diff += `+${line}\n`;
-      });
-    } else if (part.removed) {
-      lines.forEach((line) => {
-        diff += `-${line}\n`;
-      });
-    } else {
-      // Context lines (unchanged)
-      lines.forEach((line) => {
-        diff += ` ${line}\n`;
-      });
-    }
-  });
-
-  return diff;
-}
+import { generateDiff } from "../utils/diffUtils.js";
 
 /**
  * Tool for editing files by replacing content or specific lines
@@ -135,14 +100,12 @@ export async function editFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
-    // Calculate line changes
-    const oldLines = currentContent.split("\n").length;
-    const newLines = updatedContent.split("\n").length;
-    const linesAdded = Math.max(0, newLines - oldLines);
-    const linesRemoved = Math.max(0, oldLines - newLines);
-
-    // Generate diff for UI display
-    const diff = generateDiff(currentContent, updatedContent, absolutePath);
+    // Generate diff for UI display (includes accurate line counts)
+    const { diff, linesAdded, linesRemoved } = generateDiff(
+      currentContent,
+      updatedContent,
+      absolutePath
+    );
 
     return {
       success: true,
@@ -151,7 +114,6 @@ export async function editFile({
       modified: stats.mtime,
       linesAdded,
       linesRemoved,
-      linesChanged: newLines - oldLines,
       diff,
       oldContent: currentContent,
       newContent: updatedContent,

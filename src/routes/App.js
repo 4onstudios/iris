@@ -83,7 +83,8 @@ const App = (props) => {
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
-      persistedData.openTabs.filter((t) => !t.isDiff).length > 0
+      persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
+        .length > 0
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
@@ -267,12 +268,17 @@ const App = (props) => {
   useEffect(() => {
     if (openTabs.length > 0) {
       // Only save regular tabs, not diff tabs (diff tabs are session-only)
-      const regularTabs = openTabs.filter(
-        (t) => !t.isDiff && !t.path.startsWith("diff://")
-      );
+      // Use path prefix as the canonical check - diff:// paths are always diff tabs
+      const regularTabs = openTabs.filter((t) => !t.path.startsWith("diff://"));
+
+      // If no regular tabs to save, skip persistence entirely
+      if (regularTabs.length === 0) {
+        return;
+      }
+
       // Don't save a diff tab as active - find the last regular tab instead
       const activeToSave = activeTab?.startsWith("diff://")
-        ? regularTabs[regularTabs.length - 1]?.path || null
+        ? regularTabs[regularTabs.length - 1].path
         : activeTab;
       saveOpenTabs(regularTabs, activeToSave);
     }
@@ -282,7 +288,9 @@ const App = (props) => {
   useEffect(() => {
     const restoreSession = async () => {
       // Filter out diff tabs - they are session-only and shouldn't be restored
-      const regularTabs = persistedData.openTabs.filter((tab) => !tab.isDiff);
+      const regularTabs = persistedData.openTabs.filter(
+        (tab) => !tab.path?.startsWith("diff://")
+      );
 
       if (regularTabs.length === 0) {
         setIsRestoringFiles(false);
@@ -361,6 +369,7 @@ const App = (props) => {
           setFileContents(restoredContents);
           setFileHandles(restoredHandles);
           setOriginalContents(restoredOriginals); // Set original contents for diff detection
+          originalContentsRef.current = restoredOriginals; // Sync ref immediately
           console.log(
             "[DIFF-DEBUG] ✅ Set originalContents for",
             Object.keys(restoredOriginals).length,
@@ -543,6 +552,7 @@ const App = (props) => {
         setFileContents(restoredContents);
         setFileHandles(restoredHandles);
         setOriginalContents(restoredOriginals); // Set original contents for diff detection
+        originalContentsRef.current = restoredOriginals; // Sync ref immediately
         console.log(
           "[DIFF-DEBUG] ✅ Set originalContents for",
           Object.keys(restoredOriginals).length,
@@ -689,14 +699,19 @@ const App = (props) => {
 
           // Store original content
           if (fileContent) {
+            const newOriginal = {
+              content: fileContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
             setOriginalContents((prev) => ({
               ...prev,
-              [path]: {
-                content: fileContent,
-                timestamp: Date.now(),
-                saved: true,
-              },
+              [path]: newOriginal,
             }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [path]: newOriginal,
+            };
           }
 
           const fileType = getFileType(name);
@@ -811,14 +826,19 @@ const App = (props) => {
         "length:",
         fileContent.length
       );
+      const newOriginal = {
+        content: fileContent,
+        timestamp: Date.now(),
+        saved: true,
+      };
       setOriginalContents((prev) => ({
         ...prev,
-        [path]: {
-          content: fileContent,
-          timestamp: Date.now(),
-          saved: true,
-        },
+        [path]: newOriginal,
       }));
+      originalContentsRef.current = {
+        ...originalContentsRef.current,
+        [path]: newOriginal,
+      };
     }
 
     // Parse file with knowledge graph (async, don't block)
@@ -1472,14 +1492,19 @@ const App = (props) => {
 
             // After successful auto-save, update original content to match
             // This prevents false diffs from appearing
+            const newOriginal = {
+              content: newContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
             setOriginalContents((prev) => ({
               ...prev,
-              [file.path]: {
-                content: newContent,
-                timestamp: Date.now(),
-                saved: true,
-              },
+              [file.path]: newOriginal,
             }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [file.path]: newOriginal,
+            };
           }
         } catch (err) {
           console.error("[DIFF-DEBUG] Auto-save failed:", err);
@@ -1544,6 +1569,11 @@ const App = (props) => {
         alert("✅ File saved successfully!");
 
         // Update original content after successful save
+        const newOriginal = {
+          content,
+          timestamp: Date.now(),
+          saved: true,
+        };
         setOriginalContents((prev) => {
           console.log(
             "💾 Updating original content after save for:",
@@ -1551,13 +1581,13 @@ const App = (props) => {
           );
           return {
             ...prev,
-            [currentFile.path]: {
-              content,
-              timestamp: Date.now(),
-              saved: true,
-            },
+            [currentFile.path]: newOriginal,
           };
         });
+        originalContentsRef.current = {
+          ...originalContentsRef.current,
+          [currentFile.path]: newOriginal,
+        };
         setCurrentDiffData(null); // Clear diff data
       } else {
         alert("Error saving file: " + result.message);
@@ -1585,14 +1615,19 @@ const App = (props) => {
     // If no original content, use current file contents as baseline
     if (!originalContent) {
       originalContent = fileContents[activeTab] || currentContent;
+      const newOriginal = {
+        content: originalContent,
+        timestamp: Date.now(),
+        saved: true,
+      };
       setOriginalContents((prev) => ({
         ...prev,
-        [activeTab]: {
-          content: originalContent,
-          timestamp: Date.now(),
-          saved: true,
-        },
+        [activeTab]: newOriginal,
       }));
+      originalContentsRef.current = {
+        ...originalContentsRef.current,
+        [activeTab]: newOriginal,
+      };
     }
 
     // Check for changes
@@ -1614,14 +1649,19 @@ const App = (props) => {
       originalContent,
       modifiedContent: currentContent,
       onAccept: () => {
+        const newOriginal = {
+          content: currentContent,
+          timestamp: Date.now(),
+          saved: false,
+        };
         setOriginalContents((prev) => ({
           ...prev,
-          [activeTab]: {
-            content: currentContent,
-            timestamp: Date.now(),
-            saved: false,
-          },
+          [activeTab]: newOriginal,
         }));
+        originalContentsRef.current = {
+          ...originalContentsRef.current,
+          [activeTab]: newOriginal,
+        };
         setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
@@ -1786,7 +1826,7 @@ const App = (props) => {
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
-    (t) => !t.isDiff
+    (t) => !t.path?.startsWith("diff://")
   ).length;
   if (isRestoringFiles && regularTabsCount > 0) {
     return (

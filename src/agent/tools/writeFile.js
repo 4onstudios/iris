@@ -1,39 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
-import { diffLines } from "diff";
-
-/**
- * Generate a unified diff string from old and new content
- */
-function generateDiff(oldContent, newContent, filePath) {
-  const changes = diffLines(oldContent, newContent);
-  let diff = `--- a/${path.basename(filePath)}\n+++ b/${path.basename(
-    filePath
-  )}\n`;
-
-  changes.forEach((part) => {
-    const lines = part.value
-      .split("\n")
-      .filter((line, idx, arr) => idx < arr.length - 1 || line !== "");
-
-    if (part.added) {
-      lines.forEach((line) => {
-        diff += `+${line}\n`;
-      });
-    } else if (part.removed) {
-      lines.forEach((line) => {
-        diff += `-${line}\n`;
-      });
-    } else {
-      lines.forEach((line) => {
-        diff += ` ${line}\n`;
-      });
-    }
-  });
-
-  return diff;
-}
+import { generateDiff } from "../utils/diffUtils.js";
 
 /**
  * Tool for writing content to files
@@ -89,14 +57,12 @@ export async function writeFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
-    // Count lines for display
-    const oldLineCount = oldContent ? oldContent.split("\n").length : 0;
-    const newLineCount = content.split("\n").length;
-    const linesAdded = Math.max(0, newLineCount - oldLineCount);
-    const linesRemoved = Math.max(0, oldLineCount - newLineCount);
-
-    // Generate diff for UI display
-    const diff = generateDiff(oldContent, content, absolutePath);
+    // Generate diff for UI display (includes accurate line counts)
+    const { diff, linesAdded, linesRemoved } = generateDiff(
+      oldContent,
+      content,
+      absolutePath
+    );
 
     return {
       success: true,
