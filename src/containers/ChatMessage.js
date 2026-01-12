@@ -74,9 +74,21 @@ const ChatMessage = ({
             modifiedContent: result.newContent || result.content || "",
             onAccept: () => {
               console.log("Changes accepted for:", filePath);
+              eventBus.emit("APPLY_FILE_CHANGES", {
+                filePath,
+                diff: result.diff,
+                originalContent: result.oldContent || "",
+                modifiedContent: result.newContent || result.content || "",
+              });
             },
             onReject: () => {
               console.log("Changes rejected for:", filePath);
+              eventBus.emit("REJECT_FILE_CHANGES", {
+                filePath,
+                diff: result.diff,
+                originalContent: result.oldContent || "",
+                modifiedContent: result.newContent || result.content || "",
+              });
             },
           });
         }
