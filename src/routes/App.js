@@ -1,16 +1,6 @@
 import React, { useState, createContext, useEffect, useRef } from "react";
 
 import withAuth from "../auth/withAuth";
-import {
-  initDiffStorage,
-  saveDiffToDB,
-  getDiffFromDB,
-  getAllDiffsFromDB,
-  deleteDiffFromDB,
-  closeDiffStorage,
-  getDiffStoragePath,
-  setProjectPath,
-} from "../library/diffStorage";
 import Header from "../containers/Header";
 import CodeEditor, {
   detectLanguageFromFilename,
@@ -119,18 +109,6 @@ const App = (props) => {
     setCurrentDiffData(null);
   }, []);
 
-  useEffect(() => {
-    if (isTauri()) {
-      initDiffStorage()
-        .then(() => console.log("Diff storage ready"))
-        .catch((err) => console.error("Init failed:", err));
-
-      return () => {
-        closeDiffStorage();
-      };
-    }
-  }, []);
-
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
 
@@ -144,6 +122,7 @@ const App = (props) => {
 
   // Ref to track current file content without triggering re-renders
   const fileContentsRef = useRef(fileContents);
+  const originalContentsRef = useRef(originalContents);
   const saveTimeoutRef = useRef(null);
   const currentFileRef = useRef(currentFile);
 
@@ -151,6 +130,10 @@ const App = (props) => {
   useEffect(() => {
     fileContentsRef.current = fileContents;
   }, [fileContents]);
+
+  useEffect(() => {
+    originalContentsRef.current = originalContents;
+  }, [originalContents]);
 
   useEffect(() => {
     currentFileRef.current = currentFile;
@@ -167,13 +150,11 @@ const App = (props) => {
 
     const intervalId = setInterval(async () => {
       try {
-        // Only poll if editor doesn't have focus or no recent changes
-        const editorHasFocus = document.activeElement?.closest(".cm-editor");
+        // Skip polling only if there were very recent editor changes (within 2 seconds)
         const lastChangeTime = window.lastEditorChange || 0;
         const timeSinceLastChange = Date.now() - lastChangeTime;
 
-        // Skip polling if editor is focused and recent changes (within 5 seconds)
-        if (editorHasFocus && timeSinceLastChange < 5000) {
+        if (timeSinceLastChange < 2000) {
           return;
         }
 
@@ -183,6 +164,15 @@ const App = (props) => {
 
         if (diskContent !== currentContent) {
           console.log("📝 File content changed externally, reloading...");
+          console.log("[DIFF-DEBUG] Disk content length:", diskContent.length);
+          console.log(
+            "[DIFF-DEBUG] Memory content length:",
+            currentContent.length
+          );
+          console.log(
+            "[DIFF-DEBUG] Original content for this file:",
+            originalContents[currentFile.path]?.content?.length
+          );
 
           setFileContents((prev) => ({
             ...prev,
@@ -194,12 +184,37 @@ const App = (props) => {
             code: diskContent.split("\n"),
           }));
 
-          console.log("✅ File reloaded automatically");
+          console.log(
+            "✅ File reloaded automatically - diff detection should trigger"
+          );
+
+          // Check if we have original content to compare against
+          const origContent =
+            originalContentsRef.current[currentFile.path]?.content;
+          if (origContent && origContent !== diskContent) {
+            console.log(
+              "🎯 [DIFF-DEBUG] DIFF DETECTED! Original differs from disk."
+            );
+            console.log(
+              "[DIFF-DEBUG] Original length:",
+              origContent.length,
+              "Disk length:",
+              diskContent.length
+            );
+          } else if (!origContent) {
+            console.log(
+              "⚠️ [DIFF-DEBUG] No original content stored for this file!"
+            );
+          } else {
+            console.log(
+              "ℹ️ [DIFF-DEBUG] Original matches disk (no diff needed)"
+            );
+          }
         }
       } catch (err) {
         console.error("❌ Error reading file:", err);
       }
-    }, 2500);
+    }, 1500); // Reduced from 2500ms for faster detection
 
     return () => clearInterval(intervalId);
   }, [currentFile?.path, currentFile?.handle?.path]);
@@ -279,6 +294,7 @@ const App = (props) => {
 
           const restoredContents = {};
           const restoredHandles = {};
+          const restoredOriginals = {}; // Track original contents for diff detection
           const updatedTabs = [];
           const failedTabs = [];
 
@@ -299,6 +315,20 @@ const App = (props) => {
 
               restoredContents[tab.path] = content;
               restoredHandles[tab.path] = handle;
+
+              // Store original content for diff detection (VS Code style)
+              if (content) {
+                restoredOriginals[tab.path] = {
+                  content: content,
+                  timestamp: Date.now(),
+                  saved: true,
+                };
+                console.log(
+                  "[DIFF-DEBUG] 🔵 Stored original for restored file:",
+                  tab.path
+                );
+              }
+
               updatedTabs.push({ ...tab, handle });
 
               console.log("✅ Restored Tauri file:", tab.path);
@@ -322,6 +352,12 @@ const App = (props) => {
 
           setFileContents(restoredContents);
           setFileHandles(restoredHandles);
+          setOriginalContents(restoredOriginals); // Set original contents for diff detection
+          console.log(
+            "[DIFF-DEBUG] ✅ Set originalContents for",
+            Object.keys(restoredOriginals).length,
+            "restored files"
+          );
 
           // Show only successfully restored tabs
           const allTabs = [...updatedTabs];
@@ -387,6 +423,7 @@ const App = (props) => {
 
         const restoredContents = {};
         const restoredHandles = {};
+        const restoredOriginals = {}; // Track original contents for diff detection
         const updatedTabs = [];
         const failedTabs = [];
 
@@ -460,6 +497,20 @@ const App = (props) => {
 
             restoredContents[tab.path] = content;
             restoredHandles[tab.path] = handle;
+
+            // Store original content for diff detection (VS Code style)
+            if (content) {
+              restoredOriginals[tab.path] = {
+                content: content,
+                timestamp: Date.now(),
+                saved: true,
+              };
+              console.log(
+                "[DIFF-DEBUG] 🔵 Stored original for restored file:",
+                tab.path
+              );
+            }
+
             updatedTabs.push({ ...tab, handle });
 
             console.log("Restored file:", tab.path);
@@ -483,6 +534,12 @@ const App = (props) => {
 
         setFileContents(restoredContents);
         setFileHandles(restoredHandles);
+        setOriginalContents(restoredOriginals); // Set original contents for diff detection
+        console.log(
+          "[DIFF-DEBUG] ✅ Set originalContents for",
+          Object.keys(restoredOriginals).length,
+          "restored files (Web mode)"
+        );
 
         // Show all tabs (including failed ones - they can be re-opened)
         const allTabs = [...updatedTabs, ...failedTabs];
@@ -738,40 +795,22 @@ const App = (props) => {
 
     // Store original content with timestamp
     if (fileContent) {
-      // Check if there's a saved diff for this file
-      if (isTauri()) {
-        getDiffFromDB(path).then((savedDiff) => {
-          if (savedDiff) {
-            console.log("📊 Restoring saved diff for:", path);
-            setOriginalContents((prev) => ({
-              ...prev,
-              [path]: {
-                content: savedDiff.original_content,
-                timestamp: savedDiff.timestamp,
-                saved: false,
-              },
-            }));
-          } else {
-            setOriginalContents((prev) => ({
-              ...prev,
-              [path]: {
-                content: fileContent,
-                timestamp: Date.now(),
-                saved: true,
-              },
-            }));
-          }
-        });
-      } else {
-        setOriginalContents((prev) => ({
-          ...prev,
-          [path]: {
-            content: fileContent,
-            timestamp: Date.now(),
-            saved: true,
-          },
-        }));
-      }
+      // Session-only diffs: Always use the current file content as the original baseline
+      // This means diffs are calculated from when the file was opened in this session
+      console.log(
+        "[DIFF-DEBUG] 🔵 Setting originalContents for:",
+        path,
+        "length:",
+        fileContent.length
+      );
+      setOriginalContents((prev) => ({
+        ...prev,
+        [path]: {
+          content: fileContent,
+          timestamp: Date.now(),
+          saved: true,
+        },
+      }));
     }
 
     // Parse file with knowledge graph (async, don't block)
@@ -858,7 +897,7 @@ const App = (props) => {
       return;
     }
 
-    console.log("[DIFF-DEBUG] Creating new diff tab (not switching to it)");
+    console.log("[DIFF-DEBUG] Creating new diff tab and switching to it");
 
     // Create new diff tab
     const newTab = {
@@ -887,13 +926,17 @@ const App = (props) => {
 
     // VS Code style: No persistence to IndexedDB - diffs are session-only
 
-    // Add to open tabs (but don't switch to it)
+    // Add to open tabs and switch to the diff tab (VS Code behavior)
     setOpenTabs((prev) => {
-      console.log("[DIFF-DEBUG] Adding diff tab to openTabs (in background)");
+      console.log("[DIFF-DEBUG] Adding diff tab to openTabs");
       return [...prev, newTab];
     });
 
-    console.log("[DIFF-DEBUG] ✅ Diff tab created in background");
+    // Switch to the diff tab to show the changes
+    setActiveTab(diffPath);
+    setCurrentFile(newTab);
+
+    console.log("[DIFF-DEBUG] ✅ Diff tab created and focused");
   };
 
   const getFileType = (filename) => {
@@ -1710,6 +1753,14 @@ const App = (props) => {
       "[DIFF-DEBUG] Restore diff effect triggered - activeTab:",
       activeTab
     );
+    console.log(
+      "[DIFF-DEBUG] All originalContents keys:",
+      Object.keys(originalContents)
+    );
+    console.log(
+      "[DIFF-DEBUG] All fileContents keys:",
+      Object.keys(fileContents)
+    );
 
     if (!activeTab || activeTab.startsWith("diff://")) {
       console.log("[DIFF-DEBUG] Skipping - no activeTab or is diff tab");
@@ -1719,6 +1770,7 @@ const App = (props) => {
 
     const currentContent = fileContents[activeTab];
     console.log("[DIFF-DEBUG] Has currentContent:", !!currentContent);
+    console.log("[DIFF-DEBUG] currentContent length:", currentContent?.length);
 
     if (!currentContent) {
       console.log("[DIFF-DEBUG] No currentContent, clearing diffData");
@@ -1865,36 +1917,6 @@ const App = (props) => {
       testDiffViewer();
     }
   };
-
-  // Debug: View all diffs in database
-  const viewAllDiffsInDB = async () => {
-    if (!isTauri()) {
-      alert("Only available in Tauri mode");
-      return;
-    }
-    try {
-      const allDiffs = await getAllDiffsFromDB();
-      console.log("=== ALL DIFFS ===");
-      console.log("Total:", allDiffs.length);
-      allDiffs.forEach((diff, i) => {
-        console.log(`\nDiff ${i + 1}:`, diff.file_path);
-        console.log("Added:", diff.lines_added, "Removed:", diff.lines_removed);
-      });
-      alert(`Found ${allDiffs.length} diffs. Check console.`);
-    } catch (err) {
-      console.error("Error:", err);
-    }
-  };
-
-  // Expose to window
-  if (typeof window !== "undefined") {
-    window.viewAllDiffsInDB = viewAllDiffsInDB;
-    window.getDiffStoragePath = async () => {
-      const path = await getDiffStoragePath();
-      console.log("📁 Location:", path);
-      alert("File location:\n" + path);
-    };
-  }
 
   const {
     language,
