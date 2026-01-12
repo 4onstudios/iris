@@ -584,6 +584,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     const maxIterations = 10; // Reasonable limit to prevent infinite loops
     let toolResultIterations = 0; // Track iterations after tool results
     let lastAIResponse = ""; // Track the last valid AI response
+    let allExecutedToolResults = []; // Track ALL executed tool results across iterations
 
     while (continueLoop && iterationCount < maxIterations) {
       iterationCount++;
@@ -717,6 +718,7 @@ const ChatBot = ({ auth, isExpanded }) => {
 
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
+        const executedToolResults = response.data.executedToolResults || [];
         const maxStepsReached = response.data.maxStepsReached || false;
         const stepsUsed = response.data.stepsUsed || 0;
         const maxStepsLimit = response.data.maxSteps || maxSteps;
@@ -738,8 +740,52 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
         console.log("🔧 Tool Calls Details:", toolCalls);
         console.log(
+          "🔧 Executed Tool Results:",
+          executedToolResults?.length || 0
+        );
+        console.log(
           `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`
         );
+
+        // Process executed tool results (tools that already ran on server)
+        // Update message with executed tool results for UI to process (e.g., diff tabs)
+        if (executedToolResults && executedToolResults.length > 0) {
+          console.log("📊 Processing executed tool results for UI updates");
+          console.log(
+            "📊 Executed tool results data:",
+            JSON.stringify(executedToolResults, null, 2)
+          );
+
+          // Add to cumulative array for return value
+          allExecutedToolResults.push(
+            ...executedToolResults.map((tr) => ({
+              name: tr.name,
+              args: tr.args,
+              result: tr.result,
+            }))
+          );
+
+          setMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+              const newToolResults = [
+                ...(updated[lastIdx].toolResults || []),
+                ...executedToolResults.map((tr) => ({
+                  name: tr.name,
+                  args: tr.args,
+                  result: tr.result,
+                })),
+              ];
+              console.log("📊 Setting toolResults on message:", newToolResults);
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                toolResults: newToolResults,
+              };
+            }
+            return updated;
+          });
+        }
 
         // Warn if too many tool calls in single response
         if (toolCalls && toolCalls.length > 8) {
@@ -901,6 +947,10 @@ const ChatBot = ({ auth, isExpanded }) => {
           continueLoop = false;
           const finalReport = completionTracker.generateReport();
           console.log("📊 Completion Report:\n", finalReport);
+          console.log(
+            "📊 All executed tool results:",
+            allExecutedToolResults.length
+          );
           console.groupEnd();
 
           return {
@@ -909,6 +959,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             conversationHistory: conversationMessages,
             waitingForUserInput: needsUserClarification,
             completionReport: finalReport,
+            toolResults: allExecutedToolResults, // Include all executed tool results
           };
         }
 

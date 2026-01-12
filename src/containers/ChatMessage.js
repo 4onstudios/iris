@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -6,6 +6,7 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
+import { eventBus, Events } from "../library/eventBus";
 
 import { Refresh } from "../components/icons";
 
@@ -24,6 +25,77 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
+  // Track which diffs we've already opened to avoid duplicates
+  const openedDiffsRef = useRef(new Set());
+
+  // Auto-open diff tab for agent file edits
+  useEffect(() => {
+    if (!toolResults || toolResults.length === 0) return;
+
+    console.log("🔍 ChatMessage: Processing toolResults:", toolResults);
+
+    toolResults.forEach((toolResult) => {
+      const rawResult = toolResult.result;
+      const name = toolResult.name || toolResult.tool;
+
+      // Handle wrapped result format: {type: "json", value: {...}}
+      const result = rawResult?.value || rawResult;
+
+      console.log("🔍 ChatMessage: Checking tool:", name, "result:", result);
+
+      // Check for editFile or writeFile with diff info
+      if (
+        (name === "editFile" || name === "writeFile") &&
+        result?.success &&
+        result.diff
+      ) {
+        const filePath =
+          toolResult.args?.filePath || result.filePath || "unknown";
+        const diffKey = `${filePath}-${result.diff.substring(0, 100)}`;
+
+        // Only emit once per unique diff
+        if (!openedDiffsRef.current.has(diffKey)) {
+          openedDiffsRef.current.add(diffKey);
+
+          const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
+          const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
+
+          console.log(
+            "📊 Agent made file changes, opening diff tab for:",
+            filePath
+          );
+
+          eventBus.emit(Events.OPEN_DIFF_TAB, {
+            filePath,
+            diffContent: result.diff,
+            linesAdded,
+            linesRemoved,
+            originalContent: result.oldContent || "",
+            modifiedContent: result.newContent || result.content || "",
+            onAccept: () => {
+              console.log("Changes accepted for:", filePath);
+              eventBus.emit("APPLY_FILE_CHANGES", {
+                filePath,
+                diff: result.diff,
+                originalContent: result.oldContent || "",
+                modifiedContent: result.newContent || result.content || "",
+              });
+            },
+            onReject: () => {
+              console.log("Changes rejected for:", filePath);
+              eventBus.emit("REJECT_FILE_CHANGES", {
+                filePath,
+                diff: result.diff,
+                originalContent: result.oldContent || "",
+                modifiedContent: result.newContent || result.content || "",
+              });
+            },
+          });
+        }
+      }
+    });
+  }, [toolResults]);
+
   /* Utilities */
 
   // Helper to detect and extract file path from code block header comment

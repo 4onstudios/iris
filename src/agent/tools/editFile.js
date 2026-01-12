@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
+import { generateDiff } from "../utils/diffUtils.js";
 
 /**
  * Tool for editing files by replacing content or specific lines
@@ -99,11 +100,12 @@ export async function editFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
-    // Calculate line changes
-    const oldLines = currentContent.split("\n").length;
-    const newLines = updatedContent.split("\n").length;
-    const linesAdded = Math.max(0, newLines - oldLines);
-    const linesRemoved = Math.max(0, oldLines - newLines);
+    // Generate diff for UI display (includes accurate line counts)
+    const { diff, linesAdded, linesRemoved } = generateDiff(
+      currentContent,
+      updatedContent,
+      absolutePath
+    );
 
     return {
       success: true,
@@ -112,7 +114,9 @@ export async function editFile({
       modified: stats.mtime,
       linesAdded,
       linesRemoved,
-      linesChanged: newLines - oldLines,
+      diff,
+      oldContent: currentContent,
+      newContent: updatedContent,
     };
   } catch (error) {
     return {

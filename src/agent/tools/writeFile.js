@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
+import { generateDiff } from "../utils/diffUtils.js";
 
 /**
  * Tool for writing content to files
@@ -36,6 +37,14 @@ export async function writeFile({
     // Resolve to absolute path
     const absolutePath = path.resolve(filePath);
 
+    // Try to read existing content for diff (may not exist for new files)
+    let oldContent = "";
+    try {
+      oldContent = await fs.readFile(absolutePath, encoding);
+    } catch {
+      // File doesn't exist yet - that's fine
+    }
+
     // Create parent directories if needed
     if (createDirectories) {
       const dir = path.dirname(absolutePath);
@@ -48,8 +57,12 @@ export async function writeFile({
     // Get file stats
     const stats = await fs.stat(absolutePath);
 
-    // Count lines for display
-    const lineCount = content.split("\n").length;
+    // Generate diff for UI display (includes accurate line counts)
+    const { diff, linesAdded, linesRemoved } = generateDiff(
+      oldContent,
+      content,
+      absolutePath
+    );
 
     return {
       success: true,
@@ -57,8 +70,11 @@ export async function writeFile({
       size: stats.size,
       created: stats.birthtime,
       modified: stats.mtime,
-      linesAdded: lineCount,
-      linesRemoved: 0,
+      linesAdded,
+      linesRemoved,
+      diff,
+      oldContent,
+      newContent: content,
     };
   } catch (error) {
     return {
