@@ -310,15 +310,53 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     const toolCalls = [];
+    const executedToolResults = []; // Track all tools that were executed
+    const toolCallArgs = new Map(); // Map to store tool call args by toolCallId
 
     // Check steps for tool execution details
     if (result.steps && result.steps.length > 0) {
       // Log all steps for debugging
       result.steps.forEach((step, index) => {
-        console.log(`Step ${index}:`, step);
+        console.log(`Step ${index}:`, JSON.stringify(step, null, 2));
+
+        // Collect ALL executed tools from all steps (not just last step)
+        if (step.content && Array.isArray(step.content)) {
+          // First pass: collect tool-call args
+          step.content.forEach((item) => {
+            if (item.type === "tool-call" && item.toolName && item.toolCallId) {
+              toolCallArgs.set(item.toolCallId, item.args || item.input || {});
+            }
+          });
+
+          // Second pass: collect tool results with their args
+          step.content.forEach((item) => {
+            // Capture tool results (tools that were already executed)
+            if (item.type === "tool-result" && item.toolName) {
+              // Get args from the corresponding tool-call
+              const args = item.toolCallId
+                ? toolCallArgs.get(item.toolCallId)
+                : item.args || {};
+              // Result can be in different properties depending on AI SDK version
+              const toolResult =
+                item.result || item.output || item.content || item.data;
+              console.log(`  Tool result name: ${item.toolName}`);
+              console.log(
+                `  Tool result raw item:`,
+                JSON.stringify(item, null, 2)
+              );
+              console.log(`  Tool result value:`, toolResult);
+              console.log(`  Tool args:`, args);
+              executedToolResults.push({
+                name: item.toolName,
+                args: args,
+                result: toolResult,
+              });
+            }
+          });
+        }
       });
 
-      // Only collect tool calls from the LAST step
+      // Only collect PENDING tool calls from the LAST step
       // If the agent executed tools in previous steps, we don't want to send them back to the client
       const lastStep = result.steps[result.steps.length - 1];
 
@@ -399,6 +437,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     console.log("Final tool calls count:", toolCalls.length);
+    console.log("Executed tool results count:", executedToolResults.length);
 
     // Check if max steps was reached
     const stepsCount = result.steps?.length || 0;
@@ -412,7 +451,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     res.json({
       success: true,
       response: responseText, // Use result.text, not aiResponse.content
-      toolCalls: toolCalls, // Use the toolCalls array we built
+      toolCalls: toolCalls, // Pending tool calls that need client execution
+      executedToolResults: executedToolResults, // Tools that were already executed with results
       model: modelId,
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,

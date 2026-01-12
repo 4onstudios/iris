@@ -1,6 +1,39 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
+import { diffLines } from "diff";
+
+/**
+ * Generate a unified diff string from old and new content
+ */
+function generateDiff(oldContent, newContent, filePath) {
+  const changes = diffLines(oldContent, newContent);
+  let diff = `--- a/${path.basename(filePath)}\n+++ b/${path.basename(
+    filePath
+  )}\n`;
+
+  changes.forEach((part) => {
+    const lines = part.value
+      .split("\n")
+      .filter((line, idx, arr) => idx < arr.length - 1 || line !== "");
+
+    if (part.added) {
+      lines.forEach((line) => {
+        diff += `+${line}\n`;
+      });
+    } else if (part.removed) {
+      lines.forEach((line) => {
+        diff += `-${line}\n`;
+      });
+    } else {
+      lines.forEach((line) => {
+        diff += ` ${line}\n`;
+      });
+    }
+  });
+
+  return diff;
+}
 
 /**
  * Tool for writing content to files
@@ -36,6 +69,14 @@ export async function writeFile({
     // Resolve to absolute path
     const absolutePath = path.resolve(filePath);
 
+    // Try to read existing content for diff (may not exist for new files)
+    let oldContent = "";
+    try {
+      oldContent = await fs.readFile(absolutePath, encoding);
+    } catch {
+      // File doesn't exist yet - that's fine
+    }
+
     // Create parent directories if needed
     if (createDirectories) {
       const dir = path.dirname(absolutePath);
@@ -49,7 +90,13 @@ export async function writeFile({
     const stats = await fs.stat(absolutePath);
 
     // Count lines for display
-    const lineCount = content.split("\n").length;
+    const oldLineCount = oldContent ? oldContent.split("\n").length : 0;
+    const newLineCount = content.split("\n").length;
+    const linesAdded = Math.max(0, newLineCount - oldLineCount);
+    const linesRemoved = Math.max(0, oldLineCount - newLineCount);
+
+    // Generate diff for UI display
+    const diff = generateDiff(oldContent, content, absolutePath);
 
     return {
       success: true,
@@ -57,8 +104,11 @@ export async function writeFile({
       size: stats.size,
       created: stats.birthtime,
       modified: stats.mtime,
-      linesAdded: lineCount,
-      linesRemoved: 0,
+      linesAdded,
+      linesRemoved,
+      diff,
+      oldContent,
+      newContent: content,
     };
   } catch (error) {
     return {
