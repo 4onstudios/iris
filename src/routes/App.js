@@ -632,11 +632,11 @@ const App = (props) => {
             }));
           }
 
-          setActiveTab(path);
-
           const fileType = getFileType(name);
           const updatedTab = { ...existingTab, handle, type: fileType };
+
           setCurrentFile(updatedTab);
+          setActiveTab(path);
 
           if (fileContent) {
             console.log(
@@ -662,8 +662,10 @@ const App = (props) => {
 
       // Tab exists with content - just switch to it
       console.log("✅ Tab has content, switching to it");
-      setActiveTab(path);
+
+      // Update state in the correct order to ensure tab becomes active
       setCurrentFile(existingTab);
+      setActiveTab(path);
 
       if (fileContents[path]) {
         const fileType = getFileType(name);
@@ -1791,7 +1793,7 @@ const App = (props) => {
       console.log("[DIFF-DEBUG] No diff needed, clearing diffData");
       setCurrentDiffData(null);
     }
-  }, [activeTab]);
+  }, [activeTab, fileContents, originalContents]);
 
   // Auto-open diff tab when file has changes (VS Code behavior)
 

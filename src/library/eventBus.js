@@ -83,7 +83,7 @@ class EventBus {
     this.eventHistory.push({
       event,
       timestamp,
-      dataSize: JSON.stringify(data).length,
+      dataSize: data ? JSON.stringify(data).length : 0,
     });
 
     // Keep history bounded
