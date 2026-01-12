@@ -23,10 +23,6 @@ import {
   loadAllFileHandles,
   saveFileHandle,
   loadDirectoryHandle,
-  saveDiffChange,
-  loadDiffChange,
-  loadAllDiffChanges,
-  deleteDiffChange,
 } from "../library/fileSystemDB";
 import {
   saveFileWithFeedback,
@@ -92,8 +88,10 @@ const App = (props) => {
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [currentFile, setCurrentFile] = useState(null);
   const [cursorInfo, setCursorInfo] = useState(null);
+  // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
-    persistedData.openTabs && persistedData.openTabs.length > 0
+    persistedData.openTabs &&
+      persistedData.openTabs.filter((t) => !t.isDiff).length > 0
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
@@ -109,6 +107,16 @@ const App = (props) => {
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
+  // VS Code style: Diffs are session-only, no persistence
+  // Clear diff state on app load for clean slate
+  useEffect(() => {
+    console.log(
+      "🧹 App loaded - starting with clean diff state (VS Code style)"
+    );
+    setDiffTabs({});
+    setCurrentDiffData(null);
+  }, []);
+
   useEffect(() => {
     if (isTauri()) {
       initDiffStorage()
@@ -121,28 +129,8 @@ const App = (props) => {
     }
   }, []);
 
-  // Persist original contents to localStorage
-  useEffect(() => {
-    // Load on mount
-    try {
-      const saved = localStorage.getItem("originalContents");
-      if (saved) {
-        setOriginalContents(JSON.parse(saved));
-      }
-    } catch (err) {
-      console.error("Error loading original contents:", err);
-    }
-  }, []);
-
-  // Save when original contents change
-  useEffect(() => {
-    if (Object.keys(originalContents).length > 0) {
-      localStorage.setItem(
-        "originalContents",
-        JSON.stringify(originalContents)
-      );
-    }
-  }, [originalContents]);
+  // originalContents is session-only (not persisted to localStorage)
+  // This prevents false diffs when reloading the app
 
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
@@ -234,10 +222,12 @@ const App = (props) => {
     return () => unsubscribe();
   }, [openTabs]); // Include openTabs to get fresh closure
 
-  /* Listen for clear all diffs event from chat */
+  /* Listen for clear all diffs event from chat - VS Code style */
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_DIFFS, () => {
-      console.log("📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs");
+      console.log(
+        "📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs (VS Code style)"
+      );
 
       // Close all diff tabs
       setOpenTabs((prev) =>
@@ -250,7 +240,7 @@ const App = (props) => {
       // Clear current diff data
       setCurrentDiffData(null);
 
-      console.log("✅ All diff tabs closed");
+      console.log("✅ All diff tabs cleared (session-only)");
     });
 
     return () => unsubscribe();
@@ -266,12 +256,19 @@ const App = (props) => {
   /* Restore file handles and contents on mount */
   useEffect(() => {
     const restoreSession = async () => {
-      if (persistedData.openTabs.length === 0) {
+      // Filter out diff tabs - they are session-only and shouldn't be restored
+      const regularTabs = persistedData.openTabs.filter((tab) => !tab.isDiff);
+
+      if (regularTabs.length === 0) {
         setIsRestoringFiles(false);
         return;
       }
 
-      console.log("🔄 Restoring", persistedData.openTabs.length, "tabs...");
+      console.log(
+        "🔄 Restoring",
+        regularTabs.length,
+        "tabs (filtered out diff tabs)..."
+      );
 
       try {
         // Handle Tauri vs Web differently
@@ -283,7 +280,7 @@ const App = (props) => {
           const updatedTabs = [];
           const failedTabs = [];
 
-          for (const tab of persistedData.openTabs) {
+          for (const tab of regularTabs) {
             try {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
@@ -349,8 +346,8 @@ const App = (props) => {
 
         if (!directoryHandle) {
           console.warn("No directory handle - can't restore files");
-          // Show tabs anyway so user can see them
-          setOpenTabs(persistedData.openTabs);
+          // Show tabs anyway so user can see them (but only regular tabs, not diffs)
+          setOpenTabs(regularTabs);
           setActiveTab(persistedData.activeTab);
           setIsRestoringFiles(false);
           return;
@@ -371,7 +368,7 @@ const App = (props) => {
           });
           if (permission !== "granted") {
             console.warn("Permission denied for directory");
-            setOpenTabs(persistedData.openTabs);
+            setOpenTabs(regularTabs);
             setActiveTab(persistedData.activeTab);
             setIsRestoringFiles(false);
             return;
@@ -411,7 +408,7 @@ const App = (props) => {
           }
         };
 
-        for (const tab of persistedData.openTabs) {
+        for (const tab of regularTabs) {
           try {
             let handle = savedHandles[tab.path];
 
@@ -498,8 +495,8 @@ const App = (props) => {
       } catch (err) {
         console.error("Error restoring session:", err);
         console.error("Error stack:", err.stack);
-        // Still show tabs so user can manually reopen them
-        setOpenTabs(persistedData.openTabs);
+        // Still show tabs so user can manually reopen them (but only regular tabs, not diffs)
+        setOpenTabs(regularTabs);
         setActiveTab(persistedData.activeTab);
       } finally {
         console.log(
@@ -514,146 +511,8 @@ const App = (props) => {
     return () => clearTimeout(timer);
   }, []);
 
-  // Load persisted diff changes from IndexedDB after file restoration
-  useEffect(() => {
-    const loadPersistedDiffs = async () => {
-      if (isRestoringFiles) {
-        // Wait for file restoration to complete
-        return;
-      }
-
-      try {
-        const savedDiffs = await loadAllDiffChanges();
-        console.log("📂 Loading", savedDiffs.length, "persisted diff changes");
-
-        if (savedDiffs.length === 0) return;
-
-        // Check if the persisted activeTab was a diff tab
-        const persistedActiveTab = localStorage.getItem("activeTab");
-        const wasDiffActive =
-          persistedActiveTab && persistedActiveTab.startsWith("diff://");
-        console.log(
-          "🔍 Persisted active tab:",
-          persistedActiveTab,
-          "(isDiff:",
-          wasDiffActive,
-          ")"
-        );
-
-        // Restore diff tabs for each saved diff
-        savedDiffs.forEach((diff) => {
-          const {
-            filePath,
-            originalContent,
-            modifiedContent,
-            diffContent,
-            linesAdded,
-            linesRemoved,
-          } = diff;
-
-          // Check if the file is currently open
-          const fileTab = openTabs.find((tab) => tab.path === filePath);
-          if (!fileTab) {
-            console.log("⚠️ Skipping diff for unopened file:", filePath);
-            return;
-          }
-
-          const diffPath = `diff://${filePath}`;
-          const fileName = filePath.split("/").pop().split("\\").pop();
-          const diffTabName = `${fileName} (Working Tree)`;
-
-          // Create diff tab
-          const diffTab = {
-            name: diffTabName,
-            path: diffPath,
-            isDiff: true,
-          };
-
-          // Add diff tab to openTabs if not already present
-          setOpenTabs((prev) => {
-            const exists = prev.some((tab) => tab.path === diffPath);
-            if (exists) return prev;
-            return [...prev, diffTab];
-          });
-
-          // Store diff data with handlers
-          setDiffTabs((prev) => ({
-            ...prev,
-            [diffPath]: {
-              filePath,
-              diffContent,
-              linesAdded,
-              linesRemoved,
-              originalContent,
-              modifiedContent,
-              onAccept: () => {
-                console.log("[DIFF-DEBUG] Accept persisted diff:", filePath);
-                setOriginalContents((prevOrig) => ({
-                  ...prevOrig,
-                  [filePath]: {
-                    content: modifiedContent,
-                    timestamp: Date.now(),
-                    saved: false,
-                  },
-                }));
-                deleteDiffChange(filePath);
-                setOpenTabs((prevTabs) =>
-                  prevTabs.filter((t) => t.path !== diffPath)
-                );
-                setDiffTabs((prevDiffs) => {
-                  const newDiffTabs = { ...prevDiffs };
-                  delete newDiffTabs[diffPath];
-                  return newDiffTabs;
-                });
-                setActiveTab(filePath);
-              },
-              onReject: () => {
-                console.log("[DIFF-DEBUG] Reject persisted diff:", filePath);
-                setFileContents((prevContents) => ({
-                  ...prevContents,
-                  [filePath]: originalContent,
-                }));
-                setState((prev) => ({
-                  ...prev,
-                  code: originalContent.split("\n"),
-                }));
-                deleteDiffChange(filePath);
-                setOpenTabs((prevTabs) =>
-                  prevTabs.filter((t) => t.path !== diffPath)
-                );
-                setDiffTabs((prevDiffs) => {
-                  const newDiffTabs = { ...prevDiffs };
-                  delete newDiffTabs[diffPath];
-                  return newDiffTabs;
-                });
-                setActiveTab(filePath);
-              },
-            },
-          }));
-
-          // If this diff was the active tab, restore it
-          if (wasDiffActive && diffPath === persistedActiveTab) {
-            console.log("✅ Restoring active diff tab:", diffPath);
-            setActiveTab(diffPath);
-            setCurrentDiffData({
-              filePath,
-              diffContent,
-              linesAdded,
-              linesRemoved,
-              originalContent,
-              modifiedContent,
-            });
-          }
-
-          console.log("✅ Restored diff tab for:", filePath);
-        });
-      } catch (err) {
-        console.error("❌ Error loading persisted diffs:", err);
-      }
-    };
-
-    loadPersistedDiffs();
-  }, [isRestoringFiles, openTabs]);
+  // NOTE: Diff restoration on app load has been disabled.
+  // Diffs are now cleared on app load and only kept for the current session's latest output.
 
   const onSelectLanguage = (language) => {
     setState((prevState) => ({ ...prevState, language: language }));
@@ -1007,15 +866,7 @@ const App = (props) => {
       };
     });
 
-    // Save diff change to IndexedDB for persistence
-    saveDiffChange({
-      filePath,
-      originalContent,
-      modifiedContent,
-      diffContent,
-      linesAdded,
-      linesRemoved,
-    });
+    // VS Code style: No persistence to IndexedDB - diffs are session-only
 
     // Add to open tabs (but don't switch to it)
     setOpenTabs((prev) => {
@@ -1157,11 +1008,11 @@ const App = (props) => {
   };
 
   const switchTab = async (path) => {
-    setActiveTab(path);
-
     const tab = openTabs.find((t) => t.path === path);
     if (!tab) return;
 
+    // Set active tab and current file immediately
+    setActiveTab(path);
     setCurrentFile(tab);
 
     // If we already have content, use it
@@ -1204,17 +1055,24 @@ const App = (props) => {
           }
         }
 
-        // Update file contents
+        // Update file contents and editor state
+        // We update both atomically to avoid race conditions
         setFileContents((prev) => ({
           ...prev,
           [path]: content,
         }));
 
         if (content) {
-          setState((prevState) => ({
-            ...prevState,
-            code: content.split("\n"),
-          }));
+          // Only update editor if this path is still the current tab
+          setActiveTab((currentActive) => {
+            if (currentActive === path) {
+              setState((prevState) => ({
+                ...prevState,
+                code: content.split("\n"),
+              }));
+            }
+            return currentActive; // Don't change activeTab
+          });
         }
 
         console.log("Successfully loaded content for:", path);
@@ -1577,9 +1435,6 @@ const App = (props) => {
             setCurrentDiffData(null);
             const diffPath = `diff://${activeTab}`;
 
-            // Delete diff from IndexedDB
-            deleteDiffChange(activeTab);
-
             // Remove diff tab
             setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
             setDiffTabs((prev) => {
@@ -1605,9 +1460,6 @@ const App = (props) => {
             }));
             setCurrentDiffData(null);
             const diffPath = `diff://${activeTab}`;
-
-            // Delete diff from IndexedDB
-            deleteDiffChange(activeTab);
 
             // Remove diff tab
             setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
@@ -1768,9 +1620,6 @@ const App = (props) => {
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
 
-        // Delete diff from IndexedDB
-        deleteDiffChange(activeTab);
-
         setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
         setDiffTabs((prev) => {
           const newDiffTabs = { ...prev };
@@ -1788,9 +1637,6 @@ const App = (props) => {
         setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
-
-        // Delete diff from IndexedDB
-        deleteDiffChange(activeTab);
 
         setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
         setDiffTabs((prev) => {
@@ -1904,9 +1750,6 @@ const App = (props) => {
           setCurrentDiffData(null);
           const diffPath = `diff://${activeTab}`;
 
-          // Delete diff from IndexedDB
-          deleteDiffChange(activeTab);
-
           setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
           setDiffTabs((prev) => {
             const newDiffTabs = { ...prev };
@@ -1929,9 +1772,6 @@ const App = (props) => {
           }));
           setCurrentDiffData(null);
           const diffPath = `diff://${activeTab}`;
-
-          // Delete diff from IndexedDB
-          deleteDiffChange(activeTab);
 
           setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
           setDiffTabs((prev) => {
@@ -2097,7 +1937,10 @@ const App = (props) => {
   }, [currentFile, state.code]);
 
   // Show loading indicator while restoring
-  if (isRestoringFiles && persistedData.openTabs.length > 0) {
+  const regularTabsCount = persistedData.openTabs.filter(
+    (t) => !t.isDiff
+  ).length;
+  if (isRestoringFiles && regularTabsCount > 0) {
     return (
       <div
         className="app"
@@ -2112,7 +1955,7 @@ const App = (props) => {
       >
         <div>Restoring your workspace...</div>
         <div style={{ fontSize: "12px", opacity: 0.7 }}>
-          Loading {persistedData.openTabs.length} file(s)
+          Loading {regularTabsCount} file(s)
         </div>
       </div>
     );
