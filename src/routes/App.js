@@ -1022,8 +1022,8 @@ const App = (props) => {
         delete newDiffTabs[path];
         return newDiffTabs;
       });
-      // CRITICAL: Clear currentDiffData to prevent auto-reopen
-      // The auto-open effect will reopen the diff if currentDiffData still exists
+      // Clear currentDiffData so closed diff tabs don't leave behind stale diff state
+      // This ensures future diff operations start from a clean state and don't reference this closed tab
       setCurrentDiffData(null);
     }
 
