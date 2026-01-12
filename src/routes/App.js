@@ -1451,7 +1451,9 @@ const App = (props) => {
 
       // Check if file has changes and show diff
       // this was tricky - had to compare against original content not just previous state
-      const originalData = originalContents[activeTab];
+      // IMPORTANT: Use ref to avoid stale closure - originalContents state can be stale
+      // when multiple files are opened rapidly
+      const originalData = originalContentsRef.current[activeTab];
       const originalContent = originalData?.content;
 
       console.log("[DIFF-DEBUG] onCodeChange - activeTab:", activeTab);
