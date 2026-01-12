@@ -244,6 +244,92 @@ const LANGUAGES = [
   },
 ];
 
+// Detect language from file extension
+const detectLanguageFromFilename = (filename) => {
+  if (!filename) return LANGUAGES[0]; // Default to Python
+
+  const extension = filename.split(".").pop().toLowerCase();
+
+  // Extension to language mapping
+  const extensionMap = {
+    // Python
+    py: "python",
+    pyw: "python",
+    // JavaScript/TypeScript
+    js: "javascript",
+    jsx: "javascript",
+    ts: "javascript",
+    tsx: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    // Java/JVM languages
+    java: "java",
+    kt: "kotlin",
+    scala: "scala",
+    // C/C++
+    cpp: "cpp",
+    cc: "cpp",
+    cxx: "cpp",
+    c: "c",
+    h: "cpp",
+    hpp: "cpp",
+    hxx: "cpp",
+    // Web
+    html: "html",
+    htm: "html",
+    css: "css",
+    scss: "css",
+    sass: "css",
+    less: "css",
+    xml: "xml",
+    svg: "xml",
+    json: "json",
+    // Markup
+    md: "markdown",
+    markdown: "markdown",
+    // Other languages
+    php: "php",
+    rs: "rust",
+    sql: "sql",
+    rb: "ruby",
+    sh: "shell",
+    bash: "shell",
+    zsh: "shell",
+    cs: "csharp",
+    go: "go",
+    swift: "swift",
+    m: "objectivec",
+    r: "r",
+    pl: "perl",
+    hs: "haskell",
+  };
+
+  const detectedValue = extensionMap[extension];
+  if (detectedValue) {
+    const language = LANGUAGES.find((lang) => lang.value === detectedValue);
+    if (language) {
+      console.log(
+        `🎨 Detected language ${language.label} from extension .${extension}`
+      );
+      return language;
+    }
+  }
+
+  // Default to JavaScript for common config files
+  if (
+    ["package.json", "tsconfig.json", ".eslintrc"].some((f) =>
+      filename.endsWith(f)
+    )
+  ) {
+    return LANGUAGES.find((lang) => lang.value === "json") || LANGUAGES[0];
+  }
+
+  // Default to first language (Python)
+  return LANGUAGES[0];
+};
+
+export { detectLanguageFromFilename, LANGUAGES };
+
 const CodeEditor = ({
   language,
   code,
@@ -516,12 +602,9 @@ const CodeEditor = ({
     const currentCode = view.state.doc.toString();
     const newCode = Array.isArray(code) ? code.join("\n") : code || "";
 
-    // Update editor if content is different (file switch or external change)
-    if (currentCode !== newCode) {
-      console.log(
-        "🔄 Updating editor content for:",
-        currentFile?.path || "unknown"
-      );
+    // Only update if this is a completely different file (not just content changes)
+    if (currentCode !== newCode && initialContentRef.current !== newCode) {
+      console.log("🔄 External code change detected, updating editor");
 
       view.dispatch({
         changes: {
