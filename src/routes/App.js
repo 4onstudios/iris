@@ -1407,7 +1407,7 @@ const App = (props) => {
     }
   };
 
-  const onCodeChange = (editor, data, newCode) => {
+  const onCodeChange = (_editor, data, newCode) => {
     const { code, diffs } = state;
     newCode = newCode.split("\n");
 
