@@ -41,6 +41,10 @@ export const AgentProvider = ({ children }) => {
       setSteps([]);
       setError(null);
 
+      // Clear previous diffs before starting new agent task
+      // Only keep the latest output's diffs
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+
       // Emit agent start event
       eventBus.emit(Events.AGENT_START, {
         task: task.name,

@@ -17,6 +17,7 @@ import "../styles/ChatBot.css";
 import { isTauri } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
+import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -1237,6 +1238,10 @@ const ChatBot = ({ auth, isExpanded }) => {
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
+      // Clear previous diffs when sending a new message
+      // Only keep the latest output's diffs
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+
       const { isAuthenticated } = auth;
 
       if (!isAuthenticated) {
@@ -1605,7 +1610,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     onSendMessage(lastQuery, true);
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
-  const onClearChat = useCallback(() => {
+  const onClearChat = useCallback(async () => {
     setMessages([]);
     localStorage.removeItem("iris_conversation_history");
     console.log("🗑️ Conversation history cleared");
@@ -1616,6 +1621,10 @@ const ChatBot = ({ auth, isExpanded }) => {
       localStorage.removeItem("iris_context_store");
       console.log("📦 Context store cleared");
     }
+
+    // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
+    eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, []);
 
   const onContinueAction = useCallback(

@@ -83,7 +83,7 @@ class EventBus {
     this.eventHistory.push({
       event,
       timestamp,
-      dataSize: JSON.stringify(data).length,
+      dataSize: data ? JSON.stringify(data).length : 0,
     });
 
     // Keep history bounded
@@ -146,6 +146,7 @@ export const Events = {
   PANEL_TOGGLE: "ui:panel:toggle",
   TAB_SWITCH: "ui:tab:switch",
   OPEN_DIFF_TAB: "ui:diff:open",
+  CLEAR_ALL_DIFFS: "ui:diff:clear_all",
 
   // Agent events
   AGENT_START: "agent:start",

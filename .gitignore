@@ -147,4 +147,5 @@ package-lock.json
 
 # Tauri build outputs (target/ is in src-tauri/.gitignore)
 
-
+# Database files
+iris-diffs.db
