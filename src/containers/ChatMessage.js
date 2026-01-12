@@ -57,8 +57,8 @@ const ChatMessage = ({
         if (!openedDiffsRef.current.has(diffKey)) {
           openedDiffsRef.current.add(diffKey);
 
-          const linesAdded = (result.diff.match(/^\+[^+]/gm) || []).length;
-          const linesRemoved = (result.diff.match(/^-[^-]/gm) || []).length;
+          const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
+          const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
 
           console.log(
             "📊 Agent made file changes, opening diff tab for:",
