@@ -9,8 +9,8 @@ import {
   deleteDiffFromDB,
   closeDiffStorage,
   getDiffStoragePath,
-  setProjectPath
-} from '../library/diffStorage';
+  setProjectPath,
+} from "../library/diffStorage";
 import Header from "../containers/Header";
 import CodeEditor from "../containers/CodeEditor";
 import ChatBot from "../containers/ChatBot";
@@ -23,6 +23,10 @@ import {
   loadAllFileHandles,
   saveFileHandle,
   loadDirectoryHandle,
+  saveDiffChange,
+  loadDiffChange,
+  loadAllDiffChanges,
+  deleteDiffChange,
 } from "../library/fileSystemDB";
 import {
   saveFileWithFeedback,
@@ -108,8 +112,8 @@ const App = (props) => {
   useEffect(() => {
     if (isTauri()) {
       initDiffStorage()
-        .then(() => console.log('Diff storage ready'))
-        .catch(err => console.error('Init failed:', err));
+        .then(() => console.log("Diff storage ready"))
+        .catch((err) => console.error("Init failed:", err));
 
       return () => {
         closeDiffStorage();
@@ -229,6 +233,28 @@ const App = (props) => {
 
     return () => unsubscribe();
   }, [openTabs]); // Include openTabs to get fresh closure
+
+  /* Listen for clear all diffs event from chat */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_DIFFS, () => {
+      console.log("📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs");
+
+      // Close all diff tabs
+      setOpenTabs((prev) =>
+        prev.filter((tab) => !tab.path.startsWith("diff://"))
+      );
+
+      // Clear all diff data
+      setDiffTabs({});
+
+      // Clear current diff data
+      setCurrentDiffData(null);
+
+      console.log("✅ All diff tabs closed");
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   /* Save tabs when they change */
   useEffect(() => {
@@ -488,6 +514,147 @@ const App = (props) => {
     return () => clearTimeout(timer);
   }, []);
 
+  // Load persisted diff changes from IndexedDB after file restoration
+  useEffect(() => {
+    const loadPersistedDiffs = async () => {
+      if (isRestoringFiles) {
+        // Wait for file restoration to complete
+        return;
+      }
+
+      try {
+        const savedDiffs = await loadAllDiffChanges();
+        console.log("📂 Loading", savedDiffs.length, "persisted diff changes");
+
+        if (savedDiffs.length === 0) return;
+
+        // Check if the persisted activeTab was a diff tab
+        const persistedActiveTab = localStorage.getItem("activeTab");
+        const wasDiffActive =
+          persistedActiveTab && persistedActiveTab.startsWith("diff://");
+        console.log(
+          "🔍 Persisted active tab:",
+          persistedActiveTab,
+          "(isDiff:",
+          wasDiffActive,
+          ")"
+        );
+
+        // Restore diff tabs for each saved diff
+        savedDiffs.forEach((diff) => {
+          const {
+            filePath,
+            originalContent,
+            modifiedContent,
+            diffContent,
+            linesAdded,
+            linesRemoved,
+          } = diff;
+
+          // Check if the file is currently open
+          const fileTab = openTabs.find((tab) => tab.path === filePath);
+          if (!fileTab) {
+            console.log("⚠️ Skipping diff for unopened file:", filePath);
+            return;
+          }
+
+          const diffPath = `diff://${filePath}`;
+          const fileName = filePath.split("/").pop().split("\\").pop();
+          const diffTabName = `${fileName} (Working Tree)`;
+
+          // Create diff tab
+          const diffTab = {
+            name: diffTabName,
+            path: diffPath,
+            isDiff: true,
+          };
+
+          // Add diff tab to openTabs if not already present
+          setOpenTabs((prev) => {
+            const exists = prev.some((tab) => tab.path === diffPath);
+            if (exists) return prev;
+            return [...prev, diffTab];
+          });
+
+          // Store diff data with handlers
+          setDiffTabs((prev) => ({
+            ...prev,
+            [diffPath]: {
+              filePath,
+              diffContent,
+              linesAdded,
+              linesRemoved,
+              originalContent,
+              modifiedContent,
+              onAccept: () => {
+                console.log("[DIFF-DEBUG] Accept persisted diff:", filePath);
+                setOriginalContents((prevOrig) => ({
+                  ...prevOrig,
+                  [filePath]: {
+                    content: modifiedContent,
+                    timestamp: Date.now(),
+                    saved: false,
+                  },
+                }));
+                deleteDiffChange(filePath);
+                setOpenTabs((prevTabs) =>
+                  prevTabs.filter((t) => t.path !== diffPath)
+                );
+                setDiffTabs((prevDiffs) => {
+                  const newDiffTabs = { ...prevDiffs };
+                  delete newDiffTabs[diffPath];
+                  return newDiffTabs;
+                });
+                setActiveTab(filePath);
+              },
+              onReject: () => {
+                console.log("[DIFF-DEBUG] Reject persisted diff:", filePath);
+                setFileContents((prevContents) => ({
+                  ...prevContents,
+                  [filePath]: originalContent,
+                }));
+                setState((prev) => ({
+                  ...prev,
+                  code: originalContent.split("\n"),
+                }));
+                deleteDiffChange(filePath);
+                setOpenTabs((prevTabs) =>
+                  prevTabs.filter((t) => t.path !== diffPath)
+                );
+                setDiffTabs((prevDiffs) => {
+                  const newDiffTabs = { ...prevDiffs };
+                  delete newDiffTabs[diffPath];
+                  return newDiffTabs;
+                });
+                setActiveTab(filePath);
+              },
+            },
+          }));
+
+          // If this diff was the active tab, restore it
+          if (wasDiffActive && diffPath === persistedActiveTab) {
+            console.log("✅ Restoring active diff tab:", diffPath);
+            setActiveTab(diffPath);
+            setCurrentDiffData({
+              filePath,
+              diffContent,
+              linesAdded,
+              linesRemoved,
+              originalContent,
+              modifiedContent,
+            });
+          }
+
+          console.log("✅ Restored diff tab for:", filePath);
+        });
+      } catch (err) {
+        console.error("❌ Error loading persisted diffs:", err);
+      }
+    };
+
+    loadPersistedDiffs();
+  }, [isRestoringFiles, openTabs]);
+
   const onSelectLanguage = (language) => {
     setState((prevState) => ({ ...prevState, language: language }));
   };
@@ -699,9 +866,9 @@ const App = (props) => {
     if (fileContent) {
       // Check if there's a saved diff for this file
       if (isTauri()) {
-        getDiffFromDB(path).then(savedDiff => {
+        getDiffFromDB(path).then((savedDiff) => {
           if (savedDiff) {
-            console.log('📊 Restoring saved diff for:', path);
+            console.log("📊 Restoring saved diff for:", path);
             setOriginalContents((prev) => ({
               ...prev,
               [path]: {
@@ -793,7 +960,9 @@ const App = (props) => {
     const existingTab = openTabs.find((tab) => tab.path === diffPath);
 
     if (existingTab) {
-      console.log("[DIFF-DEBUG] Diff tab exists, updating diff data only (not switching)");
+      console.log(
+        "[DIFF-DEBUG] Diff tab exists, updating diff data only (not switching)"
+      );
       // Update diff data without switching tabs
       setDiffTabs((prev) => ({
         ...prev,
@@ -836,6 +1005,16 @@ const App = (props) => {
           onReject,
         },
       };
+    });
+
+    // Save diff change to IndexedDB for persistence
+    saveDiffChange({
+      filePath,
+      originalContent,
+      modifiedContent,
+      diffContent,
+      linesAdded,
+      linesRemoved,
     });
 
     // Add to open tabs (but don't switch to it)
@@ -925,7 +1104,9 @@ const App = (props) => {
     }
 
     // Get the actual file path if this is a diff tab
-    const actualFilePath = path.startsWith("diff://") ? path.replace("diff://", "") : path;
+    const actualFilePath = path.startsWith("diff://")
+      ? path.replace("diff://", "")
+      : path;
 
     // Don't delete diff from database - keep it for later
     // removing the paired diff tab for this file if closing a normal file
@@ -936,15 +1117,7 @@ const App = (props) => {
         delete newDiffTabs[pairedDiffPath];
         return newDiffTabs;
       });
-    }
-    // Remove the paired diff tab from openTabs if it exists
-    if (!path.startsWith("diff://")) {
-      const pairedDiffPath = `diff://${actualFilePath}`;
-      setOpenTabs((prev) => prev.filter((t) => t.path !== pairedDiffPath));
-    }
-    // Remove the paired diff tab from openTabs if it exists
-    if (!path.startsWith("diff://")) {
-      const pairedDiffPath = `diff://${actualFilePath}`;
+      // Remove the paired diff tab from openTabs if it exists
       setOpenTabs((prev) => prev.filter((t) => t.path !== pairedDiffPath));
     }
     const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
@@ -1363,7 +1536,10 @@ const App = (props) => {
 
       console.log("[DIFF-DEBUG] onCodeChange - activeTab:", activeTab);
       console.log("[DIFF-DEBUG] Has originalContent:", !!originalContent);
-      console.log("[DIFF-DEBUG] Content changed:", originalContent !== newContent);
+      console.log(
+        "[DIFF-DEBUG] Content changed:",
+        originalContent !== newContent
+      );
 
       if (originalContent && originalContent !== newContent) {
         // calculate the actual diff using the library
@@ -1372,7 +1548,12 @@ const App = (props) => {
           newContent
         );
 
-        console.log("[DIFF-DEBUG] Creating diffData - Added:", added, "Removed:", removed);
+        console.log(
+          "[DIFF-DEBUG] Creating diffData - Added:",
+          added,
+          "Removed:",
+          removed
+        );
 
         // build the diff data object with accept/reject handlers
         const diffData = {
@@ -1395,12 +1576,21 @@ const App = (props) => {
             }));
             setCurrentDiffData(null);
             const diffPath = `diff://${activeTab}`;
+
+            // Delete diff from IndexedDB
+            deleteDiffChange(activeTab);
+
+            // Remove diff tab
             setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
             setDiffTabs((prev) => {
               const newDiffTabs = { ...prev };
               delete newDiffTabs[diffPath];
               return newDiffTabs;
             });
+
+            // Focus the original file tab
+            console.log("[DIFF-DEBUG] Focusing original file:", activeTab);
+            setActiveTab(activeTab);
           },
           onReject: () => {
             // revert to original - this took a while to get right
@@ -1415,12 +1605,21 @@ const App = (props) => {
             }));
             setCurrentDiffData(null);
             const diffPath = `diff://${activeTab}`;
+
+            // Delete diff from IndexedDB
+            deleteDiffChange(activeTab);
+
+            // Remove diff tab
             setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
             setDiffTabs((prev) => {
               const newDiffTabs = { ...prev };
               delete newDiffTabs[diffPath];
               return newDiffTabs;
             });
+
+            // Focus the original file tab
+            console.log("[DIFF-DEBUG] Focusing original file:", activeTab);
+            setActiveTab(activeTab);
           },
         };
 
@@ -1428,7 +1627,9 @@ const App = (props) => {
         setCurrentDiffData(diffData);
       } else {
         // no changes, clear any existing diff
-        console.log("[DIFF-DEBUG] No changes detected, clearing currentDiffData");
+        console.log(
+          "[DIFF-DEBUG] No changes detected, clearing currentDiffData"
+        );
         setCurrentDiffData(null);
       }
     }
@@ -1440,7 +1641,6 @@ const App = (props) => {
       shouldUpdateContext: true,
     }));
   };
-
 
   const setCachedDocumentIds = (documentIds) => {
     if (documentIds.length !== 0) {
@@ -1567,12 +1767,19 @@ const App = (props) => {
         setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
+
+        // Delete diff from IndexedDB
+        deleteDiffChange(activeTab);
+
         setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
         setDiffTabs((prev) => {
           const newDiffTabs = { ...prev };
           delete newDiffTabs[diffPath];
           return newDiffTabs;
         });
+
+        // Focus the original file tab
+        setActiveTab(activeTab);
         console.log("Changes accepted");
       },
       onReject: () => {
@@ -1581,12 +1788,19 @@ const App = (props) => {
         setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
+
+        // Delete diff from IndexedDB
+        deleteDiffChange(activeTab);
+
         setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
         setDiffTabs((prev) => {
           const newDiffTabs = { ...prev };
           delete newDiffTabs[diffPath];
           return newDiffTabs;
         });
+
+        // Focus the original file tab
+        setActiveTab(activeTab);
         console.log("Changes rejected");
       },
     };
@@ -1627,7 +1841,10 @@ const App = (props) => {
 
   // Restore diff state when switching tabs (memoized to prevent re-renders)
   useEffect(() => {
-    console.log("[DIFF-DEBUG] Restore diff effect triggered - activeTab:", activeTab);
+    console.log(
+      "[DIFF-DEBUG] Restore diff effect triggered - activeTab:",
+      activeTab
+    );
 
     if (!activeTab || activeTab.startsWith("diff://")) {
       console.log("[DIFF-DEBUG] Skipping - no activeTab or is diff tab");
@@ -1647,7 +1864,10 @@ const App = (props) => {
     const originalData = originalContents[activeTab];
     const originalContent = originalData?.content;
     console.log("[DIFF-DEBUG] Has originalContent:", !!originalContent);
-    console.log("[DIFF-DEBUG] Content differs:", originalContent !== currentContent);
+    console.log(
+      "[DIFF-DEBUG] Content differs:",
+      originalContent !== currentContent
+    );
 
     if (originalContent && originalContent !== currentContent) {
       console.log("[DIFF-DEBUG] Restoring diff state for:", activeTab);
@@ -1657,7 +1877,12 @@ const App = (props) => {
         currentContent
       );
 
-      console.log("[DIFF-DEBUG] Diff stats - Added:", added, "Removed:", removed);
+      console.log(
+        "[DIFF-DEBUG] Diff stats - Added:",
+        added,
+        "Removed:",
+        removed
+      );
 
       const diffData = {
         filePath: activeTab,
@@ -1678,12 +1903,19 @@ const App = (props) => {
           }));
           setCurrentDiffData(null);
           const diffPath = `diff://${activeTab}`;
+
+          // Delete diff from IndexedDB
+          deleteDiffChange(activeTab);
+
           setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
           setDiffTabs((prev) => {
             const newDiffTabs = { ...prev };
             delete newDiffTabs[diffPath];
             return newDiffTabs;
           });
+
+          // Focus the original file tab
+          setActiveTab(activeTab);
         },
         onReject: () => {
           console.log("[DIFF-DEBUG] Reject from restore");
@@ -1697,12 +1929,19 @@ const App = (props) => {
           }));
           setCurrentDiffData(null);
           const diffPath = `diff://${activeTab}`;
+
+          // Delete diff from IndexedDB
+          deleteDiffChange(activeTab);
+
           setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
           setDiffTabs((prev) => {
             const newDiffTabs = { ...prev };
             delete newDiffTabs[diffPath];
             return newDiffTabs;
           });
+
+          // Focus the original file tab
+          setActiveTab(activeTab);
         },
       };
 
@@ -1730,10 +1969,15 @@ const App = (props) => {
       console.log("[DIFF-DEBUG] diffTabExists:", diffTabExists);
 
       if (!diffTabExists) {
-        console.log("[DIFF-DEBUG] ✅ Opening diff tab for:", currentDiffData.filePath);
+        console.log(
+          "[DIFF-DEBUG] ✅ Opening diff tab for:",
+          currentDiffData.filePath
+        );
         openDiffTab(currentDiffData);
       } else {
-        console.log("[DIFF-DEBUG] Diff tab exists, updating with latest changes");
+        console.log(
+          "[DIFF-DEBUG] Diff tab exists, updating with latest changes"
+        );
         // Update existing diff tab with new changes as user continues editing
         setDiffTabs((prev) => ({
           ...prev,
@@ -1766,30 +2010,30 @@ const App = (props) => {
   // Debug: View all diffs in database
   const viewAllDiffsInDB = async () => {
     if (!isTauri()) {
-      alert('Only available in Tauri mode');
+      alert("Only available in Tauri mode");
       return;
     }
     try {
       const allDiffs = await getAllDiffsFromDB();
-      console.log('=== ALL DIFFS ===');
-      console.log('Total:', allDiffs.length);
+      console.log("=== ALL DIFFS ===");
+      console.log("Total:", allDiffs.length);
       allDiffs.forEach((diff, i) => {
         console.log(`\nDiff ${i + 1}:`, diff.file_path);
-        console.log('Added:', diff.lines_added, 'Removed:', diff.lines_removed);
+        console.log("Added:", diff.lines_added, "Removed:", diff.lines_removed);
       });
       alert(`Found ${allDiffs.length} diffs. Check console.`);
     } catch (err) {
-      console.error('Error:', err);
+      console.error("Error:", err);
     }
   };
 
   // Expose to window
-  if (typeof window !== 'undefined') {
+  if (typeof window !== "undefined") {
     window.viewAllDiffsInDB = viewAllDiffsInDB;
     window.getDiffStoragePath = async () => {
       const path = await getDiffStoragePath();
-      console.log('📁 Location:', path);
-      alert('File location:\n' + path);
+      console.log("📁 Location:", path);
+      alert("File location:\n" + path);
     };
   }
 
@@ -1921,8 +2165,9 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                  }`}
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
@@ -1950,55 +2195,54 @@ const App = (props) => {
                     onTabClose={closeTab}
                   />
                   {/* Render DiffViewer for diff tabs */}
-                  {
-                    activeTab &&
-                      activeTab.startsWith("diff://") &&
-                      diffTabs[activeTab] ? (
-                      <DiffViewer
-                        filePath={diffTabs[activeTab].filePath}
-                        diffContent={diffTabs[activeTab].diffContent}
-                        originalContent={diffTabs[activeTab].originalContent}
-                        modifiedContent={diffTabs[activeTab].modifiedContent}
-                        onAccept={() => {
-                          if (diffTabs[activeTab].onAccept) {
-                            diffTabs[activeTab].onAccept();
-                          }
-                        }}
-                        onReject={() => {
-                          if (diffTabs[activeTab].onReject) {
-                            diffTabs[activeTab].onReject();
-                          }
-                        }}
-                        readOnly={false}
-                      />
-                    ) : currentFile && currentFile.isImage ? (
-                      renderImagePreview(currentFile)
-                    ) : (
-                      <CodeEditor
-                        code={code}
-                        diffs={diffs}
-                        onResolveDiff={onResolveDiff}
-                        onResolveAllDiffs={onResolveAllDiffs}
-                        onChange={onCodeChange}
-                        language={language}
-                        onSelectLanguage={onSelectLanguage}
-                        isRateLimited={isRateLimited}
-                        waitingForDiffResolution={waitingForDiffResolution}
-                        onSuggestChanges={onSuggestChanges}
-                        onCloseDiffAlert={() =>
-                          setState((prevState) => ({
-                            ...prevState,
-                            waitingForDiffResolution: false,
-                          }))
+                  {activeTab &&
+                  activeTab.startsWith("diff://") &&
+                  diffTabs[activeTab] ? (
+                    <DiffViewer
+                      filePath={diffTabs[activeTab].filePath}
+                      diffContent={diffTabs[activeTab].diffContent}
+                      originalContent={diffTabs[activeTab].originalContent}
+                      modifiedContent={diffTabs[activeTab].modifiedContent}
+                      onAccept={() => {
+                        if (diffTabs[activeTab].onAccept) {
+                          diffTabs[activeTab].onAccept();
                         }
-                        currentFile={currentFile}
-                        onSaveFile={saveCurrentFile}
-                        onCursorMove={setCursorInfo}
-                        isSidebarVisible={isSidebarVisible}
-                        currentDiffData={currentDiffData}
-                        onViewDiff={viewCurrentDiff}
-                      />
-                    )}
+                      }}
+                      onReject={() => {
+                        if (diffTabs[activeTab].onReject) {
+                          diffTabs[activeTab].onReject();
+                        }
+                      }}
+                      readOnly={false}
+                    />
+                  ) : currentFile && currentFile.isImage ? (
+                    renderImagePreview(currentFile)
+                  ) : (
+                    <CodeEditor
+                      code={code}
+                      diffs={diffs}
+                      onResolveDiff={onResolveDiff}
+                      onResolveAllDiffs={onResolveAllDiffs}
+                      onChange={onCodeChange}
+                      language={language}
+                      onSelectLanguage={onSelectLanguage}
+                      isRateLimited={isRateLimited}
+                      waitingForDiffResolution={waitingForDiffResolution}
+                      onSuggestChanges={onSuggestChanges}
+                      onCloseDiffAlert={() =>
+                        setState((prevState) => ({
+                          ...prevState,
+                          waitingForDiffResolution: false,
+                        }))
+                      }
+                      currentFile={currentFile}
+                      onSaveFile={saveCurrentFile}
+                      onCursorMove={setCursorInfo}
+                      isSidebarVisible={isSidebarVisible}
+                      currentDiffData={currentDiffData}
+                      onViewDiff={viewCurrentDiff}
+                    />
+                  )}
                 </div>
 
                 {/* Conditionally render ChatBot */}
