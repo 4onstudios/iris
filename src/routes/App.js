@@ -126,6 +126,7 @@ const App = (props) => {
   const originalContentsRef = useRef(originalContents);
   const saveTimeoutRef = useRef(null);
   const currentFileRef = useRef(currentFile);
+  const activeTabRef = useRef(activeTab);
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -139,6 +140,10 @@ const App = (props) => {
   useEffect(() => {
     currentFileRef.current = currentFile;
   }, [currentFile]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
   // Smart file polling for auto-reload - only when safe
   useEffect(() => {
@@ -701,21 +706,35 @@ const App = (props) => {
       }
 
       // Tab exists with content - just switch to it
+      console.log(`🔄 Switching to existing tab: ${path}`);
+      console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
+
       setCurrentFile(existingTab);
       setActiveTab(path);
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(name);
-      setState((prevState) => ({ ...prevState, language: detectedLanguage }));
 
       if (fileContents[path]) {
         const fileType = getFileType(name);
         if (fileType === "code") {
+          console.log(
+            `✅ Loading content for ${path}, length: ${fileContents[path].length}`
+          );
           setState((prevState) => ({
             ...prevState,
+            language: detectedLanguage,
             code: fileContents[path].split("\n"),
           }));
+        } else {
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
         }
+      } else {
+        console.warn(`⚠️ No content found for ${path}`);
+        setState((prevState) => ({ ...prevState, language: detectedLanguage }));
       }
       return;
     }
@@ -999,8 +1018,18 @@ const App = (props) => {
   };
 
   const switchTab = async (path) => {
+    console.log(`🔄 switchTab called with path: "${path}"`);
     const tab = openTabs.find((t) => t.path === path);
-    if (!tab) return;
+    if (!tab) {
+      console.error(`❌ Tab not found for path: "${path}"`);
+      console.log(
+        "Available tabs:",
+        openTabs.map((t) => t.path)
+      );
+      return;
+    }
+
+    console.log(`✅ Found tab: ${tab.name}`);
 
     // Set active tab and current file immediately
     setActiveTab(path);
@@ -1008,12 +1037,18 @@ const App = (props) => {
 
     // If we already have content, use it
     if (fileContents[path]) {
+      console.log(`✅ Using cached content for: ${path}`);
+      console.log(`📊 Content length: ${fileContents[path].length} chars`);
+      const lines = fileContents[path].split("\n");
+      console.log(`📊 Content lines: ${lines.length}`);
       setState((prevState) => ({
         ...prevState,
-        code: fileContents[path].split("\n"),
+        code: lines,
       }));
       return;
     }
+
+    console.log(`⚠️ No cached content for ${path}, attempting to load...`);
 
     // If we don't have content but have a handle, try to load it
     if (tab.handle) {
@@ -1046,8 +1081,7 @@ const App = (props) => {
           }
         }
 
-        // Update file contents and editor state
-        // We update both atomically to avoid race conditions
+        // Update file contents
         setFileContents((prev) => ({
           ...prev,
           [path]: content,
@@ -1055,15 +1089,17 @@ const App = (props) => {
 
         if (content) {
           // Only update editor if this path is still the current tab
-          setActiveTab((currentActive) => {
-            if (currentActive === path) {
-              setState((prevState) => ({
-                ...prevState,
-                code: content.split("\n"),
-              }));
-            }
-            return currentActive; // Don't change activeTab
-          });
+          // Use activeTabRef to check the most current value
+          if (activeTabRef.current === path) {
+            setState((prevState) => ({
+              ...prevState,
+              code: content.split("\n"),
+            }));
+          } else {
+            console.log(
+              `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`
+            );
+          }
         }
 
         console.log("Successfully loaded content for:", path);
@@ -1094,7 +1130,7 @@ const App = (props) => {
             setFileHandles((prev) => ({ ...prev, [path]: handle }));
             setFileContents((prev) => ({ ...prev, [path]: content }));
 
-            if (content) {
+            if (content && activeTabRef.current === path) {
               setState((prevState) => ({
                 ...prevState,
                 code: content.split("\n"),
@@ -1151,7 +1187,7 @@ const App = (props) => {
               // Set content
               setFileContents((prev) => ({ ...prev, [path]: content }));
 
-              if (content) {
+              if (content && activeTabRef.current === path) {
                 setState((prevState) => ({
                   ...prevState,
                   code: content.split("\n"),
@@ -1378,16 +1414,27 @@ const App = (props) => {
     }
     saveTimeoutRef.current = setTimeout(async () => {
       const file = currentFileRef.current;
-      if (file?.handle) {
+
+      // CRITICAL: Verify the file hasn't changed before saving
+      // Only save if the current file is still the same one we edited
+      if (file?.handle && file.path === currentPath) {
+        // Get the latest content for THIS file from fileContentsRef
+        const contentToSave = fileContentsRef.current[currentPath];
+
+        if (!contentToSave) {
+          console.warn(`⚠️ Auto-save skipped: no content for ${currentPath}`);
+          return;
+        }
+
         try {
           const writable = await isFileWritable(file.handle);
           if (writable) {
-            await saveFileWithFeedback(file.handle, newContent, file.path);
+            await saveFileWithFeedback(file.handle, contentToSave, file.path);
 
             // After successful auto-save, update original content to match
             // This prevents false diffs from appearing
             const newOriginal = {
-              content: newContent,
+              content: contentToSave,
               timestamp: Date.now(),
               saved: true,
             };
@@ -1403,6 +1450,10 @@ const App = (props) => {
         } catch (err) {
           console.error("[DIFF-DEBUG] Auto-save failed:", err);
         }
+      } else if (file?.path !== currentPath) {
+        console.warn(
+          `⚠️ Auto-save cancelled: file changed from ${currentPath} to ${file?.path}`
+        );
       }
     }, 1000);
 
