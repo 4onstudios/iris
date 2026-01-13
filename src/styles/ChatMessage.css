@@ -393,3 +393,48 @@
 .file-reference-badge .file-icon {
     font-size: 11px;
 }
+
+/* Simple file edit reference - clickable link to diff */
+.file-edit-reference {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    margin: 4px 0;
+    background-color: var(--color-bg-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: 4px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
+    font-size: 13px;
+}
+
+.file-edit-reference:hover {
+    background-color: var(--color-bg-input);
+    border-color: var(--color-primary-light);
+}
+
+.file-edit-reference .file-edit-icon {
+    font-size: 14px;
+}
+
+.file-edit-reference .file-edit-name {
+    color: var(--color-primary-light);
+}
+
+.file-edit-reference .file-edit-stats {
+    display: inline-flex;
+    gap: 6px;
+    margin-left: 4px;
+}
+
+.file-edit-reference .lines-added {
+    color: var(--color-git-added, #3fb950);
+    font-weight: 600;
+}
+
+.file-edit-reference .lines-removed {
+    color: var(--color-git-deleted, #f85149);
+    font-weight: 600;
+}

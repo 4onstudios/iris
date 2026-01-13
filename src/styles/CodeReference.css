@@ -53,6 +53,26 @@
   text-decoration: underline;
 }
 
+/* Inline diff stats next to file path */
+.code-reference-inline-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.code-reference-inline-stats .lines-added {
+  color: var(--color-git-added, #3fb950);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.code-reference-inline-stats .lines-removed {
+  color: var(--color-git-deleted, #f85149);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .code-reference-lines {
   font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
   font-size: 12px;

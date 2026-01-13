@@ -288,7 +288,9 @@ const ChatMessage = ({
     if (!toolResults || toolResults.length === 0) return null;
 
     return toolResults.map((toolResult, index) => {
-      const result = toolResult.result;
+      const rawResult = toolResult.result;
+      // Handle wrapped result format: {type: "json", value: {...}}
+      const result = rawResult?.value || rawResult;
 
       // Check for regex search results
       if (
@@ -317,34 +319,49 @@ const ChatMessage = ({
         );
       }
 
-      // Check for file edit results with diff information - use integrated CodeReference
-      if (toolResult.name === "editFile" && result?.success && result.diff) {
-        const linesAdded = (result.diff.match(/^\+[^+]/gm) || []).length;
-        const linesRemoved = (result.diff.match(/^-[^-]/gm) || []).length;
-        const filePath = toolResult.args?.filePath || "unknown";
+      // Check for file edit/write results with diff information - simple inline link
+      if (
+        (toolResult.name === "editFile" || toolResult.name === "writeFile") &&
+        result?.success &&
+        result.diff
+      ) {
+        // Use linesAdded/linesRemoved from result if available, otherwise calculate from diff
+        const linesAdded =
+          result.linesAdded ?? (result.diff.match(/^\+[^+]/gm) || []).length;
+        const linesRemoved =
+          result.linesRemoved ?? (result.diff.match(/^-[^-]/gm) || []).length;
+        const filePath =
+          toolResult.args?.filePath || result.filePath || "unknown";
+        const fileName = filePath.split("/").pop();
 
+        // Simple inline file reference that opens diff tab when clicked
         return (
-          <CodeReference
+          <div
             key={index}
-            filePath={filePath}
-            code={result.newContent || result.content}
-            diffContent={result.diff}
-            linesAdded={linesAdded}
-            linesRemoved={linesRemoved}
-            description="File edited"
-            isCollapsed={false}
-            onFileClick={onFileClick}
-            onAccept={(diff) => {
-              if (onContinueAction) {
-                onContinueAction("Accept changes", diff);
-              }
+            className="file-edit-reference"
+            onClick={() => {
+              eventBus.emit(Events.OPEN_DIFF_TAB, {
+                filePath,
+                diffContent: result.diff,
+                linesAdded,
+                linesRemoved,
+                originalContent: result.oldContent || "",
+                modifiedContent: result.newContent || result.content || "",
+              });
             }}
-            onReject={(diff) => {
-              if (onContinueAction) {
-                onContinueAction("Revert changes", diff);
-              }
-            }}
-          />
+            title={`Open diff for ${filePath}`}
+          >
+            <span className="file-edit-icon">📄</span>
+            <span className="file-edit-name">{fileName}</span>
+            <span className="file-edit-stats">
+              {linesAdded > 0 && (
+                <span className="lines-added">+{linesAdded}</span>
+              )}
+              {linesRemoved > 0 && (
+                <span className="lines-removed">-{linesRemoved}</span>
+              )}
+            </span>
+          </div>
         );
       }
 

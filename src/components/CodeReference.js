@@ -166,9 +166,20 @@ const CodeReference = ({
               e.stopPropagation();
               handleFileClick();
             }}
-            title={`Open ${filePath}`}
+            title={hasDiff ? `Open diff for ${filePath}` : `Open ${filePath}`}
           >
             {filePath}
+            {/* Show diff stats inline with file path when there's a diff */}
+            {hasDiff && (
+              <span className="code-reference-inline-stats">
+                {linesAdded > 0 && (
+                  <span className="lines-added">+{linesAdded}</span>
+                )}
+                {linesRemoved > 0 && (
+                  <span className="lines-removed">-{linesRemoved}</span>
+                )}
+              </span>
+            )}
           </span>
           {lineRange && (
             <span className="code-reference-lines">#{lineRange}</span>
@@ -184,17 +195,6 @@ const CodeReference = ({
             >
               ⧉
             </button>
-          )}
-          {/* Diff stats */}
-          {hasDiff && (
-            <div className="code-reference-diff-stats">
-              {linesAdded > 0 && (
-                <span className="lines-added">+{linesAdded}</span>
-              )}
-              {linesRemoved > 0 && (
-                <span className="lines-removed">-{linesRemoved}</span>
-              )}
-            </div>
           )}
           <span className="code-reference-language">{displayLanguage}</span>
         </div>
