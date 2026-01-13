@@ -1,0 +1,153 @@
+/* File Changes Summary - VS Code/Cursor style */
+
+.file-changes-summary {
+  margin: 8px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background-color: var(--color-bg-secondary);
+  overflow: hidden;
+}
+
+.file-changes-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background-color: var(--color-bg-tertiary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.file-changes-header:hover {
+  background-color: var(--color-bg-input);
+}
+
+.file-changes-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.file-changes-title .expand-icon {
+  font-size: 10px;
+  color: var(--color-text-secondary);
+  width: 12px;
+}
+
+.file-changes-title .file-count {
+  color: var(--color-text-primary);
+  font-weight: 500;
+}
+
+.file-changes-title .total-stats {
+  display: flex;
+  gap: 6px;
+}
+
+.file-changes-title .lines-added {
+  color: var(--color-git-added, #3fb950);
+  font-weight: 600;
+}
+
+.file-changes-title .lines-removed {
+  color: var(--color-git-deleted, #f85149);
+  font-weight: 600;
+}
+
+.file-changes-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.file-changes-actions .action-btn {
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+}
+
+.file-changes-actions .action-btn.keep {
+  background-color: var(--color-primary);
+  color: white;
+  border-color: var(--color-primary);
+}
+
+.file-changes-actions .action-btn.keep:hover {
+  background-color: var(--color-primary-dark, #0056b3);
+}
+
+.file-changes-actions .action-btn.undo {
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+}
+
+.file-changes-actions .action-btn.undo:hover {
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+}
+
+.file-changes-actions .action-btn.icon-btn {
+  padding: 4px 6px;
+  background-color: transparent;
+  color: var(--color-text-secondary);
+  border-color: var(--color-border);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-changes-actions .action-btn.icon-btn:hover {
+  background-color: var(--color-bg-input);
+  color: var(--color-text-primary);
+}
+
+/* File list */
+.file-changes-list {
+  border-top: 1px solid var(--color-border);
+}
+
+.file-change-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 24px;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  font-size: 13px;
+}
+
+.file-change-item:hover {
+  background-color: var(--color-bg-input);
+}
+
+.file-change-item .file-icon {
+  color: var(--color-primary-light);
+  font-size: 14px;
+}
+
+.file-change-item .file-name {
+  flex: 1;
+  color: var(--color-primary-light);
+  font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
+}
+
+.file-change-item .file-stats {
+  display: flex;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.file-change-item .lines-added {
+  color: var(--color-git-added, #3fb950);
+  font-weight: 600;
+}
+
+.file-change-item .lines-removed {
+  color: var(--color-git-deleted, #f85149);
+  font-weight: 600;
+}

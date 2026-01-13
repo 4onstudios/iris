@@ -126,6 +126,10 @@ const App = (props) => {
   const originalContentsRef = useRef(originalContents);
   const saveTimeoutRef = useRef(null);
   const currentFileRef = useRef(currentFile);
+  const activeTabRef = useRef(activeTab);
+  const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
+  const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
+  const savingInProgressRef = useRef({}); // Track files currently being saved
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -140,6 +144,10 @@ const App = (props) => {
     currentFileRef.current = currentFile;
   }, [currentFile]);
 
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
   // Smart file polling for auto-reload - only when safe
   useEffect(() => {
     if (!isTauri() || !currentFile?.handle?.isTauri) return;
@@ -151,11 +159,17 @@ const App = (props) => {
 
     const intervalId = setInterval(async () => {
       try {
-        // Skip polling only if there were very recent editor changes (within 2 seconds)
+        // Skip polling if a save is in progress for this file
+        if (savingInProgressRef.current[currentFile.path]) {
+          console.log("⏳ Skipping polling: save in progress");
+          return;
+        }
+
+        // Skip polling only if there were very recent editor changes (within 5 seconds)
         const lastChangeTime = window.lastEditorChange || 0;
         const timeSinceLastChange = Date.now() - lastChangeTime;
 
-        if (timeSinceLastChange < 2000) {
+        if (timeSinceLastChange < 5000) {
           return;
         }
 
@@ -165,15 +179,6 @@ const App = (props) => {
 
         if (diskContent !== currentContent) {
           console.log("📝 File content changed externally, reloading...");
-          console.log("[DIFF-DEBUG] Disk content length:", diskContent.length);
-          console.log(
-            "[DIFF-DEBUG] Memory content length:",
-            currentContent.length
-          );
-          console.log(
-            "[DIFF-DEBUG] Original content for this file:",
-            originalContents[currentFile.path]?.content?.length
-          );
 
           setFileContents((prev) => ({
             ...prev,
@@ -184,38 +189,11 @@ const App = (props) => {
             ...prev,
             code: diskContent.split("\n"),
           }));
-
-          console.log(
-            "✅ File reloaded automatically - diff detection should trigger"
-          );
-
-          // Check if we have original content to compare against
-          const origContent =
-            originalContentsRef.current[currentFile.path]?.content;
-          if (origContent && origContent !== diskContent) {
-            console.log(
-              "🎯 [DIFF-DEBUG] DIFF DETECTED! Original differs from disk."
-            );
-            console.log(
-              "[DIFF-DEBUG] Original length:",
-              origContent.length,
-              "Disk length:",
-              diskContent.length
-            );
-          } else if (!origContent) {
-            console.log(
-              "⚠️ [DIFF-DEBUG] No original content stored for this file!"
-            );
-          } else {
-            console.log(
-              "ℹ️ [DIFF-DEBUG] Original matches disk (no diff needed)"
-            );
-          }
         }
       } catch (err) {
         console.error("❌ Error reading file:", err);
       }
-    }, 1500); // Reduced from 2500ms for faster detection
+    }, 3000); // Increased from 1500ms
 
     return () => clearInterval(intervalId);
   }, [currentFile?.path, currentFile?.handle?.path]);
@@ -626,87 +604,52 @@ const App = (props) => {
   };
 
   const openFile = async (file) => {
-    console.group("===== OPENFILE CALLED =====");
-    console.log("📥 Received file object:", file);
-    console.log("  Name:", file.name);
-    console.log("  Path:", file.path);
-    console.log("  Has handle:", !!file.handle);
-    console.log("  Has content:", !!file.content);
-    console.log("  Content length:", file.content?.length);
-
     const { name, path, content, handle } = file;
 
     if (!path) {
       console.error("❌ CRITICAL: File path is undefined!");
-      console.error("Full file object:", JSON.stringify(file, null, 2));
       alert("Error: File path is undefined. Cannot open file.");
-      console.groupEnd();
       return;
     }
-
-    console.log(
-      "Current openTabs:",
-      openTabs.map((t) => t.path)
-    );
 
     // Check if tab is already open
     const existingTab = openTabs.find((tab) => tab.path === path);
 
     if (existingTab) {
-      console.log("✅ Tab already exists:", path);
-      console.log("  Has content in fileContents:", !!fileContents[path]);
-
       // If tab exists but has no content, reload it
       if (!fileContents[path] && handle) {
-        console.log("🔄 RELOADING FILE - Tab exists but no content");
-
         try {
           let fileContent;
 
           // Tauri mode
           if (handle.isTauri) {
-            console.log("🖥️  Reloading Tauri file:", handle.path);
-
             if (isImageFile(name)) {
               fileContent = null; // Don't read images as text
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
-              console.log(
-                `✅ Tauri file reloaded (${fileContent.length} chars)`
-              );
             }
           } else {
             // Web mode
-            console.log("🌐 Reloading web file");
             const permission = await handle.queryPermission({ mode: "read" });
-            console.log("Permission status:", permission);
 
             if (permission !== "granted") {
-              console.log("Requesting permission...");
               const newPermission = await handle.requestPermission({
                 mode: "read",
               });
-              console.log("New permission:", newPermission);
 
               if (newPermission !== "granted") {
                 alert("Permission denied to read file");
-                console.groupEnd();
                 return;
               }
             }
 
-            console.log("Reading file...");
             const fileData = await handle.getFile();
 
             if (isImageFile(name)) {
               fileContent = null; // Don't read images as text
             } else {
               fileContent = await fileData.text();
-              console.log(
-                "File read successfully, length:",
-                fileContent.length
-              );
             }
 
             // Save handle
@@ -723,7 +666,6 @@ const App = (props) => {
 
           // Set content
           setFileContents((prev) => {
-            console.log("Updating fileContents for:", path);
             return { ...prev, [path]: fileContent };
           });
 
@@ -758,72 +700,67 @@ const App = (props) => {
           }));
 
           if (fileContent) {
-            console.log(
-              "Setting code in editor, lines:",
-              fileContent.split("\n").length
-            );
             setState((prevState) => ({
               ...prevState,
               code: fileContent.split("\n"),
             }));
           }
 
-          console.log("✅ File reloaded successfully!");
-          console.groupEnd();
           return;
         } catch (err) {
           console.error("❌ Error reloading file:", err);
           alert(`Error loading file: ${err.message}`);
-          console.groupEnd();
           return;
         }
       }
 
       // Tab exists with content - just switch to it
-      console.log("✅ Tab has content, switching to it");
+      console.log(`🔄 Switching to existing tab: ${path}`);
+      console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
 
-      // Update state in the correct order to ensure tab becomes active
       setCurrentFile(existingTab);
       setActiveTab(path);
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(name);
-      setState((prevState) => ({ ...prevState, language: detectedLanguage }));
 
       if (fileContents[path]) {
         const fileType = getFileType(name);
         if (fileType === "code") {
+          console.log(
+            `✅ Loading content for ${path}, length: ${fileContents[path].length}`
+          );
           setState((prevState) => ({
             ...prevState,
+            language: detectedLanguage,
             code: fileContents[path].split("\n"),
           }));
+        } else {
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
         }
+      } else {
+        console.warn(`⚠️ No content found for ${path}`);
+        setState((prevState) => ({ ...prevState, language: detectedLanguage }));
       }
-      console.groupEnd();
       return;
     }
 
-    console.log("🆕 Creating new tab");
-
-    // Determine file type
+    // Creating new tab
     const fileType = getFileType(name);
-    console.log("File type:", fileType);
 
     // Use provided content or fetch it
     let fileContent = content;
 
     if (!fileContent) {
-      console.log("⚠️  No content provided, attempting to fetch...");
-
       if (handle && handle.isTauri) {
-        console.log("🖥️  Fetching Tauri file:", handle.path);
-
         if (isImageFile(name)) {
           fileContent = null; // Don't read images as text
         } else {
           const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
           fileContent = await readTextFile(handle.path);
-          console.log(`✅ Fetched (${fileContent.length} chars)`);
         }
       } else {
         if (isImageFile(name)) {
@@ -834,13 +771,10 @@ const App = (props) => {
       }
     }
 
-    console.log("File content ready, length:", fileContent?.length);
-
     // Save file handle to IndexedDB for web persistence
     if (handle && !handle.isTauri) {
       await saveFileHandle(path, handle);
       setFileHandles((prev) => ({ ...prev, [path]: handle }));
-      console.log("💾 Saved file handle to IndexedDB:", path);
     }
 
     // Track file open event
@@ -849,13 +783,6 @@ const App = (props) => {
     // Store original content with timestamp
     if (fileContent) {
       // Session-only diffs: Always use the current file content as the original baseline
-      // This means diffs are calculated from when the file was opened in this session
-      console.log(
-        "[DIFF-DEBUG] 🔵 Setting originalContents for:",
-        path,
-        "length:",
-        fileContent.length
-      );
       const newOriginal = {
         content: fileContent,
         timestamp: Date.now(),
@@ -886,14 +813,12 @@ const App = (props) => {
 
     // Add to open tabs
     const newTab = { name, path, type: fileType, handle };
-    console.log("Creating new tab:", newTab);
 
     setOpenTabs([...openTabs, newTab]);
     setActiveTab(path);
     setFileContents((prev) => ({ ...prev, [path]: fileContent }));
 
     if (fileContent) {
-      console.log("Setting code in editor");
       setState((prevState) => ({
         ...prevState,
         code: fileContent.split("\n"),
@@ -905,9 +830,6 @@ const App = (props) => {
     setState((prevState) => ({ ...prevState, language: detectedLanguage }));
 
     setCurrentFile(newTab);
-
-    console.log("✅ New tab created successfully");
-    console.groupEnd();
   };
 
   // Open a diff tab to show file changes (read-only)
@@ -926,10 +848,6 @@ const App = (props) => {
     const diffPath = `diff://${filePath}`;
     const fileName = filePath.split("/").pop().split("\\").pop();
     const diffTabName = `${fileName} (Working Tree)`;
-
-    console.log("[DIFF-DEBUG] openDiffTab called for:", filePath);
-    console.log("[DIFF-DEBUG] diffPath:", diffPath);
-    console.log("[DIFF-DEBUG] diffTabName:", diffTabName);
 
     // Store diff data (always update, even if tab exists)
     setDiffTabs((prev) => ({
@@ -953,13 +871,8 @@ const App = (props) => {
       const existingTab = prev.find((tab) => tab.path === diffPath);
 
       if (existingTab) {
-        console.log(
-          "[DIFF-DEBUG] Diff tab already exists, not adding duplicate"
-        );
         return prev; // Return unchanged array - no duplicate
       }
-
-      console.log("[DIFF-DEBUG] Creating new diff tab");
 
       // Create new diff tab
       const newTab = {
@@ -978,8 +891,6 @@ const App = (props) => {
       path: diffPath,
       isDiff: true,
     });
-
-    console.log("[DIFF-DEBUG] ✅ Diff tab created/updated and focused");
   };
 
   const getFileType = (filename) => {
@@ -1116,21 +1027,51 @@ const App = (props) => {
   };
 
   const switchTab = async (path) => {
+    console.log(`🔄 switchTab called with path: "${path}"`);
     const tab = openTabs.find((t) => t.path === path);
-    if (!tab) return;
+    if (!tab) {
+      console.error(`❌ Tab not found for path: "${path}"`);
+      console.log(
+        "Available tabs:",
+        openTabs.map((t) => t.path)
+      );
+      return;
+    }
+
+    console.log(`✅ Found tab: ${tab.name}`);
 
     // Set active tab and current file immediately
     setActiveTab(path);
     setCurrentFile(tab);
 
+    // Highlight file in explorer (skip for diff tabs)
+    if (!path.startsWith("diff://")) {
+      eventBus.emit(Events.FILE_SELECT, path);
+    }
+
+    // Auto-detect language from filename
+    const detectedLanguage = detectLanguageFromFilename(tab.name);
+    console.log(`🔤 Detected language: ${detectedLanguage}`);
+
     // If we already have content, use it
     if (fileContents[path]) {
+      console.log(`✅ Using cached content for: ${path}`);
+      console.log(`📊 Content length: ${fileContents[path].length} chars`);
+      const lines = fileContents[path].split("\n");
+      console.log(`📊 Content lines: ${lines.length}`);
+
+      // Set flag to prevent auto-save trigger from tab switch
+      isSwitchingTabRef.current = true;
+
       setState((prevState) => ({
         ...prevState,
-        code: fileContents[path].split("\n"),
+        language: detectedLanguage,
+        code: lines,
       }));
       return;
     }
+
+    console.log(`⚠️ No cached content for ${path}, attempting to load...`);
 
     // If we don't have content but have a handle, try to load it
     if (tab.handle) {
@@ -1163,8 +1104,7 @@ const App = (props) => {
           }
         }
 
-        // Update file contents and editor state
-        // We update both atomically to avoid race conditions
+        // Update file contents
         setFileContents((prev) => ({
           ...prev,
           [path]: content,
@@ -1172,15 +1112,21 @@ const App = (props) => {
 
         if (content) {
           // Only update editor if this path is still the current tab
-          setActiveTab((currentActive) => {
-            if (currentActive === path) {
-              setState((prevState) => ({
-                ...prevState,
-                code: content.split("\n"),
-              }));
-            }
-            return currentActive; // Don't change activeTab
-          });
+          // Use activeTabRef to check the most current value
+          if (activeTabRef.current === path) {
+            // Set flag to prevent auto-save trigger from tab switch
+            isSwitchingTabRef.current = true;
+
+            setState((prevState) => ({
+              ...prevState,
+              language: detectedLanguage,
+              code: content.split("\n"),
+            }));
+          } else {
+            console.log(
+              `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`
+            );
+          }
         }
 
         console.log("Successfully loaded content for:", path);
@@ -1211,9 +1157,13 @@ const App = (props) => {
             setFileHandles((prev) => ({ ...prev, [path]: handle }));
             setFileContents((prev) => ({ ...prev, [path]: content }));
 
-            if (content) {
+            if (content && activeTabRef.current === path) {
+              // Set flag to prevent auto-save trigger from tab switch
+              isSwitchingTabRef.current = true;
+
               setState((prevState) => ({
                 ...prevState,
+                language: detectedLanguage,
                 code: content.split("\n"),
               }));
             }
@@ -1268,9 +1218,13 @@ const App = (props) => {
               // Set content
               setFileContents((prev) => ({ ...prev, [path]: content }));
 
-              if (content) {
+              if (content && activeTabRef.current === path) {
+                // Set flag to prevent auto-save trigger from tab switch
+                isSwitchingTabRef.current = true;
+
                 setState((prevState) => ({
                   ...prevState,
+                  language: detectedLanguage,
                   code: content.split("\n"),
                 }));
               }
@@ -1457,7 +1411,20 @@ const App = (props) => {
     const { code, diffs } = state;
     newCode = newCode.split("\n");
 
-    window.lastEditorChange = Date.now();
+    // Check if this is a user edit or programmatic change
+    // If we're switching tabs, isSwitchingTabRef will be true
+    // If isUserInput is explicitly false, it's programmatic
+    // Otherwise, treat as user edit
+    const isUserEdit =
+      data?.isUserInput !== false && !isSwitchingTabRef.current;
+
+    console.log(
+      `📝 onCodeChange: isUserInput=${data?.isUserInput}, isUserEdit=${isUserEdit}, isSwitching=${isSwitchingTabRef.current}, currentFile=${currentFileRef.current?.path}`
+    );
+
+    if (isUserEdit) {
+      window.lastEditorChange = Date.now();
+    }
 
     if (code.length !== newCode.length) {
       updateDiffIndexing(diffs, data);
@@ -1488,47 +1455,116 @@ const App = (props) => {
 
     trackCodeChange(currentPath, newContent);
 
-    // Auto-save with debounce
-    // TODO: maybe make this configurable? 1s seems ok for now
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
-    }
-    saveTimeoutRef.current = setTimeout(async () => {
-      const file = currentFileRef.current;
-      console.log("[DIFF-DEBUG] Auto-save triggered for:", file?.path);
-      console.log("[DIFF-DEBUG] Has handle:", !!file?.handle);
-      if (file?.handle) {
-        try {
-          const writable = await isFileWritable(file.handle);
-          console.log("[DIFF-DEBUG] File writable:", writable);
-          if (writable) {
-            await saveFileWithFeedback(file.handle, newContent, file.path);
-            console.log("[DIFF-DEBUG] ✅ Auto-saved:", file.path);
+    // Skip save if we're just switching tabs (not actual editing)
+    if (isSwitchingTabRef.current) {
+      console.log("⏭️ Skipping save: tab switch in progress");
+      isSwitchingTabRef.current = false; // Reset flag
 
-            // After successful auto-save, update original content to match
-            // This prevents false diffs from appearing
-            const newOriginal = {
-              content: newContent,
-              timestamp: Date.now(),
-              saved: true,
-            };
-            setOriginalContents((prev) => ({
-              ...prev,
-              [file.path]: newOriginal,
-            }));
-            originalContentsRef.current = {
-              ...originalContentsRef.current,
-              [file.path]: newOriginal,
-            };
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+        shouldUpdateContext: true,
+      }));
+      return;
+    }
+
+    // Only save for actual user edits
+    if (!isUserEdit) {
+      console.log("⏭️ Skipping save: not a user edit");
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+        shouldUpdateContext: true,
+      }));
+      return;
+    }
+
+    // Save immediately on user edit
+    console.log(`✅ User edit detected, saving ${currentPath}`);
+
+    const file = currentFileRef.current;
+
+    // Verify the file hasn't changed before saving
+    if (file?.handle && file.path === currentPath) {
+      console.log(`✅ File match confirmed: ${file.path}`);
+
+      // Allow empty string content (empty files are valid)
+      if (newContent === undefined || newContent === null) {
+        console.warn(`⚠️ Save skipped: no content for ${currentPath}`);
+      } else {
+        console.log(`📄 Content available: ${newContent.length} chars`);
+
+        // Save asynchronously without blocking
+        (async () => {
+          try {
+            const writable = await isFileWritable(file.handle);
+            if (writable) {
+              // Prevent duplicate saves - check if we saved this content recently
+              const lastSaveInfo = lastSaveRef.current[currentPath];
+              const now = Date.now();
+
+              if (
+                lastSaveInfo &&
+                lastSaveInfo.content === newContent &&
+                now - lastSaveInfo.timestamp < 500
+              ) {
+                console.log(`⏭️ Skipping duplicate save for ${file.path}`);
+                return;
+              }
+
+              // Mark save as in progress
+              savingInProgressRef.current[currentPath] = true;
+
+              console.log(
+                `💾 Saving ${file.path} (${newContent.length} chars)`
+              );
+              await saveFileWithFeedback(file.handle, newContent, file.path);
+
+              // Mark save as complete
+              savingInProgressRef.current[currentPath] = false;
+
+              // Track this save to prevent duplicates
+              lastSaveRef.current[currentPath] = {
+                content: newContent,
+                timestamp: now,
+              };
+
+              // After successful save, update original content to match
+              const newOriginal = {
+                content: newContent,
+                timestamp: now,
+                saved: true,
+              };
+              setOriginalContents((prev) => ({
+                ...prev,
+                [file.path]: newOriginal,
+              }));
+              originalContentsRef.current = {
+                ...originalContentsRef.current,
+                [file.path]: newOriginal,
+              };
+            }
+          } catch (err) {
+            console.error("Save failed:", err);
+            // Clear the in-progress flag even on error
+            savingInProgressRef.current[currentPath] = false;
           }
-        } catch (err) {
-          console.error("[DIFF-DEBUG] Auto-save failed:", err);
-        }
+        })();
       }
-    }, 1000);
+    } else {
+      if (!file?.handle) {
+        console.warn(`⚠️ Save cancelled: no file handle`);
+      } else if (file?.path !== currentPath) {
+        console.warn(
+          `⚠️ Save cancelled: file changed from ${currentPath} to ${file?.path}`
+        );
+      }
+    }
 
     // NOTE: Diff detection for user edits is DISABLED
-    // Auto-save handles saving user changes automatically
+    // Saves happen immediately on user changes
     // Diffs are only shown for AI-suggested changes (via OPEN_DIFF_TAB event)
     // This prevents unwanted diff tabs from appearing during normal editing
 
@@ -1751,9 +1787,6 @@ const App = (props) => {
   useEffect(() => {
     // Don't detect diffs while files are being restored on app load
     if (isRestoringFiles) {
-      console.log(
-        "[DIFF-DEBUG] Skipping diff detection - still restoring files"
-      );
       return;
     }
 
@@ -1761,9 +1794,6 @@ const App = (props) => {
     // Diffs should only appear for AI-suggested changes, not for normal user edits
     // The auto-save feature handles saving user changes automatically
     // AI suggestions trigger diffs via the OPEN_DIFF_TAB event
-    console.log(
-      "[DIFF-DEBUG] Automatic diff detection disabled - diffs only for AI suggestions"
-    );
   }, [activeTab, fileContents, originalContents, isRestoringFiles]);
 
   // Auto-open diff tab - DISABLED

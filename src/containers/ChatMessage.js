@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -6,6 +6,7 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
+import FileChangesSummary from "../components/FileChangesSummary";
 import { eventBus, Events } from "../library/eventBus";
 
 import { Refresh } from "../components/icons";
@@ -27,21 +28,42 @@ const ChatMessage = ({
 }) => {
   // Track which diffs we've already opened to avoid duplicates
   const openedDiffsRef = useRef(new Set());
+  // Track processed toolResults to avoid re-processing on re-renders
+  const processedResultsRef = useRef(null);
+
+  // Stabilize toolResults reference - only changes if actual content changes
+  const stableToolResults = useMemo(() => {
+    return toolResults || [];
+  }, [
+    toolResults?.length,
+    JSON.stringify(toolResults?.map((t) => t.name || t.tool)),
+  ]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
-    if (!toolResults || toolResults.length === 0) return;
+    if (!stableToolResults || stableToolResults.length === 0) return;
 
-    console.log("🔍 ChatMessage: Processing toolResults:", toolResults);
+    // Create a signature for the current toolResults to detect actual changes
+    const currentSignature = JSON.stringify(
+      stableToolResults.map((t) => ({
+        name: t.name || t.tool,
+        filePath: t.args?.filePath,
+        hasDiff: !!(t.result?.value?.diff || t.result?.diff),
+      }))
+    );
 
-    toolResults.forEach((toolResult) => {
+    // Skip if we've already processed these exact results
+    if (processedResultsRef.current === currentSignature) {
+      return;
+    }
+    processedResultsRef.current = currentSignature;
+
+    stableToolResults.forEach((toolResult) => {
       const rawResult = toolResult.result;
       const name = toolResult.name || toolResult.tool;
 
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = rawResult?.value || rawResult;
-
-      console.log("🔍 ChatMessage: Checking tool:", name, "result:", result);
 
       // Check for editFile or writeFile with diff info
       if (
@@ -86,7 +108,7 @@ const ChatMessage = ({
         }
       }
     });
-  }, [toolResults]);
+  }, [stableToolResults]);
 
   /* Utilities */
 
@@ -287,41 +309,20 @@ const ChatMessage = ({
   const renderToolResults = () => {
     if (!toolResults || toolResults.length === 0) return null;
 
-    return toolResults.map((toolResult, index) => {
+    // Collect all file edits for the FileChangesSummary component
+    // Use a Map to keep only the latest change for each unique file path
+    const fileChangesMap = new Map();
+    const otherResults = [];
+
+    toolResults.forEach((toolResult, index) => {
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = rawResult?.value || rawResult;
+      const toolName = toolResult.name || toolResult.tool;
 
-      // Check for regex search results
+      // Check for file edit/write results with diff information
       if (
-        toolResult.name === "regexSearch" &&
-        result?.success &&
-        result.results
-      ) {
-        return (
-          <RegexSearchResults
-            key={index}
-            results={result.results}
-            description={result.description}
-            pattern={result.pattern}
-            suggestedActions={result.suggestedActions}
-            onContinue={(action) => {
-              if (onContinueAction) {
-                onContinueAction(`Continue with: ${action}`, result);
-              }
-            }}
-            onSkip={() => {
-              if (onContinueAction) {
-                onContinueAction("Skip this suggestion", result);
-              }
-            }}
-          />
-        );
-      }
-
-      // Check for file edit/write results with diff information - simple inline link
-      if (
-        (toolResult.name === "editFile" || toolResult.name === "writeFile") &&
+        (toolName === "editFile" || toolName === "writeFile") &&
         result?.success &&
         result.diff
       ) {
@@ -332,117 +333,160 @@ const ChatMessage = ({
           result.linesRemoved ?? (result.diff.match(/^-[^-]/gm) || []).length;
         const filePath =
           toolResult.args?.filePath || result.filePath || "unknown";
-        const fileName = filePath.split("/").pop();
 
-        // Simple inline file reference that opens diff tab when clicked
-        return (
-          <div
-            key={index}
-            className="file-edit-reference"
-            onClick={() => {
-              eventBus.emit(Events.OPEN_DIFF_TAB, {
-                filePath,
-                diffContent: result.diff,
-                linesAdded,
-                linesRemoved,
-                originalContent: result.oldContent || "",
-                modifiedContent: result.newContent || result.content || "",
-              });
-            }}
-            title={`Open diff for ${filePath}`}
-          >
-            <span className="file-edit-icon">📄</span>
-            <span className="file-edit-name">{fileName}</span>
-            <span className="file-edit-stats">
-              {linesAdded > 0 && (
-                <span className="lines-added">+{linesAdded}</span>
-              )}
-              {linesRemoved > 0 && (
-                <span className="lines-removed">-{linesRemoved}</span>
-              )}
-            </span>
-          </div>
-        );
+        // Store in map - later entries overwrite earlier ones for same file
+        fileChangesMap.set(filePath, {
+          filePath,
+          diff: result.diff,
+          linesAdded,
+          linesRemoved,
+          oldContent: result.oldContent || "",
+          newContent: result.newContent || result.content || "",
+        });
+      } else {
+        // Non-file-edit results - collect for separate rendering
+        otherResults.push({ toolResult, result, index });
       }
-
-      // Check for multiple file edits - use integrated CodeReferenceGroup
-      if (result?.files && Array.isArray(result.files)) {
-        const references = result.files.map((file) => ({
-          filePath: file.path,
-          code: file.newContent || file.content,
-          diffContent: file.diff,
-          linesAdded: file.linesAdded || 0,
-          linesRemoved: file.linesRemoved || 0,
-          onAccept: (diff) => {
-            if (onContinueAction) {
-              onContinueAction("Accept changes", diff);
-            }
-          },
-          onReject: (diff) => {
-            if (onContinueAction) {
-              onContinueAction("Revert changes", diff);
-            }
-          },
-        }));
-
-        return (
-          <CodeReferenceGroup
-            key={index}
-            references={references}
-            title="Changes Summary"
-            onFileClick={onFileClick}
-            onAcceptAll={(refs) => {
-              if (onContinueAction) {
-                onContinueAction("Accept all changes", refs);
-              }
-            }}
-            onRejectAll={(refs) => {
-              if (onContinueAction) {
-                onContinueAction("Revert all changes", refs);
-              }
-            }}
-          />
-        );
-      }
-
-      // Check for code context results (getCodeContext tool)
-      if (
-        (toolResult.name === "getCodeContext" ||
-          toolResult.tool === "getCodeContext") &&
-        result?.success &&
-        result.codeReferences?.length > 0
-      ) {
-        return (
-          <CodeReferenceGroup
-            key={index}
-            references={result.codeReferences}
-            title={result.summary}
-            onFileClick={onFileClick}
-          />
-        );
-      }
-
-      // Check for readFile results - show as code reference
-      if (
-        (toolResult.name === "readFile" || toolResult.tool === "readFile") &&
-        result?.success &&
-        result.content
-      ) {
-        return (
-          <CodeReference
-            key={index}
-            filePath={toolResult.args?.filePath || result.filePath || "unknown"}
-            code={result.content}
-            startLine={toolResult.args?.startLine}
-            endLine={toolResult.args?.endLine}
-            isCollapsed={true}
-            onFileClick={onFileClick}
-          />
-        );
-      }
-
-      return null;
     });
+
+    // Convert map to array - now contains only the latest change per file
+    const fileChanges = Array.from(fileChangesMap.values());
+
+    return (
+      <>
+        {/* Render FileChangesSummary if there are any file edits */}
+        {fileChanges.length > 0 && (
+          <FileChangesSummary
+            fileChanges={fileChanges}
+            onKeepAll={() => {
+              console.log(
+                "Keeping all changes:",
+                fileChanges.map((f) => f.filePath)
+              );
+              // Changes are already applied, just close the diff tabs
+            }}
+            onUndoAll={() => {
+              console.log(
+                "Undoing all changes:",
+                fileChanges.map((f) => f.filePath)
+              );
+              // TODO: Implement actual undo by reverting files to oldContent
+            }}
+          />
+        )}
+
+        {/* Render other tool results */}
+        {otherResults.map(({ toolResult, result, index }) => {
+          // Check for regex search results
+          if (
+            toolResult.name === "regexSearch" &&
+            result?.success &&
+            result.results
+          ) {
+            return (
+              <RegexSearchResults
+                key={index}
+                results={result.results}
+                description={result.description}
+                pattern={result.pattern}
+                suggestedActions={result.suggestedActions}
+                onContinue={(action) => {
+                  if (onContinueAction) {
+                    onContinueAction(`Continue with: ${action}`, result);
+                  }
+                }}
+                onSkip={() => {
+                  if (onContinueAction) {
+                    onContinueAction("Skip this suggestion", result);
+                  }
+                }}
+              />
+            );
+          }
+
+          // Check for multiple file edits - use integrated CodeReferenceGroup
+          if (result?.files && Array.isArray(result.files)) {
+            const references = result.files.map((file) => ({
+              filePath: file.path,
+              code: file.newContent || file.content,
+              diffContent: file.diff,
+              linesAdded: file.linesAdded || 0,
+              linesRemoved: file.linesRemoved || 0,
+              onAccept: (diff) => {
+                if (onContinueAction) {
+                  onContinueAction("Accept changes", diff);
+                }
+              },
+              onReject: (diff) => {
+                if (onContinueAction) {
+                  onContinueAction("Revert changes", diff);
+                }
+              },
+            }));
+
+            return (
+              <CodeReferenceGroup
+                key={index}
+                references={references}
+                title="Changes Summary"
+                onFileClick={onFileClick}
+                onAcceptAll={(refs) => {
+                  if (onContinueAction) {
+                    onContinueAction("Accept all changes", refs);
+                  }
+                }}
+                onRejectAll={(refs) => {
+                  if (onContinueAction) {
+                    onContinueAction("Revert all changes", refs);
+                  }
+                }}
+              />
+            );
+          }
+
+          // Check for code context results (getCodeContext tool)
+          if (
+            (toolResult.name === "getCodeContext" ||
+              toolResult.tool === "getCodeContext") &&
+            result?.success &&
+            result.codeReferences?.length > 0
+          ) {
+            return (
+              <CodeReferenceGroup
+                key={index}
+                references={result.codeReferences}
+                title={result.summary}
+                onFileClick={onFileClick}
+              />
+            );
+          }
+
+          // Check for readFile results - show as code reference
+          if (
+            (toolResult.name === "readFile" ||
+              toolResult.tool === "readFile") &&
+            result?.success &&
+            result.content
+          ) {
+            return (
+              <CodeReference
+                key={index}
+                filePath={
+                  toolResult.args?.filePath || result.filePath || "unknown"
+                }
+                code={result.content}
+                startLine={toolResult.args?.startLine}
+                endLine={toolResult.args?.endLine}
+                isCollapsed={true}
+                onFileClick={onFileClick}
+              />
+            );
+          }
+
+          return null;
+        })}
+      </>
+    );
   };
 
   // Render code references passed directly to the message
