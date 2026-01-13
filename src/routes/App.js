@@ -127,6 +127,9 @@ const App = (props) => {
   const saveTimeoutRef = useRef(null);
   const currentFileRef = useRef(currentFile);
   const activeTabRef = useRef(activeTab);
+  const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
+  const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
+  const savingInProgressRef = useRef({}); // Track files currently being saved
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -156,11 +159,17 @@ const App = (props) => {
 
     const intervalId = setInterval(async () => {
       try {
-        // Skip polling only if there were very recent editor changes (within 2 seconds)
+        // Skip polling if a save is in progress for this file
+        if (savingInProgressRef.current[currentFile.path]) {
+          console.log("⏳ Skipping polling: save in progress");
+          return;
+        }
+
+        // Skip polling only if there were very recent editor changes (within 5 seconds)
         const lastChangeTime = window.lastEditorChange || 0;
         const timeSinceLastChange = Date.now() - lastChangeTime;
 
-        if (timeSinceLastChange < 2000) {
+        if (timeSinceLastChange < 5000) {
           return;
         }
 
@@ -184,7 +193,7 @@ const App = (props) => {
       } catch (err) {
         console.error("❌ Error reading file:", err);
       }
-    }, 1500); // Reduced from 2500ms for faster detection
+    }, 3000); // Increased from 1500ms
 
     return () => clearInterval(intervalId);
   }, [currentFile?.path, currentFile?.handle?.path]);
@@ -1035,14 +1044,28 @@ const App = (props) => {
     setActiveTab(path);
     setCurrentFile(tab);
 
+    // Highlight file in explorer (skip for diff tabs)
+    if (!path.startsWith("diff://")) {
+      eventBus.emit(Events.FILE_SELECT, path);
+    }
+
+    // Auto-detect language from filename
+    const detectedLanguage = detectLanguageFromFilename(tab.name);
+    console.log(`🔤 Detected language: ${detectedLanguage}`);
+
     // If we already have content, use it
     if (fileContents[path]) {
       console.log(`✅ Using cached content for: ${path}`);
       console.log(`📊 Content length: ${fileContents[path].length} chars`);
       const lines = fileContents[path].split("\n");
       console.log(`📊 Content lines: ${lines.length}`);
+
+      // Set flag to prevent auto-save trigger from tab switch
+      isSwitchingTabRef.current = true;
+
       setState((prevState) => ({
         ...prevState,
+        language: detectedLanguage,
         code: lines,
       }));
       return;
@@ -1091,8 +1114,12 @@ const App = (props) => {
           // Only update editor if this path is still the current tab
           // Use activeTabRef to check the most current value
           if (activeTabRef.current === path) {
+            // Set flag to prevent auto-save trigger from tab switch
+            isSwitchingTabRef.current = true;
+
             setState((prevState) => ({
               ...prevState,
+              language: detectedLanguage,
               code: content.split("\n"),
             }));
           } else {
@@ -1131,8 +1158,12 @@ const App = (props) => {
             setFileContents((prev) => ({ ...prev, [path]: content }));
 
             if (content && activeTabRef.current === path) {
+              // Set flag to prevent auto-save trigger from tab switch
+              isSwitchingTabRef.current = true;
+
               setState((prevState) => ({
                 ...prevState,
+                language: detectedLanguage,
                 code: content.split("\n"),
               }));
             }
@@ -1188,8 +1219,12 @@ const App = (props) => {
               setFileContents((prev) => ({ ...prev, [path]: content }));
 
               if (content && activeTabRef.current === path) {
+                // Set flag to prevent auto-save trigger from tab switch
+                isSwitchingTabRef.current = true;
+
                 setState((prevState) => ({
                   ...prevState,
+                  language: detectedLanguage,
                   code: content.split("\n"),
                 }));
               }
@@ -1376,7 +1411,20 @@ const App = (props) => {
     const { code, diffs } = state;
     newCode = newCode.split("\n");
 
-    window.lastEditorChange = Date.now();
+    // Check if this is a user edit or programmatic change
+    // If we're switching tabs, isSwitchingTabRef will be true
+    // If isUserInput is explicitly false, it's programmatic
+    // Otherwise, treat as user edit
+    const isUserEdit =
+      data?.isUserInput !== false && !isSwitchingTabRef.current;
+
+    console.log(
+      `📝 onCodeChange: isUserInput=${data?.isUserInput}, isUserEdit=${isUserEdit}, isSwitching=${isSwitchingTabRef.current}, currentFile=${currentFileRef.current?.path}`
+    );
+
+    if (isUserEdit) {
+      window.lastEditorChange = Date.now();
+    }
 
     if (code.length !== newCode.length) {
       updateDiffIndexing(diffs, data);
@@ -1407,58 +1455,116 @@ const App = (props) => {
 
     trackCodeChange(currentPath, newContent);
 
-    // Auto-save with debounce
-    // TODO: maybe make this configurable? 1s seems ok for now
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current);
+    // Skip save if we're just switching tabs (not actual editing)
+    if (isSwitchingTabRef.current) {
+      console.log("⏭️ Skipping save: tab switch in progress");
+      isSwitchingTabRef.current = false; // Reset flag
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+        shouldUpdateContext: true,
+      }));
+      return;
     }
-    saveTimeoutRef.current = setTimeout(async () => {
-      const file = currentFileRef.current;
 
-      // CRITICAL: Verify the file hasn't changed before saving
-      // Only save if the current file is still the same one we edited
-      if (file?.handle && file.path === currentPath) {
-        // Get the latest content for THIS file from fileContentsRef
-        const contentToSave = fileContentsRef.current[currentPath];
+    // Only save for actual user edits
+    if (!isUserEdit) {
+      console.log("⏭️ Skipping save: not a user edit");
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+        shouldUpdateContext: true,
+      }));
+      return;
+    }
 
-        if (!contentToSave) {
-          console.warn(`⚠️ Auto-save skipped: no content for ${currentPath}`);
-          return;
-        }
+    // Save immediately on user edit
+    console.log(`✅ User edit detected, saving ${currentPath}`);
 
-        try {
-          const writable = await isFileWritable(file.handle);
-          if (writable) {
-            await saveFileWithFeedback(file.handle, contentToSave, file.path);
+    const file = currentFileRef.current;
 
-            // After successful auto-save, update original content to match
-            // This prevents false diffs from appearing
-            const newOriginal = {
-              content: contentToSave,
-              timestamp: Date.now(),
-              saved: true,
-            };
-            setOriginalContents((prev) => ({
-              ...prev,
-              [file.path]: newOriginal,
-            }));
-            originalContentsRef.current = {
-              ...originalContentsRef.current,
-              [file.path]: newOriginal,
-            };
+    // Verify the file hasn't changed before saving
+    if (file?.handle && file.path === currentPath) {
+      console.log(`✅ File match confirmed: ${file.path}`);
+
+      // Allow empty string content (empty files are valid)
+      if (newContent === undefined || newContent === null) {
+        console.warn(`⚠️ Save skipped: no content for ${currentPath}`);
+      } else {
+        console.log(`📄 Content available: ${newContent.length} chars`);
+
+        // Save asynchronously without blocking
+        (async () => {
+          try {
+            const writable = await isFileWritable(file.handle);
+            if (writable) {
+              // Prevent duplicate saves - check if we saved this content recently
+              const lastSaveInfo = lastSaveRef.current[currentPath];
+              const now = Date.now();
+
+              if (
+                lastSaveInfo &&
+                lastSaveInfo.content === newContent &&
+                now - lastSaveInfo.timestamp < 500
+              ) {
+                console.log(`⏭️ Skipping duplicate save for ${file.path}`);
+                return;
+              }
+
+              // Mark save as in progress
+              savingInProgressRef.current[currentPath] = true;
+
+              console.log(
+                `💾 Saving ${file.path} (${newContent.length} chars)`
+              );
+              await saveFileWithFeedback(file.handle, newContent, file.path);
+
+              // Mark save as complete
+              savingInProgressRef.current[currentPath] = false;
+
+              // Track this save to prevent duplicates
+              lastSaveRef.current[currentPath] = {
+                content: newContent,
+                timestamp: now,
+              };
+
+              // After successful save, update original content to match
+              const newOriginal = {
+                content: newContent,
+                timestamp: now,
+                saved: true,
+              };
+              setOriginalContents((prev) => ({
+                ...prev,
+                [file.path]: newOriginal,
+              }));
+              originalContentsRef.current = {
+                ...originalContentsRef.current,
+                [file.path]: newOriginal,
+              };
+            }
+          } catch (err) {
+            console.error("Save failed:", err);
+            // Clear the in-progress flag even on error
+            savingInProgressRef.current[currentPath] = false;
           }
-        } catch (err) {
-          console.error("[DIFF-DEBUG] Auto-save failed:", err);
-        }
+        })();
+      }
+    } else {
+      if (!file?.handle) {
+        console.warn(`⚠️ Save cancelled: no file handle`);
       } else if (file?.path !== currentPath) {
         console.warn(
-          `⚠️ Auto-save cancelled: file changed from ${currentPath} to ${file?.path}`
+          `⚠️ Save cancelled: file changed from ${currentPath} to ${file?.path}`
         );
       }
-    }, 1000);
+    }
 
     // NOTE: Diff detection for user edits is DISABLED
-    // Auto-save handles saving user changes automatically
+    // Saves happen immediately on user changes
     // Diffs are only shown for AI-suggested changes (via OPEN_DIFF_TAB event)
     // This prevents unwanted diff tabs from appearing during normal editing
 

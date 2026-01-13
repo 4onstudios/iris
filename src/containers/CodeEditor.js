@@ -1,7 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
 
 // CodeMirror 6
-import { EditorState, Compartment, RangeSet } from "@codemirror/state";
+import {
+  EditorState,
+  Compartment,
+  RangeSet,
+  Transaction,
+} from "@codemirror/state";
 import {
   EditorView,
   keymap,
@@ -489,8 +494,25 @@ const CodeEditor = ({
 
       // Handle document changes
       if (update.docChanged && onChange) {
+        // Check if this change was from user input
+        // userEvent can be "input", "delete", "move", "select", or "undo"/"redo"
+        const isUserInput = update.transactions.some((tr) => {
+          const userEvent = tr.annotation(Transaction.userEvent);
+          // User edits have userEvent like "input.type", "delete.backward", etc.
+          return (
+            userEvent &&
+            (userEvent.startsWith("input") || userEvent.startsWith("delete"))
+          );
+        });
+
         const newCode = update.state.doc.toString();
-        onChange(null, null, newCode);
+
+        console.log(
+          `📝 CodeEditor change detected, isUserInput: ${isUserInput}`
+        );
+
+        // Pass information about whether this was a user edit
+        onChange(null, { isUserInput }, newCode);
 
         // Track modifications
         if (initialContentRef.current !== null) {

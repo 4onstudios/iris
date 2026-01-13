@@ -128,6 +128,7 @@ export const Events = {
   FILE_CLOSE: "file:close",
   FILE_SAVE: "file:save",
   FILE_SCAN: "file:scan",
+  FILE_SELECT: "file:select", // Select file in explorer
 
   // Chat events
   CHAT_MESSAGE: "chat:message",

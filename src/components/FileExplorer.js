@@ -12,6 +12,7 @@ import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
 import { getFileConfig, isImageFile } from "../library/fileTypes";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { tauriImport } from "../library/tauriImport";
+import { eventBus, Events } from "../library/eventBus";
 
 const FileExplorer = () => {
   const [contextMenu, setContextMenu] = useState(null);
@@ -61,6 +62,16 @@ const FileExplorer = () => {
         window.blobUrls.clear();
       }
     };
+  }, []);
+
+  // Listen for file selection events from tab switching
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.FILE_SELECT, (filePath) => {
+      console.log(`📍 FILE_SELECT event received: ${filePath}`);
+      setSelectedFile(filePath);
+    });
+
+    return unsubscribe;
   }, []);
 
   useEffect(() => {
