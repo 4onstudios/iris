@@ -238,7 +238,37 @@ const App = (props) => {
     });
 
     return () => unsubscribe();
-  }, [openTabs]); // Include openTabs to get fresh closure
+  }, []); // No dependencies needed - openDiffTab uses functional updates
+
+  /* Listen for close specific diff tab event */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.CLOSE_DIFF_TAB,
+      ({ filePath }) => {
+        console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
+        const diffPath = `diff://${filePath}`;
+
+        // Close the specific diff tab
+        setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+
+        // Clear diff data for this tab
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
+
+        // If this was the active tab, switch to the original file
+        if (activeTab === diffPath) {
+          setActiveTab(filePath);
+        }
+
+        console.log("✅ Diff tab closed for:", filePath);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [activeTab]);
 
   /* Listen for clear all diffs event from chat - VS Code style */
   useEffect(() => {
@@ -901,70 +931,54 @@ const App = (props) => {
     console.log("[DIFF-DEBUG] diffPath:", diffPath);
     console.log("[DIFF-DEBUG] diffTabName:", diffTabName);
 
-    // Check if diff tab already exists
-    const existingTab = openTabs.find((tab) => tab.path === diffPath);
+    // Store diff data (always update, even if tab exists)
+    setDiffTabs((prev) => ({
+      ...prev,
+      [diffPath]: {
+        filePath,
+        diffContent,
+        linesAdded,
+        linesRemoved,
+        originalContent,
+        modifiedContent,
+        onAccept,
+        onReject,
+      },
+    }));
 
-    if (existingTab) {
-      console.log(
-        "[DIFF-DEBUG] Diff tab exists, updating diff data only (not switching)"
-      );
-      // Update diff data without switching tabs
-      setDiffTabs((prev) => ({
-        ...prev,
-        [diffPath]: {
-          filePath,
-          diffContent,
-          linesAdded,
-          linesRemoved,
-          originalContent,
-          modifiedContent,
-          onAccept,
-          onReject,
-        },
-      }));
-      return;
-    }
-
-    console.log("[DIFF-DEBUG] Creating new diff tab and switching to it");
-
-    // Create new diff tab
-    const newTab = {
-      name: diffTabName,
-      path: diffPath,
-      isDiff: true,
-    };
-
-    // Store diff data
-    setDiffTabs((prev) => {
-      console.log("[DIFF-DEBUG] Storing diff data for:", diffPath);
-      return {
-        ...prev,
-        [diffPath]: {
-          filePath,
-          diffContent,
-          linesAdded,
-          linesRemoved,
-          originalContent,
-          modifiedContent,
-          onAccept,
-          onReject,
-        },
-      };
-    });
-
-    // VS Code style: No persistence to IndexedDB - diffs are session-only
-
-    // Add to open tabs and switch to the diff tab (VS Code behavior)
+    // Use functional update to avoid stale closure issues with openTabs
     setOpenTabs((prev) => {
-      console.log("[DIFF-DEBUG] Adding diff tab to openTabs");
+      // Check if diff tab already exists
+      const existingTab = prev.find((tab) => tab.path === diffPath);
+
+      if (existingTab) {
+        console.log(
+          "[DIFF-DEBUG] Diff tab already exists, not adding duplicate"
+        );
+        return prev; // Return unchanged array - no duplicate
+      }
+
+      console.log("[DIFF-DEBUG] Creating new diff tab");
+
+      // Create new diff tab
+      const newTab = {
+        name: diffTabName,
+        path: diffPath,
+        isDiff: true,
+      };
+
       return [...prev, newTab];
     });
 
     // Switch to the diff tab to show the changes
     setActiveTab(diffPath);
-    setCurrentFile(newTab);
+    setCurrentFile({
+      name: diffTabName,
+      path: diffPath,
+      isDiff: true,
+    });
 
-    console.log("[DIFF-DEBUG] ✅ Diff tab created and focused");
+    console.log("[DIFF-DEBUG] ✅ Diff tab created/updated and focused");
   };
 
   const getFileType = (filename) => {

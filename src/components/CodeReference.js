@@ -70,8 +70,21 @@ const CodeReference = ({
   const hasDiff = !!diffContent;
   const hasCode = !!code;
 
+  // When there's a diff, clicking the file path opens the diff tab
+  // Otherwise, it opens the regular file
   const handleFileClick = () => {
-    if (onFileClick) {
+    if (hasDiff) {
+      // Open diff tab for files with changes
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath,
+        diffContent,
+        linesAdded,
+        linesRemoved,
+        originalContent: code,
+        onAccept,
+        onReject,
+      });
+    } else if (onFileClick) {
       onFileClick(filePath, startLine);
     }
   };
@@ -80,12 +93,16 @@ const CodeReference = ({
     if (onAccept) {
       onAccept({ linesAdded, linesRemoved, filePath, diffContent });
     }
+    // Close the diff tab after accepting
+    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
   };
 
   const handleReject = () => {
     if (onReject) {
       onReject({ filePath });
     }
+    // Close the diff tab after rejecting
+    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
   };
 
   // Open diff in a separate tab (DiffViewer)
