@@ -1,8 +1,8 @@
 const DB_NAME = "CodeEditorFS";
-const DB_VERSION = 3; // Increment version for diff storage
+const DB_VERSION = 3;
 const DIR_STORE = "directoryHandles";
 const FILE_STORE = "fileHandles";
-const DIFF_STORE = "diffChanges";
+// NOTE: DIFF_STORE removed - diffs are now transient (session-only)
 
 // Initialize IndexedDB
 const initDB = () => {
@@ -25,10 +25,8 @@ const initDB = () => {
         db.createObjectStore(FILE_STORE, { keyPath: "path" });
       }
 
-      // Create diff changes store if it doesn't exist
-      if (!db.objectStoreNames.contains(DIFF_STORE)) {
-        db.createObjectStore(DIFF_STORE, { keyPath: "filePath" });
-      }
+      // NOTE: diffChanges store is legacy - no longer used
+      // Diffs are session-only and not persisted
     };
   });
 };
@@ -229,122 +227,6 @@ export const clearPersistedData = async () => {
   }
 };
 
-// ========== DIFF STORAGE FUNCTIONS ==========
-
-// Save diff changes to IndexedDB (like VSCode working tree changes)
-export const saveDiffChange = async (diffData) => {
-  const {
-    filePath,
-    originalContent,
-    modifiedContent,
-    diffContent,
-    linesAdded,
-    linesRemoved,
-  } = diffData;
-
-  if (!filePath) {
-    console.warn("⚠️ Cannot save diff: no filePath");
-    return;
-  }
-
-  try {
-    const db = await initDB();
-    const transaction = db.transaction([DIFF_STORE], "readwrite");
-    const store = transaction.objectStore(DIFF_STORE);
-
-    await store.put({
-      filePath,
-      originalContent,
-      modifiedContent,
-      diffContent,
-      linesAdded,
-      linesRemoved,
-      timestamp: Date.now(),
-    });
-
-    console.log("✅ Saved diff change:", filePath);
-  } catch (err) {
-    console.error("❌ Error saving diff change:", err);
-  }
-};
-
-// Load diff change for a specific file
-export const loadDiffChange = async (filePath) => {
-  try {
-    const db = await initDB();
-    const transaction = db.transaction([DIFF_STORE], "readonly");
-    const store = transaction.objectStore(DIFF_STORE);
-
-    return new Promise((resolve, reject) => {
-      const request = store.get(filePath);
-      request.onsuccess = () => resolve(request.result || null);
-      request.onerror = () => reject(request.error);
-    });
-  } catch (err) {
-    console.error("❌ Error loading diff change:", err);
-    return null;
-  }
-};
-
-// Load all diff changes
-export const loadAllDiffChanges = async () => {
-  try {
-    const db = await initDB();
-    const transaction = db.transaction([DIFF_STORE], "readonly");
-    const store = transaction.objectStore(DIFF_STORE);
-
-    return new Promise((resolve, reject) => {
-      const request = store.getAll();
-      request.onsuccess = () => {
-        console.log("📂 Loaded", request.result.length, "diff changes");
-        resolve(request.result);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  } catch (err) {
-    console.error("❌ Error loading diff changes:", err);
-    return [];
-  }
-};
-
-// Delete diff change when accepted or discarded
-export const deleteDiffChange = async (filePath) => {
-  try {
-    const db = await initDB();
-    const transaction = db.transaction([DIFF_STORE], "readwrite");
-    const store = transaction.objectStore(DIFF_STORE);
-
-    return new Promise((resolve, reject) => {
-      const request = store.delete(filePath);
-      request.onsuccess = () => {
-        console.log("🗑️ Deleted diff change:", filePath);
-        resolve(true);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  } catch (err) {
-    console.error("❌ Error deleting diff change:", err);
-    return false;
-  }
-};
-
-// Clear all diff changes
-export const clearAllDiffChanges = async () => {
-  try {
-    const db = await initDB();
-    const transaction = db.transaction([DIFF_STORE], "readwrite");
-    const store = transaction.objectStore(DIFF_STORE);
-
-    return new Promise((resolve, reject) => {
-      const request = store.clear();
-      request.onsuccess = () => {
-        console.log("🧹 All diff changes cleared");
-        resolve(true);
-      };
-      request.onerror = () => reject(request.error);
-    });
-  } catch (err) {
-    console.error("❌ Error clearing diff changes:", err);
-    return false;
-  }
-};
+// NOTE: Diff storage has been intentionally removed.
+// Diffs are now transient (session-only) and not persisted to IndexedDB.
+// This follows VS Code behavior where working tree changes are session-only.

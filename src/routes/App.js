@@ -943,6 +943,7 @@ const App = (props) => {
         modifiedContent,
         onAccept,
         onReject,
+        resolved: false, // Track if diff has been accepted/discarded
       },
     }));
 
@@ -1949,16 +1950,34 @@ const App = (props) => {
                       originalContent={diffTabs[activeTab].originalContent}
                       modifiedContent={diffTabs[activeTab].modifiedContent}
                       onAccept={() => {
+                        // Mark as resolved
+                        setDiffTabs((prev) => ({
+                          ...prev,
+                          [activeTab]: {
+                            ...prev[activeTab],
+                            resolved: true,
+                          },
+                        }));
+                        // Call the original onAccept handler
                         if (diffTabs[activeTab].onAccept) {
                           diffTabs[activeTab].onAccept();
                         }
                       }}
                       onReject={() => {
+                        // Mark as resolved
+                        setDiffTabs((prev) => ({
+                          ...prev,
+                          [activeTab]: {
+                            ...prev[activeTab],
+                            resolved: true,
+                          },
+                        }));
+                        // Call the original onReject handler
                         if (diffTabs[activeTab].onReject) {
                           diffTabs[activeTab].onReject();
                         }
                       }}
-                      readOnly={false}
+                      readOnly={diffTabs[activeTab].resolved === true}
                     />
                   ) : currentFile && currentFile.isImage ? (
                     renderImagePreview(currentFile)
