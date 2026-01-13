@@ -604,8 +604,6 @@ const CodeEditor = ({
 
     // Only update if this is a completely different file (not just content changes)
     if (currentCode !== newCode && initialContentRef.current !== newCode) {
-      console.log("🔄 External code change detected, updating editor");
-
       view.dispatch({
         changes: {
           from: 0,
@@ -626,9 +624,6 @@ const CodeEditor = ({
 
     const view = editorViewRef.current;
     const langMode = language.mode ? language.mode() : [];
-
-    console.log("Updating language to:", language.label, language.value);
-    console.log("New language mode:", langMode);
 
     // Reconfigure language using compartment
     view.dispatch({

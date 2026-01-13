@@ -109,6 +109,18 @@ export const tauriTools = {
         const parts = cleanPath.split("/").filter((p) => p && p !== ".");
         let current = window.directoryHandle;
 
+        // Try to read existing content for diff
+        let oldContent = "";
+        try {
+          const fileHandle = await current.getFileHandle(
+            parts[parts.length - 1]
+          );
+          const file = await fileHandle.getFile();
+          oldContent = await file.text();
+        } catch {
+          // File doesn't exist yet, oldContent stays empty
+        }
+
         // Create/Navigate directories
         for (let i = 0; i < parts.length - 1; i++) {
           current = await current.getDirectoryHandle(parts[i], {
@@ -125,11 +137,40 @@ export const tauriTools = {
         await writable.write(content);
         await writable.close();
 
+        // Generate diff for UI display
+        const { createTwoFilesPatch } = await import("diff");
+        const fileName = filePath.split("/").pop();
+        const diff = createTwoFilesPatch(
+          fileName,
+          fileName,
+          oldContent,
+          content,
+          "original",
+          "modified"
+        );
+
+        // Calculate lines added/removed
+        const diffLines = diff.split("\n");
+        let linesAdded = 0;
+        let linesRemoved = 0;
+        diffLines.forEach((line) => {
+          if (line.startsWith("+") && !line.startsWith("+++")) {
+            linesAdded++;
+          } else if (line.startsWith("-") && !line.startsWith("---")) {
+            linesRemoved++;
+          }
+        });
+
         return {
           success: true,
           filePath,
           size: content.length,
           message: "File written successfully (Web)",
+          diff,
+          linesAdded,
+          linesRemoved,
+          oldContent,
+          newContent: content,
         };
       } catch (err) {
         return {
@@ -144,6 +185,17 @@ export const tauriTools = {
     if (!writeTextFile) await initTauriImports();
 
     try {
+      // Try to read existing content for diff
+      let oldContent = "";
+      try {
+        const pathExists = await exists(filePath);
+        if (pathExists) {
+          oldContent = await readTextFile(filePath);
+        }
+      } catch {
+        // File doesn't exist yet
+      }
+
       if (createDirectories) {
         const dir = filePath.substring(0, filePath.lastIndexOf("/"));
         if (dir) {
@@ -152,11 +204,40 @@ export const tauriTools = {
       }
       await writeTextFile(filePath, content);
 
+      // Generate diff for UI display
+      const { createTwoFilesPatch } = await import("diff");
+      const fileName = filePath.split("/").pop();
+      const diff = createTwoFilesPatch(
+        fileName,
+        fileName,
+        oldContent,
+        content,
+        "original",
+        "modified"
+      );
+
+      // Calculate lines added/removed
+      const diffLines = diff.split("\n");
+      let linesAdded = 0;
+      let linesRemoved = 0;
+      diffLines.forEach((line) => {
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          linesAdded++;
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          linesRemoved++;
+        }
+      });
+
       return {
         success: true,
         filePath,
         size: content.length,
         message: "File written successfully",
+        diff,
+        linesAdded,
+        linesRemoved,
+        oldContent,
+        newContent: content,
       };
     } catch (err) {
       return {
@@ -918,11 +999,40 @@ export const tauriTools = {
 
       await writeTextFile(filePath, updatedContent);
 
+      // Generate diff for UI display
+      const { createTwoFilesPatch } = await import("diff");
+      const fileName = filePath.split("/").pop();
+      const diff = createTwoFilesPatch(
+        fileName,
+        fileName,
+        currentContent,
+        updatedContent,
+        "original",
+        "modified"
+      );
+
+      // Calculate lines added/removed from diff
+      const diffLines = diff.split("\n");
+      let linesAdded = 0;
+      let linesRemoved = 0;
+      diffLines.forEach((line) => {
+        if (line.startsWith("+") && !line.startsWith("+++")) {
+          linesAdded++;
+        } else if (line.startsWith("-") && !line.startsWith("---")) {
+          linesRemoved++;
+        }
+      });
+
       return {
         success: true,
         filePath,
         size: updatedContent.length,
         message: "File edited successfully",
+        diff,
+        linesAdded,
+        linesRemoved,
+        oldContent: currentContent,
+        newContent: updatedContent,
       };
     } catch (error) {
       return {

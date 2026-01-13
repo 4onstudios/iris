@@ -31,13 +31,6 @@ const FileExplorer = () => {
   const supportsFileSystemAccess =
     typeof window !== "undefined" && "showDirectoryPicker" in window;
 
-  console.log("🔍 FileExplorer Environment:", isTauriApp ? "TAURI" : "WEB");
-  // console.log("🌐 Browser:", isSafari ? "Safari" : "Other");
-  // console.log(
-  //   "📁 File System Access API:",
-  //   supportsFileSystemAccess ? "✅" : "❌"
-  // );
-
   // Folders to ignore
   const IGNORE_FOLDERS = [
     "node_modules",
@@ -72,7 +65,6 @@ const FileExplorer = () => {
 
   useEffect(() => {
     const loadPreviousFolder = async () => {
-
       if (isTauriApp) {
         const savedPath = localStorage.getItem("tauriDirectoryPath");
         console.log("Tauri saved path:", savedPath);
@@ -185,7 +177,6 @@ const FileExplorer = () => {
       let folderCount = 0;
 
       const readDirectory = async (path, depth = 0) => {
-
         try {
           const entries = await tauriFS.readDir(path);
           // console.log(`✅ Found ${entries.length} entries`);
@@ -454,9 +445,7 @@ const FileExplorer = () => {
   };
 
   const handleFileClick = async (file) => {
-    console.group("📄 handleFileClick");
-    console.log("File:", file.name);
-    console.log("Path:", file.path);
+    console.log("📄 handleFileClick", file.name, file.path);
 
     setSelectedFile(file.path);
 
@@ -465,16 +454,11 @@ const FileExplorer = () => {
       let fileHandle;
 
       if (isTauriApp) {
-        console.log("🖥️ Reading Tauri file...");
-
         if (!file.path) {
           console.error("❌ File path missing!");
           alert("Error: File path is undefined");
-          console.groupEnd();
           return;
         }
-
-        console.log("📍 Reading from:", file.path);
 
         try {
           // Don't read image files as text
@@ -492,13 +476,11 @@ const FileExplorer = () => {
         } catch (readErr) {
           console.error("❌ Read failed:", readErr);
           alert(`Error: ${readErr.message}`);
-          console.groupEnd();
           return;
         }
       } else if (fileHandleCache[file.path] instanceof File) {
         // Safari
-        console.log("📱 Safari mode");
-
+        // Safari mode
         if (isImageFile(file.name)) {
           content = null;
         } else {
@@ -508,9 +490,7 @@ const FileExplorer = () => {
 
         fileHandle = fileHandleCache[file.path];
       } else if (directoryHandle) {
-        // Web
-        console.log("🌐 Web mode");
-
+        // Web mode
         const getFileHandleFromPath = async (rootHandle, filePath) => {
           const parts = filePath.split("/");
           let currentHandle = rootHandle;
@@ -534,7 +514,6 @@ const FileExplorer = () => {
             });
             if (newPermission !== "granted") {
               alert("Permission denied");
-              console.groupEnd();
               return;
             }
           }
@@ -610,7 +589,6 @@ const FileExplorer = () => {
             alert(
               `File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`
             );
-            console.groupEnd();
             return;
           }
         }
@@ -671,8 +649,6 @@ const FileExplorer = () => {
         alert(`Error: ${err.message}`);
       }
     }
-
-    console.groupEnd();
   };
 
   const refreshCurrentFolder = async () => {
@@ -857,7 +833,6 @@ const FileExplorer = () => {
   };
 
   const renderFileTree = (node, level = 0) => {
-
     if (node.type === "file") {
       // ✅ CRITICAL: Ensure we're passing the full node with path
       if (!node.path) {
@@ -869,8 +844,9 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${selectedFile === node.path ? "selected" : ""
-            }`}
+          className={`file-item ${
+            selectedFile === node.path ? "selected" : ""
+          }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             handleFileClick(node);
@@ -1002,7 +978,6 @@ const FileExplorer = () => {
     } else {
       // This would be for the web
       await removeDir(filePath, { recursive: true });
-
     }
 
     await refreshFileStructure();
