@@ -129,6 +129,7 @@ const App = (props) => {
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
   const savingInProgressRef = useRef({}); // Track files currently being saved
+  const fileWatcherIntervalRef = useRef(null); // File system watcher interval
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -295,6 +296,98 @@ const App = (props) => {
 
     return () => unsubscribe();
   }, []);
+
+  /* File system watcher - poll for external file changes */
+  useEffect(() => {
+    if (!isTauri()) {
+      console.log("⏭️ File watcher disabled - not in Tauri mode");
+      return;
+    }
+
+    if (openTabs.length === 0) {
+      console.log("⏭️ No open tabs to watch");
+      return;
+    }
+
+    console.log(`🔍 Starting file watcher for ${openTabs.length} open files`);
+
+    const checkFileChanges = async () => {
+      for (const tab of openTabs) {
+        // Skip diff tabs and non-file tabs
+        if (tab.path.startsWith("diff://") || !tab.handle?.isTauri) {
+          continue;
+        }
+
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+
+          // Read the current file content from disk
+          const diskContent = await readTextFile(tab.path);
+
+          // Check if content differs from what we have in memory
+          const currentContent = fileContentsRef.current[tab.path];
+
+          if (diskContent !== currentContent) {
+            console.log(`📝 File changed externally: ${tab.path}`);
+            console.log(
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
+                diskContent.length
+              } chars`
+            );
+
+            // Update file contents cache
+            setFileContents((prev) => ({
+              ...prev,
+              [tab.path]: diskContent,
+            }));
+
+            // Update original content for diff tracking
+            const newOriginal = {
+              content: diskContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
+            setOriginalContents((prev) => ({
+              ...prev,
+              [tab.path]: newOriginal,
+            }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [tab.path]: newOriginal,
+            };
+
+            // If this is the active tab, update the editor
+            if (activeTabRef.current === tab.path) {
+              console.log(`✅ Updating editor for active tab: ${tab.path}`);
+              setState((prevState) => ({
+                ...prevState,
+                code: diskContent.split("\n"),
+              }));
+            }
+          }
+        } catch (err) {
+          // Silently skip errors - file might be deleted or temporarily inaccessible
+          // Only log if it's not a "file not found" error
+          if (!err.message?.includes("No such file")) {
+            console.error(`Error checking file ${tab.path}:`, err);
+          }
+        }
+      }
+    };
+
+    // Check every 2 seconds
+    const intervalId = setInterval(checkFileChanges, 2000);
+    fileWatcherIntervalRef.current = intervalId;
+
+    // Initial check
+    checkFileChanges();
+
+    return () => {
+      console.log("🛑 Stopping file watcher");
+      clearInterval(intervalId);
+      fileWatcherIntervalRef.current = null;
+    };
+  }, [openTabs, activeTab]);
 
   /* Save tabs when they change */
   useEffect(() => {
@@ -1745,6 +1838,12 @@ const App = (props) => {
           [currentFile.path]: content,
         }));
 
+        // Update the editor state to match saved content
+        setState((prevState) => ({
+          ...prevState,
+          code: content.split("\n"),
+        }));
+
         console.log("✅ File saved:", result.path);
         alert("✅ File saved successfully!");
 
@@ -1769,12 +1868,17 @@ const App = (props) => {
           [currentFile.path]: newOriginal,
         };
         setCurrentDiffData(null); // Clear diff data
+
+        // Return success to CodeEditor so it can reset its state
+        return true;
       } else {
         alert("Error saving file: " + result.message);
+        return false;
       }
     } catch (err) {
       console.error("Error saving file:", err);
       alert("Error saving file: " + err.message);
+      return false;
     }
   };
 
