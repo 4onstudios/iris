@@ -367,47 +367,6 @@ const CodeEditor = ({
   const [isSaving, setIsSaving] = useState(false);
   const languageDropdownRef = useRef(null);
   const initialContentRef = useRef(null);
-  const autoSaveTimeoutRef = useRef(null);
-
-  // Load auto-save settings
-  const [autoSaveEnabled, setAutoSaveEnabled] = useState(false);
-  const [autoSaveDelay, setAutoSaveDelay] = useState(2000);
-
-  useEffect(() => {
-    // Load settings from localStorage
-    const loadAutoSaveSettings = () => {
-      try {
-        const enabled = localStorage.getItem("settings.autoSave");
-        const delay = localStorage.getItem("settings.autoSaveDelay");
-
-        if (enabled !== null) {
-          setAutoSaveEnabled(JSON.parse(enabled));
-        }
-        if (delay !== null) {
-          setAutoSaveDelay(parseInt(delay));
-        }
-      } catch (err) {
-        console.error("Error loading auto-save settings:", err);
-      }
-    };
-
-    loadAutoSaveSettings();
-
-    // Listen for settings changes
-    const handleSettingsChange = (event) => {
-      const { key, value } = event.detail;
-      if (key === "autoSave") {
-        setAutoSaveEnabled(value);
-      } else if (key === "autoSaveDelay") {
-        setAutoSaveDelay(value);
-      }
-    };
-
-    window.addEventListener("settingsChanged", handleSettingsChange);
-    return () => {
-      window.removeEventListener("settingsChanged", handleSettingsChange);
-    };
-  }, []);
 
   // Handle language selection from status bar
   const handleLanguageSelect = (lang) => {
@@ -518,35 +477,7 @@ const CodeEditor = ({
         if (initialContentRef.current !== null) {
           const isModifiedNow = newCode !== initialContentRef.current;
           setIsModified(isModifiedNow);
-
-          // Auto-save if enabled
-          if (
-            autoSaveEnabled &&
-            isModifiedNow &&
-            currentFile?.handle &&
-            onSaveFile
-          ) {
-            // Clear previous timeout
-            if (autoSaveTimeoutRef.current) {
-              clearTimeout(autoSaveTimeoutRef.current);
-            }
-
-            // Set new timeout for auto-save
-            autoSaveTimeoutRef.current = setTimeout(async () => {
-              console.log("🔄 Auto-saving file...");
-              setIsSaving(true);
-              try {
-                await onSaveFile();
-                setIsModified(false);
-                // Don't update initialContentRef here to prevent triggering useEffect
-                console.log("✅ Auto-save successful");
-              } catch (err) {
-                console.error("❌ Auto-save failed:", err);
-              } finally {
-                setIsSaving(false);
-              }
-            }, autoSaveDelay);
-          }
+          // Auto-save removed - users must save manually with Cmd+S
         }
       }
     });
@@ -609,10 +540,6 @@ const CodeEditor = ({
 
     return () => {
       view.destroy();
-      // Clean up auto-save timeout
-      if (autoSaveTimeoutRef.current) {
-        clearTimeout(autoSaveTimeoutRef.current);
-      }
     };
   }, []); // Only run on mount
 

@@ -477,7 +477,16 @@ const FileExplorer = () => {
             content = null; // Images don't need text content
           } else {
             content = await tauriFS.readFile(file.path);
-            console.log(`✅ Read ${content.length} chars`);
+            console.log(`✅ Read ${content.length} chars from ${file.path}`);
+            console.log(`   First 80 chars: ${content.substring(0, 80)}`);
+            console.log(
+              `   Content identity: ${typeof content} (${
+                content.constructor.name
+              })`
+            );
+
+            // Force create a NEW string to avoid any reference sharing
+            content = String(content);
           }
 
           fileHandle = {
