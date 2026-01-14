@@ -1886,10 +1886,6 @@ const App = (props) => {
           saved: true,
         };
         setOriginalContents((prev) => {
-          console.log(
-            "💾 Updating original content after save for:",
-            currentFile.path
-          );
           return {
             ...prev,
             [currentFile.path]: newOriginal,
@@ -1899,6 +1895,7 @@ const App = (props) => {
           ...originalContentsRef.current,
           [currentFile.path]: newOriginal,
         };
+        console.log("💾 Updated original content for:", currentFile.path);
         setCurrentDiffData(null); // Clear diff data
 
         // Return success to CodeEditor so it can reset its state
