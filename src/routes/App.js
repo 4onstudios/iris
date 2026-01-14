@@ -318,6 +318,12 @@ const App = (props) => {
           continue;
         }
 
+        // Skip if currently saving this file
+        if (savingInProgressRef.current[tab.path]) {
+          console.log(`⏳ Skipping ${tab.path} - save in progress`);
+          continue;
+        }
+
         try {
           const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
 
@@ -326,13 +332,29 @@ const App = (props) => {
 
           // Check if content differs from what we have in memory
           const currentContent = fileContentsRef.current[tab.path];
+          const originalContent =
+            originalContentsRef.current[tab.path]?.content;
 
-          if (diskContent !== currentContent) {
+          // To be considered an external change, the disk content must be different from
+          // BOTH the current in-memory content AND the last saved original content.
+          // This prevents the watcher from overwriting unsaved user edits.
+          if (
+            diskContent !== currentContent &&
+            diskContent !== originalContent
+          ) {
             console.log(`📝 File changed externally: ${tab.path}`);
             console.log(
               `   Memory: ${currentContent?.length || 0} chars, Disk: ${
                 diskContent.length
               } chars`
+            );
+            console.log(
+              `   First 100 chars of disk: ${diskContent.substring(0, 100)}`
+            );
+            console.log(
+              `   First 100 chars of memory: ${
+                currentContent?.substring(0, 100) || "undefined"
+              }`
             );
 
             // Update file contents cache
@@ -340,6 +362,12 @@ const App = (props) => {
               ...prev,
               [tab.path]: diskContent,
             }));
+
+            // Update ref immediately to prevent false change detection in next poll
+            fileContentsRef.current = {
+              ...fileContentsRef.current,
+              [tab.path]: diskContent,
+            };
 
             // Update original content for diff tracking
             const newOriginal = {
@@ -375,8 +403,8 @@ const App = (props) => {
       }
     };
 
-    // Check every 2 seconds
-    const intervalId = setInterval(checkFileChanges, 2000);
+    // Check every 1 second for more responsive updates
+    const intervalId = setInterval(checkFileChanges, 1000);
     fileWatcherIntervalRef.current = intervalId;
 
     // Initial check
@@ -1753,6 +1781,10 @@ const App = (props) => {
           ", "
         )}`
       );
+
+      // Sync ref immediately so file watcher sees latest content
+      fileContentsRef.current = newContents;
+
       return newContents;
     });
 
