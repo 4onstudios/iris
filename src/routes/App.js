@@ -248,9 +248,74 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(
       Events.CLOSE_DIFF_TAB,
-      ({ filePath }) => {
+      async ({ filePath, revert, oldContent }) => {
         console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
         const diffPath = `diff://${filePath}`;
+
+        // If revert flag is set, revert the file to old content before closing
+        if (revert && oldContent !== undefined) {
+          console.log(`♻️ Reverting ${filePath} to original content`);
+
+          // Update file content in memory
+          setFileContents((prev) => ({
+            ...prev,
+            [filePath]: oldContent,
+          }));
+
+          // Update ref immediately
+          fileContentsRef.current = {
+            ...fileContentsRef.current,
+            [filePath]: oldContent,
+          };
+
+          // If the file is active, update the editor
+          if (activeTabRef.current === filePath) {
+            setState((prevState) => ({
+              ...prevState,
+              code: oldContent.split("\n"),
+            }));
+          }
+
+          // Save reverted content to disk
+          const fileHandle = fileHandles[filePath];
+          if (fileHandle) {
+            try {
+              const result = await saveFileWithFeedback(
+                fileHandle,
+                oldContent,
+                filePath
+              );
+
+              if (result.success) {
+                // Update original content after successful save
+                const newOriginal = {
+                  content: oldContent,
+                  timestamp: Date.now(),
+                  saved: true,
+                };
+                setOriginalContents((prev) => ({
+                  ...prev,
+                  [filePath]: newOriginal,
+                }));
+                originalContentsRef.current = {
+                  ...originalContentsRef.current,
+                  [filePath]: newOriginal,
+                };
+                console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+              } else {
+                console.error(
+                  `❌ Failed to save reverted changes: ${result.message}`
+                );
+              }
+            } catch (err) {
+              console.error(`❌ Error saving reverted changes:`, err);
+            }
+          } else {
+            console.warn(
+              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`
+            );
+          }
+        }
 
         // Close the specific diff tab
         setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
@@ -279,7 +344,13 @@ const App = (props) => {
     );
 
     return () => unsubscribe();
-  }, [activeTab]);
+  }, [
+    activeTab,
+    fileHandles,
+    activeTabRef,
+    fileContentsRef,
+    originalContentsRef,
+  ]);
 
   /* Listen for clear all diffs event from chat - VS Code style */
   useEffect(() => {
@@ -1963,9 +2034,6 @@ const App = (props) => {
           ", "
         )}`
       );
-
-      // Sync ref immediately so file watcher sees latest content
-      fileContentsRef.current = newContents;
 
       return newContents;
     });

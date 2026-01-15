@@ -67,14 +67,22 @@ const ChatBot = ({ auth, isExpanded }) => {
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
-    if (lastMessage?.isUserSubmitted) {
+
+    // Reset on new user message - check explicitly for user-submitted messages
+    // User messages have isUserSubmitted: true, assistant messages have isUserSubmitted: false
+    if (lastMessage && lastMessage.isUserSubmitted === true) {
       // Reset on new user message
       setCurrentFileChanges([]);
       setAreChangesAccepted(false);
       return;
     }
 
-    if (lastMessage?.toolResults) {
+    // Only process assistant messages with tool results
+    if (
+      lastMessage &&
+      lastMessage.isUserSubmitted === false &&
+      lastMessage?.toolResults
+    ) {
       const fileChangesMap = new Map();
       lastMessage.toolResults.forEach(({ name, result }) => {
         if ((name === "edit_file" || name === "write_file") && result?.diff) {
