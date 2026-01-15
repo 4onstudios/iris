@@ -16,7 +16,11 @@ import { eventBus, Events } from "../library/eventBus";
 
 const FileExplorer = () => {
   const [contextMenu, setContextMenu] = useState(null);
-  const [expandedFolders, setExpandedFolders] = useState(new Set());
+  // Load expanded folders from localStorage
+  const [expandedFolders, setExpandedFolders] = useState(() => {
+    const saved = localStorage.getItem('expandedFolders');
+    return saved ? new Set(JSON.parse(saved)) : new Set();
+  });
   const [selectedFile, setSelectedFile] = useState(null);
   const [fileStructure, setFileStructure] = useState(null);
   const [directoryHandle, setDirectoryHandle] = useState(null);
@@ -119,7 +123,11 @@ const FileExplorer = () => {
               type: "folder",
               children: [],
             });
-            setExpandedFolders(new Set([dirHandle.name]));
+            // Merge saved expanded folders with root
+            const saved = localStorage.getItem('expandedFolders');
+            const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+            savedSet.add(dirHandle.name);
+            setExpandedFolders(savedSet);
             setIsLoading(true);
             setLoadingMessage(`Loading "${dirHandle.name}"...`);
             await loadFolderFromHandle(dirHandle);
@@ -143,7 +151,11 @@ const FileExplorer = () => {
               type: "folder",
               children: [],
             });
-            setExpandedFolders(new Set([dirHandle.name]));
+            // Merge saved expanded folders with root
+            const saved = localStorage.getItem('expandedFolders');
+            const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+            savedSet.add(dirHandle.name);
+            setExpandedFolders(savedSet);
             setIsLoading(true);
             setLoadingMessage(`Loading "${dirHandle.name}"...`);
             await loadFolderFromHandle(dirHandle);
@@ -290,7 +302,11 @@ const FileExplorer = () => {
       window.workspaceStructure = rootStructure;
       window.tauriWorkspaceStructure = rootStructure;
 
-      setExpandedFolders(new Set([folderPath]));
+      // Merge saved expanded folders with root
+      const saved = localStorage.getItem('expandedFolders');
+      const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+      savedSet.add(folderPath);
+      setExpandedFolders(savedSet);
       setLoadingMessage(
         `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
       );
@@ -319,6 +335,8 @@ const FileExplorer = () => {
       console.log("❌ Collapsing");
       newExpanded.delete(path);
       setExpandedFolders(newExpanded);
+      // Save to localStorage
+      localStorage.setItem('expandedFolders', JSON.stringify([...newExpanded]));
       console.groupEnd();
       return;
     }
@@ -326,6 +344,8 @@ const FileExplorer = () => {
     console.log("✅ Expanding");
     newExpanded.add(path);
     setExpandedFolders(newExpanded);
+    // Save to localStorage
+    localStorage.setItem('expandedFolders', JSON.stringify([...newExpanded]));
 
     // Find folder
     const findFolder = (node, targetPath) => {
@@ -484,9 +504,6 @@ const FileExplorer = () => {
                 content.constructor.name
               })`
             );
-
-            // Force create a NEW string to avoid any reference sharing
-            content = String(content);
           }
 
           fileHandle = {
@@ -832,7 +849,11 @@ const FileExplorer = () => {
     window.directoryHandle = dirHandle;
 
     setFileStructure(rootStructure);
-    setExpandedFolders(new Set([rootStructure.path]));
+    // Merge saved expanded folders with root
+    const saved = localStorage.getItem('expandedFolders');
+    const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+    savedSet.add(rootStructure.path);
+    setExpandedFolders(savedSet);
 
     setLoadingMessage(
       `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
