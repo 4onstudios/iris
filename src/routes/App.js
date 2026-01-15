@@ -422,7 +422,7 @@ const App = (props) => {
       clearInterval(intervalId);
       fileWatcherIntervalRef.current = null;
     };
-  }, [openTabs, activeTab]);
+  }, [openTabs]);
 
   /* Save tabs when they change */
   useEffect(() => {
@@ -817,21 +817,15 @@ const App = (props) => {
 
           setFileHandles((prev) => ({ ...prev, [path]: handle }));
 
-          // Set content - FORCE unique string reference
           setFileContents((prev) => {
-            const uniqueContent = fileContent
-              ? String(fileContent)
-              : fileContent;
-            console.log(
-              `🔄 Reloading tab content for ${path}, creating unique string`
-            );
-            return { ...prev, [path]: uniqueContent };
+            console.log(`🔄 Reloading tab content for ${path}`);
+            return { ...prev, [path]: fileContent };
           });
 
-          // Store original content
-          if (fileContent) {
+          // Store original content (including empty files)
+          if (fileContent !== null && fileContent !== undefined) {
             const newOriginal = {
-              content: String(fileContent), // Also force unique here
+              content: fileContent,
               timestamp: Date.now(),
               saved: true,
             };
@@ -975,8 +969,12 @@ const App = (props) => {
       };
     }
 
-    // Parse file with knowledge graph (async, don't block) - only for non-empty files
-    if (fileContent && fileContent.length > 0 && fileType === "code") {
+    // Parse file with knowledge graph (async, don't block) - only for non-empty string files
+    if (
+      typeof fileContent === "string" &&
+      fileContent.length > 0 &&
+      fileType === "code"
+    ) {
       parseFile(path, fileContent)
         .then((result) => {
           if (result?.success) {
@@ -1005,15 +1003,7 @@ const App = (props) => {
         `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`
       );
 
-      // CRITICAL: Force create a NEW string reference to prevent sharing
-      // If fileContent is a string from another source, String() creates a new copy
-      const uniqueContent = fileContent ? String(fileContent) : fileContent;
-
-      console.log(
-        `   Creating unique string for ${path}: ${typeof uniqueContent}`
-      );
-
-      const newContents = { ...prev, [path]: uniqueContent };
+      const newContents = { ...prev, [path]: fileContent };
       console.log(
         `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`
       );
@@ -1095,7 +1085,7 @@ const App = (props) => {
     });
   };
 
-  const handleAcceptChanges = (filePath) => {
+  const handleAcceptChanges = async (filePath) => {
     const diffPath = `diff://${filePath}`;
     const diffData = diffTabs[diffPath];
 
@@ -1134,9 +1124,58 @@ const App = (props) => {
     }));
 
     console.log(`✅ Changes for ${filePath} accepted.`);
+
+    // CRITICAL: Save changes to disk immediately to prevent data loss
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          modifiedContent,
+          filePath
+        );
+
+        if (result.success) {
+          // Update original content after successful save
+          const newOriginal = {
+            content: modifiedContent,
+            timestamp: Date.now(),
+            saved: true,
+          };
+          setOriginalContents((prev) => ({
+            ...prev,
+            [filePath]: newOriginal,
+          }));
+          originalContentsRef.current = {
+            ...originalContentsRef.current,
+            [filePath]: newOriginal,
+          };
+          console.log(`💾 Accepted changes saved to disk: ${filePath}`);
+        } else {
+          console.error(
+            `❌ Failed to save accepted changes: ${result.message}`
+          );
+          alert(
+            `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`
+          );
+        }
+      } catch (err) {
+        console.error(`❌ Error saving accepted changes:`, err);
+        alert(
+          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`
+        );
+      }
+    } else {
+      console.warn(
+        `⚠️ No file handle found for ${filePath}, changes not saved to disk`
+      );
+      alert(
+        `Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.`
+      );
+    }
   };
 
-  const handleRejectChanges = (filePath) => {
+  const handleRejectChanges = async (filePath) => {
     const diffPath = `diff://${filePath}`;
     const diffData = diffTabs[diffPath];
 
@@ -1166,6 +1205,34 @@ const App = (props) => {
           ...prevState,
           code: originalContent.split("\n"),
         }));
+      }
+
+      // CRITICAL: Save reverted content to disk to ensure file matches original state
+      const fileHandle = fileHandles[filePath];
+      if (fileHandle) {
+        try {
+          const result = await saveFileWithFeedback(
+            fileHandle,
+            originalContent,
+            filePath
+          );
+
+          if (result.success) {
+            console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+          } else {
+            console.error(
+              `❌ Failed to save reverted changes: ${result.message}`
+            );
+            alert(
+              `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`
+            );
+          }
+        } catch (err) {
+          console.error(`❌ Error saving reverted changes:`, err);
+          alert(
+            `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`
+          );
+        }
       }
     }
 
@@ -1932,19 +1999,25 @@ const App = (props) => {
       return;
     }
 
+    // CRITICAL: Verify activeTab matches BEFORE reading content
+    // This prevents reading stale content if there's a race condition
+    if (currentFile.path !== activeTabRef.current) {
+      console.error(
+        `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`
+      );
+      alert(`Error: Cannot save - file mismatch detected. Please try again.`);
+      return;
+    }
+
     try {
       const content = state.code.join("\n");
 
-      // CRITICAL VERIFICATION: Ensure we're saving the right content to the right file
+      // CRITICAL VERIFICATION: Log save details for debugging
       console.log(`💾 SAVE VERIFICATION:`);
       console.log(`   currentFile.path: ${currentFile.path}`);
       console.log(`   activeTab: ${activeTab}`);
       console.log(`   activeTabRef.current: ${activeTabRef.current}`);
-      console.log(
-        `   Match: ${
-          currentFile.path === activeTabRef.current ? "✅" : "❌ MISMATCH!"
-        }`
-      );
+      console.log(`   Match: ✅`);
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
@@ -1952,15 +2025,6 @@ const App = (props) => {
           fileContents[currentFile.path]?.length || "N/A"
         }`
       );
-
-      // CRITICAL: Verify activeTab matches the file we're about to save
-      if (currentFile.path !== activeTabRef.current) {
-        console.error(
-          `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`
-        );
-        alert(`Error: Cannot save - file mismatch detected. Please try again.`);
-        return;
-      }
 
       // Check if file is writable
       const writable = await isFileWritable(currentFile.handle);
