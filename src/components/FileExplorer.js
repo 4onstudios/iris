@@ -504,9 +504,6 @@ const FileExplorer = () => {
                 content.constructor.name
               })`
             );
-
-            // Force create a NEW string to avoid any reference sharing
-            content = String(content);
           }
 
           fileHandle = {
