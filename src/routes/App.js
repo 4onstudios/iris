@@ -402,6 +402,19 @@ const App = (props) => {
           continue;
         }
 
+        // CRITICAL: Skip if user has recently edited this file (within last 5 seconds)
+        // This prevents overwriting user's in-progress edits with external file changes
+        const lastChangeTime = window.lastEditorChange || 0;
+        const timeSinceLastEdit = Date.now() - lastChangeTime;
+        if (activeTabRef.current === tab.path && timeSinceLastEdit < 5000) {
+          console.log(
+            `⏭️ Skipping ${tab.path} - user actively editing (${Math.round(
+              timeSinceLastEdit / 1000
+            )}s ago)`
+          );
+          continue;
+        }
+
         try {
           const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
 
@@ -1258,52 +1271,61 @@ const App = (props) => {
     // Revert to original content
     const originalContent = originalContentsRef.current[filePath]?.content;
 
-    if (originalContent !== undefined) {
-      setFileContents((prev) => ({
-        ...prev,
-        [filePath]: originalContent,
+    if (originalContent === undefined) {
+      console.error(`❌ Cannot revert ${filePath} - no original content found`);
+      alert(
+        `Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.`
+      );
+      // Still close the diff tab even if we can't revert
+      handleCloseDiffTab(filePath);
+      return;
+    }
+
+    // Revert to original content
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: originalContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: originalContent,
+    };
+
+    // If the original file is active, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: originalContent.split("\n"),
       }));
+    }
 
-      // Update ref immediately
-      fileContentsRef.current = {
-        ...fileContentsRef.current,
-        [filePath]: originalContent,
-      };
+    // CRITICAL: Save reverted content to disk to ensure file matches original state
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          originalContent,
+          filePath
+        );
 
-      // If the original file is active, update the editor
-      if (activeTab === filePath) {
-        setState((prevState) => ({
-          ...prevState,
-          code: originalContent.split("\n"),
-        }));
-      }
-
-      // CRITICAL: Save reverted content to disk to ensure file matches original state
-      const fileHandle = fileHandles[filePath];
-      if (fileHandle) {
-        try {
-          const result = await saveFileWithFeedback(
-            fileHandle,
-            originalContent,
-            filePath
+        if (result.success) {
+          console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+        } else {
+          console.error(
+            `❌ Failed to save reverted changes: ${result.message}`
           );
-
-          if (result.success) {
-            console.log(`💾 Reverted changes saved to disk: ${filePath}`);
-          } else {
-            console.error(
-              `❌ Failed to save reverted changes: ${result.message}`
-            );
-            alert(
-              `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`
-            );
-          }
-        } catch (err) {
-          console.error(`❌ Error saving reverted changes:`, err);
           alert(
-            `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`
+            `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`
           );
         }
+      } catch (err) {
+        console.error(`❌ Error saving reverted changes:`, err);
+        alert(
+          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`
+        );
       }
     }
 

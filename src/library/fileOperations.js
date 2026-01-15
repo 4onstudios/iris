@@ -77,24 +77,6 @@ export const writeFileContent = async (
     await writeTextFile(fileHandle.path, content);
     console.log("✅ [Tauri] File saved:", fileHandle.path);
 
-    // Verify the write by reading back
-    const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-    const readBack = await readTextFile(fileHandle.path);
-    console.log(`✅ [Tauri] VERIFICATION:`);
-    console.log(`   Read back length: ${readBack.length} chars`);
-    console.log(
-      `   Matches written: ${
-        readBack === content ? "✅ YES" : "❌ NO - CORRUPTION!"
-      }`
-    );
-    if (readBack !== content) {
-      console.error(`🚨 WRITE VERIFICATION FAILED!`);
-      console.error(`   Expected first 100: ${content.substring(0, 100)}`);
-      console.error(
-        `   Actually read first 100: ${readBack.substring(0, 100)}`
-      );
-    }
-
     return;
   }
 
