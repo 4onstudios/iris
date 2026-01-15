@@ -363,6 +363,9 @@ const ChatMessage = ({
                 "Keeping all changes:",
                 fileChanges.map((f) => f.filePath)
               );
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_ACCEPTED event");
+              eventBus.emit(Events.CHANGES_ACCEPTED);
               // Changes are already applied, just close the diff tabs
             }}
             onUndoAll={() => {
@@ -370,6 +373,9 @@ const ChatMessage = ({
                 "Undoing all changes:",
                 fileChanges.map((f) => f.filePath)
               );
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_UNDONE event");
+              eventBus.emit(Events.CHANGES_UNDONE);
               // TODO: Implement actual undo by reverting files to oldContent
             }}
           />

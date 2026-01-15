@@ -149,6 +149,8 @@ export const Events = {
   OPEN_DIFF_TAB: "ui:diff:open",
   CLOSE_DIFF_TAB: "ui:diff:close",
   CLEAR_ALL_DIFFS: "ui:diff:clear_all",
+  CHANGES_ACCEPTED: "ui:changes:accepted",
+  CHANGES_UNDONE: "ui:changes:undone",
 
   // Agent events
   AGENT_START: "agent:start",
