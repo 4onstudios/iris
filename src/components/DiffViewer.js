@@ -14,6 +14,7 @@ const DiffViewer = ({
   onReject,
   onClose,
   readOnly = true,
+  isAccepted = false,
 }) => {
   const [viewMode, setViewMode] = useState("inline"); // "inline" or "split"
 
@@ -73,20 +74,28 @@ const DiffViewer = ({
           </div>
           {!readOnly && (
             <div className="diff-actions">
-              <button
-                className="action-btn accept"
-                onClick={onAccept}
-                title="Accept Changes (⌘↵)"
-              >
-                ✓ Accept
-              </button>
-              <button
-                className="action-btn reject"
-                onClick={onReject}
-                title="Discard Changes (⌘⌫)"
-              >
-                ✗ Discard
-              </button>
+              {isAccepted ? (
+                <span className="changes-accepted-badge">
+                  ✓ Changes Accepted
+                </span>
+              ) : (
+                <>
+                  <button
+                    className="action-btn accept"
+                    onClick={onAccept}
+                    title="Accept Changes (⌘↵)"
+                  >
+                    ✓ Accept
+                  </button>
+                  <button
+                    className="action-btn reject"
+                    onClick={onReject}
+                    title="Discard Changes (⌘⌫)"
+                  >
+                    ✗ Discard
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>

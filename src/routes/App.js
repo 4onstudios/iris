@@ -92,6 +92,7 @@ const App = (props) => {
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
+  const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
 
   // Track original file contents
   const [originalContents, setOriginalContents] = useState({});
@@ -261,6 +262,13 @@ const App = (props) => {
           return newDiffTabs;
         });
 
+        // Clear acceptance status
+        setDiffStatus((prev) => {
+          const newStatus = { ...prev };
+          delete newStatus[filePath];
+          return newStatus;
+        });
+
         // If this was the active tab, switch to the original file
         if (activeTab === diffPath) {
           setActiveTab(filePath);
@@ -287,9 +295,8 @@ const App = (props) => {
 
       // Clear all diff data
       setDiffTabs({});
-
-      // Clear current diff data
       setCurrentDiffData(null);
+      setDiffStatus({});
 
       console.log("✅ All diff tabs cleared (session-only)");
     });
@@ -1086,6 +1093,114 @@ const App = (props) => {
       path: diffPath,
       isDiff: true,
     });
+  };
+
+  const handleAcceptChanges = (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Get the modified content from the diff
+    const modifiedContent = diffData.modifiedContent;
+
+    // Update file content in memory
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: modifiedContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: modifiedContent,
+    };
+
+    // If the original file is the active tab, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: modifiedContent.split("\n"),
+      }));
+    }
+
+    // Mark as accepted
+    setDiffStatus((prev) => ({
+      ...prev,
+      [filePath]: "accepted",
+    }));
+
+    console.log(`✅ Changes for ${filePath} accepted.`);
+  };
+
+  const handleRejectChanges = (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Revert to original content
+    const originalContent = originalContentsRef.current[filePath]?.content;
+
+    if (originalContent !== undefined) {
+      setFileContents((prev) => ({
+        ...prev,
+        [filePath]: originalContent,
+      }));
+
+      // Update ref immediately
+      fileContentsRef.current = {
+        ...fileContentsRef.current,
+        [filePath]: originalContent,
+      };
+
+      // If the original file is active, update the editor
+      if (activeTab === filePath) {
+        setState((prevState) => ({
+          ...prevState,
+          code: originalContent.split("\n"),
+        }));
+      }
+    }
+
+    // Close the diff tab
+    handleCloseDiffTab(filePath);
+
+    console.log(`❌ Changes for ${filePath} discarded.`);
+  };
+
+  const handleCloseDiffTab = (filePath) => {
+    const diffPath = `diff://${filePath}`;
+
+    // Close the specific diff tab
+    setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+
+    // Clear diff data for this tab
+    setDiffTabs((prev) => {
+      const newDiffTabs = { ...prev };
+      delete newDiffTabs[diffPath];
+      return newDiffTabs;
+    });
+
+    // Clear acceptance status
+    setDiffStatus((prev) => {
+      const newStatus = { ...prev };
+      delete newStatus[filePath];
+      return newStatus;
+    });
+
+    // If this was the active tab, switch to the original file
+    if (activeTab === diffPath) {
+      setActiveTab(filePath);
+    }
+
+    console.log("✅ Diff tab closed for:", filePath);
   };
 
   const getFileType = (filename) => {
@@ -2238,37 +2353,19 @@ const App = (props) => {
                     <DiffViewer
                       filePath={diffTabs[activeTab].filePath}
                       diffContent={diffTabs[activeTab].diffContent}
-                      originalContent={diffTabs[activeTab].originalContent}
-                      modifiedContent={diffTabs[activeTab].modifiedContent}
-                      onAccept={() => {
-                        // Mark as resolved
-                        setDiffTabs((prev) => ({
-                          ...prev,
-                          [activeTab]: {
-                            ...prev[activeTab],
-                            resolved: true,
-                          },
-                        }));
-                        // Call the original onAccept handler
-                        if (diffTabs[activeTab].onAccept) {
-                          diffTabs[activeTab].onAccept();
-                        }
-                      }}
-                      onReject={() => {
-                        // Mark as resolved
-                        setDiffTabs((prev) => ({
-                          ...prev,
-                          [activeTab]: {
-                            ...prev[activeTab],
-                            resolved: true,
-                          },
-                        }));
-                        // Call the original onReject handler
-                        if (diffTabs[activeTab].onReject) {
-                          diffTabs[activeTab].onReject();
-                        }
-                      }}
-                      readOnly={diffTabs[activeTab].resolved === true}
+                      onAccept={() =>
+                        handleAcceptChanges(diffTabs[activeTab].filePath)
+                      }
+                      onReject={() =>
+                        handleRejectChanges(diffTabs[activeTab].filePath)
+                      }
+                      onClose={() =>
+                        handleCloseDiffTab(diffTabs[activeTab].filePath)
+                      }
+                      readOnly={false} // For now, diffs are actionable
+                      isAccepted={
+                        diffStatus[diffTabs[activeTab].filePath] === "accepted"
+                      }
                     />
                   ) : currentFile && currentFile.isImage ? (
                     renderImagePreview(currentFile)
