@@ -7,6 +7,7 @@ import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import Button from "../components/Button";
+import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
@@ -58,8 +59,75 @@ const ChatBot = ({ auth, isExpanded }) => {
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [currentFileChanges, setCurrentFileChanges] = useState([]);
+  const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
+
+  // Collect file changes from the latest assistant message for footer panel
+  useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+
+    // Reset on new user message - check explicitly for user-submitted messages
+    // User messages have isUserSubmitted: true, assistant messages have isUserSubmitted: false
+    if (lastMessage && lastMessage.isUserSubmitted === true) {
+      // Reset on new user message
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      return;
+    }
+
+    // Only process assistant messages with tool results
+    if (
+      lastMessage &&
+      lastMessage.isUserSubmitted === false &&
+      lastMessage?.toolResults
+    ) {
+      const fileChangesMap = new Map();
+      lastMessage.toolResults.forEach(({ name, result }) => {
+        if ((name === "edit_file" || name === "write_file") && result?.diff) {
+          const filePath = result.filePath || result.path;
+          if (filePath) {
+            fileChangesMap.set(filePath, {
+              filePath,
+              diff: result.diff,
+              linesAdded: result.linesAdded || 0,
+              linesRemoved: result.linesRemoved || 0,
+              oldContent: result.oldContent || "",
+              newContent: result.newContent || result.content || "",
+            });
+          }
+        }
+      });
+
+      const changes = Array.from(fileChangesMap.values());
+      if (changes.length > 0) {
+        setCurrentFileChanges(changes);
+        setAreChangesAccepted(false);
+      }
+    }
+  }, [messages]);
+
+  // Listen for changes accepted/undone events from inline Keep/Undo buttons
+  useEffect(() => {
+    const unsubscribeAccepted = eventBus.subscribe(
+      Events.CHANGES_ACCEPTED,
+      () => {
+        console.log("📢 Changes accepted from inline button");
+        setAreChangesAccepted(true);
+      }
+    );
+
+    const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
+      console.log("📢 Changes undone from inline button");
+      setAreChangesAccepted(true);
+    });
+
+    return () => {
+      unsubscribeAccepted();
+      unsubscribeUndone();
+    };
+  }, []);
 
   // Save conversation history to localStorage whenever messages change (like VS Code)
   useEffect(() => {
@@ -1792,6 +1860,22 @@ const ChatBot = ({ auth, isExpanded }) => {
             <Button onClick={onStopGeneration} className="chatbot-stop-button">
               Stop Generating
             </Button>
+          </div>
+        )}
+
+        {currentFileChanges.length > 0 && !areChangesAccepted && (
+          <div className="chatbot-file-changes-container">
+            <FileChangesSummary
+              fileChanges={currentFileChanges}
+              onKeepAll={() => {
+                setAreChangesAccepted(true);
+                eventBus.emit(Events.CHANGES_ACCEPTED);
+              }}
+              onUndoAll={() => {
+                setAreChangesAccepted(true);
+                eventBus.emit(Events.CHANGES_UNDONE);
+              }}
+            />
           </div>
         )}
 

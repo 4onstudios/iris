@@ -130,6 +130,18 @@
   border-color: var(--color-git-deleted);
 }
 
+.changes-accepted-badge {
+  padding: 6px 12px;
+  background-color: var(--color-status-success);
+  color: white;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 /* Content area */
 .diff-viewer-content {
   flex: 1;

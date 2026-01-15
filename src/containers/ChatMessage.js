@@ -363,14 +363,37 @@ const ChatMessage = ({
                 "Keeping all changes:",
                 fileChanges.map((f) => f.filePath)
               );
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_ACCEPTED event");
+              eventBus.emit(Events.CHANGES_ACCEPTED);
               // Changes are already applied, just close the diff tabs
             }}
-            onUndoAll={() => {
+            onUndoAll={async () => {
               console.log(
                 "Undoing all changes:",
                 fileChanges.map((f) => f.filePath)
               );
-              // TODO: Implement actual undo by reverting files to oldContent
+
+              // Revert each file to its old content by emitting reject events
+              for (const file of fileChanges) {
+                if (file.oldContent !== undefined) {
+                  console.log(
+                    `♻️ Reverting ${file.filePath} to original content`
+                  );
+
+                  // Emit event to revert this specific file
+                  // The diff viewer's reject handler will handle the actual revert + save
+                  eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                    filePath: file.filePath,
+                    revert: true,
+                    oldContent: file.oldContent,
+                  });
+                }
+              }
+
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_UNDONE event");
+              eventBus.emit(Events.CHANGES_UNDONE);
             }}
           />
         )}

@@ -64,8 +64,19 @@ export const writeFileContent = async (
   // Tauri mode
   if (isTauri() && fileHandle.isTauri) {
     const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
+
+    // CRITICAL LOGGING: Verify what we're writing where
+    console.log(`💾 [Tauri] WRITE OPERATION:`);
+    console.log(`   Target path: ${fileHandle.path}`);
+    console.log(`   Content length: ${content.length} chars`);
+    console.log(`   First 100 chars: ${content.substring(0, 100)}`);
+    console.log(
+      `   Last 100 chars: ${content.substring(content.length - 100)}`
+    );
+
     await writeTextFile(fileHandle.path, content);
     console.log("✅ [Tauri] File saved:", fileHandle.path);
+
     return;
   }
 

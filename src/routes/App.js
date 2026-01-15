@@ -66,7 +66,6 @@ const App = (props) => {
     waitingForSuggestedChanges: false,
     suggestedMessages: [],
     waitingForDiffResolution: false,
-    shouldUpdateContext: true,
     isRateLimited: false,
   });
 
@@ -93,6 +92,7 @@ const App = (props) => {
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
+  const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
 
   // Track original file contents
   const [originalContents, setOriginalContents] = useState({});
@@ -130,6 +130,7 @@ const App = (props) => {
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
   const savingInProgressRef = useRef({}); // Track files currently being saved
+  const fileWatcherIntervalRef = useRef(null); // File system watcher interval
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -148,24 +149,34 @@ const App = (props) => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
-  // Smart file polling for auto-reload - only when safe
-  useEffect(() => {
+  // DISABLED: Smart file polling was causing content mixing between files
+  // When users switch tabs quickly, the polling interval would read the old file
+  // but save it to the new file's path in fileContents, corrupting the cache.
+  // Users must manually reload files if they change externally (or we implement
+  // a proper file watcher with inotify/FSEvents in the future).
+
+  /* useEffect(() => {
     if (!isTauri() || !currentFile?.handle?.isTauri) return;
 
-    console.log(
-      "🔍 Setting up smart file polling for:",
-      currentFile.handle.path
-    );
+    const watchedFilePath = currentFile.handle.path;
+    const watchedFileKey = currentFile.path;
+
+    console.log("🔍 Setting up smart file polling for:", watchedFilePath);
 
     const intervalId = setInterval(async () => {
       try {
-        // Skip polling if a save is in progress for this file
-        if (savingInProgressRef.current[currentFile.path]) {
+        if (activeTabRef.current !== watchedFileKey) {
+          console.log(
+            `⏭️ Tab changed from ${watchedFileKey} to ${activeTabRef.current}, skipping poll`
+          );
+          return;
+        }
+
+        if (savingInProgressRef.current[watchedFileKey]) {
           console.log("⏳ Skipping polling: save in progress");
           return;
         }
 
-        // Skip polling only if there were very recent editor changes (within 5 seconds)
         const lastChangeTime = window.lastEditorChange || 0;
         const timeSinceLastChange = Date.now() - lastChangeTime;
 
@@ -174,29 +185,44 @@ const App = (props) => {
         }
 
         const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-        const diskContent = await readTextFile(currentFile.handle.path);
-        const currentContent = fileContentsRef.current[currentFile.path] || "";
+        const diskContent = await readTextFile(watchedFilePath);
+        const currentContent = fileContentsRef.current[watchedFileKey] || "";
 
         if (diskContent !== currentContent) {
-          console.log("📝 File content changed externally, reloading...");
+          console.log(
+            `📝 File ${watchedFileKey} changed externally, reloading...`
+          );
 
-          setFileContents((prev) => ({
-            ...prev,
-            [currentFile.path]: diskContent,
-          }));
+          if (activeTabRef.current === watchedFileKey) {
+            setFileContents((prev) => ({
+              ...prev,
+              [watchedFileKey]: diskContent,
+            }));
 
-          setState((prev) => ({
-            ...prev,
-            code: diskContent.split("\n"),
-          }));
+            setState((prev) => ({
+              ...prev,
+              code: diskContent.split("\n"),
+            }));
+          } else {
+            console.log(
+              `⏭️ File changed but no longer active, skipping editor update`
+            );
+            setFileContents((prev) => ({
+              ...prev,
+              [watchedFileKey]: diskContent,
+            }));
+          }
         }
       } catch (err) {
         console.error("❌ Error reading file:", err);
       }
-    }, 3000); // Increased from 1500ms
+    }, 3000);
 
-    return () => clearInterval(intervalId);
-  }, [currentFile?.path, currentFile?.handle?.path]);
+    return () => {
+      console.log(`🛑 Cleaning up polling for: ${watchedFileKey}`);
+      clearInterval(intervalId);
+    };
+  }, [currentFile?.path, currentFile?.handle?.path]); */
 
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
@@ -222,9 +248,74 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(
       Events.CLOSE_DIFF_TAB,
-      ({ filePath }) => {
+      async ({ filePath, revert, oldContent }) => {
         console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
         const diffPath = `diff://${filePath}`;
+
+        // If revert flag is set, revert the file to old content before closing
+        if (revert && oldContent !== undefined) {
+          console.log(`♻️ Reverting ${filePath} to original content`);
+
+          // Update file content in memory
+          setFileContents((prev) => ({
+            ...prev,
+            [filePath]: oldContent,
+          }));
+
+          // Update ref immediately
+          fileContentsRef.current = {
+            ...fileContentsRef.current,
+            [filePath]: oldContent,
+          };
+
+          // If the file is active, update the editor
+          if (activeTabRef.current === filePath) {
+            setState((prevState) => ({
+              ...prevState,
+              code: oldContent.split("\n"),
+            }));
+          }
+
+          // Save reverted content to disk
+          const fileHandle = fileHandles[filePath];
+          if (fileHandle) {
+            try {
+              const result = await saveFileWithFeedback(
+                fileHandle,
+                oldContent,
+                filePath
+              );
+
+              if (result.success) {
+                // Update original content after successful save
+                const newOriginal = {
+                  content: oldContent,
+                  timestamp: Date.now(),
+                  saved: true,
+                };
+                setOriginalContents((prev) => ({
+                  ...prev,
+                  [filePath]: newOriginal,
+                }));
+                originalContentsRef.current = {
+                  ...originalContentsRef.current,
+                  [filePath]: newOriginal,
+                };
+                console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+              } else {
+                console.error(
+                  `❌ Failed to save reverted changes: ${result.message}`
+                );
+              }
+            } catch (err) {
+              console.error(`❌ Error saving reverted changes:`, err);
+            }
+          } else {
+            console.warn(
+              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`
+            );
+          }
+        }
 
         // Close the specific diff tab
         setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
@@ -234,6 +325,13 @@ const App = (props) => {
           const newDiffTabs = { ...prev };
           delete newDiffTabs[diffPath];
           return newDiffTabs;
+        });
+
+        // Clear acceptance status
+        setDiffStatus((prev) => {
+          const newStatus = { ...prev };
+          delete newStatus[filePath];
+          return newStatus;
         });
 
         // If this was the active tab, switch to the original file
@@ -246,7 +344,13 @@ const App = (props) => {
     );
 
     return () => unsubscribe();
-  }, [activeTab]);
+  }, [
+    activeTab,
+    fileHandles,
+    activeTabRef,
+    fileContentsRef,
+    originalContentsRef,
+  ]);
 
   /* Listen for clear all diffs event from chat - VS Code style */
   useEffect(() => {
@@ -262,15 +366,147 @@ const App = (props) => {
 
       // Clear all diff data
       setDiffTabs({});
-
-      // Clear current diff data
       setCurrentDiffData(null);
+      setDiffStatus({});
 
       console.log("✅ All diff tabs cleared (session-only)");
     });
 
     return () => unsubscribe();
   }, []);
+
+  /* File system watcher - poll for external file changes */
+  useEffect(() => {
+    if (!isTauri()) {
+      console.log("⏭️ File watcher disabled - not in Tauri mode");
+      return;
+    }
+
+    if (openTabs.length === 0) {
+      console.log("⏭️ No open tabs to watch");
+      return;
+    }
+
+    console.log(`🔍 Starting file watcher for ${openTabs.length} open files`);
+
+    const checkFileChanges = async () => {
+      for (const tab of openTabs) {
+        // Skip diff tabs and non-file tabs
+        if (tab.path.startsWith("diff://") || !tab.handle?.isTauri) {
+          continue;
+        }
+
+        // Skip if currently saving this file
+        if (savingInProgressRef.current[tab.path]) {
+          console.log(`⏳ Skipping ${tab.path} - save in progress`);
+          continue;
+        }
+
+        // CRITICAL: Skip if user has recently edited this file (within last 5 seconds)
+        // This prevents overwriting user's in-progress edits with external file changes
+        const lastChangeTime = window.lastEditorChange || 0;
+        const timeSinceLastEdit = Date.now() - lastChangeTime;
+        if (activeTabRef.current === tab.path && timeSinceLastEdit < 5000) {
+          console.log(
+            `⏭️ Skipping ${tab.path} - user actively editing (${Math.round(
+              timeSinceLastEdit / 1000
+            )}s ago)`
+          );
+          continue;
+        }
+
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+
+          // Read the current file content from disk
+          const diskContent = await readTextFile(tab.path);
+
+          // Check if content differs from what we have in memory
+          const currentContent = fileContentsRef.current[tab.path];
+          const originalContent =
+            originalContentsRef.current[tab.path]?.content;
+
+          // To be considered an external change, the disk content must be different from
+          // BOTH the current in-memory content AND the last saved original content.
+          // This prevents the watcher from overwriting unsaved user edits.
+          if (
+            diskContent !== currentContent &&
+            diskContent !== originalContent
+          ) {
+            console.log(`📝 File changed externally: ${tab.path}`);
+            console.log(
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
+                diskContent.length
+              } chars`
+            );
+            console.log(
+              `   First 100 chars of disk: ${diskContent.substring(0, 100)}`
+            );
+            console.log(
+              `   First 100 chars of memory: ${
+                currentContent?.substring(0, 100) || "undefined"
+              }`
+            );
+
+            // Update file contents cache
+            setFileContents((prev) => ({
+              ...prev,
+              [tab.path]: diskContent,
+            }));
+
+            // Update ref immediately to prevent false change detection in next poll
+            fileContentsRef.current = {
+              ...fileContentsRef.current,
+              [tab.path]: diskContent,
+            };
+
+            // Update original content for diff tracking
+            const newOriginal = {
+              content: diskContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
+            setOriginalContents((prev) => ({
+              ...prev,
+              [tab.path]: newOriginal,
+            }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [tab.path]: newOriginal,
+            };
+
+            // If this is the active tab, update the editor
+            if (activeTabRef.current === tab.path) {
+              console.log(`✅ Updating editor for active tab: ${tab.path}`);
+              setState((prevState) => ({
+                ...prevState,
+                code: diskContent.split("\n"),
+              }));
+            }
+          }
+        } catch (err) {
+          // Silently skip errors - file might be deleted or temporarily inaccessible
+          // Only log if it's not a "file not found" error
+          if (!err.message?.includes("No such file")) {
+            console.error(`Error checking file ${tab.path}:`, err);
+          }
+        }
+      }
+    };
+
+    // Check every 1 second for more responsive updates
+    const intervalId = setInterval(checkFileChanges, 1000);
+    fileWatcherIntervalRef.current = intervalId;
+
+    // Initial check
+    checkFileChanges();
+
+    return () => {
+      console.log("🛑 Stopping file watcher");
+      clearInterval(intervalId);
+      fileWatcherIntervalRef.current = null;
+    };
+  }, [openTabs]);
 
   /* Save tabs when they change */
   useEffect(() => {
@@ -340,8 +576,8 @@ const App = (props) => {
               restoredContents[tab.path] = content;
               restoredHandles[tab.path] = handle;
 
-              // Store original content for diff detection (VS Code style)
-              if (content) {
+              // Store original content for diff detection (VS Code style) - including empty files
+              if (content !== null && content !== undefined) {
                 restoredOriginals[tab.path] = {
                   content: content,
                   timestamp: Date.now(),
@@ -359,7 +595,7 @@ const App = (props) => {
 
               // If this is the active tab, set it in the editor
               if (tab.path === persistedData.activeTab) {
-                if (content) {
+                if (content !== null && content !== undefined) {
                   setState((prev) => ({
                     ...prev,
                     code: content.split("\n"),
@@ -523,8 +759,8 @@ const App = (props) => {
             restoredContents[tab.path] = content;
             restoredHandles[tab.path] = handle;
 
-            // Store original content for diff detection (VS Code style)
-            if (content) {
+            // Store original content for diff detection (VS Code style) - including empty files
+            if (content !== null && content !== undefined) {
               restoredOriginals[tab.path] = {
                 content: content,
                 timestamp: Date.now(),
@@ -542,7 +778,7 @@ const App = (props) => {
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
-              if (content) {
+              if (content !== null && content !== undefined) {
                 setState((prev) => ({
                   ...prev,
                   code: content.split("\n"),
@@ -615,9 +851,10 @@ const App = (props) => {
     // Check if tab is already open
     const existingTab = openTabs.find((tab) => tab.path === path);
 
+    // If file is already open, switch to it
     if (existingTab) {
-      // If tab exists but has no content, reload it
-      if (!fileContents[path] && handle) {
+      // If tab exists but has no content (undefined/null, not empty string), reload it
+      if (fileContents[path] === undefined && handle) {
         try {
           let fileContent;
 
@@ -664,13 +901,13 @@ const App = (props) => {
 
           setFileHandles((prev) => ({ ...prev, [path]: handle }));
 
-          // Set content
           setFileContents((prev) => {
+            console.log(`🔄 Reloading tab content for ${path}`);
             return { ...prev, [path]: fileContent };
           });
 
-          // Store original content
-          if (fileContent) {
+          // Store original content (including empty files)
+          if (fileContent !== null && fileContent !== undefined) {
             const newOriginal = {
               content: fileContent,
               timestamp: Date.now(),
@@ -699,7 +936,7 @@ const App = (props) => {
             language: detectedLanguage,
           }));
 
-          if (fileContent) {
+          if (fileContent !== null && fileContent !== undefined) {
             setState((prevState) => ({
               ...prevState,
               code: fileContent.split("\n"),
@@ -718,13 +955,31 @@ const App = (props) => {
       console.log(`🔄 Switching to existing tab: ${path}`);
       console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
 
+      // CRITICAL DEBUG: Show what content is actually stored for this path
+      if (fileContents[path]) {
+        const storedContent = fileContents[path];
+        console.log(`🔍 CONTENT CHECK for ${path}:`);
+        console.log(`   Length: ${storedContent.length} chars`);
+        console.log(`   First 100 chars: ${storedContent.substring(0, 100)}`);
+        console.log(
+          `   Last 100 chars: ${storedContent.substring(
+            storedContent.length - 100
+          )}`
+        );
+        console.log(
+          `   Content hash: ${storedContent.length}-${storedContent.charCodeAt(
+            0
+          )}-${storedContent.charCodeAt(storedContent.length - 1)}`
+        );
+      }
+
       setCurrentFile(existingTab);
       setActiveTab(path);
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(name);
 
-      if (fileContents[path]) {
+      if (fileContents[path] !== undefined) {
         const fileType = getFileType(name);
         if (fileType === "code") {
           console.log(
@@ -780,8 +1035,8 @@ const App = (props) => {
     // Track file open event
     trackFileOpen({ name, path, content: fileContent });
 
-    // Store original content with timestamp
-    if (fileContent) {
+    // Store original content with timestamp (including empty files)
+    if (fileContent !== null && fileContent !== undefined) {
       // Session-only diffs: Always use the current file content as the original baseline
       const newOriginal = {
         content: fileContent,
@@ -798,8 +1053,12 @@ const App = (props) => {
       };
     }
 
-    // Parse file with knowledge graph (async, don't block)
-    if (fileContent && fileType === "code") {
+    // Parse file with knowledge graph (async, don't block) - only for non-empty string files
+    if (
+      typeof fileContent === "string" &&
+      fileContent.length > 0 &&
+      fileType === "code"
+    ) {
       parseFile(path, fileContent)
         .then((result) => {
           if (result?.success) {
@@ -816,9 +1075,26 @@ const App = (props) => {
 
     setOpenTabs([...openTabs, newTab]);
     setActiveTab(path);
-    setFileContents((prev) => ({ ...prev, [path]: fileContent }));
 
-    if (fileContent) {
+    console.log(`📂 Opening new file: ${path}`);
+    console.log(`   Content length: ${fileContent?.length || 0} chars`);
+    console.log(
+      `   First 50 chars: ${fileContent?.substring(0, 50) || "null"}...`
+    );
+
+    setFileContents((prev) => {
+      console.log(
+        `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`
+      );
+
+      const newContents = { ...prev, [path]: fileContent };
+      console.log(
+        `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`
+      );
+      return newContents;
+    });
+
+    if (fileContent !== null && fileContent !== undefined) {
       setState((prevState) => ({
         ...prevState,
         code: fileContent.split("\n"),
@@ -891,6 +1167,200 @@ const App = (props) => {
       path: diffPath,
       isDiff: true,
     });
+  };
+
+  const handleAcceptChanges = async (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Get the modified content from the diff
+    const modifiedContent = diffData.modifiedContent;
+
+    // Update file content in memory
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: modifiedContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: modifiedContent,
+    };
+
+    // If the original file is the active tab, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: modifiedContent.split("\n"),
+      }));
+    }
+
+    // Mark as accepted
+    setDiffStatus((prev) => ({
+      ...prev,
+      [filePath]: "accepted",
+    }));
+
+    console.log(`✅ Changes for ${filePath} accepted.`);
+
+    // CRITICAL: Save changes to disk immediately to prevent data loss
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          modifiedContent,
+          filePath
+        );
+
+        if (result.success) {
+          // Update original content after successful save
+          const newOriginal = {
+            content: modifiedContent,
+            timestamp: Date.now(),
+            saved: true,
+          };
+          setOriginalContents((prev) => ({
+            ...prev,
+            [filePath]: newOriginal,
+          }));
+          originalContentsRef.current = {
+            ...originalContentsRef.current,
+            [filePath]: newOriginal,
+          };
+          console.log(`💾 Accepted changes saved to disk: ${filePath}`);
+        } else {
+          console.error(
+            `❌ Failed to save accepted changes: ${result.message}`
+          );
+          alert(
+            `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`
+          );
+        }
+      } catch (err) {
+        console.error(`❌ Error saving accepted changes:`, err);
+        alert(
+          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`
+        );
+      }
+    } else {
+      console.warn(
+        `⚠️ No file handle found for ${filePath}, changes not saved to disk`
+      );
+      alert(
+        `Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.`
+      );
+    }
+  };
+
+  const handleRejectChanges = async (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Revert to original content
+    const originalContent = originalContentsRef.current[filePath]?.content;
+
+    if (originalContent === undefined) {
+      console.error(`❌ Cannot revert ${filePath} - no original content found`);
+      alert(
+        `Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.`
+      );
+      // Still close the diff tab even if we can't revert
+      handleCloseDiffTab(filePath);
+      return;
+    }
+
+    // Revert to original content
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: originalContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: originalContent,
+    };
+
+    // If the original file is active, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: originalContent.split("\n"),
+      }));
+    }
+
+    // CRITICAL: Save reverted content to disk to ensure file matches original state
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          originalContent,
+          filePath
+        );
+
+        if (result.success) {
+          console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+        } else {
+          console.error(
+            `❌ Failed to save reverted changes: ${result.message}`
+          );
+          alert(
+            `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`
+          );
+        }
+      } catch (err) {
+        console.error(`❌ Error saving reverted changes:`, err);
+        alert(
+          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`
+        );
+      }
+    }
+
+    // Close the diff tab
+    handleCloseDiffTab(filePath);
+
+    console.log(`❌ Changes for ${filePath} discarded.`);
+  };
+
+  const handleCloseDiffTab = (filePath) => {
+    const diffPath = `diff://${filePath}`;
+
+    // Close the specific diff tab
+    setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+
+    // Clear diff data for this tab
+    setDiffTabs((prev) => {
+      const newDiffTabs = { ...prev };
+      delete newDiffTabs[diffPath];
+      return newDiffTabs;
+    });
+
+    // Clear acceptance status
+    setDiffStatus((prev) => {
+      const newStatus = { ...prev };
+      delete newStatus[filePath];
+      return newStatus;
+    });
+
+    // If this was the active tab, switch to the original file
+    if (activeTab === diffPath) {
+      setActiveTab(filePath);
+    }
+
+    console.log("✅ Diff tab closed for:", filePath);
   };
 
   const getFileType = (filename) => {
@@ -1040,9 +1510,19 @@ const App = (props) => {
 
     console.log(`✅ Found tab: ${tab.name}`);
 
-    // Set active tab and current file immediately
+    // CRITICAL: Set active tab and current file immediately AND SYNCHRONOUSLY
+    // This prevents race conditions where activeTabRef and currentFileRef get out of sync
+    // during rapid tab switches, which was causing File A content to overwrite File C
     setActiveTab(path);
     setCurrentFile(tab);
+
+    // Force synchronize the refs immediately (don't wait for useEffect)
+    activeTabRef.current = path;
+    currentFileRef.current = tab;
+
+    // CRITICAL: Set switching flag IMMEDIATELY to prevent onCodeChange from updating fileContents
+    // This must happen BEFORE any content loading that might trigger CodeMirror updates
+    isSwitchingTabRef.current = true;
 
     // Highlight file in explorer (skip for diff tabs)
     if (!path.startsWith("diff://")) {
@@ -1057,11 +1537,36 @@ const App = (props) => {
     if (fileContents[path]) {
       console.log(`✅ Using cached content for: ${path}`);
       console.log(`📊 Content length: ${fileContents[path].length} chars`);
-      const lines = fileContents[path].split("\n");
-      console.log(`📊 Content lines: ${lines.length}`);
+      console.log(
+        `📊 First 50 chars: ${fileContents[path].substring(0, 50)}...`
+      );
+      console.log(
+        `📊 All fileContents keys: ${Object.keys(fileContents).join(", ")}`
+      );
 
-      // Set flag to prevent auto-save trigger from tab switch
-      isSwitchingTabRef.current = true;
+      // Ensure we're loading the correct file's content
+      const contentToLoad = fileContents[path];
+      const lines = contentToLoad.split("\n");
+      console.log(`📊 Content lines: ${lines.length}`);
+      console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);
+
+      // CRITICAL: Verify the content we're about to load actually belongs to this file
+      console.log(`🔍 Pre-load verification:`);
+      console.log(`   - Requested path: ${path}`);
+      console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
+      console.log(
+        `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`
+      );
+      console.log(
+        `   - Content preview: ${contentToLoad.substring(0, 100)}...`
+      );
+      console.log(`   - isSwitchingTabRef: ${isSwitchingTabRef.current}`);
+
+      // Flag already set earlier - just verify it's true
+      if (!isSwitchingTabRef.current) {
+        console.warn(`⚠️ isSwitchingTabRef should be true but is false!`);
+        isSwitchingTabRef.current = true;
+      }
 
       setState((prevState) => ({
         ...prevState,
@@ -1110,7 +1615,7 @@ const App = (props) => {
           [path]: content,
         }));
 
-        if (content) {
+        if (content !== null && content !== undefined) {
           // Only update editor if this path is still the current tab
           // Use activeTabRef to check the most current value
           if (activeTabRef.current === path) {
@@ -1426,32 +1931,134 @@ const App = (props) => {
       window.lastEditorChange = Date.now();
     }
 
-    if (code.length !== newCode.length) {
+    if (code.length !== newCode.length && data && data.from) {
       updateDiffIndexing(diffs, data);
     }
 
-    // CRITICAL: Use currentFileRef.current.path instead of activeTab to avoid stale closure
-    // This ensures multiple diffs work correctly when rapidly switching between files
-    const currentPath = currentFileRef.current?.path;
+    // CRITICAL FIX: Do NOT update fileContents for programmatic changes!
+    // When switching tabs, CodeMirror dispatches a change to load the new file's content
+    // This triggers onCodeChange with isUserInput=false
+    // If we update fileContents here, we might overwrite the wrong file's content
+    // ONLY update fileContents when the user is actually editing (isUserEdit=true)
+    if (!isUserEdit) {
+      console.log(
+        `⏭️ Programmatic change detected - skipping fileContents update`
+      );
+
+      // CRITICAL: Reset the switching flag after the programmatic change completes
+      // This allows subsequent user edits to be properly tracked
+      if (isSwitchingTabRef.current) {
+        console.log(
+          `✅ Tab switch complete - resetting isSwitchingTabRef to false`
+        );
+        isSwitchingTabRef.current = false;
+      }
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // CRITICAL FIX: Use activeTabRef instead of currentFileRef to prevent content mixing
+    // When switching tabs, currentFileRef updates immediately but editor content hasn't changed yet
+    // This was causing File A's content to be saved to File C's path when switching tabs
+    // activeTabRef is more stable and represents which file's content is actually in the editor
+    const currentPath = activeTabRef.current;
 
     if (!currentPath) {
       console.warn(
-        "[DIFF-DEBUG] No currentPath available, skipping diff detection"
+        "[DIFF-DEBUG] No currentPath available, skipping content update"
       );
       setState((prevState) => ({
         ...prevState,
         code: newCode,
         diffs,
-        shouldUpdateContext: true,
+      }));
+      return;
+    }
+
+    // Additional safeguard: Ensure this content actually belongs to the current tab
+    // If we're in the middle of a tab switch, activeTabRef and currentFileRef might differ
+    // In that case, skip the update to prevent content mixing
+    if (
+      currentFileRef.current?.path &&
+      currentFileRef.current.path !== currentPath
+    ) {
+      console.warn(
+        `⚠️ Content mismatch detected! Editor shows ${currentPath} but currentFile is ${currentFileRef.current.path}`
+      );
+      console.warn(
+        `   This usually happens during tab switches - skipping content update to prevent corruption`
+      );
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
       }));
       return;
     }
 
     const newContent = newCode.join("\n");
-    setFileContents((prev) => ({
-      ...prev,
-      [currentPath]: newContent,
-    }));
+
+    // CRITICAL SAFEGUARD: Verify we're not accidentally updating the wrong file
+    // If the user switched tabs, activeTabRef should match currentFileRef
+    // If they don't match, we're in a race condition and should abort
+    if (currentFileRef.current?.path !== currentPath) {
+      console.error(
+        `🚨 CRITICAL: File path mismatch! activeTab="${currentPath}" but currentFile="${currentFileRef.current?.path}"`
+      );
+      console.error(
+        `   This is a bug - aborting content update to prevent corruption`
+      );
+      console.error(`   Content length: ${newContent.length} chars`);
+      console.error(`   First 100 chars: ${newContent.substring(0, 100)}...`);
+
+      // Just update the editor state without touching fileContents
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // Debug logging for content tracking
+    console.log(`📝 Updating fileContents for ${currentPath}`);
+    console.log(`   Content length: ${newContent.length} chars`);
+    console.log(`   First 50 chars: ${newContent.substring(0, 50)}...`);
+    console.log(`   activeTab: ${currentPath}`);
+    console.log(`   currentFile: ${currentFileRef.current?.path}`);
+    console.log(
+      `   Match: ${currentPath === currentFileRef.current?.path ? "✅" : "❌"}`
+    );
+
+    setFileContents((prev) => {
+      console.log(
+        `   Previous keys in fileContents: ${Object.keys(prev).join(", ")}`
+      );
+
+      // Extra verification before updating
+      if (!currentPath) {
+        console.error(`🚨 currentPath is falsy! Aborting update.`);
+        return prev;
+      }
+
+      const newContents = {
+        ...prev,
+        [currentPath]: newContent,
+      };
+      console.log(
+        `   Updated keys in fileContents: ${Object.keys(newContents).join(
+          ", "
+        )}`
+      );
+
+      return newContents;
+    });
 
     trackCodeChange(currentPath, newContent);
 
@@ -1464,124 +2071,16 @@ const App = (props) => {
         ...prevState,
         code: newCode,
         diffs,
-        shouldUpdateContext: true,
       }));
       return;
     }
 
-    // Only save for actual user edits
-    if (!isUserEdit) {
-      console.log("⏭️ Skipping save: not a user edit");
-      setState((prevState) => ({
-        ...prevState,
-        code: newCode,
-        diffs,
-        shouldUpdateContext: true,
-      }));
-      return;
-    }
-
-    // Save immediately on user edit
-    console.log(`✅ User edit detected, saving ${currentPath}`);
-
-    const file = currentFileRef.current;
-
-    // Verify the file hasn't changed before saving
-    if (file?.handle && file.path === currentPath) {
-      console.log(`✅ File match confirmed: ${file.path}`);
-
-      // Allow empty string content (empty files are valid)
-      if (newContent === undefined || newContent === null) {
-        console.warn(`⚠️ Save skipped: no content for ${currentPath}`);
-      } else {
-        console.log(`📄 Content available: ${newContent.length} chars`);
-
-        // Save asynchronously without blocking
-        (async () => {
-          try {
-            const writable = await isFileWritable(file.handle);
-            if (writable) {
-              // Prevent duplicate saves - check if we saved this content recently
-              const lastSaveInfo = lastSaveRef.current[currentPath];
-              const now = Date.now();
-
-              if (
-                lastSaveInfo &&
-                lastSaveInfo.content === newContent &&
-                now - lastSaveInfo.timestamp < 500
-              ) {
-                console.log(`⏭️ Skipping duplicate save for ${file.path}`);
-                return;
-              }
-
-              // Mark save as in progress
-              savingInProgressRef.current[currentPath] = true;
-
-              console.log(
-                `💾 Saving ${file.path} (${newContent.length} chars)`
-              );
-              await saveFileWithFeedback(file.handle, newContent, file.path);
-
-              // Mark save as complete
-              savingInProgressRef.current[currentPath] = false;
-
-              // Track this save to prevent duplicates
-              lastSaveRef.current[currentPath] = {
-                content: newContent,
-                timestamp: now,
-              };
-
-              // After successful save, update original content to match
-              const newOriginal = {
-                content: newContent,
-                timestamp: now,
-                saved: true,
-              };
-              setOriginalContents((prev) => ({
-                ...prev,
-                [file.path]: newOriginal,
-              }));
-              originalContentsRef.current = {
-                ...originalContentsRef.current,
-                [file.path]: newOriginal,
-              };
-            }
-          } catch (err) {
-            console.error("Save failed:", err);
-            // Clear the in-progress flag even on error
-            savingInProgressRef.current[currentPath] = false;
-          }
-        })();
-      }
-    } else {
-      if (!file?.handle) {
-        console.warn(`⚠️ Save cancelled: no file handle`);
-      } else if (file?.path !== currentPath) {
-        console.warn(
-          `⚠️ Save cancelled: file changed from ${currentPath} to ${file?.path}`
-        );
-      }
-    }
-
-    // NOTE: Diff detection for user edits is DISABLED
-    // Saves happen immediately on user changes
-    // Diffs are only shown for AI-suggested changes (via OPEN_DIFF_TAB event)
-    // This prevents unwanted diff tabs from appearing during normal editing
-
+    // Auto-save removed - users must save manually with Cmd+S
     setState((prevState) => ({
       ...prevState,
       code: newCode,
       diffs,
-      shouldUpdateContext: true,
     }));
-  };
-
-  const setCachedDocumentIds = (documentIds) => {
-    if (documentIds.length !== 0) {
-      localStorage.setItem("cachedDocumentIds", JSON.stringify(documentIds));
-    }
-
-    setState((prevState) => ({ ...prevState, shouldUpdateContext: false }));
   };
 
   const saveCurrentFile = async () => {
@@ -1590,8 +2089,32 @@ const App = (props) => {
       return;
     }
 
+    // CRITICAL: Verify activeTab matches BEFORE reading content
+    // This prevents reading stale content if there's a race condition
+    if (currentFile.path !== activeTabRef.current) {
+      console.error(
+        `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`
+      );
+      alert(`Error: Cannot save - file mismatch detected. Please try again.`);
+      return;
+    }
+
     try {
       const content = state.code.join("\n");
+
+      // CRITICAL VERIFICATION: Log save details for debugging
+      console.log(`💾 SAVE VERIFICATION:`);
+      console.log(`   currentFile.path: ${currentFile.path}`);
+      console.log(`   activeTab: ${activeTab}`);
+      console.log(`   activeTabRef.current: ${activeTabRef.current}`);
+      console.log(`   Match: ✅`);
+      console.log(`   Content length: ${content.length} chars`);
+      console.log(`   First 100 chars: ${content.substring(0, 100)}`);
+      console.log(
+        `   fileContents[${currentFile.path}] length: ${
+          fileContents[currentFile.path]?.length || "N/A"
+        }`
+      );
 
       // Check if file is writable
       const writable = await isFileWritable(currentFile.handle);
@@ -1616,6 +2139,12 @@ const App = (props) => {
           [currentFile.path]: content,
         }));
 
+        // Update the editor state to match saved content
+        setState((prevState) => ({
+          ...prevState,
+          code: content.split("\n"),
+        }));
+
         console.log("✅ File saved:", result.path);
         alert("✅ File saved successfully!");
 
@@ -1626,10 +2155,6 @@ const App = (props) => {
           saved: true,
         };
         setOriginalContents((prev) => {
-          console.log(
-            "💾 Updating original content after save for:",
-            currentFile.path
-          );
           return {
             ...prev,
             [currentFile.path]: newOriginal,
@@ -1639,13 +2164,19 @@ const App = (props) => {
           ...originalContentsRef.current,
           [currentFile.path]: newOriginal,
         };
+        console.log("💾 Updated original content for:", currentFile.path);
         setCurrentDiffData(null); // Clear diff data
+
+        // Return success to CodeEditor so it can reset its state
+        return true;
       } else {
         alert("Error saving file: " + result.message);
+        return false;
       }
     } catch (err) {
       console.error("Error saving file:", err);
       alert("Error saving file: " + err.message);
+      return false;
     }
   };
 
@@ -1818,7 +2349,6 @@ const App = (props) => {
     waitingForSuggestedChanges,
     suggestedMessages,
     errorMessage,
-    shouldUpdateContext,
     isRateLimited,
   } = state;
 
@@ -1977,37 +2507,19 @@ const App = (props) => {
                     <DiffViewer
                       filePath={diffTabs[activeTab].filePath}
                       diffContent={diffTabs[activeTab].diffContent}
-                      originalContent={diffTabs[activeTab].originalContent}
-                      modifiedContent={diffTabs[activeTab].modifiedContent}
-                      onAccept={() => {
-                        // Mark as resolved
-                        setDiffTabs((prev) => ({
-                          ...prev,
-                          [activeTab]: {
-                            ...prev[activeTab],
-                            resolved: true,
-                          },
-                        }));
-                        // Call the original onAccept handler
-                        if (diffTabs[activeTab].onAccept) {
-                          diffTabs[activeTab].onAccept();
-                        }
-                      }}
-                      onReject={() => {
-                        // Mark as resolved
-                        setDiffTabs((prev) => ({
-                          ...prev,
-                          [activeTab]: {
-                            ...prev[activeTab],
-                            resolved: true,
-                          },
-                        }));
-                        // Call the original onReject handler
-                        if (diffTabs[activeTab].onReject) {
-                          diffTabs[activeTab].onReject();
-                        }
-                      }}
-                      readOnly={diffTabs[activeTab].resolved === true}
+                      onAccept={() =>
+                        handleAcceptChanges(diffTabs[activeTab].filePath)
+                      }
+                      onReject={() =>
+                        handleRejectChanges(diffTabs[activeTab].filePath)
+                      }
+                      onClose={() =>
+                        handleCloseDiffTab(diffTabs[activeTab].filePath)
+                      }
+                      readOnly={false} // For now, diffs are actionable
+                      isAccepted={
+                        diffStatus[diffTabs[activeTab].filePath] === "accepted"
+                      }
                     />
                   ) : currentFile && currentFile.isImage ? (
                     renderImagePreview(currentFile)
