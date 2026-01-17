@@ -98,6 +98,7 @@
   overflow-x: hidden;
   line-height: 1.6;
   padding-bottom: 8px;
+  min-height: 0;
 }
 
 /* Terminal Output Lines */
@@ -188,12 +189,23 @@
 
 /* Animations */
 @keyframes blink {
-  0%, 50% {
+
+  0%,
+  50% {
     opacity: 1;
   }
-  51%, 100% {
+
+  51%,
+  100% {
     opacity: 0;
   }
+}
+
+.terminal-xterm {
+  flex: 1;
+  padding: 10px;
+  overflow: hidden;
+  min-height: 0;
 }
 
 .terminal-cursor {

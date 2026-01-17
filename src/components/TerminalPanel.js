@@ -1,6 +1,15 @@
 import React, { useState, useRef, useEffect } from "react";
+import { Terminal } from 'xterm';
+import { FitAddon } from 'xterm-addon-fit';
+import { WebLinksAddon } from 'xterm-addon-web-links';
+import { invoke } from '@tauri-apps/api/tauri';
+import { listen } from '@tauri-apps/api/event';
 import { useObservability } from "../contexts/ObservabilityContext";
+import 'xterm/css/xterm.css';
 import "../styles/TerminalPanel.css";
+
+// Global terminal session manager - keeps terminals alive across component mounts
+const terminalSessions = new Map();
 
 const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [history, setHistory] = useState([]);
@@ -8,31 +17,215 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("~/iris");
+  const [terminalId, setTerminalId] = useState(null);
+  const [connected, setConnected] = useState(false);
+  const [useRealTerminal, setUseRealTerminal] = useState(true);
+  const [workingDir, setWorkingDir] = useState(null);
+
   const terminalEndRef = useRef(null);
   const inputRef = useRef(null);
+  const terminalRef = useRef(null);
+  const xtermRef = useRef(null);
+  const fitAddonRef = useRef(null);
   const { logs } = useObservability();
 
+  // Get workspace path on mount and when it changes
   useEffect(() => {
-    // Add welcome message
-    if (history.length === 0) {
+    const path = localStorage.getItem("tauriDirectoryPath");
+    console.log('📂 Terminal workingDir from localStorage:', path);
+    if (path) {
+      setWorkingDir(path);
+    }
+  }, [isOpen]);
+
+  // Initialize xterm.js when using real terminal
+  useEffect(() => {
+    if (!isOpen || !useRealTerminal || !terminalRef.current) return;
+    
+    // Wait for workingDir to be loaded before initializing terminal
+    if (workingDir === null) {
+      console.log('⏳ Waiting for workingDir to be loaded...');
+      return;
+    }
+
+    // Check if we have an existing session for this workspace
+    const sessionKey = workingDir || 'default';
+    const existingSession = terminalSessions.get(sessionKey);
+
+    if (existingSession) {
+      // Reuse existing terminal
+      const { term, fitAddon } = existingSession;
+      term.open(terminalRef.current);
+      fitAddon.fit();
+      xtermRef.current = term;
+      fitAddonRef.current = fitAddon;
+      setTerminalId(existingSession.terminalId);
+      setConnected(true);
+      return;
+    }
+
+    // Initialize xterm.js
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
+      theme: {
+        background: '#1e1e1e',
+        foreground: '#d4d4d4',
+        cursor: '#ffffff',
+        selection: '#264f78',
+        black: '#000000',
+        red: '#cd3131',
+        green: '#0dbc79',
+        yellow: '#e5e510',
+        blue: '#2472c8',
+        magenta: '#bc3fbc',
+        cyan: '#11a8cd',
+        white: '#e5e5e5',
+        brightBlack: '#666666',
+        brightRed: '#f14c4c',
+        brightGreen: '#23d18b',
+        brightYellow: '#f5f543',
+        brightBlue: '#3b8eea',
+        brightMagenta: '#d670d6',
+        brightCyan: '#29b8db',
+        brightWhite: '#e5e5e5',
+      },
+      allowProposedApi: true,
+    });
+
+    // Add addons
+    const fitAddon = new FitAddon();
+    const webLinksAddon = new WebLinksAddon();
+
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+
+    fitAddonRef.current = fitAddon;
+    xtermRef.current = term;
+
+    // Store session globally
+    terminalSessions.set(sessionKey, {
+      term,
+      fitAddon,
+      terminalId: null,
+    });
+
+    // Open terminal
+    term.open(terminalRef.current);
+    fitAddon.fit();
+
+    // Initialize Tauri terminal
+    initializeTerminal(term).then((id) => {
+      const session = terminalSessions.get(sessionKey);
+      if (session) {
+        session.terminalId = id;
+      }
+    });
+
+    // Handle resize
+    const handleResize = () => {
+      fitAddon.fit();
+      if (terminalId) {
+        invoke('resize_terminal', {
+          terminalId,
+          rows: term.rows,
+          cols: term.cols,
+        }).catch(console.error);
+      }
+    };
+
+    window.addEventListener('resize', handleResize);
+
+    // Cleanup
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      // Don't dispose terminal - keep it alive in global map
+      if (xtermRef.current) {
+        xtermRef.current.dispose = () => { }; // Prevent disposal
+      }
+    };
+  }, [isOpen, useRealTerminal, workingDir]);
+
+  const initializeTerminal = async (term) => {
+    try {
+      console.log('🚀 Initializing terminal with workingDir:', workingDir);
+      // Create terminal session via Tauri with workspace path
+      const id = await invoke('create_terminal', {
+        workingDir: workingDir,
+      });
+
+      setTerminalId(id);
+      setConnected(true);
+
+      term.writeln('✓ Terminal ready');
+
+      // Listen for terminal output from Rust
+      const unlisten = await listen(`terminal-output-${id}`, (event) => {
+        term.write(event.payload);
+      });
+
+      // Handle user input
+      term.onData(async (data) => {
+        if (id) {
+          await invoke('write_to_terminal', {
+            terminalId: id,
+            data: data,
+          });
+        }
+      });
+
+      // Store unlisten function for cleanup
+      term._unlisten = unlisten;
+
+      return id;
+
+    } catch (error) {
+      console.error('Failed to initialize terminal:', error);
+      term.writeln(`\r\n✗ Error: ${error}`);
+      setConnected(false);
+      // Fall back to simulated terminal
+      setUseRealTerminal(false);
+      addOutput("Real terminal unavailable, using simulated mode", "system");
+      return null;
+    }
+  };
+
+  // Update working dir when workspace changes
+  useEffect(() => {
+    const handleStorageChange = () => {
+      const path = localStorage.getItem("tauriDirectoryPath");
+      if (path && path !== workingDir) {
+        setWorkingDir(path);
+        // Clear terminal and restart with new path
+        if (useRealTerminal && xtermRef.current) {
+          xtermRef.current.clear();
+        }
+      }
+    };
+    window.addEventListener('storage', handleStorageChange);
+    return () => window.removeEventListener('storage', handleStorageChange);
+  }, [workingDir, useRealTerminal]);
+
+  // Simulated terminal functions (fallback)
+  useEffect(() => {
+    if (!useRealTerminal && history.length === 0) {
       addOutput("Welcome to Iris Terminal", "system");
       addOutput("Type 'help' for available commands", "system");
     }
-  }, []);
+  }, [useRealTerminal]);
 
   useEffect(() => {
-    // Auto-scroll to bottom
-    if (terminalEndRef.current) {
+    if (!useRealTerminal && terminalEndRef.current) {
       terminalEndRef.current.scrollIntoView({ behavior: "smooth" });
     }
-  }, [history]);
+  }, [history, useRealTerminal]);
 
   useEffect(() => {
-    // Focus input when terminal opens
-    if (isOpen && inputRef.current) {
+    if (!useRealTerminal && isOpen && inputRef.current) {
       inputRef.current.focus();
     }
-  }, [isOpen]);
+  }, [isOpen, useRealTerminal]);
 
   const addOutput = (content, type = "output") => {
     setHistory((prev) => [
@@ -40,7 +233,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       {
         id: Date.now() + Math.random(),
         content,
-        type, // 'command', 'output', 'error', 'system'
+        type,
         timestamp: new Date(),
       },
     ]);
@@ -49,12 +242,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const executeCommand = (command) => {
     if (!command.trim()) return;
 
-    // Add command to history
     addOutput(`${currentDir} $ ${command}`, "command");
     setCommandHistory((prev) => [...prev, command]);
     setHistoryIndex(-1);
 
-    // Parse and execute command
     const [cmd, ...args] = command.trim().split(" ");
 
     switch (cmd.toLowerCase()) {
@@ -68,6 +259,11 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         addOutput("  pwd      - Print working directory", "output");
         addOutput("  echo     - Echo text", "output");
         addOutput("  logs     - Show observability logs", "output");
+        addOutput("  real     - Switch to real terminal", "output");
+        break;
+
+      case "real":
+        setUseRealTerminal(true);
         break;
 
       case "clear":
@@ -79,10 +275,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         break;
 
       case "ls":
-        addOutput(
-          "src/  public/  node_modules/  package.json  README.md",
-          "output"
-        );
+        addOutput("src/  public/  node_modules/  package.json  README.md", "output");
         break;
 
       case "echo":
@@ -197,6 +390,14 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     }
   };
 
+  const handleClear = () => {
+    if (useRealTerminal && xtermRef.current) {
+      xtermRef.current.clear();
+    } else {
+      setHistory([]);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -205,14 +406,34 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         <div className="terminal-tabs">
           <div className="terminal-tab active">
             <span className="terminal-icon">$</span>
-            <span className="terminal-tab-name">bash</span>
+            <span className="terminal-tab-name">
+              {useRealTerminal ? `Terminal ${connected ? '●' : '○'}` : 'bash'}
+            </span>
           </div>
         </div>
         <div className="terminal-controls">
+          {!useRealTerminal && (
+            <button
+              className="terminal-control-btn"
+              title="Switch to Real Terminal"
+              onClick={() => setUseRealTerminal(true)}
+            >
+              ⚡
+            </button>
+          )}
+          {useRealTerminal && (
+            <button
+              className="terminal-control-btn"
+              title="Switch to Simulated Terminal"
+              onClick={() => setUseRealTerminal(false)}
+            >
+              📝
+            </button>
+          )}
           <button
             className="terminal-control-btn"
             title="Clear"
-            onClick={() => setHistory([])}
+            onClick={handleClear}
           >
             ⟳
           </button>
@@ -234,29 +455,35 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       </div>
 
       <div className="terminal-content">
-        <div className="terminal-output">
-          {history.map((entry) => (
-            <div key={entry.id} className={getOutputClass(entry.type)}>
-              {entry.content}
+        {useRealTerminal ? (
+          <div ref={terminalRef} className="terminal-xterm" />
+        ) : (
+          <>
+            <div className="terminal-output">
+              {history.map((entry) => (
+                <div key={entry.id} className={getOutputClass(entry.type)}>
+                  {entry.content}
+                </div>
+              ))}
+              <div ref={terminalEndRef} />
             </div>
-          ))}
-          <div ref={terminalEndRef} />
-        </div>
 
-        <div className="terminal-input-line">
-          <span className="terminal-prompt">{currentDir} $</span>
-          <input
-            ref={inputRef}
-            type="text"
-            className="terminal-input"
-            value={currentInput}
-            onChange={(e) => setCurrentInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Type a command..."
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </div>
+            <div className="terminal-input-line">
+              <span className="terminal-prompt">{currentDir} $</span>
+              <input
+                ref={inputRef}
+                type="text"
+                className="terminal-input"
+                value={currentInput}
+                onChange={(e) => setCurrentInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Type a command..."
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </>
+        )}
       </div>
     </div>
   );
