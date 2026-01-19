@@ -1,7 +1,11 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::sync::{Arc, Mutex};
+use std::path::Path;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::thread;
 use tauri::Window;
 use uuid::Uuid;
@@ -11,6 +15,7 @@ pub struct TerminalSession {
     pty_pair: PtyPair,
     _child: Box<dyn portable_pty::Child + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    stop_flag: Arc<AtomicBool>,
 }
 
 pub struct TerminalManager {
@@ -50,8 +55,22 @@ impl TerminalManager {
             CommandBuilder::new("bash")
         };
 
-        // Set working directory
+        // Set working directory with validation
         if let Some(dir) = working_dir {
+            // Validate path to prevent traversal attacks
+            let path = Path::new(&dir);
+            if !path.is_absolute() || dir.contains("..") {
+                return Err(
+                    "Invalid working directory: must be absolute path without traversal"
+                        .to_string(),
+                );
+            }
+
+            // Verify directory exists
+            if !path.exists() || !path.is_dir() {
+                return Err(format!("Working directory does not exist: {}", dir));
+            }
+
             println!("🔧 Setting terminal working directory to: {}", dir);
             cmd.cwd(dir);
         } else {
@@ -78,10 +97,17 @@ impl TerminalManager {
         let writer = pty_pair.master.take_writer().map_err(|e| e.to_string())?;
         let writer = Arc::new(Mutex::new(writer));
 
+        // Create stop flag for thread cleanup
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_flag_clone = stop_flag.clone();
+
         // Spawn thread to read output
         thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             loop {
+                if stop_flag_clone.load(Ordering::Relaxed) {
+                    break;
+                }
                 match reader.read(&mut buffer) {
                     Ok(n) if n > 0 => {
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
@@ -99,17 +125,18 @@ impl TerminalManager {
             pty_pair,
             _child: child,
             writer,
+            stop_flag,
         };
         self.sessions
             .lock()
-            .unwrap()
+            .map_err(|e| e.to_string())?
             .insert(terminal_id.clone(), session);
 
         Ok(terminal_id)
     }
 
     pub fn write(&self, terminal_id: &str, data: &str) -> Result<(), String> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
             let mut writer = session.writer.lock().map_err(|e| e.to_string())?;
             writer
@@ -143,7 +170,10 @@ impl TerminalManager {
 
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
         let mut sessions = self.sessions.lock().unwrap();
-        sessions.remove(terminal_id);
+        if let Some(session) = sessions.remove(terminal_id) {
+            // Signal thread to stop
+            session.stop_flag.store(true, Ordering::Relaxed);
+        }
         Ok(())
     }
 }

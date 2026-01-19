@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { Terminal } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
 import { WebLinksAddon } from 'xterm-addon-web-links';
@@ -10,6 +10,7 @@ import "../styles/TerminalPanel.css";
 
 // Global terminal session manager - keeps terminals alive across component mounts
 const terminalSessions = new Map();
+const terminalCreationLocks = new Map();
 
 const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [history, setHistory] = useState([]);
@@ -29,6 +30,18 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const fitAddonRef = useRef(null);
   const { logs } = useObservability();
 
+  const addOutput = useCallback((content, type = "output") => {
+    setHistory((prev) => [
+      ...prev,
+      {
+        id: Date.now() + Math.random(),
+        content,
+        type,
+        timestamp: new Date(),
+      },
+    ]);
+  }, []);
+
   // Get workspace path on mount and when it changes
   useEffect(() => {
     const path = localStorage.getItem("tauriDirectoryPath");
@@ -39,9 +52,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   }, [isOpen]);
 
   // Initialize xterm.js when using real terminal
+
   useEffect(() => {
     if (!isOpen || !useRealTerminal || !terminalRef.current) return;
-    
+
     // Wait for workingDir to be loaded before initializing terminal
     if (workingDir === null) {
       console.log('⏳ Waiting for workingDir to be loaded...');
@@ -53,9 +67,31 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     const existingSession = terminalSessions.get(sessionKey);
 
     if (existingSession) {
-      // Reuse existing terminal
-      const { term, fitAddon } = existingSession;
-      term.open(terminalRef.current);
+      // Reuse existing terminal - only reopen if not already attached
+      const { term, fitAddon, currentContainer, terminalId: existingTerminalId } = existingSession;
+
+      // Check if terminal is already attached to current container
+      if (currentContainer !== terminalRef.current) {
+        // Detach from old container if needed
+        if (term.element && term.element.parentElement) {
+          term.element.parentElement.removeChild(term.element);
+        }
+
+        // Attach to new container
+        term.open(terminalRef.current);
+        existingSession.currentContainer = terminalRef.current;
+      }
+
+      // Re-register onData handler if it was disposed
+      if (!existingSession.onDataDisposable && existingTerminalId) {
+        existingSession.onDataDisposable = term.onData(async (data) => {
+          await invoke('write_to_terminal', {
+            terminalId: existingTerminalId,
+            data: data,
+          });
+        });
+      }
+
       fitAddon.fit();
       xtermRef.current = term;
       fitAddonRef.current = fitAddon;
@@ -63,6 +99,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       setConnected(true);
       return;
     }
+
+    // Prevent race condition - check if creation is in progress
+    if (terminalCreationLocks.get(sessionKey)) {
+      console.log('⏳ Terminal creation in progress:', sessionKey);
+      return;
+    }
+    terminalCreationLocks.set(sessionKey, true);
 
     // Initialize xterm.js
     const term = new Terminal({
@@ -109,6 +152,8 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       term,
       fitAddon,
       terminalId: null,
+      currentContainer: terminalRef.current,
+      onDataDisposable: null,
     });
 
     // Open terminal
@@ -121,14 +166,18 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       if (session) {
         session.terminalId = id;
       }
+      terminalCreationLocks.delete(sessionKey);
+    }).catch(() => {
+      terminalCreationLocks.delete(sessionKey);
     });
 
     // Handle resize
     const handleResize = () => {
       fitAddon.fit();
-      if (terminalId) {
+      const session = terminalSessions.get(sessionKey);
+      if (session && session.terminalId) {
         invoke('resize_terminal', {
-          terminalId,
+          terminalId: session.terminalId,
           rows: term.rows,
           cols: term.cols,
         }).catch(console.error);
@@ -140,9 +189,11 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     // Cleanup
     return () => {
       window.removeEventListener('resize', handleResize);
-      // Don't dispose terminal - keep it alive in global map
-      if (xtermRef.current) {
-        xtermRef.current.dispose = () => { }; // Prevent disposal
+      // Keep terminal alive but mark container as detached
+      const session = terminalSessions.get(sessionKey);
+      if (session) {
+        session.currentContainer = null;
+        // Don't dispose handlers on unmount - keep them for reuse
       }
     };
   }, [isOpen, useRealTerminal, workingDir]);
@@ -165,18 +216,28 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         term.write(event.payload);
       });
 
-      // Handle user input
-      term.onData(async (data) => {
-        if (id) {
-          await invoke('write_to_terminal', {
-            terminalId: id,
-            data: data,
-          });
+      // Handle user input - store disposable for cleanup
+      const session = terminalSessions.get(workingDir || 'default');
+      if (session) {
+        // Clean up old handlers if they exist
+        if (session.unlisten) {
+          session.unlisten();
         }
-      });
-
-      // Store unlisten function for cleanup
-      term._unlisten = unlisten;
+        if (session.onDataDisposable) {
+          session.onDataDisposable.dispose();
+        }
+        
+        // Register new handlers
+        session.unlisten = unlisten;
+        session.onDataDisposable = term.onData(async (data) => {
+          if (id) {
+            await invoke('write_to_terminal', {
+              terminalId: id,
+              data: data,
+            });
+          }
+        });
+      }
 
       return id;
 
@@ -196,16 +257,37 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     const handleStorageChange = () => {
       const path = localStorage.getItem("tauriDirectoryPath");
       if (path && path !== workingDir) {
+        console.log('🔄 Workspace changed to:', path);
+        
+        // Close terminal panel when workspace changes
+        onClose();
+        
         setWorkingDir(path);
-        // Clear terminal and restart with new path
-        if (useRealTerminal && xtermRef.current) {
-          xtermRef.current.clear();
+        // Clear old terminal session when workspace changes
+        const oldSessionKey = workingDir || 'default';
+        const oldSession = terminalSessions.get(oldSessionKey);
+        if (oldSession) {
+          // Clean up old session
+          if (oldSession.unlisten) oldSession.unlisten();
+          if (oldSession.onDataDisposable) oldSession.onDataDisposable.dispose();
+          if (oldSession.terminalId) {
+            invoke('close_terminal', { terminalId: oldSession.terminalId }).catch(console.error);
+          }
+          terminalSessions.delete(oldSessionKey);
         }
       }
     };
+    
+    // Listen for cross-tab storage changes
     window.addEventListener('storage', handleStorageChange);
-    return () => window.removeEventListener('storage', handleStorageChange);
-  }, [workingDir, useRealTerminal]);
+    // Poll for same-tab changes (reduced to 300ms for faster response)
+    const intervalId = setInterval(handleStorageChange, 300);
+    
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      clearInterval(intervalId);
+    };
+  }, [workingDir, useRealTerminal, onClose]);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
@@ -213,7 +295,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       addOutput("Welcome to Iris Terminal", "system");
       addOutput("Type 'help' for available commands", "system");
     }
-  }, [useRealTerminal]);
+  }, [useRealTerminal, addOutput]);
 
   useEffect(() => {
     if (!useRealTerminal && terminalEndRef.current) {
@@ -226,18 +308,6 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       inputRef.current.focus();
     }
   }, [isOpen, useRealTerminal]);
-
-  const addOutput = (content, type = "output") => {
-    setHistory((prev) => [
-      ...prev,
-      {
-        id: Date.now() + Math.random(),
-        content,
-        type,
-        timestamp: new Date(),
-      },
-    ]);
-  };
 
   const executeCommand = (command) => {
     if (!command.trim()) return;
