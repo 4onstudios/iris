@@ -351,8 +351,8 @@ impl TerminalManager {
             stop_flag.store(true, Ordering::SeqCst);
 
             // Drop the session's writer Arc to close PTY write end
-            // Note: Must drop session.writer (the Arc clone), not the local writer variable
-            drop(session.writer);
+            // Clone the Arc to avoid partial move of session struct
+            drop(session.writer.clone());
 
             // Kill child process to prevent orphaning
             if let Ok(mut child_guard) = session.child.lock() {
