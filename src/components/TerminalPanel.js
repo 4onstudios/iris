@@ -414,6 +414,19 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
       term.writeln(`\r\n✗ Error: ${error}`);
       setConnected(false);
+
+      // Dispose the xterm instance before falling back to simulated mode
+      // This prevents leaving orphaned DOM elements and memory leaks
+      const sessionKey = workingDir || "default";
+      const session = terminalSessions.get(sessionKey);
+      if (session) {
+        if (session.pendingUnlisten) session.pendingUnlisten();
+        terminalSessions.delete(sessionKey);
+      }
+      term.dispose();
+      xtermRef.current = null;
+      fitAddonRef.current = null;
+
       // Fall back to simulated terminal
       setUseRealTerminal(false);
       addOutput("Real terminal unavailable, using simulated mode", "system");
@@ -437,10 +450,20 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         const oldSessionKey = workingDir || "default";
         const oldSession = terminalSessions.get(oldSessionKey);
         if (oldSession) {
-          // Clean up old session
+          // Clean up old session - event handlers first
           if (oldSession.unlisten) oldSession.unlisten();
           if (oldSession.onDataDisposable)
             oldSession.onDataDisposable.dispose();
+          if (oldSession.pendingUnlisten) oldSession.pendingUnlisten();
+
+          // Dispose xterm.js resources to prevent memory leaks
+          if (oldSession.term) {
+            oldSession.term.dispose();
+          }
+          // FitAddon is automatically disposed when Terminal is disposed,
+          // but clear the reference for completeness
+
+          // Close backend terminal
           if (oldSession.terminalId) {
             invoke("close_terminal", {
               terminalId: oldSession.terminalId,

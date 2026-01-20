@@ -10,7 +10,8 @@
   padding: 20px;
   max-width: 400px;
   width: 90%;
-  z-index: 1000;
+  /* Use CSS variable for z-index coordination; fallback to 1000 (panel-level modal) */
+  z-index: var(--z-index-modal, 1000);
   box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
 }
 
