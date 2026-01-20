@@ -5,6 +5,7 @@ import { WebLinksAddon } from "xterm-addon-web-links";
 import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { useObservability } from "../contexts/ObservabilityContext";
+import { fileSystem } from "../library/tauri";
 import { Folder } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
@@ -78,19 +79,49 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
-    const path = localStorage.getItem("tauriDirectoryPath");
-    console.log("📂 Terminal workingDir from localStorage:", path);
-    if (path) {
-      // Validate that the path is a string and not empty
-      if (typeof path === "string" && path.trim().length > 0) {
-        setWorkingDir(path);
-        setCurrentDir(path);
-        setWorkspaceError(null);
-      } else {
+    const validateAndSetPath = async (path) => {
+      // Basic type validation
+      if (typeof path !== "string" || path.trim().length === 0) {
         console.error("❌ Invalid working directory path:", path);
         setWorkspaceError("Invalid workspace directory path");
         addOutput("Error: Invalid workspace directory", "error");
+        return;
       }
+
+      // Check if path is absolute (Unix: starts with /, Windows: drive letter like C:\)
+      const isAbsolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
+      if (!isAbsolute) {
+        console.error("❌ Working directory must be an absolute path:", path);
+        setWorkspaceError("Working directory must be an absolute path");
+        addOutput("Error: Working directory must be an absolute path", "error");
+        return;
+      }
+
+      // Verify directory exists using Tauri fs API
+      try {
+        const exists = await fileSystem.exists(path);
+        if (!exists) {
+          console.error("❌ Working directory does not exist:", path);
+          setWorkspaceError(`Directory not found: ${path}`);
+          addOutput(`Error: Directory not found: ${path}`, "error");
+          return;
+        }
+      } catch (err) {
+        // If we can't check existence, log warning but proceed
+        // The backend will do final validation
+        console.warn("⚠️ Could not verify directory existence:", err);
+      }
+
+      // All validations passed
+      setWorkingDir(path);
+      setCurrentDir(path);
+      setWorkspaceError(null);
+    };
+
+    const path = localStorage.getItem("tauriDirectoryPath");
+    console.log("📂 Terminal workingDir from localStorage:", path);
+    if (path) {
+      validateAndSetPath(path);
     } else {
       console.warn("⚠️ No workspace directory set");
       setWorkspaceError(
