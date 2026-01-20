@@ -10,6 +10,27 @@ use std::thread;
 use tauri::Window;
 use uuid::Uuid;
 
+//
+// Memory Ordering Strategy:
+//
+// This module uses atomic operations with the following memory ordering semantics:
+//
+// 1. SeqCst (Sequential Consistency) for stop_flag:
+//    - Used for shutdown coordination between close() and reader thread
+//    - Strongest ordering guarantees all threads see the same order of changes
+//    - Performance impact is negligible for infrequent shutdown operations
+//
+// 2. Release/Acquire for paused flag:
+//    - Release in pause_output/resume_output ensures buffer operations complete
+//      before reader thread sees the flag change
+//    - Acquire in reader thread ensures it sees buffer state from before the flag change
+//    - Creates a happens-before relationship for buffer flush synchronization
+//    - More efficient than SeqCst for this high-frequency operation
+//
+// These orderings prevent data races and ensure correct synchronization while
+// maintaining good performance for the terminal output pipeline.
+//
+
 /// Initial PTY height in rows (lines).
 /// Standard VT100 terminal height - commonly supported fallback size.
 /// Frontend typically resizes PTY after initialization based on actual window size.
@@ -241,7 +262,9 @@ impl TerminalManager {
             let mut buffer = [0u8; PTY_READ_BUFFER_SIZE];
             let mut overflow_logged = false; // Track if we've logged overflow warning
             loop {
-                if stop_flag_clone.load(Ordering::Relaxed) {
+                // SeqCst: Ensures all threads see the same order of stop_flag changes.
+                // Critical for shutdown coordination between close() and reader thread.
+                if stop_flag_clone.load(Ordering::SeqCst) {
                     println!(
                         "🛑 Terminal {} reader thread stopping (stop_flag set)",
                         terminal_id_clone
@@ -260,8 +283,9 @@ impl TerminalManager {
 
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
 
-                        // Check if output should be buffered or emitted
-                        // Acquire ordering ensures we see all writes that happened before the flag was set
+                        // Acquire ordering: Synchronizes with Release in pause_output/resume_output.
+                        // Ensures we see the buffer flush that happened before paused was set to false.
+                        // This prevents emitting buffered output twice or losing output.
                         if paused_clone.load(Ordering::Acquire) {
                             // Buffer the output during reconnection
                             if let Ok(mut buf) = output_buffer_clone.lock() {
@@ -510,7 +534,8 @@ impl TerminalManager {
     pub fn pause_output(&self, terminal_id: &str) -> Result<(), String> {
         let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
-            // Release ordering ensures the reader thread sees this write
+            // Release ordering: Ensures any pending writes complete before reader
+            // thread sees the paused flag. Pairs with Acquire in reader thread.
             session.paused.store(true, Ordering::Release);
             println!("⏸️ Terminal {} output paused for reconnection", terminal_id);
             Ok(())
@@ -550,7 +575,8 @@ impl TerminalManager {
             // Resume normal emission BEFORE releasing buffer lock
             // This prevents race condition where reader thread could add to buffer
             // between drain() and paused flag update, causing lost output
-            // Release ordering ensures the reader thread sees this write after buffer is flushed
+            // Release ordering: Ensures buffer flush completes before reader thread
+            // sees paused=false. Pairs with Acquire in reader thread.
             session.paused.store(false, Ordering::Release);
 
             // Buffer lock is automatically released here when 'buffer' goes out of scope

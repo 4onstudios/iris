@@ -4,6 +4,7 @@ import { FitAddon } from "xterm-addon-fit";
 import { WebLinksAddon } from "xterm-addon-web-links";
 import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
+import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { fileSystem } from "../library/tauri";
 import { Folder, Warning } from "./icons";
@@ -115,9 +116,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         return;
       }
 
-      // Check if path is absolute (Unix: starts with /, Windows: drive letter like C:\)
-      const isAbsolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path);
-      if (!isAbsolute) {
+      // Check if path is absolute using Tauri's cross-platform path API
+      // Handles Unix paths (/path), Windows drive letters (C:\path), and UNC paths (\\server\share)
+      const pathIsAbsolute = await isAbsolute(path);
+      if (!pathIsAbsolute) {
         console.error("❌ Working directory must be an absolute path:", path);
         setWorkspaceError("Working directory must be an absolute path");
         addOutput("Error: Working directory must be an absolute path", "error");
@@ -161,6 +163,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
   useEffect(() => {
     if (!isOpen || !useRealTerminal || !terminalRef.current) return;
+
+    // Track if component is mounted to prevent setState on unmounted component
+    let isMounted = true;
 
     // Wait for workingDir to be loaded before initializing terminal
     if (workingDir === null) {
@@ -301,15 +306,28 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
     Promise.race([initializeTerminal(term), timeoutPromise])
       .then((id) => {
+        // Check if component is still mounted before updating state
+        if (!isMounted) {
+          console.log("⚠️ Terminal initialized after unmount, ignoring result");
+          return;
+        }
+
         const session = terminalSessions.get(sessionKey);
         if (session) {
           session.terminalId = id;
         }
       })
       .catch((error) => {
+        // Check if component is still mounted before updating state
+        if (!isMounted) {
+          console.log("⚠️ Terminal error after unmount, ignoring");
+          return;
+        }
+
         console.error("Terminal initialization failed, cleaning up:", error);
 
         // Clean up the orphaned xterm instance and session
+        // Keep creation lock held during cleanup to prevent concurrent access
         const session = terminalSessions.get(sessionKey);
         if (session) {
           // Clean up event handlers
@@ -329,10 +347,14 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         // Clear refs since terminal is disposed
         xtermRef.current = null;
         fitAddonRef.current = null;
-      })
-      .finally(() => {
-        // Always clear the creation lock, even if initialization hangs or component unmounts
+
+        // Release creation lock after cleanup is complete
         terminalCreationLocks.delete(sessionKey);
+      })
+      .then((result) => {
+        // Release creation lock on success
+        terminalCreationLocks.delete(sessionKey);
+        return result;
       });
 
     // Handle resize
@@ -352,6 +374,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
     // Cleanup
     return () => {
+      // Mark component as unmounted to prevent async operations from updating state
+      isMounted = false;
+
       window.removeEventListener("resize", handleResize);
       // Keep terminal alive but mark container as detached
       const session = terminalSessions.get(sessionKey);
@@ -483,6 +508,8 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
       // Dispose the xterm instance before falling back to simulated mode
       // This prevents leaving orphaned DOM elements and memory leaks
+      // Note: This cleanup happens within the Promise.race catch block,
+      // which occurs before the creation lock is released, preventing concurrent access
       const sessionKey = workingDir || "default";
       const session = terminalSessions.get(sessionKey);
       if (session) {
@@ -535,31 +562,6 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       window.removeEventListener("workspaceChanged", handleStorageChange);
     };
   }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
-
-  // Cleanup all terminal sessions on app exit (prevents PTY process leaks in Tauri)
-  useEffect(() => {
-    const handleBeforeUnload = () => {
-      console.log("🧹 App closing - cleaning up all terminal sessions");
-      // Cleanup all active terminal sessions
-      terminalSessions.forEach((session, sessionKey) => {
-        if (session.unlisten) session.unlisten();
-        if (session.onDataDisposable) session.onDataDisposable.dispose();
-        if (session.pendingUnlisten) session.pendingUnlisten();
-        if (session.term) session.term.dispose();
-
-        // Close backend PTY process
-        if (session.terminalId) {
-          invoke("close_terminal", {
-            terminalId: session.terminalId,
-          }).catch(console.error);
-        }
-      });
-      terminalSessions.clear();
-    };
-
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
