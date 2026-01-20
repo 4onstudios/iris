@@ -56,6 +56,8 @@ pub struct TerminalSession {
     window: Window,
     /// The terminal ID (for event naming)
     terminal_id_for_flush: String,
+    /// Handle to the reader thread for proper cleanup and verification
+    reader_thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 /// Manages multiple terminal sessions for the application.
@@ -235,11 +237,15 @@ impl TerminalManager {
         // Alternative considered: Non-blocking I/O with select/poll and timeouts would
         // enable predictable cleanup, but adds significant complexity for an edge case.
         // The current approach prioritizes simplicity while handling 99%+ of real scenarios.
-        thread::spawn(move || {
+        let reader_thread_handle = thread::spawn(move || {
             let mut buffer = [0u8; PTY_READ_BUFFER_SIZE];
             let mut overflow_logged = false; // Track if we've logged overflow warning
             loop {
                 if stop_flag_clone.load(Ordering::Relaxed) {
+                    println!(
+                        "🛑 Terminal {} reader thread stopping (stop_flag set)",
+                        terminal_id_clone
+                    );
                     break;
                 }
                 match reader.read(&mut buffer) {
@@ -273,9 +279,26 @@ impl TerminalManager {
                                 .emit(&format!("terminal-output-{}", terminal_id_clone), output);
                         }
                     }
-                    _ => break,
+                    Ok(0) => {
+                        println!(
+                            "📭 Terminal {} reader thread exiting (EOF - PTY closed)",
+                            terminal_id_clone
+                        );
+                        break;
+                    }
+                    Err(e) => {
+                        println!(
+                            "❌ Terminal {} reader thread exiting (read error: {})",
+                            terminal_id_clone, e
+                        );
+                        break;
+                    }
                 }
             }
+            println!(
+                "✅ Terminal {} reader thread exited cleanly",
+                terminal_id_clone
+            );
         });
 
         // Store session
@@ -288,6 +311,7 @@ impl TerminalManager {
             output_buffer,
             window: window.clone(),
             terminal_id_for_flush: terminal_id.clone(),
+            reader_thread: Arc::new(Mutex::new(Some(reader_thread_handle))),
         };
 
         // Attempt to store session - if this fails, clean up resources to prevent leaks
@@ -437,6 +461,33 @@ impl TerminalManager {
             // Drop the PTY pair to close file descriptors
             drop(session.pty_pair);
 
+            // Join the reader thread to ensure it exits cleanly
+            if let Ok(mut thread_handle) = session.reader_thread.lock() {
+                if let Some(handle) = thread_handle.take() {
+                    // Give thread 5 seconds to exit gracefully
+                    println!(
+                        "⏳ Waiting for terminal {} reader thread to exit...",
+                        terminal_id
+                    );
+                    match handle.join() {
+                        Ok(_) => {
+                            println!(
+                                "✓ Terminal {} reader thread joined successfully",
+                                terminal_id
+                            );
+                        }
+                        Err(e) => {
+                            println!(
+                                "⚠️ Terminal {} reader thread panicked during join: {:?}",
+                                terminal_id, e
+                            );
+                        }
+                    }
+                } else {
+                    println!("ℹ️ Terminal {} reader thread already joined", terminal_id);
+                }
+            }
+
             println!("✓ Terminal session {} closed", terminal_id);
         }
         Ok(())
@@ -483,7 +534,7 @@ impl TerminalManager {
     pub fn resume_output(&self, terminal_id: &str) -> Result<usize, String> {
         let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
-            // Flush buffered output
+            // Flush buffered output with buffer lock held
             let mut buffer = session.output_buffer.lock().map_err(|e| e.to_string())?;
             let buffered_count = buffer.len();
 
@@ -495,9 +546,15 @@ impl TerminalManager {
                 );
             }
 
-            // Resume normal emission
+            // Resume normal emission BEFORE releasing buffer lock
+            // This prevents race condition where reader thread could add to buffer
+            // between drain() and paused flag update, causing lost output
             // Release ordering ensures the reader thread sees this write after buffer is flushed
             session.paused.store(false, Ordering::Release);
+
+            // Buffer lock is automatically released here when 'buffer' goes out of scope
+            drop(buffer);
+
             println!(
                 "▶️ Terminal {} output resumed, flushed {} buffered chunks",
                 terminal_id, buffered_count

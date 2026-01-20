@@ -507,6 +507,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       if (path && path !== workingDir) {
         console.log("🔄 Workspace changed to:", path);
 
+        // Capture old working directory before updating state (React best practice)
+        const oldWorkingDir = workingDir;
+
         // Close terminal panel when workspace changes (only if currently open)
         if (isOpen) {
           onClose();
@@ -514,8 +517,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
         setWorkingDir(path);
         setCurrentDir(path);
-        // Clear old terminal session when workspace changes
-        const oldSessionKey = workingDir || "default";
+
+        // Clear old terminal session using captured old value
+        const oldSessionKey = oldWorkingDir || "default";
         cleanupTerminalSession(oldSessionKey);
       }
     };
@@ -531,6 +535,31 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       window.removeEventListener("workspaceChanged", handleStorageChange);
     };
   }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
+
+  // Cleanup all terminal sessions on app exit (prevents PTY process leaks in Tauri)
+  useEffect(() => {
+    const handleBeforeUnload = () => {
+      console.log("🧹 App closing - cleaning up all terminal sessions");
+      // Cleanup all active terminal sessions
+      terminalSessions.forEach((session, sessionKey) => {
+        if (session.unlisten) session.unlisten();
+        if (session.onDataDisposable) session.onDataDisposable.dispose();
+        if (session.pendingUnlisten) session.pendingUnlisten();
+        if (session.term) session.term.dispose();
+
+        // Close backend PTY process
+        if (session.terminalId) {
+          invoke("close_terminal", {
+            terminalId: session.terminalId,
+          }).catch(console.error);
+        }
+      });
+      terminalSessions.clear();
+    };
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
