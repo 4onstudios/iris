@@ -294,7 +294,8 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         // Don't dispose handlers on unmount - keep them for reuse
       }
     };
-  }, [isOpen, useRealTerminal, workingDir]);
+    // Note: addOutput is memoized with useCallback and stable, included for exhaustive-deps compliance
+  }, [isOpen, useRealTerminal, workingDir, addOutput]);
 
   const initializeTerminal = async (term) => {
     let unlisten = null;

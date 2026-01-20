@@ -223,7 +223,8 @@ impl TerminalManager {
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
 
                         // Check if output should be buffered or emitted
-                        if paused_clone.load(Ordering::SeqCst) {
+                        // Acquire ordering ensures we see all writes that happened before the flag was set
+                        if paused_clone.load(Ordering::Acquire) {
                             // Buffer the output during reconnection
                             if let Ok(mut buf) = output_buffer_clone.lock() {
                                 // Prevent unbounded growth
@@ -413,7 +414,8 @@ impl TerminalManager {
     pub fn pause_output(&self, terminal_id: &str) -> Result<(), String> {
         let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
-            session.paused.store(true, Ordering::SeqCst);
+            // Release ordering ensures the reader thread sees this write
+            session.paused.store(true, Ordering::Release);
             println!("⏸️ Terminal {} output paused for reconnection", terminal_id);
             Ok(())
         } else {
@@ -450,7 +452,8 @@ impl TerminalManager {
             }
 
             // Resume normal emission
-            session.paused.store(false, Ordering::SeqCst);
+            // Release ordering ensures the reader thread sees this write after buffer is flushed
+            session.paused.store(false, Ordering::Release);
             println!(
                 "▶️ Terminal {} output resumed, flushed {} buffered chunks",
                 terminal_id, buffered_count
