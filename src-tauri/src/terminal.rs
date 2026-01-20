@@ -56,22 +56,44 @@ impl TerminalManager {
 
         // Set working directory with validation
         if let Some(dir) = working_dir {
-            // Validate path to prevent traversal attacks
-            let path = Path::new(&dir);
-            if !path.is_absolute() || dir.contains("..") {
-                return Err(
-                    "Invalid working directory: must be absolute path without traversal"
-                        .to_string(),
-                );
+            // Check for null bytes which could truncate the path
+            if dir.contains('\0') {
+                return Err("Invalid working directory: contains null bytes".to_string());
             }
 
-            // Verify directory exists
-            if !path.exists() || !path.is_dir() {
+            // Validate path to prevent traversal attacks
+            let path = Path::new(&dir);
+
+            // Must be an absolute path
+            if !path.is_absolute() {
+                return Err("Invalid working directory: must be an absolute path".to_string());
+            }
+
+            // Verify directory exists before canonicalizing
+            if !path.exists() {
                 return Err(format!("Working directory does not exist: {}", dir));
             }
 
-            println!("🔧 Setting terminal working directory to: {}", dir);
-            cmd.cwd(dir);
+            if !path.is_dir() {
+                return Err(format!("Working directory is not a directory: {}", dir));
+            }
+
+            // Canonicalize to resolve symlinks and relative components
+            // This prevents symlink-based escapes
+            let canonical_path = path
+                .canonicalize()
+                .map_err(|e| format!("Failed to resolve working directory path: {}", e))?;
+
+            // Ensure the canonical path is still absolute (paranoia check)
+            if !canonical_path.is_absolute() {
+                return Err("Invalid working directory: resolved path is not absolute".to_string());
+            }
+
+            println!(
+                "🔧 Setting terminal working directory to: {:?}",
+                canonical_path
+            );
+            cmd.cwd(canonical_path);
         } else {
             println!("⚠️ No working directory provided, using default");
         }
