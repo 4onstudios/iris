@@ -1,5 +1,5 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{
@@ -10,24 +10,100 @@ use std::thread;
 use tauri::Window;
 use uuid::Uuid;
 
+/// Maximum number of output chunks to buffer during reconnection.
+/// Prevents unbounded memory growth if frontend fails to reconnect.
+const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
+
+/// Represents an active terminal session with a PTY (pseudo-terminal).
+///
+/// Each session maintains its own shell process, reader thread for output,
+/// and writer for input. Sessions persist until explicitly closed via
+/// [`TerminalManager::close`].
+///
+/// # Thread Safety
+///
+/// The session's writer and child process are wrapped in `Arc<Mutex<...>>`
+/// to allow safe concurrent access from multiple threads.
 pub struct TerminalSession {
+    /// The PTY pair (master/slave) for terminal I/O
     pty_pair: PtyPair,
-    _child: Box<dyn portable_pty::Child + Send>,
+    /// The spawned shell process (wrapped for thread-safe access)
+    child: Arc<Mutex<Box<dyn portable_pty::Child + Send>>>,
+    /// Writer to send input to the terminal (wrapped for thread-safe access)
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Flag to signal the reader thread to stop
     stop_flag: Arc<AtomicBool>,
+    /// Flag to pause output emission during frontend reconnection
+    paused: Arc<AtomicBool>,
+    /// Buffer for output received while paused
+    output_buffer: Arc<Mutex<VecDeque<String>>>,
+    /// The window to emit events to (for flushing buffered output)
+    window: Window,
+    /// The terminal ID (for event naming)
+    terminal_id_for_flush: String,
 }
 
+/// Manages multiple terminal sessions for the application.
+///
+/// The `TerminalManager` is responsible for creating, tracking, and cleaning up
+/// terminal sessions. Each session is identified by a unique UUID string.
+///
+/// # Session Persistence
+///
+/// Terminal sessions persist across method calls until explicitly closed.
+/// This allows the frontend to reconnect to existing sessions after
+/// component remounts.
+///
+/// # Thread Safety
+///
+/// The manager uses `Arc<Mutex<...>>` internally, making it safe to share
+/// across threads and Tauri command handlers.
+///
+/// # Example
+///
+/// ```ignore
+/// let manager = TerminalManager::new();
+/// let id = manager.create_session(window, Some("/home/user".to_string()))?;
+/// manager.write(&id, "ls -la\n")?;
+/// manager.close(&id)?;
+/// ```
 pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
 }
 
 impl TerminalManager {
+    /// Creates a new `TerminalManager` with no active sessions.
     pub fn new() -> Self {
         Self {
             sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
+    /// Creates a new terminal session with an interactive shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - The Tauri window to emit terminal output events to
+    /// * `working_dir` - Optional working directory for the shell. If `None`,
+    ///   the shell starts in its default directory.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(terminal_id)` with a UUID string identifying the session,
+    /// or `Err` with an error message if creation fails.
+    ///
+    /// # Security
+    ///
+    /// The `working_dir` parameter is validated to prevent path traversal attacks:
+    /// - Must be an absolute path
+    /// - Must not contain null bytes
+    /// - Must exist and be a directory
+    /// - Symlinks are resolved via canonicalization
+    ///
+    /// # Events
+    ///
+    /// Terminal output is emitted to the window via events named
+    /// `terminal-output-{terminal_id}`.
     pub fn create_session(
         &self,
         window: Window,
@@ -122,6 +198,12 @@ impl TerminalManager {
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_flag_clone = stop_flag.clone();
 
+        // Create pause flag and output buffer for reconnection handling
+        let paused = Arc::new(AtomicBool::new(false));
+        let paused_clone = paused.clone();
+        let output_buffer: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let output_buffer_clone = output_buffer.clone();
+
         // Spawn thread to read output
         thread::spawn(move || {
             let mut buffer = [0u8; 8192];
@@ -132,8 +214,21 @@ impl TerminalManager {
                 match reader.read(&mut buffer) {
                     Ok(n) if n > 0 => {
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
-                        let _ = window_clone
-                            .emit(&format!("terminal-output-{}", terminal_id_clone), output);
+
+                        // Check if output should be buffered or emitted
+                        if paused_clone.load(Ordering::SeqCst) {
+                            // Buffer the output during reconnection
+                            if let Ok(mut buf) = output_buffer_clone.lock() {
+                                // Prevent unbounded growth
+                                if buf.len() >= MAX_OUTPUT_BUFFER_SIZE {
+                                    buf.pop_front();
+                                }
+                                buf.push_back(output);
+                            }
+                        } else {
+                            let _ = window_clone
+                                .emit(&format!("terminal-output-{}", terminal_id_clone), output);
+                        }
                     }
                     _ => break,
                 }
@@ -143,9 +238,13 @@ impl TerminalManager {
         // Store session
         let session = TerminalSession {
             pty_pair,
-            _child: child,
+            child: Arc::new(Mutex::new(child)),
             writer,
             stop_flag,
+            paused,
+            output_buffer,
+            window: window.clone(),
+            terminal_id_for_flush: terminal_id.clone(),
         };
         self.sessions
             .lock()
@@ -155,6 +254,17 @@ impl TerminalManager {
         Ok(terminal_id)
     }
 
+    /// Writes data to a terminal session's stdin.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session
+    /// * `data` - The string data to write (typically user keystrokes)
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found
+    /// or a write error occurs.
     pub fn write(&self, terminal_id: &str, data: &str) -> Result<(), String> {
         let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
@@ -169,8 +279,23 @@ impl TerminalManager {
         }
     }
 
+    /// Resizes a terminal session's PTY dimensions.
+    ///
+    /// This should be called when the frontend terminal display is resized
+    /// to ensure proper text wrapping and cursor positioning.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session
+    /// * `rows` - The new number of rows (height)
+    /// * `cols` - The new number of columns (width)
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found
+    /// or the resize operation fails.
     pub fn resize(&self, terminal_id: &str, rows: u16, cols: u16) -> Result<(), String> {
-        let sessions = self.sessions.lock().unwrap();
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.get(terminal_id) {
             session
                 .pty_pair
@@ -188,37 +313,150 @@ impl TerminalManager {
         }
     }
 
+    /// Closes a terminal session and cleans up all associated resources.
+    ///
+    /// This method performs a complete cleanup:
+    /// 1. Signals the reader thread to stop
+    /// 2. Closes the PTY writer (sends EOF to child)
+    /// 3. Kills the child process if still running
+    /// 4. Waits briefly for process exit to prevent zombies
+    /// 5. Closes all file descriptors
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to close
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` even if the terminal was not found (idempotent).
+    /// Returns `Err` only if the session lock is poisoned.
     pub fn close(&self, terminal_id: &str) -> Result<(), String> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
         if let Some(session) = sessions.remove(terminal_id) {
-            // Signal thread to stop
-            session.stop_flag.store(true, Ordering::Relaxed);
+            // Signal reader thread to stop
+            session.stop_flag.store(true, Ordering::SeqCst);
+
+            // Drop the writer to close the write end of the PTY
+            // This helps signal EOF to the child process
+            drop(session.writer);
+
+            // Explicitly terminate and reap the child process to ensure proper cleanup.
+            // Ignore errors here to preserve the existing API behavior of always returning Ok.
+            if let Ok(mut child) = session.child.lock() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+
+            // Drop the PTY pair to close file descriptors
+            drop(session.pty_pair);
+
+            println!("✓ Terminal session {} closed", terminal_id);
         }
         Ok(())
+    }
+
+    /// Pauses output emission for a terminal session during frontend reconnection.
+    ///
+    /// When paused, terminal output is buffered instead of emitted as events.
+    /// This prevents output loss during the window between frontend listener
+    /// disposal and new listener attachment.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to pause
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found.
+    pub fn pause_output(&self, terminal_id: &str) -> Result<(), String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            session.paused.store(true, Ordering::SeqCst);
+            println!("⏸️ Terminal {} output paused for reconnection", terminal_id);
+            Ok(())
+        } else {
+            Err("Terminal not found".to_string())
+        }
+    }
+
+    /// Resumes output emission and flushes any buffered output.
+    ///
+    /// This should be called after the frontend has attached a new event listener.
+    /// All buffered output is emitted in order, then normal emission resumes.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to resume
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(buffered_count)` with the number of buffered chunks flushed,
+    /// or `Err` if the terminal is not found.
+    pub fn resume_output(&self, terminal_id: &str) -> Result<usize, String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            // Flush buffered output
+            let mut buffer = session.output_buffer.lock().map_err(|e| e.to_string())?;
+            let buffered_count = buffer.len();
+
+            // Emit all buffered output
+            for output in buffer.drain(..) {
+                let _ = session.window.emit(
+                    &format!("terminal-output-{}", session.terminal_id_for_flush),
+                    output,
+                );
+            }
+
+            // Resume normal emission
+            session.paused.store(false, Ordering::SeqCst);
+            println!(
+                "▶️ Terminal {} output resumed, flushed {} buffered chunks",
+                terminal_id, buffered_count
+            );
+            Ok(buffered_count)
+        } else {
+            Err("Terminal not found".to_string())
+        }
     }
 }
 
 // Tauri commands
+
+/// Creates a new terminal session.
+///
+/// This is a Tauri command that wraps [`TerminalManager::create_session`].
+///
+/// # Arguments
+///
+/// * `window` - Injected by Tauri, the calling window
+/// * `state` - Injected by Tauri, the shared TerminalManager
+/// * `working_dir` - Optional working directory path
 #[tauri::command]
 pub async fn create_terminal(
     window: Window,
     state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
     working_dir: Option<String>,
 ) -> Result<String, String> {
-    let manager = state.lock().unwrap();
+    let manager = state.lock().map_err(|e| e.to_string())?;
     manager.create_session(window, working_dir)
 }
 
+/// Writes input data to a terminal session.
+///
+/// This is a Tauri command that wraps [`TerminalManager::write`].
 #[tauri::command]
 pub async fn write_to_terminal(
     state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
     terminal_id: String,
     data: String,
 ) -> Result<(), String> {
-    let manager = state.lock().unwrap();
+    let manager = state.lock().map_err(|e| e.to_string())?;
     manager.write(&terminal_id, &data)
 }
 
+/// Resizes a terminal session's dimensions.
+///
+/// This is a Tauri command that wraps [`TerminalManager::resize`].
 #[tauri::command]
 pub async fn resize_terminal(
     state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
@@ -226,15 +464,44 @@ pub async fn resize_terminal(
     rows: u16,
     cols: u16,
 ) -> Result<(), String> {
-    let manager = state.lock().unwrap();
+    let manager = state.lock().map_err(|e| e.to_string())?;
     manager.resize(&terminal_id, rows, cols)
 }
 
+/// Closes a terminal session and releases all resources.
+///
+/// This is a Tauri command that wraps [`TerminalManager::close`].
 #[tauri::command]
 pub async fn close_terminal(
     state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
     terminal_id: String,
 ) -> Result<(), String> {
-    let manager = state.lock().unwrap();
+    let manager = state.lock().map_err(|e| e.to_string())?;
     manager.close(&terminal_id)
+}
+
+/// Pauses terminal output emission during frontend reconnection.
+///
+/// This is a Tauri command that wraps [`TerminalManager::pause_output`].
+/// Call this before disposing the frontend terminal to buffer output.
+#[tauri::command]
+pub async fn pause_terminal_output(
+    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    terminal_id: String,
+) -> Result<(), String> {
+    let manager = state.lock().map_err(|e| e.to_string())?;
+    manager.pause_output(&terminal_id)
+}
+
+/// Resumes terminal output emission and flushes buffered output.
+///
+/// This is a Tauri command that wraps [`TerminalManager::resume_output`].
+/// Call this after attaching the new frontend event listener.
+#[tauri::command]
+pub async fn resume_terminal_output(
+    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    terminal_id: String,
+) -> Result<usize, String> {
+    let manager = state.lock().map_err(|e| e.to_string())?;
+    manager.resume_output(&terminal_id)
 }

@@ -97,10 +97,23 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
       // Different container - dispose old terminal and create new one
       // This prevents xterm.js internal state issues with reattachment
-      const { term, unlisten, onDataDisposable, terminalId } = existingSession;
+      const { term, onDataDisposable, terminalId } = existingSession;
 
-      // Clean up old terminal instance
-      if (unlisten) unlisten();
+      // Pause backend output before disposing frontend listener
+      // This ensures no events are lost during reconnection
+      if (terminalId) {
+        invoke("pause_terminal_output", { terminalId }).catch((err) => {
+          console.warn("Failed to pause terminal output:", err);
+        });
+      }
+
+      // IMPORTANT: Keep the old event listener alive until the new one is attached
+      // This prevents losing events during the reconnection window
+      // The unlisten function will be stored in pendingUnlisten and cleaned up
+      // after the new listener is registered in initializeTerminal
+      const pendingUnlisten = existingSession.unlisten;
+
+      // Clean up old terminal instance (but NOT the event listener yet)
       if (onDataDisposable) onDataDisposable.dispose();
       term.dispose();
 
@@ -111,7 +124,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       );
 
       // Clear the session so we create a new frontend terminal below
-      // but preserve the terminalId to reconnect
+      // but preserve the terminalId to reconnect and pendingUnlisten for cleanup
       terminalSessions.set(sessionKey, {
         ...existingSession,
         term: null,
@@ -120,6 +133,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         onDataDisposable: null,
         unlisten: null,
         reuseTerminalId: terminalId, // Mark for reuse
+        pendingUnlisten: pendingUnlisten, // Keep old listener until new one is ready
       });
     }
 
@@ -192,7 +206,30 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         }
         terminalCreationLocks.delete(sessionKey);
       })
-      .catch(() => {
+      .catch((error) => {
+        console.error("Terminal initialization failed, cleaning up:", error);
+
+        // Clean up the orphaned xterm instance and session
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          // Clean up event handlers
+          if (session.unlisten) session.unlisten();
+          if (session.onDataDisposable) session.onDataDisposable.dispose();
+          if (session.pendingUnlisten) session.pendingUnlisten();
+
+          // Dispose the xterm instance
+          if (session.term) {
+            session.term.dispose();
+          }
+
+          // Remove the session to prevent orphaned entries
+          terminalSessions.delete(sessionKey);
+        }
+
+        // Clear refs since terminal is disposed
+        xtermRef.current = null;
+        fitAddonRef.current = null;
+
         terminalCreationLocks.delete(sessionKey);
       });
 
@@ -224,6 +261,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   }, [isOpen, useRealTerminal, workingDir]);
 
   const initializeTerminal = async (term) => {
+    let unlisten = null;
+    let onDataDisposable = null;
+
     try {
       // Validate working directory before creating terminal
       if (
@@ -259,8 +299,18 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       setConnected(true);
 
       // Listen for terminal output from Rust
-      const unlisten = await listen(`terminal-output-${id}`, (event) => {
+      unlisten = await listen(`terminal-output-${id}`, (event) => {
         term.write(event.payload);
+      });
+
+      // Create onData handler for user input
+      onDataDisposable = term.onData(async (data) => {
+        if (id) {
+          await invoke("write_to_terminal", {
+            terminalId: id,
+            data: data,
+          });
+        }
       });
 
       // Handle user input - store disposable for cleanup
@@ -276,22 +326,55 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
         // Register new handlers
         session.unlisten = unlisten;
-        session.onDataDisposable = term.onData(async (data) => {
-          if (id) {
-            await invoke("write_to_terminal", {
+        session.onDataDisposable = onDataDisposable;
+
+        // Now that the new listener is attached, clean up the old pending listener
+        // This ensures no events are lost during reconnection
+        if (session.pendingUnlisten) {
+          session.pendingUnlisten();
+          delete session.pendingUnlisten;
+        }
+
+        // Resume backend output now that new listener is attached
+        // This flushes any buffered output during reconnection
+        if (reuseId) {
+          try {
+            const bufferedCount = await invoke("resume_terminal_output", {
               terminalId: id,
-              data: data,
             });
+            if (bufferedCount > 0) {
+              console.log(
+                `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
+              );
+            }
+          } catch (err) {
+            console.warn("Failed to resume terminal output:", err);
           }
-        });
+        }
 
         // Clear the reuse flag
         delete session.reuseTerminalId;
+      } else {
+        // Session doesn't exist (shouldn't happen, but handle gracefully)
+        // Clean up the handlers we just created since we can't store them
+        console.warn("⚠️ Terminal session not found, cleaning up handlers");
+        if (unlisten) unlisten();
+        if (onDataDisposable) onDataDisposable.dispose();
+        throw new Error("Terminal session not found");
       }
 
       return id;
     } catch (error) {
       console.error("Failed to initialize terminal:", error);
+
+      // Clean up any listeners that were created before the error
+      if (unlisten) {
+        unlisten();
+      }
+      if (onDataDisposable) {
+        onDataDisposable.dispose();
+      }
+
       term.writeln(`\r\n✗ Error: ${error}`);
       setConnected(false);
       // Fall back to simulated terminal

@@ -118,6 +118,8 @@ fn main() {
             terminal::write_to_terminal,
             terminal::resize_terminal,
             terminal::close_terminal,
+            terminal::pause_terminal_output,
+            terminal::resume_terminal_output,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
