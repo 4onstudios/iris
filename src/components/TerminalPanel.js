@@ -280,7 +280,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       console.log("🚀 Initializing terminal with workingDir:", workingDir);
 
       // Check if we should reuse an existing backend terminal session
-      const sessionKey = workingDir || "default";
+      const sessionKey = workingDir;
       const existingSession = terminalSessions.get(sessionKey);
       const reuseId = existingSession?.reuseTerminalId;
 
