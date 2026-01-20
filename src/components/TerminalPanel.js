@@ -1,60 +1,680 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import { Terminal } from "xterm";
+import { FitAddon } from "xterm-addon-fit";
+import { WebLinksAddon } from "xterm-addon-web-links";
+import { invoke } from "@tauri-apps/api/tauri";
+import { listen } from "@tauri-apps/api/event";
+import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
+import { fileSystem } from "../library/tauri";
+import { Folder, Warning } from "./icons";
+import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
+import "../styles/TerminalSecurity.css";
+
+// Global terminal session manager - keeps terminals alive across component mounts
+const terminalSessions = new Map();
+const terminalCreationLocks = new Map();
 
 const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [history, setHistory] = useState([]);
   const [currentInput, setCurrentInput] = useState("");
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
-  const [currentDir, setCurrentDir] = useState("~/iris");
+  const [currentDir, setCurrentDir] = useState("");
+  const [connected, setConnected] = useState(false);
+  const [useRealTerminal, setUseRealTerminal] = useState(true);
+  const [workingDir, setWorkingDir] = useState(null);
+  const workingDirRef = useRef(workingDir);
+  const [workspaceError, setWorkspaceError] = useState(null);
+  const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
+    () => {
+      return (
+        localStorage.getItem("terminalSecurityWarningDismissed") === "true"
+      );
+    },
+  );
+
   const terminalEndRef = useRef(null);
   const inputRef = useRef(null);
+  const terminalRef = useRef(null);
+  const xtermRef = useRef(null);
+  const fitAddonRef = useRef(null);
   const { logs } = useObservability();
 
-  useEffect(() => {
-    // Add welcome message
-    if (history.length === 0) {
-      addOutput("Welcome to Iris Terminal", "system");
-      addOutput("Type 'help' for available commands", "system");
-    }
+  // Dismiss security warning helper
+  const dismissSecurityWarning = useCallback(() => {
+    setSecurityWarningDismissed(true);
+    localStorage.setItem("terminalSecurityWarningDismissed", "true");
   }, []);
 
-  useEffect(() => {
-    // Auto-scroll to bottom
-    if (terminalEndRef.current) {
-      terminalEndRef.current.scrollIntoView({ behavior: "smooth" });
-    }
-  }, [history]);
+  // Security warning modal ref for focus trapping
+  const securityModalRef = useRef(null);
 
+  // Handle ESC key to dismiss security warning
   useEffect(() => {
-    // Focus input when terminal opens
-    if (isOpen && inputRef.current) {
-      inputRef.current.focus();
-    }
-  }, [isOpen]);
+    if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
 
-  const addOutput = (content, type = "output") => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        dismissSecurityWarning();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    securityWarningDismissed,
+    useRealTerminal,
+    isOpen,
+    dismissSecurityWarning,
+  ]);
+
+  // Focus trap for security warning modal
+  useEffect(() => {
+    if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
+
+    const modal = securityModalRef.current;
+    if (!modal) return;
+
+    // Get all focusable elements within the modal
+    const focusableElements = modal.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    const firstFocusable = focusableElements[0];
+    const lastFocusable = focusableElements[focusableElements.length - 1];
+
+    // Store previously focused element to restore later
+    const previouslyFocused = document.activeElement;
+
+    // Focus the first focusable element in the modal
+    firstFocusable?.focus();
+
+    // Trap focus within modal
+    const handleTabKey = (e) => {
+      if (e.key !== "Tab") return;
+
+      if (e.shiftKey) {
+        // Shift+Tab: if on first element, move to last
+        if (document.activeElement === firstFocusable) {
+          e.preventDefault();
+          lastFocusable?.focus();
+        }
+      } else {
+        // Tab: if on last element, move to first
+        if (document.activeElement === lastFocusable) {
+          e.preventDefault();
+          firstFocusable?.focus();
+        }
+      }
+    };
+
+    modal.addEventListener("keydown", handleTabKey);
+
+    // Cleanup: restore focus when modal is dismissed
+    return () => {
+      modal.removeEventListener("keydown", handleTabKey);
+      if (previouslyFocused && previouslyFocused instanceof HTMLElement) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [securityWarningDismissed, useRealTerminal, isOpen]);
+
+  const addOutput = useCallback((content, type = "output") => {
     setHistory((prev) => [
       ...prev,
       {
         id: Date.now() + Math.random(),
         content,
-        type, // 'command', 'output', 'error', 'system'
+        type,
         timestamp: new Date(),
       },
     ]);
-  };
+  }, []);
+
+  // Initialize terminal with Tauri backend - memoized to prevent closure issues
+  const initializeTerminal = useCallback(
+    async (term) => {
+      let unlisten = null;
+      let onDataDisposable = null;
+
+      try {
+        // Use ref for guaranteed fresh working directory value
+        const currentWorkingDir = workingDirRef.current;
+
+        // Validate working directory before creating terminal
+        if (
+          !currentWorkingDir ||
+          typeof currentWorkingDir !== "string" ||
+          currentWorkingDir.trim().length === 0
+        ) {
+          throw new Error("Invalid or missing working directory");
+        }
+
+        console.log(
+          "🚀 Initializing terminal with workingDir:",
+          currentWorkingDir,
+        );
+
+        // Check if we should reuse an existing backend terminal session
+        const sessionKey = currentWorkingDir;
+        const existingSession = terminalSessions.get(sessionKey);
+        const reuseId = existingSession?.reuseTerminalId;
+
+        let id;
+        if (reuseId) {
+          // Reconnect to existing backend session
+          console.log("🔌 Reconnecting to existing backend terminal:", reuseId);
+          id = reuseId;
+
+          // Clear the reuse flag immediately after consuming it to prevent reuse on subsequent reconnections
+          // This ensures the flag is cleared even if resume_terminal_output fails or is never called
+          delete existingSession.reuseTerminalId;
+
+          term.writeln("✓ Terminal reconnected");
+        } else {
+          // Create new terminal session via Tauri with workspace path
+          id = await invoke("create_terminal", {
+            workingDir: currentWorkingDir,
+          });
+          term.writeln("✓ Terminal ready");
+          term.writeln("⚠️  Warning: Full shell access enabled");
+        }
+
+        setConnected(true);
+
+        // Listen for terminal output from Rust
+        unlisten = await listen(`terminal-output-${id}`, (event) => {
+          term.write(event.payload);
+        });
+
+        // Create onData handler for user input
+        onDataDisposable = term.onData(async (data) => {
+          if (id) {
+            await invoke("write_to_terminal", {
+              terminalId: id,
+              data: data,
+            });
+          }
+        });
+
+        // Handle user input - store disposable for cleanup
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          // Clean up old handlers if they exist
+          if (session.unlisten) {
+            session.unlisten();
+          }
+          if (session.onDataDisposable) {
+            session.onDataDisposable.dispose();
+          }
+
+          // Register new handlers
+          session.unlisten = unlisten;
+          session.onDataDisposable = onDataDisposable;
+
+          // Now that the new listener is attached, clean up the old pending listener
+          // This ensures no events are lost during reconnection
+          if (session.pendingUnlisten) {
+            session.pendingUnlisten();
+            delete session.pendingUnlisten;
+          }
+
+          // Resume backend output now that new listener is attached
+          // This flushes any buffered output during reconnection
+          if (reuseId) {
+            try {
+              const bufferedCount = await invoke("resume_terminal_output", {
+                terminalId: id,
+              });
+              if (bufferedCount > 0) {
+                console.log(
+                  `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
+                );
+              }
+            } catch (err) {
+              console.warn("Failed to resume terminal output:", err);
+            }
+          }
+
+          // Note: reuseTerminalId flag was already cleared when consumed
+        } else {
+          // Session doesn't exist (shouldn't happen, but handle gracefully)
+          // Clean up the handlers we just created since we can't store them
+          console.warn("⚠️ Terminal session not found, cleaning up handlers");
+          if (unlisten) unlisten();
+          if (onDataDisposable) onDataDisposable.dispose();
+          throw new Error("Terminal session not found");
+        }
+
+        return id;
+      } catch (error) {
+        console.error("Failed to initialize terminal:", error);
+
+        // Clean up any listeners that were created before the error
+        if (unlisten) {
+          unlisten();
+        }
+        if (onDataDisposable) {
+          onDataDisposable.dispose();
+        }
+
+        term.writeln(`\r\n✗ Error: ${error}`);
+        setConnected(false);
+
+        // Dispose the xterm instance before falling back to simulated mode
+        // This prevents leaving orphaned DOM elements and memory leaks
+        // Note: This cleanup happens within the Promise.race catch block,
+        // which occurs before the creation lock is released, preventing concurrent access
+        const sessionKey = workingDirRef.current || "default";
+
+        // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
+        try {
+          const session = terminalSessions.get(sessionKey);
+          if (session) {
+            if (session.pendingUnlisten) session.pendingUnlisten();
+            terminalSessions.delete(sessionKey);
+          }
+          term.dispose();
+          xtermRef.current = null;
+          fitAddonRef.current = null;
+        } catch (disposeError) {
+          console.error("Error during terminal disposal:", disposeError);
+          // Continue to fallback even if disposal fails
+        }
+
+        // Fall back to simulated terminal
+        setUseRealTerminal(false);
+        addOutput("Real terminal unavailable, using simulated mode", "system");
+        return null;
+      }
+    },
+    [addOutput],
+  ); // workingDirRef.current is accessed directly, no need in deps
+
+  // Helper function to cleanup terminal session
+  const cleanupTerminalSession = useCallback(async (sessionKey) => {
+    const session = terminalSessions.get(sessionKey);
+    if (session) {
+      // Clean up event handlers first
+      if (session.unlisten) session.unlisten();
+      if (session.onDataDisposable) session.onDataDisposable.dispose();
+      if (session.pendingUnlisten) session.pendingUnlisten();
+
+      // Dispose xterm.js resources to prevent memory leaks
+      if (session.term) {
+        session.term.dispose();
+      }
+
+      // Close backend terminal and wait for completion
+      if (session.terminalId) {
+        try {
+          await invoke("close_terminal", {
+            terminalId: session.terminalId,
+          });
+          console.log("✓ Backend terminal closed:", session.terminalId);
+        } catch (error) {
+          console.error("Failed to close backend terminal:", error);
+        }
+      }
+
+      // Remove session from map after backend cleanup completes
+      terminalSessions.delete(sessionKey);
+      console.log("🧹 Cleaned up terminal session:", sessionKey);
+    }
+  }, []);
+
+  // Get workspace path on mount and when it changes
+  useEffect(() => {
+    const validateAndSetPath = async (path) => {
+      // Basic type validation
+      if (typeof path !== "string" || path.trim().length === 0) {
+        console.error("❌ Invalid working directory path:", path);
+        setWorkspaceError("Invalid workspace directory path");
+        addOutput("Error: Invalid workspace directory", "error");
+        return;
+      }
+
+      // Check if path is absolute using Tauri's cross-platform path API
+      // Handles Unix paths (/path), Windows drive letters (C:\path), and UNC paths (\\server\share)
+      const pathIsAbsolute = await isAbsolute(path);
+      if (!pathIsAbsolute) {
+        console.error("❌ Working directory must be an absolute path:", path);
+        setWorkspaceError("Working directory must be an absolute path");
+        addOutput("Error: Working directory must be an absolute path", "error");
+        return;
+      }
+
+      // Verify directory exists using Tauri fs API
+      try {
+        const exists = await fileSystem.exists(path);
+        if (!exists) {
+          console.error("❌ Working directory does not exist:", path);
+          setWorkspaceError(`Directory not found: ${path}`);
+          addOutput(`Error: Directory not found: ${path}`, "error");
+          return;
+        }
+      } catch (err) {
+        // If we can't check existence, log warning but proceed
+        // The backend will do final validation
+        console.warn("⚠️ Could not verify directory existence:", err);
+      }
+
+      // All validations passed
+      setWorkingDir(path);
+      workingDirRef.current = path;
+      setCurrentDir(path);
+      setWorkspaceError(null);
+    };
+
+    const path = localStorage.getItem("tauriDirectoryPath");
+    console.log("📂 Terminal workingDir from localStorage:", path);
+    if (path) {
+      validateAndSetPath(path);
+    } else {
+      console.warn("⚠️ No workspace directory set");
+      setWorkspaceError(
+        "No workspace directory selected. Please open a folder to use the terminal.",
+      );
+    }
+  }, [isOpen, addOutput]);
+
+  // Initialize xterm.js when using real terminal
+  useEffect(() => {
+    if (!isOpen || !useRealTerminal || !terminalRef.current) return;
+
+    // Track if component is mounted to prevent setState on unmounted component
+    let isMounted = true;
+
+    // Wait for workingDir to be loaded before initializing terminal
+    if (workingDir === null) {
+      console.log("⏳ Waiting for workingDir to be loaded...");
+      return;
+    }
+
+    // Check if we have an existing session for this workspace
+    const sessionKey = workingDir || "default";
+    const existingSession = terminalSessions.get(sessionKey);
+
+    if (existingSession) {
+      // Check if terminal is already attached to current container
+      if (existingSession.currentContainer === terminalRef.current) {
+        // Terminal already attached to this container - just reuse it
+        const { term, fitAddon } = existingSession;
+
+        fitAddon.fit();
+        xtermRef.current = term;
+        fitAddonRef.current = fitAddon;
+        setConnected(true);
+        return;
+      }
+
+      // Different container - dispose old terminal and create new one
+      // This prevents xterm.js internal state issues with reattachment
+      const { term, onDataDisposable, terminalId } = existingSession;
+
+      // Pause backend output before disposing frontend listener
+      // This ensures no events are lost during reconnection
+      if (terminalId) {
+        invoke("pause_terminal_output", { terminalId }).catch((err) => {
+          console.warn("Failed to pause terminal output:", err);
+        });
+      }
+
+      // IMPORTANT: Keep the old event listener alive until the new one is attached
+      // This prevents losing events during the reconnection window
+      // The unlisten function will be stored in pendingUnlisten and cleaned up
+      // after the new listener is registered in initializeTerminal
+      const pendingUnlisten = existingSession.unlisten;
+
+      // Clean up old terminal instance (but NOT the event listener yet)
+      if (onDataDisposable) onDataDisposable.dispose();
+      term.dispose();
+
+      // Keep the backend terminal session alive by not calling close_terminal
+      // We'll create a new xterm instance and reconnect to the existing backend session
+      console.log(
+        "🔄 Creating new xterm instance for existing backend session",
+      );
+
+      // Clear the session so we create a new frontend terminal below
+      // but preserve the terminalId to reconnect and pendingUnlisten for cleanup
+      terminalSessions.set(sessionKey, {
+        ...existingSession,
+        term: null,
+        fitAddon: null,
+        currentContainer: null,
+        onDataDisposable: null,
+        unlisten: null,
+        reuseTerminalId: terminalId, // Mark for reuse
+        pendingUnlisten: pendingUnlisten, // Keep old listener until new one is ready
+      });
+    }
+
+    // Prevent race condition - check if creation is in progress
+    if (terminalCreationLocks.get(sessionKey)) {
+      console.log("⏳ Terminal creation in progress:", sessionKey);
+      return;
+    }
+    terminalCreationLocks.set(sessionKey, true);
+
+    // Initialize xterm.js
+    const term = new Terminal({
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
+      theme: {
+        background: "#1e1e1e",
+        foreground: "#d4d4d4",
+        cursor: "#ffffff",
+        selection: "#264f78",
+        black: "#000000",
+        red: "#cd3131",
+        green: "#0dbc79",
+        yellow: "#e5e510",
+        blue: "#2472c8",
+        magenta: "#bc3fbc",
+        cyan: "#11a8cd",
+        white: "#e5e5e5",
+        brightBlack: "#666666",
+        brightRed: "#f14c4c",
+        brightGreen: "#23d18b",
+        brightYellow: "#f5f543",
+        brightBlue: "#3b8eea",
+        brightMagenta: "#d670d6",
+        brightCyan: "#29b8db",
+        brightWhite: "#e5e5e5",
+      },
+      allowProposedApi: true,
+    });
+
+    // Add addons
+    const fitAddon = new FitAddon();
+    const webLinksAddon = new WebLinksAddon();
+
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+
+    fitAddonRef.current = fitAddon;
+    xtermRef.current = term;
+
+    // Store session globally with all fields explicitly initialized
+    // This prevents partially initialized state if initializeTerminal fails
+    terminalSessions.set(sessionKey, {
+      term,
+      fitAddon,
+      terminalId: null,
+      currentContainer: terminalRef.current,
+      onDataDisposable: null,
+      unlisten: null,
+      pendingUnlisten: null,
+    });
+
+    // Open terminal
+    term.open(terminalRef.current);
+    fitAddon.fit();
+
+    // Initialize Tauri terminal with timeout protection
+    const initTimeout = 30000; // 30 second timeout
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(
+        () => reject(new Error("Terminal initialization timed out after 30s")),
+        initTimeout,
+      );
+    });
+
+    Promise.race([initializeTerminal(term), timeoutPromise])
+      .then((id) => {
+        // Check if component is still mounted before updating state
+        if (!isMounted) {
+          console.log("⚠️ Terminal initialized after unmount, ignoring result");
+          return;
+        }
+
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          session.terminalId = id;
+        }
+      })
+      .catch((error) => {
+        // Check if component is still mounted before updating state
+        if (!isMounted) {
+          console.log("⚠️ Terminal error after unmount, ignoring");
+          return;
+        }
+
+        console.error("Terminal initialization failed, cleaning up:", error);
+
+        // Clean up the orphaned xterm instance and session
+        // Keep creation lock held during cleanup to prevent concurrent access
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          // Clean up event handlers
+          if (session.unlisten) session.unlisten();
+          if (session.onDataDisposable) session.onDataDisposable.dispose();
+          if (session.pendingUnlisten) session.pendingUnlisten();
+
+          // Dispose the xterm instance
+          if (session.term) {
+            session.term.dispose();
+          }
+
+          // Remove the session to prevent orphaned entries
+          terminalSessions.delete(sessionKey);
+        }
+
+        // Clear refs since terminal is disposed
+        xtermRef.current = null;
+        fitAddonRef.current = null;
+
+        // Release creation lock after cleanup is complete
+        terminalCreationLocks.delete(sessionKey);
+      })
+      .then((result) => {
+        // Release creation lock on success
+        terminalCreationLocks.delete(sessionKey);
+        return result;
+      });
+
+    // Handle resize
+    const handleResize = () => {
+      fitAddon.fit();
+      const session = terminalSessions.get(sessionKey);
+      if (session && session.terminalId) {
+        invoke("resize_terminal", {
+          terminalId: session.terminalId,
+          rows: term.rows,
+          cols: term.cols,
+        }).catch(console.error);
+      }
+    };
+
+    window.addEventListener("resize", handleResize);
+
+    // Cleanup
+    return () => {
+      // Mark component as unmounted to prevent async operations from updating state
+      isMounted = false;
+
+      window.removeEventListener("resize", handleResize);
+      // Keep terminal alive but mark container as detached
+      const session = terminalSessions.get(sessionKey);
+      if (session) {
+        session.currentContainer = null;
+        // Don't dispose handlers on unmount - keep them for reuse
+      }
+    };
+    // Note: addOutput and initializeTerminal are memoized with useCallback and stable
+  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal]);
+
+  // Update working dir when workspace changes
+  useEffect(() => {
+    const handleStorageChange = () => {
+      const path = localStorage.getItem("tauriDirectoryPath");
+      // Use ref for guaranteed fresh value (avoids stale closure)
+      const currentWorkingDir = workingDirRef.current;
+      if (path && path !== currentWorkingDir) {
+        console.log("🔄 Workspace changed to:", path);
+
+        // Capture old working directory from ref (guaranteed fresh)
+        const oldWorkingDir = currentWorkingDir;
+
+        // Close terminal panel when workspace changes (only if currently open)
+        if (isOpen) {
+          onClose();
+        }
+
+        setWorkingDir(path);
+        workingDirRef.current = path;
+        setCurrentDir(path);
+
+        // Clear old terminal session using captured old value
+        const oldSessionKey = oldWorkingDir || "default";
+        cleanupTerminalSession(oldSessionKey).catch((err) =>
+          console.error("Cleanup error during workspace change:", err),
+        );
+      }
+    };
+
+    // Listen for cross-tab storage changes
+    window.addEventListener("storage", handleStorageChange);
+
+    // Listen for same-tab workspace changes via custom event (efficient, immediate response)
+    window.addEventListener("workspaceChanged", handleStorageChange);
+
+    return () => {
+      window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener("workspaceChanged", handleStorageChange);
+    };
+  }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
+
+  // Simulated terminal functions (fallback)
+  useEffect(() => {
+    if (!useRealTerminal && history.length === 0) {
+      addOutput("Welcome to Iris Terminal", "system");
+      addOutput("Type 'help' for available commands", "system");
+    }
+  }, [useRealTerminal, addOutput, history.length]);
+
+  useEffect(() => {
+    if (!useRealTerminal && terminalEndRef.current) {
+      terminalEndRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [history, useRealTerminal]);
+
+  useEffect(() => {
+    if (!useRealTerminal && isOpen && inputRef.current) {
+      inputRef.current.focus();
+    }
+  }, [isOpen, useRealTerminal]);
 
   const executeCommand = (command) => {
     if (!command.trim()) return;
 
-    // Add command to history
     addOutput(`${currentDir} $ ${command}`, "command");
     setCommandHistory((prev) => [...prev, command]);
     setHistoryIndex(-1);
 
-    // Parse and execute command
     const [cmd, ...args] = command.trim().split(" ");
 
     switch (cmd.toLowerCase()) {
@@ -68,6 +688,11 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         addOutput("  pwd      - Print working directory", "output");
         addOutput("  echo     - Echo text", "output");
         addOutput("  logs     - Show observability logs", "output");
+        addOutput("  real     - Switch to real terminal", "output");
+        break;
+
+      case "real":
+        setUseRealTerminal(true);
         break;
 
       case "clear":
@@ -81,7 +706,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       case "ls":
         addOutput(
           "src/  public/  node_modules/  package.json  README.md",
-          "output"
+          "output",
         );
         break;
 
@@ -126,7 +751,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           logs.slice(-10).forEach((log) => {
             addOutput(
               `[${log.level}] ${log.message}`,
-              log.level === "error" ? "error" : "output"
+              log.level === "error" ? "error" : "output",
             );
           });
         } else {
@@ -197,6 +822,14 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     }
   };
 
+  const handleClear = () => {
+    if (useRealTerminal && xtermRef.current) {
+      xtermRef.current.clear();
+    } else {
+      setHistory([]);
+    }
+  };
+
   if (!isOpen) return null;
 
   return (
@@ -205,14 +838,39 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         <div className="terminal-tabs">
           <div className="terminal-tab active">
             <span className="terminal-icon">$</span>
-            <span className="terminal-tab-name">bash</span>
+            <span className="terminal-tab-name">
+              {useRealTerminal ? `Terminal ${connected ? "●" : "○"}` : "bash"}
+            </span>
           </div>
         </div>
         <div className="terminal-controls">
+          {!useRealTerminal && (
+            <button
+              className="terminal-control-btn"
+              title="Switch to Real Terminal"
+              onClick={() => setUseRealTerminal(true)}
+            >
+              ⚡
+            </button>
+          )}
+          {useRealTerminal && (
+            <button
+              className="terminal-control-btn"
+              title="Switch to Simulated Terminal"
+              onClick={async () => {
+                // Cleanup real terminal session before switching to simulated mode
+                const sessionKey = workingDir || "default";
+                await cleanupTerminalSession(sessionKey);
+                setUseRealTerminal(false);
+              }}
+            >
+              📝
+            </button>
+          )}
           <button
             className="terminal-control-btn"
             title="Clear"
-            onClick={() => setHistory([])}
+            onClick={handleClear}
           >
             ⟳
           </button>
@@ -234,29 +892,83 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       </div>
 
       <div className="terminal-content">
-        <div className="terminal-output">
-          {history.map((entry) => (
-            <div key={entry.id} className={getOutputClass(entry.type)}>
-              {entry.content}
+        {!securityWarningDismissed && useRealTerminal && (
+          <div
+            ref={securityModalRef}
+            className="terminal-security-warning"
+            role="dialog"
+            aria-labelledby="security-warning-title"
+            aria-describedby="security-warning-description"
+            aria-modal="true"
+          >
+            <div className="security-warning-header">
+              <span className="security-warning-icon" aria-hidden="true">
+                <Warning width={24} height={24} color="#f59e0b" />
+              </span>
+              <strong id="security-warning-title">Security Notice</strong>
             </div>
-          ))}
-          <div ref={terminalEndRef} />
-        </div>
+            <p id="security-warning-description">
+              This terminal provides full shell access with your user
+              permissions. Only execute commands from trusted sources.
+            </p>
+            <div className="security-warning-actions">
+              <span
+                className="security-warning-hint"
+                aria-label="Keyboard shortcut: Press Escape key to dismiss"
+              >
+                Press ESC to dismiss
+              </span>
+              <button
+                className="security-warning-btn primary"
+                onClick={dismissSecurityWarning}
+                aria-label="I understand the security risks and want to proceed"
+              >
+                I Understand
+              </button>
+            </div>
+          </div>
+        )}
+        {useRealTerminal ? (
+          workspaceError ? (
+            <div className="terminal-workspace-error">
+              <div className="workspace-error-icon">
+                <Folder width={48} height={48} />
+              </div>
+              <div className="workspace-error-message">{workspaceError}</div>
+              <div className="workspace-error-hint">
+                Use File → Open Folder to select a workspace directory.
+              </div>
+            </div>
+          ) : (
+            <div ref={terminalRef} className="terminal-xterm" />
+          )
+        ) : (
+          <>
+            <div className="terminal-output">
+              {history.map((entry) => (
+                <div key={entry.id} className={getOutputClass(entry.type)}>
+                  {entry.content}
+                </div>
+              ))}
+              <div ref={terminalEndRef} />
+            </div>
 
-        <div className="terminal-input-line">
-          <span className="terminal-prompt">{currentDir} $</span>
-          <input
-            ref={inputRef}
-            type="text"
-            className="terminal-input"
-            value={currentInput}
-            onChange={(e) => setCurrentInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Type a command..."
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </div>
+            <div className="terminal-input-line">
+              <span className="terminal-prompt">{currentDir} $</span>
+              <input
+                ref={inputRef}
+                type="text"
+                className="terminal-input"
+                value={currentInput}
+                onChange={(e) => setCurrentInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                placeholder="Type a command..."
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -82,8 +82,8 @@ const App = (props) => {
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
-      persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
-        .length > 0
+    persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
+      .length > 0
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
@@ -435,16 +435,14 @@ const App = (props) => {
           ) {
             console.log(`📝 File changed externally: ${tab.path}`);
             console.log(
-              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
-                diskContent.length
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${diskContent.length
               } chars`
             );
             console.log(
               `   First 100 chars of disk: ${diskContent.substring(0, 100)}`
             );
             console.log(
-              `   First 100 chars of memory: ${
-                currentContent?.substring(0, 100) || "undefined"
+              `   First 100 chars of memory: ${currentContent?.substring(0, 100) || "undefined"
               }`
             );
 
@@ -2111,8 +2109,7 @@ const App = (props) => {
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
-        `   fileContents[${currentFile.path}] length: ${
-          fileContents[currentFile.path]?.length || "N/A"
+        `   fileContents[${currentFile.path}] length: ${fileContents[currentFile.path]?.length || "N/A"
         }`
       );
 
@@ -2471,9 +2468,8 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${
-                  isTerminalOpen ? "with-terminal" : ""
-                }`}
+                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
+                  }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
@@ -2502,8 +2498,8 @@ const App = (props) => {
                   />
                   {/* Render DiffViewer for diff tabs */}
                   {activeTab &&
-                  activeTab.startsWith("diff://") &&
-                  diffTabs[activeTab] ? (
+                    activeTab.startsWith("diff://") &&
+                    diffTabs[activeTab] ? (
                     <DiffViewer
                       filePath={diffTabs[activeTab].filePath}
                       diffContent={diffTabs[activeTab].diffContent}

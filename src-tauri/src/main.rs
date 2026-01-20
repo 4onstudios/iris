@@ -5,6 +5,12 @@ use std::net::TcpStream;
 use std::process::Command;
 use std::time::Duration;
 
+use std::sync::{Arc, Mutex};
+
+mod terminal;
+
+use terminal::TerminalManager;
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}!", name)
@@ -105,7 +111,16 @@ fn main() {
     }
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![greet])
+        .manage(Arc::new(TerminalManager::new()))
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            terminal::create_terminal,
+            terminal::write_to_terminal,
+            terminal::resize_terminal,
+            terminal::close_terminal,
+            terminal::pause_terminal_output,
+            terminal::resume_terminal_output,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

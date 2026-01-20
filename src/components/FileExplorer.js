@@ -18,7 +18,7 @@ const FileExplorer = () => {
   const [contextMenu, setContextMenu] = useState(null);
   // Load expanded folders from localStorage
   const [expandedFolders, setExpandedFolders] = useState(() => {
-    const saved = localStorage.getItem('expandedFolders');
+    const saved = localStorage.getItem("expandedFolders");
     return saved ? new Set(JSON.parse(saved)) : new Set();
   });
   const [selectedFile, setSelectedFile] = useState(null);
@@ -114,7 +114,7 @@ const FileExplorer = () => {
           if (permission === "granted") {
             console.log(
               "✅ Permission granted, restoring folder:",
-              dirHandle.name
+              dirHandle.name,
             );
             setDirectoryHandle(dirHandle);
             setFileStructure({
@@ -124,7 +124,7 @@ const FileExplorer = () => {
               children: [],
             });
             // Merge saved expanded folders with root
-            const saved = localStorage.getItem('expandedFolders');
+            const saved = localStorage.getItem("expandedFolders");
             const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
             savedSet.add(dirHandle.name);
             setExpandedFolders(savedSet);
@@ -133,7 +133,7 @@ const FileExplorer = () => {
             await loadFolderFromHandle(dirHandle);
           } else {
             console.log(
-              "❌ Permission not granted - user needs to re-select folder"
+              "❌ Permission not granted - user needs to re-select folder",
             );
             // Don't request permission here as it requires user activation
             // User will need to click "Open Folder" button again
@@ -141,7 +141,7 @@ const FileExplorer = () => {
         } else {
           // Safari fallback: try to load directly
           console.log(
-            "⚠️ queryPermission not supported (Safari), attempting direct load"
+            "⚠️ queryPermission not supported (Safari), attempting direct load",
           );
           try {
             setDirectoryHandle(dirHandle);
@@ -152,7 +152,7 @@ const FileExplorer = () => {
               children: [],
             });
             // Merge saved expanded folders with root
-            const saved = localStorage.getItem('expandedFolders');
+            const saved = localStorage.getItem("expandedFolders");
             const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
             savedSet.add(dirHandle.name);
             setExpandedFolders(savedSet);
@@ -161,7 +161,7 @@ const FileExplorer = () => {
             await loadFolderFromHandle(dirHandle);
           } catch (loadErr) {
             console.log(
-              "❌ Safari: Cannot restore previous folder, user needs to re-select"
+              "❌ Safari: Cannot restore previous folder, user needs to re-select",
             );
             console.error(loadErr);
           }
@@ -195,6 +195,9 @@ const FileExplorer = () => {
       setIsLoading(true);
       setLoadingMessage(`Scanning "${folderPath}"...`);
       setDirectoryPath(folderPath);
+
+      // Clear file handle cache for new workspace
+      setFileHandleCache({});
 
       let fileCount = 0;
       let folderCount = 0;
@@ -241,7 +244,7 @@ const FileExplorer = () => {
 
               if ((folderCount + fileCount) % 100 === 0) {
                 setLoadingMessage(
-                  `Scanning...\n${folderCount} folders, ${fileCount} files`
+                  `Scanning...\n${folderCount} folders, ${fileCount} files`,
                 );
               }
             } else {
@@ -257,7 +260,7 @@ const FileExplorer = () => {
 
               if ((folderCount + fileCount) % 100 === 0) {
                 setLoadingMessage(
-                  `Scanning...\n${folderCount} folders, ${fileCount} files`
+                  `Scanning...\n${folderCount} folders, ${fileCount} files`,
                 );
               }
             }
@@ -303,15 +306,23 @@ const FileExplorer = () => {
       window.tauriWorkspaceStructure = rootStructure;
 
       // Merge saved expanded folders with root
-      const saved = localStorage.getItem('expandedFolders');
+      const saved = localStorage.getItem("expandedFolders");
       const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
       savedSet.add(folderPath);
       setExpandedFolders(savedSet);
       setLoadingMessage(
-        `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
+        `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`,
       );
 
       localStorage.setItem("tauriDirectoryPath", folderPath);
+
+      // Dispatch custom event for same-tab components (more efficient than polling)
+      window.dispatchEvent(
+        new CustomEvent("workspaceChanged", {
+          detail: { path: folderPath },
+        }),
+      );
+
       console.log("✅ Complete");
       console.groupEnd();
 
@@ -336,7 +347,7 @@ const FileExplorer = () => {
       newExpanded.delete(path);
       setExpandedFolders(newExpanded);
       // Save to localStorage
-      localStorage.setItem('expandedFolders', JSON.stringify([...newExpanded]));
+      localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
       console.groupEnd();
       return;
     }
@@ -345,7 +356,7 @@ const FileExplorer = () => {
     newExpanded.add(path);
     setExpandedFolders(newExpanded);
     // Save to localStorage
-    localStorage.setItem('expandedFolders', JSON.stringify([...newExpanded]));
+    localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
 
     // Find folder
     const findFolder = (node, targetPath) => {
@@ -502,7 +513,7 @@ const FileExplorer = () => {
             console.log(
               `   Content identity: ${typeof content} (${
                 content.constructor.name
-              })`
+              })`,
             );
           }
 
@@ -597,7 +608,7 @@ const FileExplorer = () => {
                 // Retry getting the file handle with restored directory handle
                 fileHandle = await getFileHandleFromPath(
                   restoredHandle,
-                  file.path
+                  file.path,
                 );
                 const fileData = await fileHandle.getFile();
 
@@ -606,7 +617,7 @@ const FileExplorer = () => {
                 } else {
                   content = await fileData.text();
                   console.log(
-                    `✅ Read ${content.length} chars after restoration`
+                    `✅ Read ${content.length} chars after restoration`,
                   );
                 }
 
@@ -624,7 +635,7 @@ const FileExplorer = () => {
           } catch (restorationError) {
             console.error("❌ Restoration failed:", restorationError);
             alert(
-              `File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`
+              `File not found: ${file.name}\n\nThis can happen after restarting the app. Please reopen the folder to refresh file access.`,
             );
             return;
           }
@@ -680,7 +691,7 @@ const FileExplorer = () => {
       console.error("❌ Error:", err);
       if (err.message.includes("not found") || err.message.includes("handle")) {
         alert(
-          `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`
+          `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`,
         );
       } else {
         alert(`Error: ${err.message}`);
@@ -759,6 +770,8 @@ const FileExplorer = () => {
         window.workspaceStructure = null;
         window.directoryHandle = null;
         setFileStructure(null);
+        // Clear file handle cache for new workspace
+        setFileHandleCache({});
       }
 
       await saveDirectoryHandle(dirHandle);
@@ -781,6 +794,9 @@ const FileExplorer = () => {
     setIsLoading(true);
     setLoadingMessage(`Scanning "${dirHandle.name}"...`);
     setDirectoryHandle(dirHandle);
+
+    // Clear file handle cache for new workspace
+    setFileHandleCache({});
 
     updateWorkspace(`/workspace/${dirHandle.name}`, dirHandle.name);
 
@@ -850,13 +866,13 @@ const FileExplorer = () => {
 
     setFileStructure(rootStructure);
     // Merge saved expanded folders with root
-    const saved = localStorage.getItem('expandedFolders');
+    const saved = localStorage.getItem("expandedFolders");
     const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
     savedSet.add(rootStructure.path);
     setExpandedFolders(savedSet);
 
     setLoadingMessage(
-      `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`
+      `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`,
     );
 
     setTimeout(() => setIsLoading(false), 1200);

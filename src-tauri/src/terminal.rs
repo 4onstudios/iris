@@ -1,0 +1,698 @@
+use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use std::collections::{HashMap, VecDeque};
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use std::thread;
+use tauri::Window;
+use uuid::Uuid;
+
+//
+// Memory Ordering Strategy:
+//
+// This module uses atomic operations with the following memory ordering semantics:
+//
+// 1. SeqCst (Sequential Consistency) for stop_flag:
+//    - Used for shutdown coordination between close() and reader thread
+//    - Strongest ordering guarantees all threads see the same order of changes
+//    - Performance impact is negligible for infrequent shutdown operations
+//
+// 2. Release/Acquire for paused flag:
+//    - Release in pause_output/resume_output ensures buffer operations complete
+//      before reader thread sees the flag change
+//    - Acquire in reader thread ensures it sees buffer state from before the flag change
+//    - Creates a happens-before relationship for buffer flush synchronization
+//    - More efficient than SeqCst for this high-frequency operation
+//
+// These orderings prevent data races and ensure correct synchronization while
+// maintaining good performance for the terminal output pipeline.
+//
+
+/// Initial PTY height in rows (lines).
+/// Standard VT100 terminal height - commonly supported fallback size.
+/// Frontend typically resizes PTY after initialization based on actual window size.
+const DEFAULT_PTY_ROWS: u16 = 24;
+
+/// Initial PTY width in columns (characters).
+/// Standard VT100 terminal width - commonly supported fallback size.
+/// Frontend typically resizes PTY after initialization based on actual window size.
+const DEFAULT_PTY_COLS: u16 = 80;
+
+/// Buffer size for reading PTY output in bytes.
+/// 8KB balances memory usage with I/O efficiency - reduces system calls
+/// while keeping memory overhead reasonable. Multiple of standard Unix page size (4KB).
+const PTY_READ_BUFFER_SIZE: usize = 8192;
+
+/// Maximum number of output chunks to buffer during reconnection.
+/// Prevents unbounded memory growth if frontend fails to reconnect.
+const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
+
+/// Represents an active terminal session with a PTY (pseudo-terminal).
+///
+/// Each session maintains its own shell process, reader thread for output,
+/// and writer for input. Sessions persist until explicitly closed via
+/// [`TerminalManager::close`].
+///
+/// # Thread Safety
+///
+/// The session's writer and child process are wrapped in `Arc<Mutex<...>>`
+/// to allow safe concurrent access from multiple threads.
+pub struct TerminalSession {
+    /// The PTY pair (master/slave) for terminal I/O
+    pty_pair: PtyPair,
+    /// The spawned shell process (wrapped for thread-safe access)
+    child: Arc<Mutex<Box<dyn portable_pty::Child + Send>>>,
+    /// Writer to send input to the terminal (wrapped for thread-safe access)
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    /// Flag to signal the reader thread to stop
+    stop_flag: Arc<AtomicBool>,
+    /// Flag to pause output emission during frontend reconnection
+    paused: Arc<AtomicBool>,
+    /// Buffer for output received while paused
+    output_buffer: Arc<Mutex<VecDeque<String>>>,
+    /// The window to emit events to (for flushing buffered output)
+    window: Window,
+    /// The terminal ID (for event naming)
+    terminal_id_for_flush: String,
+    /// Handle to the reader thread for proper cleanup and verification
+    reader_thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+}
+
+/// Manages multiple terminal sessions for the application.
+///
+/// The `TerminalManager` is responsible for creating, tracking, and cleaning up
+/// terminal sessions. Each session is identified by a unique UUID string.
+///
+/// # Session Persistence
+///
+/// Terminal sessions persist across method calls until explicitly closed.
+/// This allows the frontend to reconnect to existing sessions after
+/// component remounts.
+///
+/// # Thread Safety
+///
+/// The manager uses `Arc<Mutex<...>>` internally, making it safe to share
+/// across threads and Tauri command handlers.
+///
+/// # Example
+///
+/// ```ignore
+/// let manager = TerminalManager::new();
+/// let id = manager.create_session(window, Some("/home/user".to_string()))?;
+/// manager.write(&id, "ls -la\n")?;
+/// manager.close(&id)?;
+/// ```
+pub struct TerminalManager {
+    sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
+}
+
+impl TerminalManager {
+    /// Creates a new `TerminalManager` with no active sessions.
+    pub fn new() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Creates a new terminal session with an interactive shell.
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - The Tauri window to emit terminal output events to
+    /// * `working_dir` - Optional working directory for the shell. If `None`,
+    ///   the shell starts in its default directory.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(terminal_id)` with a UUID string identifying the session,
+    /// or `Err` with an error message if creation fails.
+    ///
+    /// # Security
+    ///
+    /// The `working_dir` parameter is validated to prevent path traversal attacks:
+    /// - Must be an absolute path
+    /// - Must not contain null bytes
+    /// - Must exist and be a directory
+    /// - Symlinks are resolved via canonicalization
+    ///
+    /// # Events
+    ///
+    /// Terminal output is emitted to the window via events named
+    /// `terminal-output-{terminal_id}`.
+    pub fn create_session(
+        &self,
+        window: Window,
+        working_dir: Option<String>,
+    ) -> Result<String, String> {
+        let pty_system = native_pty_system();
+
+        // Create PTY
+        let pty_pair = pty_system
+            .openpty(PtySize {
+                rows: DEFAULT_PTY_ROWS,
+                cols: DEFAULT_PTY_COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
+            .map_err(|e| e.to_string())?;
+
+        // Determine shell command
+        let mut cmd = if cfg!(target_os = "windows") {
+            CommandBuilder::new("powershell.exe")
+        } else if cfg!(target_os = "macos") {
+            CommandBuilder::new("zsh")
+        } else {
+            CommandBuilder::new("bash")
+        };
+
+        // Set working directory with validation
+        if let Some(dir) = working_dir {
+            // Check for null bytes which could truncate the path
+            if dir.contains('\0') {
+                return Err("Invalid working directory: contains null bytes".to_string());
+            }
+
+            // Validate path to prevent traversal attacks
+            let path = Path::new(&dir);
+
+            // Must be an absolute path
+            if !path.is_absolute() {
+                return Err("Invalid working directory: must be an absolute path".to_string());
+            }
+
+            // Verify directory exists before canonicalizing
+            if !path.exists() {
+                return Err(format!("Working directory does not exist: {}", dir));
+            }
+
+            if !path.is_dir() {
+                return Err(format!("Working directory is not a directory: {}", dir));
+            }
+
+            // Canonicalize to resolve symlinks and relative components
+            // This prevents symlink-based escapes
+            let canonical_path = path
+                .canonicalize()
+                .map_err(|e| format!("Failed to resolve working directory path: {}", e))?;
+
+            // Ensure the canonical path is still absolute (paranoia check)
+            if !canonical_path.is_absolute() {
+                return Err("Invalid working directory: resolved path is not absolute".to_string());
+            }
+
+            println!(
+                "🔧 Setting terminal working directory to: {:?}",
+                canonical_path
+            );
+            cmd.cwd(canonical_path);
+        } else {
+            println!("⚠️ No working directory provided, using default");
+        }
+
+        // Spawn child process
+        let child = pty_pair
+            .slave
+            .spawn_command(cmd)
+            .map_err(|e| e.to_string())?;
+
+        let terminal_id = Uuid::new_v4().to_string();
+
+        // Clone for thread
+        let terminal_id_clone = terminal_id.clone();
+        let window_clone = window.clone();
+        let mut reader = pty_pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| e.to_string())?;
+
+        // Take writer once and store it before creating the session
+        let writer = pty_pair.master.take_writer().map_err(|e| e.to_string())?;
+        let writer = Arc::new(Mutex::new(writer));
+
+        // Create stop flag for thread cleanup
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let stop_flag_clone = stop_flag.clone();
+
+        // Create pause flag and output buffer for reconnection handling
+        let paused = Arc::new(AtomicBool::new(false));
+        let paused_clone = paused.clone();
+        let output_buffer: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let output_buffer_clone = output_buffer.clone();
+
+        // Spawn thread to read output.
+        //
+        // Note on thread termination: The read() call is blocking, so the stop_flag check
+        // only happens between reads. In normal operation, close() drops the PTY writer
+        // and kills the child process, both of which cause read() to return (EOF or error),
+        // allowing the thread to exit. However, if a process stalls with no output:
+        //
+        // Worst-case cleanup delay: Indefinite if the child process doesn't produce output
+        // and doesn't respond to termination signals. In practice:
+        // - Most processes respond to SIGTERM/SIGKILL within 1-2 seconds
+        // - PTY closure typically triggers EOF immediately
+        // - Hung processes are rare edge cases
+        //
+        // Alternative considered: Non-blocking I/O with select/poll and timeouts would
+        // enable predictable cleanup, but adds significant complexity for an edge case.
+        // The current approach prioritizes simplicity while handling 99%+ of real scenarios.
+        let reader_thread_handle = thread::spawn(move || {
+            let mut buffer = [0u8; PTY_READ_BUFFER_SIZE];
+            let mut overflow_logged = false; // Track if we've logged overflow warning
+            loop {
+                // SeqCst: Ensures all threads see the same order of stop_flag changes.
+                // Critical for shutdown coordination between close() and reader thread.
+                if stop_flag_clone.load(Ordering::SeqCst) {
+                    println!(
+                        "🛑 Terminal {} reader thread stopping (stop_flag set)",
+                        terminal_id_clone
+                    );
+                    break;
+                }
+                match reader.read(&mut buffer) {
+                    Ok(n) => {
+                        if n == 0 {
+                            println!(
+                                "📭 Terminal {} reader thread exiting (EOF - PTY closed)",
+                                terminal_id_clone
+                            );
+                            break;
+                        }
+
+                        let output = String::from_utf8_lossy(&buffer[..n]).to_string();
+
+                        // Acquire ordering: Synchronizes with Release in pause_output/resume_output.
+                        // Ensures we see the buffer flush that happened before paused was set to false.
+                        // This prevents emitting buffered output twice or losing output.
+                        if paused_clone.load(Ordering::Acquire) {
+                            // Buffer the output during reconnection
+                            if let Ok(mut buf) = output_buffer_clone.lock() {
+                                // Prevent unbounded growth
+                                if buf.len() >= MAX_OUTPUT_BUFFER_SIZE {
+                                    buf.pop_front();
+                                    // Log overflow warning once to avoid spamming
+                                    if !overflow_logged {
+                                        println!(
+                                            "⚠️ Terminal {} output buffer overflow - oldest output dropped. \
+                                            Frontend may not have reconnected in time.",
+                                            terminal_id_clone
+                                        );
+                                        overflow_logged = true;
+                                    }
+                                }
+                                buf.push_back(output);
+                            }
+                        } else {
+                            // Reset overflow flag when unpaused (frontend reconnected)
+                            overflow_logged = false;
+                            let _ = window_clone
+                                .emit(&format!("terminal-output-{}", terminal_id_clone), output);
+                        }
+                    }
+                    Err(e) => {
+                        println!(
+                            "❌ Terminal {} reader thread exiting (read error: {})",
+                            terminal_id_clone, e
+                        );
+                        break;
+                    }
+                }
+            }
+            println!(
+                "✅ Terminal {} reader thread exited cleanly",
+                terminal_id_clone
+            );
+        });
+
+        // Store session
+        let session = TerminalSession {
+            pty_pair,
+            child: Arc::new(Mutex::new(child)),
+            writer: writer.clone(),
+            stop_flag: stop_flag.clone(),
+            paused,
+            output_buffer,
+            window: window.clone(),
+            terminal_id_for_flush: terminal_id.clone(),
+            reader_thread: Arc::new(Mutex::new(Some(reader_thread_handle))),
+        };
+
+        // Attempt to store session - if this fails, clean up resources to prevent leaks
+        let mut sessions = self.sessions.lock().map_err(|e| {
+            // Critical: Lock is poisoned. Clean up spawned resources before returning error.
+            println!(
+                "🚨 Session lock poisoned during storage, cleaning up terminal {}",
+                terminal_id
+            );
+
+            // Signal reader thread to stop
+            stop_flag.store(true, Ordering::SeqCst);
+
+            // Drop the session's writer Arc to close PTY write end
+            // Note: Must drop session.writer (the Arc clone), not the local writer variable
+            drop(session.writer);
+
+            // Kill child process to prevent orphaning
+            if let Ok(mut child_guard) = session.child.lock() {
+                let _ = child_guard.kill();
+            }
+
+            // Join reader thread to ensure clean shutdown
+            // Extract and join the thread handle to prevent thread leak
+            if let Ok(mut thread_handle_guard) = session.reader_thread.lock() {
+                if let Some(handle) = thread_handle_guard.take() {
+                    println!(
+                        "⏳ Joining reader thread for failed terminal {}",
+                        terminal_id
+                    );
+                    let _ = handle.join(); // Best effort - may block if thread is hung
+                }
+            }
+
+            e.to_string()
+        })?;
+
+        sessions.insert(terminal_id.clone(), session);
+
+        Ok(terminal_id)
+    }
+
+    /// Writes data to a terminal session's stdin.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session
+    /// * `data` - The string data to write (typically user keystrokes)
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found
+    /// or a write error occurs.
+    pub fn write(&self, terminal_id: &str, data: &str) -> Result<(), String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            let mut writer = session.writer.lock().map_err(|e| e.to_string())?;
+            writer
+                .write_all(data.as_bytes())
+                .map_err(|e| e.to_string())?;
+            writer.flush().map_err(|e| e.to_string())?;
+            Ok(())
+        } else {
+            Err("Terminal not found".to_string())
+        }
+    }
+
+    /// Resizes a terminal session's PTY dimensions.
+    ///
+    /// This should be called when the frontend terminal display is resized
+    /// to ensure proper text wrapping and cursor positioning.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session
+    /// * `rows` - The new number of rows (height)
+    /// * `cols` - The new number of columns (width)
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found
+    /// or the resize operation fails.
+    pub fn resize(&self, terminal_id: &str, rows: u16, cols: u16) -> Result<(), String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            session
+                .pty_pair
+                .master
+                .resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        } else {
+            Err("Terminal not found".to_string())
+        }
+    }
+
+    /// Closes a terminal session and cleans up all associated resources.
+    ///
+    /// This method performs a complete cleanup:
+    /// 1. Signals the reader thread to stop
+    /// 2. Closes the PTY writer (sends EOF to child)
+    /// 3. Kills the child process if still running
+    /// 4. Waits briefly for process exit to prevent zombies
+    /// 5. Closes all file descriptors
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to close
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` even if the terminal was not found (idempotent).
+    /// Returns `Err` only if the session lock is poisoned.
+    pub fn close(&self, terminal_id: &str) -> Result<(), String> {
+        let mut sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.remove(terminal_id) {
+            // Signal reader thread to stop
+            session.stop_flag.store(true, Ordering::SeqCst);
+
+            // Drop the writer to close the write end of the PTY
+            // This helps signal EOF to the child process
+            drop(session.writer);
+
+            // Explicitly terminate and reap the child process to ensure proper cleanup.
+            // Log errors but don't fail the close operation to preserve idempotent API behavior.
+            if let Ok(mut child) = session.child.lock() {
+                if let Err(e) = child.kill() {
+                    // kill() often fails if process already exited, which is expected
+                    println!(
+                        "ℹ️ Terminal {} kill returned: {} (process may have already exited)",
+                        terminal_id, e
+                    );
+                }
+                match child.wait() {
+                    Ok(status) => {
+                        println!(
+                            "✓ Terminal {} process reaped with status: {:?}",
+                            terminal_id, status
+                        );
+                    }
+                    Err(e) => {
+                        println!(
+                            "⚠️ Terminal {} failed to reap process: {} (potential zombie)",
+                            terminal_id, e
+                        );
+                    }
+                }
+            } else {
+                println!(
+                    "⚠️ Terminal {} could not lock child process for cleanup",
+                    terminal_id
+                );
+            }
+
+            // Drop the PTY pair to close file descriptors
+            drop(session.pty_pair);
+
+            // Join the reader thread to ensure it exits cleanly
+            if let Ok(mut thread_handle) = session.reader_thread.lock() {
+                if let Some(handle) = thread_handle.take() {
+                    // Wait for thread to exit (no timeout - may block if thread is hung)
+                    // In practice, dropping the PTY above causes read() to return EOF,
+                    // allowing the thread to exit immediately. Only truly hung processes
+                    // (unresponsive to PTY closure) would cause indefinite blocking here.
+                    // Note: Rust's std::thread::JoinHandle doesn't support timeouts.
+                    println!(
+                        "⏳ Waiting for terminal {} reader thread to exit...",
+                        terminal_id
+                    );
+                    match handle.join() {
+                        Ok(_) => {
+                            println!(
+                                "✓ Terminal {} reader thread joined successfully",
+                                terminal_id
+                            );
+                        }
+                        Err(e) => {
+                            println!(
+                                "⚠️ Terminal {} reader thread panicked during join: {:?}",
+                                terminal_id, e
+                            );
+                        }
+                    }
+                } else {
+                    println!("ℹ️ Terminal {} reader thread already joined", terminal_id);
+                }
+            }
+
+            println!("✓ Terminal session {} closed", terminal_id);
+        }
+        Ok(())
+    }
+
+    /// Pauses output emission for a terminal session during frontend reconnection.
+    ///
+    /// When paused, terminal output is buffered instead of emitted as events.
+    /// This prevents output loss during the window between frontend listener
+    /// disposal and new listener attachment.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to pause
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` on success, or `Err` if the terminal is not found.
+    pub fn pause_output(&self, terminal_id: &str) -> Result<(), String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            // Release ordering: Ensures any pending writes complete before reader
+            // thread sees the paused flag. Pairs with Acquire in reader thread.
+            session.paused.store(true, Ordering::Release);
+            println!("⏸️ Terminal {} output paused for reconnection", terminal_id);
+            Ok(())
+        } else {
+            Err("Terminal not found".to_string())
+        }
+    }
+
+    /// Resumes output emission and flushes any buffered output.
+    ///
+    /// This should be called after the frontend has attached a new event listener.
+    /// All buffered output is emitted in order, then normal emission resumes.
+    ///
+    /// # Arguments
+    ///
+    /// * `terminal_id` - The UUID of the terminal session to resume
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(buffered_count)` with the number of buffered chunks flushed,
+    /// or `Err` if the terminal is not found.
+    pub fn resume_output(&self, terminal_id: &str) -> Result<usize, String> {
+        let sessions = self.sessions.lock().map_err(|e| e.to_string())?;
+        if let Some(session) = sessions.get(terminal_id) {
+            // Flush buffered output with buffer lock held
+            let mut buffer = session.output_buffer.lock().map_err(|e| e.to_string())?;
+            let buffered_count = buffer.len();
+
+            // Emit all buffered output
+            for output in buffer.drain(..) {
+                if let Err(e) = session.window.emit(
+                    &format!("terminal-output-{}", session.terminal_id_for_flush),
+                    output,
+                ) {
+                    // Log warning but continue - emit failure during reconnection is acceptable
+                    // (window closed, listener not attached, etc). Terminal output is ephemeral.
+                    println!(
+                        "⚠️ Terminal {} failed to emit buffered output during resume: {}",
+                        terminal_id, e
+                    );
+                }
+            }
+
+            // Resume normal emission BEFORE releasing buffer lock
+            // This prevents race condition where reader thread could add to buffer
+            // between drain() and paused flag update, causing lost output
+            // Release ordering: Ensures buffer flush completes before reader thread
+            // sees paused=false. Pairs with Acquire in reader thread.
+            session.paused.store(false, Ordering::Release);
+
+            // Buffer lock is automatically released here when 'buffer' goes out of scope
+            drop(buffer);
+
+            println!(
+                "▶️ Terminal {} output resumed, flushed {} buffered chunks",
+                terminal_id, buffered_count
+            );
+            Ok(buffered_count)
+        } else {
+            Err("Terminal not found".to_string())
+        }
+    }
+}
+
+// Tauri commands
+
+/// Creates a new terminal session.
+///
+/// This is a Tauri command that wraps [`TerminalManager::create_session`].
+///
+/// # Arguments
+///
+/// * `window` - Injected by Tauri, the calling window
+/// * `state` - Injected by Tauri, the shared TerminalManager
+/// * `working_dir` - Optional working directory path
+#[tauri::command]
+pub async fn create_terminal(
+    window: Window,
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    working_dir: Option<String>,
+) -> Result<String, String> {
+    state.create_session(window, working_dir)
+}
+
+/// Writes input data to a terminal session.
+///
+/// This is a Tauri command that wraps [`TerminalManager::write`].
+#[tauri::command]
+pub async fn write_to_terminal(
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    terminal_id: String,
+    data: String,
+) -> Result<(), String> {
+    state.write(&terminal_id, &data)
+}
+
+/// Resizes a terminal session's dimensions.
+///
+/// This is a Tauri command that wraps [`TerminalManager::resize`].
+#[tauri::command]
+pub async fn resize_terminal(
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    terminal_id: String,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    state.resize(&terminal_id, rows, cols)
+}
+
+/// Closes a terminal session and releases all resources.
+///
+/// This is a Tauri command that wraps [`TerminalManager::close`].
+#[tauri::command]
+pub async fn close_terminal(
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    terminal_id: String,
+) -> Result<(), String> {
+    state.close(&terminal_id)
+}
+
+/// Pauses terminal output emission during frontend reconnection.
+///
+/// This is a Tauri command that wraps [`TerminalManager::pause_output`].
+/// Call this before disposing the frontend terminal to buffer output.
+#[tauri::command]
+pub async fn pause_terminal_output(
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    terminal_id: String,
+) -> Result<(), String> {
+    state.pause_output(&terminal_id)
+}
+
+/// Resumes terminal output emission and flushes buffered output.
+///
+/// This is a Tauri command that wraps [`TerminalManager::resume_output`].
+/// Call this after attaching the new frontend event listener.
+#[tauri::command]
+pub async fn resume_terminal_output(
+    state: tauri::State<'_, Arc<TerminalManager>>,
+    terminal_id: String,
+) -> Result<usize, String> {
+    state.resume_output(&terminal_id)
+}
