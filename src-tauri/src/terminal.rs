@@ -489,7 +489,11 @@ impl TerminalManager {
             // Join the reader thread to ensure it exits cleanly
             if let Ok(mut thread_handle) = session.reader_thread.lock() {
                 if let Some(handle) = thread_handle.take() {
-                    // Give thread 5 seconds to exit gracefully
+                    // Wait for thread to exit (no timeout - may block if thread is hung)
+                    // In practice, dropping the PTY above causes read() to return EOF,
+                    // allowing the thread to exit immediately. Only truly hung processes
+                    // (unresponsive to PTY closure) would cause indefinite blocking here.
+                    // Note: Rust's std::thread::JoinHandle doesn't support timeouts.
                     println!(
                         "⏳ Waiting for terminal {} reader thread to exit...",
                         terminal_id
@@ -607,11 +611,10 @@ impl TerminalManager {
 #[tauri::command]
 pub async fn create_terminal(
     window: Window,
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     working_dir: Option<String>,
 ) -> Result<String, String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.create_session(window, working_dir)
+    state.create_session(window, working_dir)
 }
 
 /// Writes input data to a terminal session.
@@ -619,12 +622,11 @@ pub async fn create_terminal(
 /// This is a Tauri command that wraps [`TerminalManager::write`].
 #[tauri::command]
 pub async fn write_to_terminal(
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     terminal_id: String,
     data: String,
 ) -> Result<(), String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.write(&terminal_id, &data)
+    state.write(&terminal_id, &data)
 }
 
 /// Resizes a terminal session's dimensions.
@@ -632,13 +634,12 @@ pub async fn write_to_terminal(
 /// This is a Tauri command that wraps [`TerminalManager::resize`].
 #[tauri::command]
 pub async fn resize_terminal(
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     terminal_id: String,
     rows: u16,
     cols: u16,
 ) -> Result<(), String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.resize(&terminal_id, rows, cols)
+    state.resize(&terminal_id, rows, cols)
 }
 
 /// Closes a terminal session and releases all resources.
@@ -646,11 +647,10 @@ pub async fn resize_terminal(
 /// This is a Tauri command that wraps [`TerminalManager::close`].
 #[tauri::command]
 pub async fn close_terminal(
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     terminal_id: String,
 ) -> Result<(), String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.close(&terminal_id)
+    state.close(&terminal_id)
 }
 
 /// Pauses terminal output emission during frontend reconnection.
@@ -659,11 +659,10 @@ pub async fn close_terminal(
 /// Call this before disposing the frontend terminal to buffer output.
 #[tauri::command]
 pub async fn pause_terminal_output(
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     terminal_id: String,
 ) -> Result<(), String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.pause_output(&terminal_id)
+    state.pause_output(&terminal_id)
 }
 
 /// Resumes terminal output emission and flushes buffered output.
@@ -672,9 +671,8 @@ pub async fn pause_terminal_output(
 /// Call this after attaching the new frontend event listener.
 #[tauri::command]
 pub async fn resume_terminal_output(
-    state: tauri::State<'_, Arc<Mutex<TerminalManager>>>,
+    state: tauri::State<'_, Arc<TerminalManager>>,
     terminal_id: String,
 ) -> Result<usize, String> {
-    let manager = state.lock().map_err(|e| e.to_string())?;
-    manager.resume_output(&terminal_id)
+    state.resume_output(&terminal_id)
 }

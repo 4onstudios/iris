@@ -111,7 +111,7 @@ fn main() {
     }
 
     tauri::Builder::default()
-        .manage(Arc::new(Mutex::new(TerminalManager::new())))
+        .manage(Arc::new(TerminalManager::new()))
         .invoke_handler(tauri::generate_handler![
             greet,
             terminal::create_terminal,

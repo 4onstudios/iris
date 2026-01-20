@@ -413,6 +413,11 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         // Reconnect to existing backend session
         console.log("🔌 Reconnecting to existing backend terminal:", reuseId);
         id = reuseId;
+
+        // Clear the reuse flag immediately after consuming it to prevent reuse on subsequent reconnections
+        // This ensures the flag is cleared even if resume_terminal_output fails or is never called
+        delete existingSession.reuseTerminalId;
+
         term.writeln("✓ Terminal reconnected");
       } else {
         // Create new terminal session via Tauri with workspace path
@@ -479,8 +484,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           }
         }
 
-        // Clear the reuse flag
-        delete session.reuseTerminalId;
+        // Note: reuseTerminalId flag was already cleared when consumed (see line 416)
       } else {
         // Session doesn't exist (shouldn't happen, but handle gracefully)
         // Clean up the handlers we just created since we can't store them
