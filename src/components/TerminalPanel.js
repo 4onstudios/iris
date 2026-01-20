@@ -6,7 +6,7 @@ import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { fileSystem } from "../library/tauri";
-import { Folder } from "./icons";
+import { Folder, Warning } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
@@ -290,8 +290,16 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     term.open(terminalRef.current);
     fitAddon.fit();
 
-    // Initialize Tauri terminal
-    initializeTerminal(term)
+    // Initialize Tauri terminal with timeout protection
+    const initTimeout = 30000; // 30 second timeout
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(
+        () => reject(new Error("Terminal initialization timed out after 30s")),
+        initTimeout,
+      );
+    });
+
+    Promise.race([initializeTerminal(term), timeoutPromise])
       .then((id) => {
         const session = terminalSessions.get(sessionKey);
         if (session) {
@@ -514,13 +522,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
     // Listen for cross-tab storage changes
     window.addEventListener("storage", handleStorageChange);
-    // Poll for same-tab changes - workspace changes are infrequent user actions,
-    // so 5 seconds is responsive enough while minimizing overhead
-    const intervalId = setInterval(handleStorageChange, 5000);
+
+    // Listen for same-tab workspace changes via custom event (efficient, immediate response)
+    window.addEventListener("workspaceChanged", handleStorageChange);
 
     return () => {
       window.removeEventListener("storage", handleStorageChange);
-      clearInterval(intervalId);
+      window.removeEventListener("workspaceChanged", handleStorageChange);
     };
   }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
 
@@ -769,22 +777,34 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
       <div className="terminal-content">
         {!securityWarningDismissed && useRealTerminal && (
-          <div className="terminal-security-warning">
+          <div
+            className="terminal-security-warning"
+            role="dialog"
+            aria-labelledby="security-warning-title"
+            aria-describedby="security-warning-description"
+            aria-modal="true"
+          >
             <div className="security-warning-header">
-              <span className="security-warning-icon">⚠️</span>
-              <strong>Security Notice</strong>
+              <span className="security-warning-icon" aria-hidden="true">
+                <Warning width={24} height={24} color="#f59e0b" />
+              </span>
+              <strong id="security-warning-title">Security Notice</strong>
             </div>
-            <p>
+            <p id="security-warning-description">
               This terminal provides full shell access with your user
               permissions. Only execute commands from trusted sources.
             </p>
             <div className="security-warning-actions">
-              <span className="security-warning-hint">
+              <span
+                className="security-warning-hint"
+                aria-label="Keyboard shortcut: Press Escape key to dismiss"
+              >
                 Press ESC to dismiss
               </span>
               <button
                 className="security-warning-btn primary"
                 onClick={dismissSecurityWarning}
+                aria-label="I understand the security risks and want to proceed"
               >
                 I Understand
               </button>

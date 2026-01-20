@@ -10,6 +10,21 @@ use std::thread;
 use tauri::Window;
 use uuid::Uuid;
 
+/// Initial PTY height in rows (lines).
+/// Standard VT100 terminal height - commonly supported fallback size.
+/// Frontend typically resizes PTY after initialization based on actual window size.
+const DEFAULT_PTY_ROWS: u16 = 24;
+
+/// Initial PTY width in columns (characters).
+/// Standard VT100 terminal width - commonly supported fallback size.
+/// Frontend typically resizes PTY after initialization based on actual window size.
+const DEFAULT_PTY_COLS: u16 = 80;
+
+/// Buffer size for reading PTY output in bytes.
+/// 8KB balances memory usage with I/O efficiency - reduces system calls
+/// while keeping memory overhead reasonable. Standard Unix page size multiple.
+const PTY_READ_BUFFER_SIZE: usize = 8192;
+
 /// Maximum number of output chunks to buffer during reconnection.
 /// Prevents unbounded memory growth if frontend fails to reconnect.
 const MAX_OUTPUT_BUFFER_SIZE: usize = 1000;
@@ -114,8 +129,8 @@ impl TerminalManager {
         // Create PTY
         let pty_pair = pty_system
             .openpty(PtySize {
-                rows: 24,
-                cols: 80,
+                rows: DEFAULT_PTY_ROWS,
+                cols: DEFAULT_PTY_COLS,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -221,7 +236,7 @@ impl TerminalManager {
         // enable predictable cleanup, but adds significant complexity for an edge case.
         // The current approach prioritizes simplicity while handling 99%+ of real scenarios.
         thread::spawn(move || {
-            let mut buffer = [0u8; 8192];
+            let mut buffer = [0u8; PTY_READ_BUFFER_SIZE];
             let mut overflow_logged = false; // Track if we've logged overflow warning
             loop {
                 if stop_flag_clone.load(Ordering::Relaxed) {
