@@ -350,12 +350,25 @@ impl TerminalManager {
             // Signal reader thread to stop
             stop_flag.store(true, Ordering::SeqCst);
 
-            // Drop writer to close PTY write end
-            drop(writer);
+            // Drop the session's writer Arc to close PTY write end
+            // Note: Must drop session.writer (the Arc clone), not the local writer variable
+            drop(session.writer);
 
             // Kill child process to prevent orphaning
             if let Ok(mut child_guard) = session.child.lock() {
                 let _ = child_guard.kill();
+            }
+
+            // Join reader thread to ensure clean shutdown
+            // Extract and join the thread handle to prevent thread leak
+            if let Ok(mut thread_handle_guard) = session.reader_thread.lock() {
+                if let Some(handle) = thread_handle_guard.take() {
+                    println!(
+                        "⏳ Joining reader thread for failed terminal {}",
+                        terminal_id
+                    );
+                    let _ = handle.join(); // Best effort - may block if thread is hung
+                }
             }
 
             e.to_string()

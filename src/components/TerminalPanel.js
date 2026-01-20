@@ -25,6 +25,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(true);
   const [workingDir, setWorkingDir] = useState(null);
+  const workingDirRef = useRef(workingDir);
   const [workspaceError, setWorkspaceError] = useState(null);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
@@ -47,6 +48,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
   }, []);
 
+  // Security warning modal ref for focus trapping
+  const securityModalRef = useRef(null);
+
   // Handle ESC key to dismiss security warning
   useEffect(() => {
     if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
@@ -65,6 +69,56 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     isOpen,
     dismissSecurityWarning,
   ]);
+
+  // Focus trap for security warning modal
+  useEffect(() => {
+    if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
+
+    const modal = securityModalRef.current;
+    if (!modal) return;
+
+    // Get all focusable elements within the modal
+    const focusableElements = modal.querySelectorAll(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+    );
+    const firstFocusable = focusableElements[0];
+    const lastFocusable = focusableElements[focusableElements.length - 1];
+
+    // Store previously focused element to restore later
+    const previouslyFocused = document.activeElement;
+
+    // Focus the first focusable element in the modal
+    firstFocusable?.focus();
+
+    // Trap focus within modal
+    const handleTabKey = (e) => {
+      if (e.key !== "Tab") return;
+
+      if (e.shiftKey) {
+        // Shift+Tab: if on first element, move to last
+        if (document.activeElement === firstFocusable) {
+          e.preventDefault();
+          lastFocusable?.focus();
+        }
+      } else {
+        // Tab: if on last element, move to first
+        if (document.activeElement === lastFocusable) {
+          e.preventDefault();
+          firstFocusable?.focus();
+        }
+      }
+    };
+
+    modal.addEventListener("keydown", handleTabKey);
+
+    // Cleanup: restore focus when modal is dismissed
+    return () => {
+      modal.removeEventListener("keydown", handleTabKey);
+      if (previouslyFocused && previouslyFocused instanceof HTMLElement) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [securityWarningDismissed, useRealTerminal, isOpen]);
 
   const addOutput = useCallback((content, type = "output") => {
     setHistory((prev) => [
@@ -143,6 +197,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
       // All validations passed
       setWorkingDir(path);
+      workingDirRef.current = path;
       setCurrentDir(path);
       setWorkspaceError(null);
     };
@@ -541,11 +596,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   useEffect(() => {
     const handleStorageChange = () => {
       const path = localStorage.getItem("tauriDirectoryPath");
-      if (path && path !== workingDir) {
+      // Use ref for guaranteed fresh value (avoids stale closure)
+      const currentWorkingDir = workingDirRef.current;
+      if (path && path !== currentWorkingDir) {
         console.log("🔄 Workspace changed to:", path);
 
-        // Capture old working directory before updating state (React best practice)
-        const oldWorkingDir = workingDir;
+        // Capture old working directory from ref (guaranteed fresh)
+        const oldWorkingDir = currentWorkingDir;
 
         // Close terminal panel when workspace changes (only if currently open)
         if (isOpen) {
@@ -553,6 +610,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         }
 
         setWorkingDir(path);
+        workingDirRef.current = path;
         setCurrentDir(path);
 
         // Clear old terminal session using captured old value
@@ -819,6 +877,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       <div className="terminal-content">
         {!securityWarningDismissed && useRealTerminal && (
           <div
+            ref={securityModalRef}
             className="terminal-security-warning"
             role="dialog"
             aria-labelledby="security-warning-title"
