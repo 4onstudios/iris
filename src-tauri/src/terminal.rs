@@ -207,6 +207,7 @@ impl TerminalManager {
         // Spawn thread to read output
         thread::spawn(move || {
             let mut buffer = [0u8; 8192];
+            let mut overflow_logged = false; // Track if we've logged overflow warning
             loop {
                 if stop_flag_clone.load(Ordering::Relaxed) {
                     break;
@@ -222,10 +223,21 @@ impl TerminalManager {
                                 // Prevent unbounded growth
                                 if buf.len() >= MAX_OUTPUT_BUFFER_SIZE {
                                     buf.pop_front();
+                                    // Log overflow warning once to avoid spamming
+                                    if !overflow_logged {
+                                        println!(
+                                            "⚠️ Terminal {} output buffer overflow - oldest output dropped. \
+                                            Frontend may not have reconnected in time.",
+                                            terminal_id_clone
+                                        );
+                                        overflow_logged = true;
+                                    }
                                 }
                                 buf.push_back(output);
                             }
                         } else {
+                            // Reset overflow flag when unpaused (frontend reconnected)
+                            overflow_logged = false;
                             let _ = window_clone
                                 .emit(&format!("terminal-output-{}", terminal_id_clone), output);
                         }
@@ -341,10 +353,34 @@ impl TerminalManager {
             drop(session.writer);
 
             // Explicitly terminate and reap the child process to ensure proper cleanup.
-            // Ignore errors here to preserve the existing API behavior of always returning Ok.
+            // Log errors but don't fail the close operation to preserve idempotent API behavior.
             if let Ok(mut child) = session.child.lock() {
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Err(e) = child.kill() {
+                    // kill() often fails if process already exited, which is expected
+                    println!(
+                        "ℹ️ Terminal {} kill returned: {} (process may have already exited)",
+                        terminal_id, e
+                    );
+                }
+                match child.wait() {
+                    Ok(status) => {
+                        println!(
+                            "✓ Terminal {} process reaped with status: {:?}",
+                            terminal_id, status
+                        );
+                    }
+                    Err(e) => {
+                        println!(
+                            "⚠️ Terminal {} failed to reap process: {} (potential zombie)",
+                            terminal_id, e
+                        );
+                    }
+                }
+            } else {
+                println!(
+                    "⚠️ Terminal {} could not lock child process for cleanup",
+                    terminal_id
+                );
             }
 
             // Drop the PTY pair to close file descriptors

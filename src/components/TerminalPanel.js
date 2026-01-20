@@ -434,7 +434,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       addOutput("Welcome to Iris Terminal", "system");
       addOutput("Type 'help' for available commands", "system");
     }
-  }, [useRealTerminal, addOutput]);
+  }, [useRealTerminal, addOutput, history.length]);
 
   useEffect(() => {
     if (!useRealTerminal && terminalEndRef.current) {
