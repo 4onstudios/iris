@@ -514,14 +514,21 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       // Note: This cleanup happens within the Promise.race catch block,
       // which occurs before the creation lock is released, preventing concurrent access
       const sessionKey = workingDir || "default";
-      const session = terminalSessions.get(sessionKey);
-      if (session) {
-        if (session.pendingUnlisten) session.pendingUnlisten();
-        terminalSessions.delete(sessionKey);
+
+      // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
+      try {
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          if (session.pendingUnlisten) session.pendingUnlisten();
+          terminalSessions.delete(sessionKey);
+        }
+        term.dispose();
+        xtermRef.current = null;
+        fitAddonRef.current = null;
+      } catch (disposeError) {
+        console.error("Error during terminal disposal:", disposeError);
+        // Continue to fallback even if disposal fails
       }
-      term.dispose();
-      xtermRef.current = null;
-      fitAddonRef.current = null;
 
       // Fall back to simulated terminal
       setUseRealTerminal(false);

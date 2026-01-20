@@ -570,10 +570,17 @@ impl TerminalManager {
 
             // Emit all buffered output
             for output in buffer.drain(..) {
-                let _ = session.window.emit(
+                if let Err(e) = session.window.emit(
                     &format!("terminal-output-{}", session.terminal_id_for_flush),
                     output,
-                );
+                ) {
+                    // Log warning but continue - emit failure during reconnection is acceptable
+                    // (window closed, listener not attached, etc). Terminal output is ephemeral.
+                    println!(
+                        "⚠️ Terminal {} failed to emit buffered output during resume: {}",
+                        terminal_id, e
+                    );
+                }
             }
 
             // Resume normal emission BEFORE releasing buffer lock
