@@ -43,7 +43,7 @@ const DEFAULT_PTY_COLS: u16 = 80;
 
 /// Buffer size for reading PTY output in bytes.
 /// 8KB balances memory usage with I/O efficiency - reduces system calls
-/// while keeping memory overhead reasonable. Standard Unix page size multiple.
+/// while keeping memory overhead reasonable. Multiple of standard Unix page size (4KB).
 const PTY_READ_BUFFER_SIZE: usize = 8192;
 
 /// Maximum number of output chunks to buffer during reconnection.
