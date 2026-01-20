@@ -507,8 +507,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
     // Listen for cross-tab storage changes
     window.addEventListener("storage", handleStorageChange);
-    // Poll for same-tab changes at a reduced frequency to avoid excessive work
-    const intervalId = setInterval(handleStorageChange, 1500);
+    // Poll for same-tab changes - workspace changes are infrequent user actions,
+    // so 5 seconds is responsive enough while minimizing overhead
+    const intervalId = setInterval(handleStorageChange, 5000);
 
     return () => {
       window.removeEventListener("storage", handleStorageChange);
