@@ -184,13 +184,16 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     fitAddonRef.current = fitAddon;
     xtermRef.current = term;
 
-    // Store session globally
+    // Store session globally with all fields explicitly initialized
+    // This prevents partially initialized state if initializeTerminal fails
     terminalSessions.set(sessionKey, {
       term,
       fitAddon,
       terminalId: null,
       currentContainer: terminalRef.current,
       onDataDisposable: null,
+      unlisten: null,
+      pendingUnlisten: null,
     });
 
     // Open terminal
