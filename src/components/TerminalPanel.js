@@ -160,7 +160,6 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   }, [isOpen, addOutput]);
 
   // Initialize xterm.js when using real terminal
-
   useEffect(() => {
     if (!isOpen || !useRealTerminal || !terminalRef.current) return;
 
