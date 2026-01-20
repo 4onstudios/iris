@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 import { useObservability } from "../contexts/ObservabilityContext";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
+import "../styles/TerminalSecurity.css";
 
 // Global terminal session manager - keeps terminals alive across component mounts
 const terminalSessions = new Map();
@@ -21,6 +22,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(true);
   const [workingDir, setWorkingDir] = useState(null);
+  const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
+    () => {
+      return (
+        localStorage.getItem("terminalSecurityWarningDismissed") === "true"
+      );
+    },
+  );
 
   const terminalEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -46,10 +54,18 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     const path = localStorage.getItem("tauriDirectoryPath");
     console.log("📂 Terminal workingDir from localStorage:", path);
     if (path) {
-      setWorkingDir(path);
-      setCurrentDir(path);
+      // Validate that the path is a string and not empty
+      if (typeof path === "string" && path.trim().length > 0) {
+        setWorkingDir(path);
+        setCurrentDir(path);
+      } else {
+        console.error("❌ Invalid working directory path:", path);
+        addOutput("Error: Invalid workspace directory", "error");
+      }
+    } else {
+      console.warn("⚠️ No workspace directory set");
     }
-  }, [isOpen]);
+  }, [isOpen, addOutput]);
 
   // Initialize xterm.js when using real terminal
 
@@ -209,6 +225,15 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
   const initializeTerminal = async (term) => {
     try {
+      // Validate working directory before creating terminal
+      if (
+        !workingDir ||
+        typeof workingDir !== "string" ||
+        workingDir.trim().length === 0
+      ) {
+        throw new Error("Invalid or missing working directory");
+      }
+
       console.log("🚀 Initializing terminal with workingDir:", workingDir);
 
       // Check if we should reuse an existing backend terminal session
@@ -228,6 +253,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           workingDir: workingDir,
         });
         term.writeln("✓ Terminal ready");
+        term.writeln("⚠️  Warning: Full shell access enabled");
       }
 
       setConnected(true);
@@ -555,6 +581,32 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       </div>
 
       <div className="terminal-content">
+        {!securityWarningDismissed && useRealTerminal && (
+          <div className="terminal-security-warning">
+            <div className="security-warning-header">
+              <span className="security-warning-icon">⚠️</span>
+              <strong>Security Notice</strong>
+            </div>
+            <p>
+              This terminal provides full shell access with your user
+              permissions. Only execute commands from trusted sources.
+            </p>
+            <div className="security-warning-actions">
+              <button
+                className="security-warning-btn primary"
+                onClick={() => {
+                  setSecurityWarningDismissed(true);
+                  localStorage.setItem(
+                    "terminalSecurityWarningDismissed",
+                    "true",
+                  );
+                }}
+              >
+                I Understand
+              </button>
+            </div>
+          </div>
+        )}
         {useRealTerminal ? (
           <div ref={terminalRef} className="terminal-xterm" />
         ) : (
