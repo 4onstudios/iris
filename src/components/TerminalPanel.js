@@ -77,6 +77,33 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     ]);
   }, []);
 
+  // Helper function to cleanup terminal session
+  const cleanupTerminalSession = useCallback((sessionKey) => {
+    const session = terminalSessions.get(sessionKey);
+    if (session) {
+      // Clean up event handlers first
+      if (session.unlisten) session.unlisten();
+      if (session.onDataDisposable) session.onDataDisposable.dispose();
+      if (session.pendingUnlisten) session.pendingUnlisten();
+
+      // Dispose xterm.js resources to prevent memory leaks
+      if (session.term) {
+        session.term.dispose();
+      }
+
+      // Close backend terminal
+      if (session.terminalId) {
+        invoke("close_terminal", {
+          terminalId: session.terminalId,
+        }).catch(console.error);
+      }
+
+      // Remove session from map
+      terminalSessions.delete(sessionKey);
+      console.log("🧹 Cleaned up terminal session:", sessionKey);
+    }
+  }, []);
+
   // Get workspace path on mount and when it changes
   useEffect(() => {
     const validateAndSetPath = async (path) => {
@@ -472,36 +499,16 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       if (path && path !== workingDir) {
         console.log("🔄 Workspace changed to:", path);
 
-        // Close terminal panel when workspace changes
-        onClose();
+        // Close terminal panel when workspace changes (only if currently open)
+        if (isOpen) {
+          onClose();
+        }
 
         setWorkingDir(path);
         setCurrentDir(path);
         // Clear old terminal session when workspace changes
         const oldSessionKey = workingDir || "default";
-        const oldSession = terminalSessions.get(oldSessionKey);
-        if (oldSession) {
-          // Clean up old session - event handlers first
-          if (oldSession.unlisten) oldSession.unlisten();
-          if (oldSession.onDataDisposable)
-            oldSession.onDataDisposable.dispose();
-          if (oldSession.pendingUnlisten) oldSession.pendingUnlisten();
-
-          // Dispose xterm.js resources to prevent memory leaks
-          if (oldSession.term) {
-            oldSession.term.dispose();
-          }
-          // FitAddon is automatically disposed when Terminal is disposed,
-          // but clear the reference for completeness
-
-          // Close backend terminal
-          if (oldSession.terminalId) {
-            invoke("close_terminal", {
-              terminalId: oldSession.terminalId,
-            }).catch(console.error);
-          }
-          terminalSessions.delete(oldSessionKey);
-        }
+        cleanupTerminalSession(oldSessionKey);
       }
     };
 
@@ -515,7 +522,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       window.removeEventListener("storage", handleStorageChange);
       clearInterval(intervalId);
     };
-  }, [workingDir, useRealTerminal, onClose]);
+  }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
@@ -726,7 +733,12 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
             <button
               className="terminal-control-btn"
               title="Switch to Simulated Terminal"
-              onClick={() => setUseRealTerminal(false)}
+              onClick={() => {
+                // Cleanup real terminal session before switching to simulated mode
+                const sessionKey = workingDir || "default";
+                cleanupTerminalSession(sessionKey);
+                setUseRealTerminal(false);
+              }}
             >
               📝
             </button>

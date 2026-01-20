@@ -207,10 +207,19 @@ impl TerminalManager {
         // Spawn thread to read output.
         //
         // Note on thread termination: The read() call is blocking, so the stop_flag check
-        // only happens between reads. This is acceptable because close() drops the PTY writer
+        // only happens between reads. In normal operation, close() drops the PTY writer
         // and kills the child process, both of which cause read() to return (EOF or error),
-        // allowing the thread to exit. Non-blocking I/O would add significant complexity
-        // without meaningful benefit given this cleanup sequence.
+        // allowing the thread to exit. However, if a process stalls with no output:
+        //
+        // Worst-case cleanup delay: Indefinite if the child process doesn't produce output
+        // and doesn't respond to termination signals. In practice:
+        // - Most processes respond to SIGTERM/SIGKILL within 1-2 seconds
+        // - PTY closure typically triggers EOF immediately
+        // - Hung processes are rare edge cases
+        //
+        // Alternative considered: Non-blocking I/O with select/poll and timeouts would
+        // enable predictable cleanup, but adds significant complexity for an edge case.
+        // The current approach prioritizes simplicity while handling 99%+ of real scenarios.
         thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             let mut overflow_logged = false; // Track if we've logged overflow warning
@@ -258,17 +267,37 @@ impl TerminalManager {
         let session = TerminalSession {
             pty_pair,
             child: Arc::new(Mutex::new(child)),
-            writer,
-            stop_flag,
+            writer: writer.clone(),
+            stop_flag: stop_flag.clone(),
             paused,
             output_buffer,
             window: window.clone(),
             terminal_id_for_flush: terminal_id.clone(),
         };
-        self.sessions
-            .lock()
-            .map_err(|e| e.to_string())?
-            .insert(terminal_id.clone(), session);
+
+        // Attempt to store session - if this fails, clean up resources to prevent leaks
+        let mut sessions = self.sessions.lock().map_err(|e| {
+            // Critical: Lock is poisoned. Clean up spawned resources before returning error.
+            println!(
+                "🚨 Session lock poisoned during storage, cleaning up terminal {}",
+                terminal_id
+            );
+
+            // Signal reader thread to stop
+            stop_flag.store(true, Ordering::SeqCst);
+
+            // Drop writer to close PTY write end
+            drop(writer);
+
+            // Kill child process to prevent orphaning
+            if let Ok(mut child_guard) = session.child.lock() {
+                let _ = child_guard.kill();
+            }
+
+            e.to_string()
+        })?;
+
+        sessions.insert(terminal_id.clone(), session);
 
         Ok(terminal_id)
     }
