@@ -11,7 +11,6 @@ use tauri::Window;
 use uuid::Uuid;
 
 pub struct TerminalSession {
-    id: String,
     pty_pair: PtyPair,
     _child: Box<dyn portable_pty::Child + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
@@ -121,7 +120,6 @@ impl TerminalManager {
 
         // Store session
         let session = TerminalSession {
-            id: terminal_id.clone(),
             pty_pair,
             _child: child,
             writer,

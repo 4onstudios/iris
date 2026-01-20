@@ -67,41 +67,44 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     const existingSession = terminalSessions.get(sessionKey);
 
     if (existingSession) {
-      // Reuse existing terminal - only reopen if not already attached
-      const {
-        term,
-        fitAddon,
-        currentContainer,
-        terminalId: existingTerminalId,
-      } = existingSession;
-
       // Check if terminal is already attached to current container
-      if (currentContainer !== terminalRef.current) {
-        // Detach from old container if needed
-        if (term.element && term.element.parentElement) {
-          term.element.parentElement.removeChild(term.element);
-        }
+      if (existingSession.currentContainer === terminalRef.current) {
+        // Terminal already attached to this container - just reuse it
+        const { term, fitAddon } = existingSession;
 
-        // Attach to new container
-        term.open(terminalRef.current);
-        existingSession.currentContainer = terminalRef.current;
+        fitAddon.fit();
+        xtermRef.current = term;
+        fitAddonRef.current = fitAddon;
+        setConnected(true);
+        return;
       }
 
-      // Re-register onData handler if it was disposed
-      if (!existingSession.onDataDisposable && existingTerminalId) {
-        existingSession.onDataDisposable = term.onData(async (data) => {
-          await invoke("write_to_terminal", {
-            terminalId: existingTerminalId,
-            data: data,
-          });
-        });
-      }
+      // Different container - dispose old terminal and create new one
+      // This prevents xterm.js internal state issues with reattachment
+      const { term, unlisten, onDataDisposable, terminalId } = existingSession;
 
-      fitAddon.fit();
-      xtermRef.current = term;
-      fitAddonRef.current = fitAddon;
-      setConnected(true);
-      return;
+      // Clean up old terminal instance
+      if (unlisten) unlisten();
+      if (onDataDisposable) onDataDisposable.dispose();
+      term.dispose();
+
+      // Keep the backend terminal session alive by not calling close_terminal
+      // We'll create a new xterm instance and reconnect to the existing backend session
+      console.log(
+        "🔄 Creating new xterm instance for existing backend session",
+      );
+
+      // Clear the session so we create a new frontend terminal below
+      // but preserve the terminalId to reconnect
+      terminalSessions.set(sessionKey, {
+        ...existingSession,
+        term: null,
+        fitAddon: null,
+        currentContainer: null,
+        onDataDisposable: null,
+        unlisten: null,
+        reuseTerminalId: terminalId, // Mark for reuse
+      });
     }
 
     // Prevent race condition - check if creation is in progress
@@ -207,14 +210,27 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const initializeTerminal = async (term) => {
     try {
       console.log("🚀 Initializing terminal with workingDir:", workingDir);
-      // Create terminal session via Tauri with workspace path
-      const id = await invoke("create_terminal", {
-        workingDir: workingDir,
-      });
+
+      // Check if we should reuse an existing backend terminal session
+      const sessionKey = workingDir || "default";
+      const existingSession = terminalSessions.get(sessionKey);
+      const reuseId = existingSession?.reuseTerminalId;
+
+      let id;
+      if (reuseId) {
+        // Reconnect to existing backend session
+        console.log("🔌 Reconnecting to existing backend terminal:", reuseId);
+        id = reuseId;
+        term.writeln("✓ Terminal reconnected");
+      } else {
+        // Create new terminal session via Tauri with workspace path
+        id = await invoke("create_terminal", {
+          workingDir: workingDir,
+        });
+        term.writeln("✓ Terminal ready");
+      }
 
       setConnected(true);
-
-      term.writeln("✓ Terminal ready");
 
       // Listen for terminal output from Rust
       const unlisten = await listen(`terminal-output-${id}`, (event) => {
@@ -222,7 +238,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       });
 
       // Handle user input - store disposable for cleanup
-      const session = terminalSessions.get(workingDir || "default");
+      const session = terminalSessions.get(sessionKey);
       if (session) {
         // Clean up old handlers if they exist
         if (session.unlisten) {
@@ -242,6 +258,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
             });
           }
         });
+
+        // Clear the reuse flag
+        delete session.reuseTerminalId;
       }
 
       return id;
