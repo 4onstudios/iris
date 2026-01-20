@@ -5,6 +5,7 @@ import { WebLinksAddon } from "xterm-addon-web-links";
 import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { useObservability } from "../contexts/ObservabilityContext";
+import { Folder } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
@@ -22,6 +23,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(true);
   const [workingDir, setWorkingDir] = useState(null);
+  const [workspaceError, setWorkspaceError] = useState(null);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
       return (
@@ -36,6 +38,31 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const xtermRef = useRef(null);
   const fitAddonRef = useRef(null);
   const { logs } = useObservability();
+
+  // Dismiss security warning helper
+  const dismissSecurityWarning = useCallback(() => {
+    setSecurityWarningDismissed(true);
+    localStorage.setItem("terminalSecurityWarningDismissed", "true");
+  }, []);
+
+  // Handle ESC key to dismiss security warning
+  useEffect(() => {
+    if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
+
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        dismissSecurityWarning();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    securityWarningDismissed,
+    useRealTerminal,
+    isOpen,
+    dismissSecurityWarning,
+  ]);
 
   const addOutput = useCallback((content, type = "output") => {
     setHistory((prev) => [
@@ -58,12 +85,17 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       if (typeof path === "string" && path.trim().length > 0) {
         setWorkingDir(path);
         setCurrentDir(path);
+        setWorkspaceError(null);
       } else {
         console.error("❌ Invalid working directory path:", path);
+        setWorkspaceError("Invalid workspace directory path");
         addOutput("Error: Invalid workspace directory", "error");
       }
     } else {
       console.warn("⚠️ No workspace directory set");
+      setWorkspaceError(
+        "No workspace directory selected. Please open a folder to use the terminal.",
+      );
     }
   }, [isOpen, addOutput]);
 
@@ -207,7 +239,6 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         if (session) {
           session.terminalId = id;
         }
-        terminalCreationLocks.delete(sessionKey);
       })
       .catch((error) => {
         console.error("Terminal initialization failed, cleaning up:", error);
@@ -232,7 +263,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         // Clear refs since terminal is disposed
         xtermRef.current = null;
         fitAddonRef.current = null;
-
+      })
+      .finally(() => {
+        // Always clear the creation lock, even if initialization hangs or component unmounts
         terminalCreationLocks.delete(sessionKey);
       });
 
@@ -678,15 +711,12 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
               permissions. Only execute commands from trusted sources.
             </p>
             <div className="security-warning-actions">
+              <span className="security-warning-hint">
+                Press ESC to dismiss
+              </span>
               <button
                 className="security-warning-btn primary"
-                onClick={() => {
-                  setSecurityWarningDismissed(true);
-                  localStorage.setItem(
-                    "terminalSecurityWarningDismissed",
-                    "true",
-                  );
-                }}
+                onClick={dismissSecurityWarning}
               >
                 I Understand
               </button>
@@ -694,7 +724,19 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           </div>
         )}
         {useRealTerminal ? (
-          <div ref={terminalRef} className="terminal-xterm" />
+          workspaceError ? (
+            <div className="terminal-workspace-error">
+              <div className="workspace-error-icon">
+                <Folder width={48} height={48} />
+              </div>
+              <div className="workspace-error-message">{workspaceError}</div>
+              <div className="workspace-error-hint">
+                Use File → Open Folder to select a workspace directory.
+              </div>
+            </div>
+          ) : (
+            <div ref={terminalRef} className="terminal-xterm" />
+          )
         ) : (
           <>
             <div className="terminal-output">

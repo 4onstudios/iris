@@ -204,7 +204,13 @@ impl TerminalManager {
         let output_buffer: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
         let output_buffer_clone = output_buffer.clone();
 
-        // Spawn thread to read output
+        // Spawn thread to read output.
+        //
+        // Note on thread termination: The read() call is blocking, so the stop_flag check
+        // only happens between reads. This is acceptable because close() drops the PTY writer
+        // and kills the child process, both of which cause read() to return (EOF or error),
+        // allowing the thread to exit. Non-blocking I/O would add significant complexity
+        // without meaningful benefit given this cleanup sequence.
         thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             let mut overflow_logged = false; // Track if we've logged overflow warning
