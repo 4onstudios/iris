@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { Terminal } from 'xterm';
-import { FitAddon } from 'xterm-addon-fit';
-import { WebLinksAddon } from 'xterm-addon-web-links';
-import { invoke } from '@tauri-apps/api/tauri';
-import { listen } from '@tauri-apps/api/event';
+import { Terminal } from "xterm";
+import { FitAddon } from "xterm-addon-fit";
+import { WebLinksAddon } from "xterm-addon-web-links";
+import { invoke } from "@tauri-apps/api/tauri";
+import { listen } from "@tauri-apps/api/event";
 import { useObservability } from "../contexts/ObservabilityContext";
-import 'xterm/css/xterm.css';
+import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
 
 // Global terminal session manager - keeps terminals alive across component mounts
@@ -17,8 +17,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   const [currentInput, setCurrentInput] = useState("");
   const [commandHistory, setCommandHistory] = useState([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
-  const [currentDir, setCurrentDir] = useState("~/iris");
-  const [terminalId, setTerminalId] = useState(null);
+  const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(true);
   const [workingDir, setWorkingDir] = useState(null);
@@ -45,9 +44,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   // Get workspace path on mount and when it changes
   useEffect(() => {
     const path = localStorage.getItem("tauriDirectoryPath");
-    console.log('📂 Terminal workingDir from localStorage:', path);
+    console.log("📂 Terminal workingDir from localStorage:", path);
     if (path) {
       setWorkingDir(path);
+      setCurrentDir(path);
     }
   }, [isOpen]);
 
@@ -58,17 +58,22 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
     // Wait for workingDir to be loaded before initializing terminal
     if (workingDir === null) {
-      console.log('⏳ Waiting for workingDir to be loaded...');
+      console.log("⏳ Waiting for workingDir to be loaded...");
       return;
     }
 
     // Check if we have an existing session for this workspace
-    const sessionKey = workingDir || 'default';
+    const sessionKey = workingDir || "default";
     const existingSession = terminalSessions.get(sessionKey);
 
     if (existingSession) {
       // Reuse existing terminal - only reopen if not already attached
-      const { term, fitAddon, currentContainer, terminalId: existingTerminalId } = existingSession;
+      const {
+        term,
+        fitAddon,
+        currentContainer,
+        terminalId: existingTerminalId,
+      } = existingSession;
 
       // Check if terminal is already attached to current container
       if (currentContainer !== terminalRef.current) {
@@ -85,7 +90,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       // Re-register onData handler if it was disposed
       if (!existingSession.onDataDisposable && existingTerminalId) {
         existingSession.onDataDisposable = term.onData(async (data) => {
-          await invoke('write_to_terminal', {
+          await invoke("write_to_terminal", {
             terminalId: existingTerminalId,
             data: data,
           });
@@ -95,14 +100,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       fitAddon.fit();
       xtermRef.current = term;
       fitAddonRef.current = fitAddon;
-      setTerminalId(existingSession.terminalId);
       setConnected(true);
       return;
     }
 
     // Prevent race condition - check if creation is in progress
     if (terminalCreationLocks.get(sessionKey)) {
-      console.log('⏳ Terminal creation in progress:', sessionKey);
+      console.log("⏳ Terminal creation in progress:", sessionKey);
       return;
     }
     terminalCreationLocks.set(sessionKey, true);
@@ -113,26 +117,26 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       fontSize: 14,
       fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
       theme: {
-        background: '#1e1e1e',
-        foreground: '#d4d4d4',
-        cursor: '#ffffff',
-        selection: '#264f78',
-        black: '#000000',
-        red: '#cd3131',
-        green: '#0dbc79',
-        yellow: '#e5e510',
-        blue: '#2472c8',
-        magenta: '#bc3fbc',
-        cyan: '#11a8cd',
-        white: '#e5e5e5',
-        brightBlack: '#666666',
-        brightRed: '#f14c4c',
-        brightGreen: '#23d18b',
-        brightYellow: '#f5f543',
-        brightBlue: '#3b8eea',
-        brightMagenta: '#d670d6',
-        brightCyan: '#29b8db',
-        brightWhite: '#e5e5e5',
+        background: "#1e1e1e",
+        foreground: "#d4d4d4",
+        cursor: "#ffffff",
+        selection: "#264f78",
+        black: "#000000",
+        red: "#cd3131",
+        green: "#0dbc79",
+        yellow: "#e5e510",
+        blue: "#2472c8",
+        magenta: "#bc3fbc",
+        cyan: "#11a8cd",
+        white: "#e5e5e5",
+        brightBlack: "#666666",
+        brightRed: "#f14c4c",
+        brightGreen: "#23d18b",
+        brightYellow: "#f5f543",
+        brightBlue: "#3b8eea",
+        brightMagenta: "#d670d6",
+        brightCyan: "#29b8db",
+        brightWhite: "#e5e5e5",
       },
       allowProposedApi: true,
     });
@@ -161,22 +165,24 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     fitAddon.fit();
 
     // Initialize Tauri terminal
-    initializeTerminal(term).then((id) => {
-      const session = terminalSessions.get(sessionKey);
-      if (session) {
-        session.terminalId = id;
-      }
-      terminalCreationLocks.delete(sessionKey);
-    }).catch(() => {
-      terminalCreationLocks.delete(sessionKey);
-    });
+    initializeTerminal(term)
+      .then((id) => {
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          session.terminalId = id;
+        }
+        terminalCreationLocks.delete(sessionKey);
+      })
+      .catch(() => {
+        terminalCreationLocks.delete(sessionKey);
+      });
 
     // Handle resize
     const handleResize = () => {
       fitAddon.fit();
       const session = terminalSessions.get(sessionKey);
       if (session && session.terminalId) {
-        invoke('resize_terminal', {
+        invoke("resize_terminal", {
           terminalId: session.terminalId,
           rows: term.rows,
           cols: term.cols,
@@ -184,11 +190,11 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       }
     };
 
-    window.addEventListener('resize', handleResize);
+    window.addEventListener("resize", handleResize);
 
     // Cleanup
     return () => {
-      window.removeEventListener('resize', handleResize);
+      window.removeEventListener("resize", handleResize);
       // Keep terminal alive but mark container as detached
       const session = terminalSessions.get(sessionKey);
       if (session) {
@@ -200,16 +206,15 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
   const initializeTerminal = async (term) => {
     try {
-      console.log('🚀 Initializing terminal with workingDir:', workingDir);
+      console.log("🚀 Initializing terminal with workingDir:", workingDir);
       // Create terminal session via Tauri with workspace path
-      const id = await invoke('create_terminal', {
+      const id = await invoke("create_terminal", {
         workingDir: workingDir,
       });
 
-      setTerminalId(id);
       setConnected(true);
 
-      term.writeln('✓ Terminal ready');
+      term.writeln("✓ Terminal ready");
 
       // Listen for terminal output from Rust
       const unlisten = await listen(`terminal-output-${id}`, (event) => {
@@ -217,7 +222,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       });
 
       // Handle user input - store disposable for cleanup
-      const session = terminalSessions.get(workingDir || 'default');
+      const session = terminalSessions.get(workingDir || "default");
       if (session) {
         // Clean up old handlers if they exist
         if (session.unlisten) {
@@ -226,12 +231,12 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         if (session.onDataDisposable) {
           session.onDataDisposable.dispose();
         }
-        
+
         // Register new handlers
         session.unlisten = unlisten;
         session.onDataDisposable = term.onData(async (data) => {
           if (id) {
-            await invoke('write_to_terminal', {
+            await invoke("write_to_terminal", {
               terminalId: id,
               data: data,
             });
@@ -240,9 +245,8 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       }
 
       return id;
-
     } catch (error) {
-      console.error('Failed to initialize terminal:', error);
+      console.error("Failed to initialize terminal:", error);
       term.writeln(`\r\n✗ Error: ${error}`);
       setConnected(false);
       // Fall back to simulated terminal
@@ -257,34 +261,38 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     const handleStorageChange = () => {
       const path = localStorage.getItem("tauriDirectoryPath");
       if (path && path !== workingDir) {
-        console.log('🔄 Workspace changed to:', path);
-        
+        console.log("🔄 Workspace changed to:", path);
+
         // Close terminal panel when workspace changes
         onClose();
-        
+
         setWorkingDir(path);
+        setCurrentDir(path);
         // Clear old terminal session when workspace changes
-        const oldSessionKey = workingDir || 'default';
+        const oldSessionKey = workingDir || "default";
         const oldSession = terminalSessions.get(oldSessionKey);
         if (oldSession) {
           // Clean up old session
           if (oldSession.unlisten) oldSession.unlisten();
-          if (oldSession.onDataDisposable) oldSession.onDataDisposable.dispose();
+          if (oldSession.onDataDisposable)
+            oldSession.onDataDisposable.dispose();
           if (oldSession.terminalId) {
-            invoke('close_terminal', { terminalId: oldSession.terminalId }).catch(console.error);
+            invoke("close_terminal", {
+              terminalId: oldSession.terminalId,
+            }).catch(console.error);
           }
           terminalSessions.delete(oldSessionKey);
         }
       }
     };
-    
+
     // Listen for cross-tab storage changes
-    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener("storage", handleStorageChange);
     // Poll for same-tab changes (reduced to 300ms for faster response)
     const intervalId = setInterval(handleStorageChange, 300);
-    
+
     return () => {
-      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener("storage", handleStorageChange);
       clearInterval(intervalId);
     };
   }, [workingDir, useRealTerminal, onClose]);
@@ -345,7 +353,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         break;
 
       case "ls":
-        addOutput("src/  public/  node_modules/  package.json  README.md", "output");
+        addOutput(
+          "src/  public/  node_modules/  package.json  README.md",
+          "output",
+        );
         break;
 
       case "echo":
@@ -389,7 +400,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           logs.slice(-10).forEach((log) => {
             addOutput(
               `[${log.level}] ${log.message}`,
-              log.level === "error" ? "error" : "output"
+              log.level === "error" ? "error" : "output",
             );
           });
         } else {
@@ -477,7 +488,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           <div className="terminal-tab active">
             <span className="terminal-icon">$</span>
             <span className="terminal-tab-name">
-              {useRealTerminal ? `Terminal ${connected ? '●' : '○'}` : 'bash'}
+              {useRealTerminal ? `Terminal ${connected ? "●" : "○"}` : "bash"}
             </span>
           </div>
         </div>
