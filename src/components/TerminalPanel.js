@@ -293,7 +293,7 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session
-  const cleanupTerminalSession = useCallback((sessionKey) => {
+  const cleanupTerminalSession = useCallback(async (sessionKey) => {
     const session = terminalSessions.get(sessionKey);
     if (session) {
       // Clean up event handlers first
@@ -306,14 +306,19 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         session.term.dispose();
       }
 
-      // Close backend terminal
+      // Close backend terminal and wait for completion
       if (session.terminalId) {
-        invoke("close_terminal", {
-          terminalId: session.terminalId,
-        }).catch(console.error);
+        try {
+          await invoke("close_terminal", {
+            terminalId: session.terminalId,
+          });
+          console.log("✓ Backend terminal closed:", session.terminalId);
+        } catch (error) {
+          console.error("Failed to close backend terminal:", error);
+        }
       }
 
-      // Remove session from map
+      // Remove session from map after backend cleanup completes
       terminalSessions.delete(sessionKey);
       console.log("🧹 Cleaned up terminal session:", sessionKey);
     }
@@ -625,7 +630,9 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
 
         // Clear old terminal session using captured old value
         const oldSessionKey = oldWorkingDir || "default";
-        cleanupTerminalSession(oldSessionKey);
+        cleanupTerminalSession(oldSessionKey).catch((err) =>
+          console.error("Cleanup error during workspace change:", err),
+        );
       }
     };
 
@@ -850,10 +857,10 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
             <button
               className="terminal-control-btn"
               title="Switch to Simulated Terminal"
-              onClick={() => {
+              onClick={async () => {
                 // Cleanup real terminal session before switching to simulated mode
                 const sessionKey = workingDir || "default";
-                cleanupTerminalSession(sessionKey);
+                await cleanupTerminalSession(sessionKey);
                 setUseRealTerminal(false);
               }}
             >
