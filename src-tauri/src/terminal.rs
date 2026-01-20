@@ -249,7 +249,15 @@ impl TerminalManager {
                     break;
                 }
                 match reader.read(&mut buffer) {
-                    Ok(n) if n > 0 => {
+                    Ok(n) => {
+                        if n == 0 {
+                            println!(
+                                "📭 Terminal {} reader thread exiting (EOF - PTY closed)",
+                                terminal_id_clone
+                            );
+                            break;
+                        }
+
                         let output = String::from_utf8_lossy(&buffer[..n]).to_string();
 
                         // Check if output should be buffered or emitted
@@ -278,13 +286,6 @@ impl TerminalManager {
                             let _ = window_clone
                                 .emit(&format!("terminal-output-{}", terminal_id_clone), output);
                         }
-                    }
-                    Ok(0) => {
-                        println!(
-                            "📭 Terminal {} reader thread exiting (EOF - PTY closed)",
-                            terminal_id_clone
-                        );
-                        break;
                     }
                     Err(e) => {
                         println!(
