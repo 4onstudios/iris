@@ -132,6 +132,166 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     ]);
   }, []);
 
+  // Initialize terminal with Tauri backend - memoized to prevent closure issues
+  const initializeTerminal = useCallback(
+    async (term) => {
+      let unlisten = null;
+      let onDataDisposable = null;
+
+      try {
+        // Use ref for guaranteed fresh working directory value
+        const currentWorkingDir = workingDirRef.current;
+
+        // Validate working directory before creating terminal
+        if (
+          !currentWorkingDir ||
+          typeof currentWorkingDir !== "string" ||
+          currentWorkingDir.trim().length === 0
+        ) {
+          throw new Error("Invalid or missing working directory");
+        }
+
+        console.log(
+          "🚀 Initializing terminal with workingDir:",
+          currentWorkingDir,
+        );
+
+        // Check if we should reuse an existing backend terminal session
+        const sessionKey = currentWorkingDir;
+        const existingSession = terminalSessions.get(sessionKey);
+        const reuseId = existingSession?.reuseTerminalId;
+
+        let id;
+        if (reuseId) {
+          // Reconnect to existing backend session
+          console.log("🔌 Reconnecting to existing backend terminal:", reuseId);
+          id = reuseId;
+
+          // Clear the reuse flag immediately after consuming it to prevent reuse on subsequent reconnections
+          // This ensures the flag is cleared even if resume_terminal_output fails or is never called
+          delete existingSession.reuseTerminalId;
+
+          term.writeln("✓ Terminal reconnected");
+        } else {
+          // Create new terminal session via Tauri with workspace path
+          id = await invoke("create_terminal", {
+            workingDir: currentWorkingDir,
+          });
+          term.writeln("✓ Terminal ready");
+          term.writeln("⚠️  Warning: Full shell access enabled");
+        }
+
+        setConnected(true);
+
+        // Listen for terminal output from Rust
+        unlisten = await listen(`terminal-output-${id}`, (event) => {
+          term.write(event.payload);
+        });
+
+        // Create onData handler for user input
+        onDataDisposable = term.onData(async (data) => {
+          if (id) {
+            await invoke("write_to_terminal", {
+              terminalId: id,
+              data: data,
+            });
+          }
+        });
+
+        // Handle user input - store disposable for cleanup
+        const session = terminalSessions.get(sessionKey);
+        if (session) {
+          // Clean up old handlers if they exist
+          if (session.unlisten) {
+            session.unlisten();
+          }
+          if (session.onDataDisposable) {
+            session.onDataDisposable.dispose();
+          }
+
+          // Register new handlers
+          session.unlisten = unlisten;
+          session.onDataDisposable = onDataDisposable;
+
+          // Now that the new listener is attached, clean up the old pending listener
+          // This ensures no events are lost during reconnection
+          if (session.pendingUnlisten) {
+            session.pendingUnlisten();
+            delete session.pendingUnlisten;
+          }
+
+          // Resume backend output now that new listener is attached
+          // This flushes any buffered output during reconnection
+          if (reuseId) {
+            try {
+              const bufferedCount = await invoke("resume_terminal_output", {
+                terminalId: id,
+              });
+              if (bufferedCount > 0) {
+                console.log(
+                  `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
+                );
+              }
+            } catch (err) {
+              console.warn("Failed to resume terminal output:", err);
+            }
+          }
+
+          // Note: reuseTerminalId flag was already cleared when consumed
+        } else {
+          // Session doesn't exist (shouldn't happen, but handle gracefully)
+          // Clean up the handlers we just created since we can't store them
+          console.warn("⚠️ Terminal session not found, cleaning up handlers");
+          if (unlisten) unlisten();
+          if (onDataDisposable) onDataDisposable.dispose();
+          throw new Error("Terminal session not found");
+        }
+
+        return id;
+      } catch (error) {
+        console.error("Failed to initialize terminal:", error);
+
+        // Clean up any listeners that were created before the error
+        if (unlisten) {
+          unlisten();
+        }
+        if (onDataDisposable) {
+          onDataDisposable.dispose();
+        }
+
+        term.writeln(`\r\n✗ Error: ${error}`);
+        setConnected(false);
+
+        // Dispose the xterm instance before falling back to simulated mode
+        // This prevents leaving orphaned DOM elements and memory leaks
+        // Note: This cleanup happens within the Promise.race catch block,
+        // which occurs before the creation lock is released, preventing concurrent access
+        const sessionKey = workingDirRef.current || "default";
+
+        // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
+        try {
+          const session = terminalSessions.get(sessionKey);
+          if (session) {
+            if (session.pendingUnlisten) session.pendingUnlisten();
+            terminalSessions.delete(sessionKey);
+          }
+          term.dispose();
+          xtermRef.current = null;
+          fitAddonRef.current = null;
+        } catch (disposeError) {
+          console.error("Error during terminal disposal:", disposeError);
+          // Continue to fallback even if disposal fails
+        }
+
+        // Fall back to simulated terminal
+        setUseRealTerminal(false);
+        addOutput("Real terminal unavailable, using simulated mode", "system");
+        return null;
+      }
+    },
+    [addOutput],
+  ); // workingDirRef.current is accessed directly, no need in deps
+
   // Helper function to cleanup terminal session
   const cleanupTerminalSession = useCallback((sessionKey) => {
     const session = terminalSessions.get(sessionKey);
@@ -439,158 +599,8 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
         // Don't dispose handlers on unmount - keep them for reuse
       }
     };
-    // Note: addOutput is memoized with useCallback and stable, included for exhaustive-deps compliance
-  }, [isOpen, useRealTerminal, workingDir, addOutput]);
-
-  const initializeTerminal = async (term) => {
-    let unlisten = null;
-    let onDataDisposable = null;
-
-    try {
-      // Validate working directory before creating terminal
-      if (
-        !workingDir ||
-        typeof workingDir !== "string" ||
-        workingDir.trim().length === 0
-      ) {
-        throw new Error("Invalid or missing working directory");
-      }
-
-      console.log("🚀 Initializing terminal with workingDir:", workingDir);
-
-      // Check if we should reuse an existing backend terminal session
-      const sessionKey = workingDir;
-      const existingSession = terminalSessions.get(sessionKey);
-      const reuseId = existingSession?.reuseTerminalId;
-
-      let id;
-      if (reuseId) {
-        // Reconnect to existing backend session
-        console.log("🔌 Reconnecting to existing backend terminal:", reuseId);
-        id = reuseId;
-
-        // Clear the reuse flag immediately after consuming it to prevent reuse on subsequent reconnections
-        // This ensures the flag is cleared even if resume_terminal_output fails or is never called
-        delete existingSession.reuseTerminalId;
-
-        term.writeln("✓ Terminal reconnected");
-      } else {
-        // Create new terminal session via Tauri with workspace path
-        id = await invoke("create_terminal", {
-          workingDir: workingDir,
-        });
-        term.writeln("✓ Terminal ready");
-        term.writeln("⚠️  Warning: Full shell access enabled");
-      }
-
-      setConnected(true);
-
-      // Listen for terminal output from Rust
-      unlisten = await listen(`terminal-output-${id}`, (event) => {
-        term.write(event.payload);
-      });
-
-      // Create onData handler for user input
-      onDataDisposable = term.onData(async (data) => {
-        if (id) {
-          await invoke("write_to_terminal", {
-            terminalId: id,
-            data: data,
-          });
-        }
-      });
-
-      // Handle user input - store disposable for cleanup
-      const session = terminalSessions.get(sessionKey);
-      if (session) {
-        // Clean up old handlers if they exist
-        if (session.unlisten) {
-          session.unlisten();
-        }
-        if (session.onDataDisposable) {
-          session.onDataDisposable.dispose();
-        }
-
-        // Register new handlers
-        session.unlisten = unlisten;
-        session.onDataDisposable = onDataDisposable;
-
-        // Now that the new listener is attached, clean up the old pending listener
-        // This ensures no events are lost during reconnection
-        if (session.pendingUnlisten) {
-          session.pendingUnlisten();
-          delete session.pendingUnlisten;
-        }
-
-        // Resume backend output now that new listener is attached
-        // This flushes any buffered output during reconnection
-        if (reuseId) {
-          try {
-            const bufferedCount = await invoke("resume_terminal_output", {
-              terminalId: id,
-            });
-            if (bufferedCount > 0) {
-              console.log(
-                `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
-              );
-            }
-          } catch (err) {
-            console.warn("Failed to resume terminal output:", err);
-          }
-        }
-
-        // Note: reuseTerminalId flag was already cleared when consumed (see line 416)
-      } else {
-        // Session doesn't exist (shouldn't happen, but handle gracefully)
-        // Clean up the handlers we just created since we can't store them
-        console.warn("⚠️ Terminal session not found, cleaning up handlers");
-        if (unlisten) unlisten();
-        if (onDataDisposable) onDataDisposable.dispose();
-        throw new Error("Terminal session not found");
-      }
-
-      return id;
-    } catch (error) {
-      console.error("Failed to initialize terminal:", error);
-
-      // Clean up any listeners that were created before the error
-      if (unlisten) {
-        unlisten();
-      }
-      if (onDataDisposable) {
-        onDataDisposable.dispose();
-      }
-
-      term.writeln(`\r\n✗ Error: ${error}`);
-      setConnected(false);
-
-      // Dispose the xterm instance before falling back to simulated mode
-      // This prevents leaving orphaned DOM elements and memory leaks
-      // Note: This cleanup happens within the Promise.race catch block,
-      // which occurs before the creation lock is released, preventing concurrent access
-      const sessionKey = workingDir || "default";
-
-      // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
-      try {
-        const session = terminalSessions.get(sessionKey);
-        if (session) {
-          if (session.pendingUnlisten) session.pendingUnlisten();
-          terminalSessions.delete(sessionKey);
-        }
-        term.dispose();
-        xtermRef.current = null;
-        fitAddonRef.current = null;
-      } catch (disposeError) {
-        console.error("Error during terminal disposal:", disposeError);
-        // Continue to fallback even if disposal fails
-      }
-
-      // Fall back to simulated terminal
-      setUseRealTerminal(false);
-      addOutput("Real terminal unavailable, using simulated mode", "system");
-      return null;
-    }
-  };
+    // Note: addOutput and initializeTerminal are memoized with useCallback and stable
+  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal]);
 
   // Update working dir when workspace changes
   useEffect(() => {
