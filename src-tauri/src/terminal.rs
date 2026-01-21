@@ -203,11 +203,18 @@ impl TerminalManager {
                 return Err("Invalid working directory: resolved path is not absolute".to_string());
             }
 
+            // On Windows, use original path to avoid UNC format issues with CMD
+            let final_path = if cfg!(target_os = "windows") {
+                path.to_path_buf()
+            } else {
+                canonical_path
+            };
+
             println!(
                 "🔧 Setting terminal working directory to: {:?}",
-                canonical_path
+                final_path
             );
-            cmd.cwd(canonical_path);
+            cmd.cwd(final_path);
         } else {
             println!("⚠️ No working directory provided, using default");
         }
