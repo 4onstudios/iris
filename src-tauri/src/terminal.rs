@@ -213,11 +213,15 @@ impl TerminalManager {
                 // Convert back to standard format for PowerShell compatibility
                 let converted = if path_str.starts_with(r"\\?\UNC\") {
                     // Network path: \\?\UNC\server\share -> \\server\share
-                    let network_path = path_str.strip_prefix(r"\\?\UNC\").unwrap();
+                    let network_path = path_str
+                        .strip_prefix(r"\\?\UNC\")
+                        .expect("starts_with guard ensures strip_prefix succeeds");
                     std::path::PathBuf::from(format!(r"\\{}", network_path))
                 } else if path_str.starts_with(r"\\?\") {
                     // Local path: \\?\C:\path -> C:\path
-                    let local_path = path_str.strip_prefix(r"\\?\").unwrap();
+                    let local_path = path_str
+                        .strip_prefix(r"\\?\")
+                        .expect("starts_with guard ensures strip_prefix succeeds");
                     std::path::PathBuf::from(local_path)
                 } else {
                     canonical_path.clone()
