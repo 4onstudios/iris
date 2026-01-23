@@ -203,17 +203,23 @@ impl TerminalManager {
                 return Err("Invalid working directory: resolved path is not absolute".to_string());
             }
 
-            // On Windows, use original path to avoid UNC format issues with CMD
+            // On Windows, convert UNC path back to drive letter format while maintaining security
+            // This preserves the symlink resolution from canonicalization
             let final_path = if cfg!(target_os = "windows") {
-                path.to_path_buf()
+                let path_str = canonical_path.to_string_lossy();
+                // Windows canonicalize() returns UNC paths like \\?\C:\path
+                // Convert back to C:\path format for CMD compatibility
+                if path_str.starts_with(r"\\?\") {
+                    let stripped = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
+                    std::path::PathBuf::from(stripped)
+                } else {
+                    canonical_path
+                }
             } else {
                 canonical_path
             };
 
-            println!(
-                "🔧 Setting terminal working directory to: {:?}",
-                final_path
-            );
+            println!("🔧 Setting terminal working directory to: {:?}", final_path);
             cmd.cwd(final_path);
         } else {
             println!("⚠️ No working directory provided, using default");
