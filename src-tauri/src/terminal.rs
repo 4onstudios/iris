@@ -225,7 +225,10 @@ impl TerminalManager {
 
                 // Security check: ensure the converted path is still absolute
                 if !converted.is_absolute() {
-                    return Err("Invalid working directory: UNC path conversion resulted in non-absolute path".to_string());
+                    return Err(format!(
+                        "Invalid working directory: UNC path conversion resulted in non-absolute path: {}",
+                        converted.display()
+                    ));
                 }
 
                 converted
