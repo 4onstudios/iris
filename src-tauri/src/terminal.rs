@@ -208,7 +208,8 @@ impl TerminalManager {
             let final_path = if cfg!(target_os = "windows") {
                 let path_str = canonical_path.to_string_lossy();
                 // Windows canonicalize() returns UNC paths like \\?\C:\path
-                // Convert back to C:\path format for CMD compatibility
+                // Convert back to C:\path format for PowerShell compatibility
+                // PowerShell can have issues with UNC prefix format in certain contexts
                 if path_str.starts_with(r"\\?\") {
                     let stripped = path_str.strip_prefix(r"\\?\").unwrap_or(&path_str);
                     std::path::PathBuf::from(stripped)
