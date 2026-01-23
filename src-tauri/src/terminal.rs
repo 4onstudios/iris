@@ -203,11 +203,45 @@ impl TerminalManager {
                 return Err("Invalid working directory: resolved path is not absolute".to_string());
             }
 
-            println!(
-                "🔧 Setting terminal working directory to: {:?}",
+            // On Windows, convert UNC path back to standard format while maintaining security
+            // This preserves the symlink resolution from canonicalization
+            let final_path = if cfg!(target_os = "windows") {
+                let path_str = canonical_path.to_string_lossy();
+                // Windows canonicalize() returns UNC-prefixed paths:
+                // - Local: \\?\C:\path -> C:\path
+                // - Network: \\?\UNC\server\share -> \\server\share
+                // Convert back to standard format for PowerShell compatibility
+                let converted = if path_str.starts_with(r"\\?\UNC\") {
+                    // Network path: \\?\UNC\server\share -> \\server\share
+                    let network_path = path_str
+                        .strip_prefix(r"\\?\UNC\")
+                        .expect("starts_with guard ensures strip_prefix succeeds");
+                    std::path::PathBuf::from(format!(r"\\{}", network_path))
+                } else if path_str.starts_with(r"\\?\") {
+                    // Local path: \\?\C:\path -> C:\path
+                    let local_path = path_str
+                        .strip_prefix(r"\\?\")
+                        .expect("starts_with guard ensures strip_prefix succeeds");
+                    std::path::PathBuf::from(local_path)
+                } else {
+                    canonical_path.clone()
+                };
+
+                // Security check: ensure the converted path is still absolute
+                if !converted.is_absolute() {
+                    return Err(format!(
+                        "Invalid working directory: UNC path conversion resulted in non-absolute path: {}",
+                        converted.display()
+                    ));
+                }
+
+                converted
+            } else {
                 canonical_path
-            );
-            cmd.cwd(canonical_path);
+            };
+
+            println!("🔧 Setting terminal working directory to: {:?}", final_path);
+            cmd.cwd(final_path);
         } else {
             println!("⚠️ No working directory provided, using default");
         }
