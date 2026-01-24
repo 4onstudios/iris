@@ -43,12 +43,6 @@ async function detectCodeEditor() {
 }
 
 /**
- * Pending commands awaiting user confirmation
- * Key: confirmationId, Value: {command, action, target, resolve}
- */
-const pendingConfirmations = new Map();
-
-/**
  * Request confirmation for a command
  * Returns a special "pending" result that the frontend will handle
  */
