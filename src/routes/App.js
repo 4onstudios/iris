@@ -309,7 +309,7 @@ const App = (props) => {
                 );
               }
             } catch (err) {
-              console.error(`❌ Error saving reverted changes:`, err);
+              console.error("❌ Error saving reverted changes:", err);
             }
           } else {
             console.warn(
@@ -1245,7 +1245,7 @@ const App = (props) => {
           );
         }
       } catch (err) {
-        console.error(`❌ Error saving accepted changes:`, err);
+        console.error("❌ Error saving accepted changes:", err);
         alert(
           `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`,
         );
@@ -1255,7 +1255,7 @@ const App = (props) => {
         `⚠️ No file handle found for ${filePath}, changes not saved to disk`,
       );
       alert(
-        `Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.`,
+        "Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.",
       );
     }
   };
@@ -1275,7 +1275,7 @@ const App = (props) => {
     if (originalContent === undefined) {
       console.error(`❌ Cannot revert ${filePath} - no original content found`);
       alert(
-        `Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.`,
+        "Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.",
       );
       // Still close the diff tab even if we can't revert
       handleCloseDiffTab(filePath);
@@ -1323,7 +1323,7 @@ const App = (props) => {
           );
         }
       } catch (err) {
-        console.error(`❌ Error saving reverted changes:`, err);
+        console.error("❌ Error saving reverted changes:", err);
         alert(
           `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`,
         );
@@ -1552,7 +1552,7 @@ const App = (props) => {
       console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);
 
       // CRITICAL: Verify the content we're about to load actually belongs to this file
-      console.log(`🔍 Pre-load verification:`);
+      console.log("🔍 Pre-load verification:");
       console.log(`   - Requested path: ${path}`);
       console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
       console.log(
@@ -1565,7 +1565,7 @@ const App = (props) => {
 
       // Flag already set earlier - just verify it's true
       if (!isSwitchingTabRef.current) {
-        console.warn(`⚠️ isSwitchingTabRef should be true but is false!`);
+        console.warn("⚠️ isSwitchingTabRef should be true but is false!");
         isSwitchingTabRef.current = true;
       }
 
@@ -1770,7 +1770,7 @@ const App = (props) => {
       "/src/components/Button.js":
         "import React from 'react';\n\nconst Button = ({ children }) => {\n  return <button>{children}</button>;\n};\n\nexport default Button;",
       "/package.json":
-        '{\n  "name": "iris",\n  "version": "1.0.0",\n  "description": "AI Code Assistant"\n}',
+        "{\n  \"name\": \"iris\",\n  \"version\": \"1.0.0\",\n  \"description\": \"AI Code Assistant\"\n}",
     };
 
     return (
@@ -1943,14 +1943,14 @@ const App = (props) => {
     // ONLY update fileContents when the user is actually editing (isUserEdit=true)
     if (!isUserEdit) {
       console.log(
-        `⏭️ Programmatic change detected - skipping fileContents update`,
+        "⏭️ Programmatic change detected - skipping fileContents update",
       );
 
       // CRITICAL: Reset the switching flag after the programmatic change completes
       // This allows subsequent user edits to be properly tracked
       if (isSwitchingTabRef.current) {
         console.log(
-          `✅ Tab switch complete - resetting isSwitchingTabRef to false`,
+          "✅ Tab switch complete - resetting isSwitchingTabRef to false",
         );
         isSwitchingTabRef.current = false;
       }
@@ -1992,7 +1992,7 @@ const App = (props) => {
         `⚠️ Content mismatch detected! Editor shows ${currentPath} but currentFile is ${currentFileRef.current.path}`,
       );
       console.warn(
-        `   This usually happens during tab switches - skipping content update to prevent corruption`,
+        "   This usually happens during tab switches - skipping content update to prevent corruption",
       );
 
       setState((prevState) => ({
@@ -2013,7 +2013,7 @@ const App = (props) => {
         `🚨 CRITICAL: File path mismatch! activeTab="${currentPath}" but currentFile="${currentFileRef.current?.path}"`,
       );
       console.error(
-        `   This is a bug - aborting content update to prevent corruption`,
+        "   This is a bug - aborting content update to prevent corruption",
       );
       console.error(`   Content length: ${newContent.length} chars`);
       console.error(`   First 100 chars: ${newContent.substring(0, 100)}...`);
@@ -2044,7 +2044,7 @@ const App = (props) => {
 
       // Extra verification before updating
       if (!currentPath) {
-        console.error(`🚨 currentPath is falsy! Aborting update.`);
+        console.error("🚨 currentPath is falsy! Aborting update.");
         return prev;
       }
 
@@ -2096,7 +2096,7 @@ const App = (props) => {
       console.error(
         `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`,
       );
-      alert(`Error: Cannot save - file mismatch detected. Please try again.`);
+      alert("Error: Cannot save - file mismatch detected. Please try again.");
       return;
     }
 
@@ -2104,11 +2104,11 @@ const App = (props) => {
       const content = state.code.join("\n");
 
       // CRITICAL VERIFICATION: Log save details for debugging
-      console.log(`💾 SAVE VERIFICATION:`);
+      console.log("💾 SAVE VERIFICATION:");
       console.log(`   currentFile.path: ${currentFile.path}`);
       console.log(`   activeTab: ${activeTab}`);
       console.log(`   activeTabRef.current: ${activeTabRef.current}`);
-      console.log(`   Match: ✅`);
+      console.log("   Match: ✅");
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
@@ -2121,7 +2121,7 @@ const App = (props) => {
       const writable = await isFileWritable(currentFile.handle);
       if (!writable) {
         alert(
-          'This file was opened with an old method. Please re-open the folder using "Open Folder" to enable saving.',
+          "This file was opened with an old method. Please re-open the folder using \"Open Folder\" to enable saving.",
         );
         return;
       }

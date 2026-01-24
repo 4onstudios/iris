@@ -1033,8 +1033,9 @@ const FileExplorer = () => {
       const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
       await removeFile(filePath);
     } else {
-      // This would be for the web
-      await removeDir(filePath, { recursive: true });
+      // This would be for the web - removeDir not available here
+      // Would need to implement web-based file deletion
+      console.warn("File deletion not implemented for web");
     }
 
     await refreshFileStructure();

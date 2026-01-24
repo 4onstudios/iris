@@ -238,7 +238,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
       });
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     currentFile?.path,
     currentFile?.cursorInfo?.line,
@@ -437,7 +436,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     // If there are new tool calls, check if max steps reached again
     if (newToolCalls.length > 0 && maxStepsReached) {
       // Max steps reached again, prompt user again
-      const continueMessage = `🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*`;
+      const continueMessage =
+        "🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*";
 
       setMessages((prev) => [
         ...prev,
@@ -1105,7 +1105,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           }
 
           // Prompt user to continue
-          const continueMessage = `🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*`;
+          const continueMessage =
+            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
           setMessages((prev) => [
             ...prev,

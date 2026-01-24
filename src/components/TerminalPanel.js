@@ -147,7 +147,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
 
     // Get all focusable elements within the modal
     const focusableElements = modal.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      "button, [href], input, select, textarea, [tabindex]:not([tabindex=\"-1\"])",
     );
     const firstFocusable = focusableElements[0];
     const lastFocusable = focusableElements[focusableElements.length - 1];
@@ -530,7 +530,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
-      fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
+      fontFamily: "\"Cascadia Code\", Menlo, Monaco, \"Courier New\", monospace",
       theme: {
         background: "#1e1e1e",
         foreground: "#d4d4d4",

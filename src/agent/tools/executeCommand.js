@@ -249,7 +249,7 @@ export async function executeCommand({
     if (!isPathWithinWorkspace(absoluteCwd, validationRoot)) {
       return {
         success: false,
-        error: `Working directory is outside workspace boundary. Access denied for security.`,
+        error: "Working directory is outside workspace boundary. Access denied for security.",
       };
     }
 
@@ -440,7 +440,7 @@ async function handleOpenAction(
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
-      error: `Access denied: Target path is outside workspace boundary.`,
+      error: "Access denied: Target path is outside workspace boundary.",
     };
   }
 
@@ -529,7 +529,7 @@ async function handleEditAction(target, cwd, workspaceRoot, timeout, env) {
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
-      error: `Access denied: Target path is outside workspace boundary.`,
+      error: "Access denied: Target path is outside workspace boundary.",
     };
   }
 
@@ -616,7 +616,7 @@ async function handleRunAction(
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
-      error: `Access denied: Target path is outside workspace boundary.`,
+      error: "Access denied: Target path is outside workspace boundary.",
     };
   }
 

@@ -44,7 +44,7 @@ Use these tools to accomplish the task!`,
   console.log("Example 2: Open a specific file in editor\n");
 
   const response2 = await agent.generate(
-    `Open the file 'package.json' in my code editor so I can view it.`,
+    "Open the file 'package.json' in my code editor so I can view it.",
   );
 
   console.log("Agent Response:");
