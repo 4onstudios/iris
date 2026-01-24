@@ -235,6 +235,7 @@ export const createCodingAgent = (
       const actualParams = {
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
+        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
       };
 
       // Use error recovery for execute commands

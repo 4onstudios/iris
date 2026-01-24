@@ -27,7 +27,6 @@ jobs:
 
       - name: Run linting
         run: npm run lint ./src
-        continue-on-error: true
 
       - name: Run executeCommand tests
         run: echo "Skipping executeCommand tests (requires user confirmation)"
@@ -35,7 +34,6 @@ jobs:
 
       - name: Run jest tests
         run: npm test -- --passWithNoTests
-        continue-on-error: true
 
   build:
     runs-on: ubuntu-latest

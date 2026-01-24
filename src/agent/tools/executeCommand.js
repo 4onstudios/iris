@@ -3,6 +3,7 @@ import { promisify } from "util";
 import path from "path";
 import { z } from "zod";
 import os from "os";
+import fs from "fs";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -52,10 +53,87 @@ async function detectCodeEditor() {
 function isPathWithinWorkspace(resolvedPath, workspacePath) {
   const normalizedResolved = path.resolve(resolvedPath);
   const normalizedWorkspace = path.resolve(workspacePath);
-  
+
   // Check if the resolved path starts with the workspace path
-  return normalizedResolved.startsWith(normalizedWorkspace + path.sep) || 
-         normalizedResolved === normalizedWorkspace;
+  return (
+    normalizedResolved.startsWith(normalizedWorkspace + path.sep) ||
+    normalizedResolved === normalizedWorkspace
+  );
+}
+
+/**
+ * Validate that a file is safe to execute
+ * Checks file type, permissions, and existence
+ * @param {string} filePath - The absolute path to the file
+ * @returns {Promise<{valid: boolean, error?: string}>}
+ */
+async function validateExecutableFile(filePath) {
+  // Allowed script/executable extensions
+  const allowedExtensions = [
+    ".sh",
+    ".bash",
+    ".zsh", // Shell scripts
+    ".js",
+    ".mjs",
+    ".cjs", // JavaScript
+    ".py", // Python
+    ".rb", // Ruby
+    ".pl", // Perl
+    ".php", // PHP
+    ".ts", // TypeScript (if ts-node available)
+    ".jar", // Java
+    ".bin",
+    ".exe",
+    ".app", // Binaries
+    "", // No extension (Unix executables)
+  ];
+
+  const ext = path.extname(filePath).toLowerCase();
+
+  // Check if extension is allowed
+  if (!allowedExtensions.includes(ext)) {
+    return {
+      valid: false,
+      error: `File type '${ext}' is not allowed. Allowed types: ${allowedExtensions.join(
+        ", ",
+      )}`,
+    };
+  }
+
+  // Check if file exists
+  try {
+    const stats = await fs.promises.stat(filePath);
+
+    // Check if it's a file (not a directory)
+    if (!stats.isFile()) {
+      return {
+        valid: false,
+        error: "Target is not a file",
+      };
+    }
+
+    // On Unix-like systems, check execute permission
+    if (os.platform() !== "win32") {
+      const mode = stats.mode;
+      const hasExecutePermission = !!(mode & 0o111); // Check if any execute bit is set
+
+      if (!hasExecutePermission) {
+        return {
+          valid: false,
+          error:
+            "File does not have execute permissions. Run: chmod +x " +
+            path.basename(filePath),
+        };
+      }
+    }
+
+    return { valid: true };
+  } catch (error) {
+    return {
+      valid: false,
+      error: `File validation error: ${error.message}`,
+    };
+  }
 }
 
 /**
@@ -83,6 +161,7 @@ function requestConfirmation(commandInfo) {
  * @param {string} [params.action] - Special action: 'open', 'edit', 'run', etc.
  * @param {string} [params.target] - Target file/directory for special actions
  * @param {string} [params.cwd] - Current working directory for the command
+ * @param {string} [params.workspaceRoot] - Workspace root path for security validation
  * @param {number} [params.timeout=30000] - Timeout in milliseconds
  * @param {Object} [params.env] - Environment variables
  * @param {boolean} [params.detached=false] - Run command detached (don't wait for completion)
@@ -94,6 +173,7 @@ export async function executeCommand({
   action,
   target,
   cwd = process.cwd(),
+  workspaceRoot,
   timeout = 30000,
   env = {},
   detached = false,
@@ -163,10 +243,10 @@ export async function executeCommand({
 
     // Resolve working directory
     const absoluteCwd = path.resolve(cwd);
-    
-    // Validate cwd stays within workspace (use process.cwd() as workspace root)
-    const workspaceRoot = process.cwd();
-    if (!isPathWithinWorkspace(absoluteCwd, workspaceRoot)) {
+
+    // Validate cwd stays within workspace
+    const validationRoot = workspaceRoot || process.cwd();
+    if (!isPathWithinWorkspace(absoluteCwd, validationRoot)) {
       return {
         success: false,
         error: `Working directory is outside workspace boundary. Access denied for security.`,
@@ -190,6 +270,7 @@ export async function executeCommand({
         action,
         target,
         cwd: absoluteCwd,
+        workspaceRoot: validationRoot,
         timeout,
         env,
         detached,
@@ -292,6 +373,7 @@ async function handleSpecialAction({
   action,
   target,
   cwd,
+  workspaceRoot,
   timeout,
   env,
   detached,
@@ -300,13 +382,27 @@ async function handleSpecialAction({
 
   switch (action) {
     case "open":
-      return handleOpenAction(target, cwd, timeout, env, detached);
+      return handleOpenAction(
+        target,
+        cwd,
+        workspaceRoot,
+        timeout,
+        env,
+        detached,
+      );
 
     case "edit":
-      return handleEditAction(target, cwd, timeout, env);
+      return handleEditAction(target, cwd, workspaceRoot, timeout, env);
 
     case "run":
-      return handleRunAction(target, cwd, timeout, env, detached);
+      return handleRunAction(
+        target,
+        cwd,
+        workspaceRoot,
+        timeout,
+        env,
+        detached,
+      );
 
     case "browse":
       return handleBrowseAction(target, cwd, timeout, env);
@@ -322,7 +418,14 @@ async function handleSpecialAction({
 /**
  * Open a file or directory (using system default application)
  */
-async function handleOpenAction(target, cwd, timeout, env, detached) {
+async function handleOpenAction(
+  target,
+  cwd,
+  workspaceRoot,
+  timeout,
+  env,
+  detached,
+) {
   if (!target) {
     return {
       success: false,
@@ -333,16 +436,15 @@ async function handleOpenAction(target, cwd, timeout, env, detached) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
-  
+
   // Validate target path stays within workspace
-  const workspaceRoot = process.cwd();
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
       error: `Access denied: Target path is outside workspace boundary.`,
     };
   }
-  
+
   const openCmd = getOpenCommand();
 
   try {
@@ -364,10 +466,31 @@ async function handleOpenAction(target, cwd, timeout, env, detached) {
         executionTime: Date.now() - startTime,
       };
     } else {
-      // Wait for completion
-      await execAsync(`${openCmd} "${absolutePath}"`, {
-        timeout,
-        env: { ...process.env, ...env },
+      // Wait for completion using spawn (safer than shell execution)
+      await new Promise((resolve, reject) => {
+        const proc = spawn(openCmd, [absolutePath], {
+          cwd,
+          env: { ...process.env, ...env },
+        });
+
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error(`Command timed out after ${timeout}ms`));
+        }, timeout);
+
+        proc.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          if (code === 0) {
+            resolve();
+          } else {
+            reject(new Error(`Command exited with code ${code}`));
+          }
+        });
       });
 
       return {
@@ -391,7 +514,7 @@ async function handleOpenAction(target, cwd, timeout, env, detached) {
 /**
  * Open a file in code editor
  */
-async function handleEditAction(target, cwd, timeout, env) {
+async function handleEditAction(target, cwd, workspaceRoot, timeout, env) {
   if (!target) {
     return {
       success: false,
@@ -402,9 +525,8 @@ async function handleEditAction(target, cwd, timeout, env) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
-  
+
   // Validate target path stays within workspace
-  const workspaceRoot = process.cwd();
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
@@ -424,11 +546,30 @@ async function handleEditAction(target, cwd, timeout, env) {
         env: { ...process.env, ...env },
       }).unref();
     } else {
-      // For other editors, execute directly
-      await execAsync(`${editor} "${absolutePath}"`, {
-        timeout,
-        cwd,
-        env: { ...process.env, ...env },
+      // For other editors, use spawn for security (no shell, no quote injection)
+      await new Promise((resolve, reject) => {
+        const proc = spawn(editor, [absolutePath], {
+          detached: true,
+          cwd,
+          env: { ...process.env, ...env },
+        });
+
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error(`Command timed out after ${timeout}ms`));
+        }, timeout);
+
+        proc.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          resolve(); // Don't fail on non-zero exit for detached editors
+        });
+
+        proc.unref();
       });
     }
 
@@ -453,7 +594,14 @@ async function handleEditAction(target, cwd, timeout, env) {
 /**
  * Run an executable or script
  */
-async function handleRunAction(target, cwd, timeout, env, detached) {
+async function handleRunAction(
+  target,
+  cwd,
+  workspaceRoot,
+  timeout,
+  env,
+  detached,
+) {
   if (!target) {
     return {
       success: false,
@@ -464,13 +612,21 @@ async function handleRunAction(target, cwd, timeout, env, detached) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
-  
+
   // Validate target path stays within workspace
-  const workspaceRoot = process.cwd();
   if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
     return {
       success: false,
       error: `Access denied: Target path is outside workspace boundary.`,
+    };
+  }
+
+  // Validate file is safe to execute
+  const validation = await validateExecutableFile(absolutePath);
+  if (!validation.valid) {
+    return {
+      success: false,
+      error: `Execution blocked: ${validation.error}`,
     };
   }
 
@@ -479,7 +635,7 @@ async function handleRunAction(target, cwd, timeout, env, detached) {
 
     if (detached) {
       // Spawn detached process
-      spawn(absolutePath, {
+      spawn(absolutePath, [], {
         detached: true,
         cwd,
         env: { ...process.env, ...env },
@@ -493,20 +649,46 @@ async function handleRunAction(target, cwd, timeout, env, detached) {
         executionTime: Date.now() - startTime,
       };
     } else {
-      // Wait for completion
-      const { stdout, stderr } = await execAsync(`"${absolutePath}"`, {
-        timeout,
-        cwd,
-        maxBuffer: 1024 * 1024 * 10,
-        env: { ...process.env, ...env },
+      // Wait for completion using spawn for security
+      const result = await new Promise((resolve, reject) => {
+        const proc = spawn(absolutePath, [], {
+          cwd,
+          env: { ...process.env, ...env },
+        });
+
+        let stdout = "";
+        let stderr = "";
+
+        proc.stdout?.on("data", (data) => {
+          stdout += data.toString();
+        });
+
+        proc.stderr?.on("data", (data) => {
+          stderr += data.toString();
+        });
+
+        const timer = setTimeout(() => {
+          proc.kill();
+          reject(new Error(`Command timed out after ${timeout}ms`));
+        }, timeout);
+
+        proc.on("error", (error) => {
+          clearTimeout(timer);
+          reject(error);
+        });
+
+        proc.on("close", (code) => {
+          clearTimeout(timer);
+          resolve({ code, stdout, stderr });
+        });
       });
 
       return {
-        success: true,
+        success: result.code === 0,
         action: "run",
         target: absolutePath,
-        stdout: stdout.trim(),
-        stderr: stderr.trim(),
+        stdout: result.stdout.trim(),
+        stderr: result.stderr.trim(),
         executionTime: Date.now() - startTime,
       };
     }
@@ -589,6 +771,12 @@ export const executeCommandTool = {
       .string()
       .default(process.cwd())
       .describe("Current working directory for the command"),
+    workspaceRoot: z
+      .string()
+      .optional()
+      .describe(
+        "Workspace root path for security validation - ensures paths stay within this boundary",
+      ),
     timeout: z.number().default(30000).describe("Timeout in milliseconds"),
     env: z
       .record(z.string())
