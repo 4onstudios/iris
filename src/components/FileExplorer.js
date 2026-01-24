@@ -1030,7 +1030,7 @@ const FileExplorer = () => {
     if (!confirm(`Delete ${filePath}?`)) return;
 
     if (isTauriApp) {
-      const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
+      const { removeFile } = await tauriImport("@tauri-apps/api/fs");
       await removeFile(filePath);
       await refreshFileStructure();
     } else {

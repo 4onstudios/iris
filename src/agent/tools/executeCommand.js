@@ -207,7 +207,7 @@ export async function executeCommand({
       /\|\|\s*/, // OR command chaining
       /&\s*$/, // Background execution at end
       />\s*\/dev\//, // Writing to device files
-      /2>\s*&1/, // Redirect stderr to stdout (potential for hiding errors)
+      // Note: 2>&1 is safe and commonly used, not blocked
     ];
 
     const commandToCheck = command || action;
@@ -249,7 +249,8 @@ export async function executeCommand({
     if (!isPathWithinWorkspace(absoluteCwd, validationRoot)) {
       return {
         success: false,
-        error: "Working directory is outside workspace boundary. Access denied for security.",
+        error:
+          "Working directory is outside workspace boundary. Access denied for security.",
       };
     }
 
@@ -378,7 +379,6 @@ async function handleSpecialAction({
   env,
   detached,
 }) {
-
   switch (action) {
     case "open":
       return handleOpenAction(
@@ -751,7 +751,7 @@ async function handleBrowseAction(target, cwd, timeout, env) {
  */
 export const executeCommandTool = {
   description:
-    "Execute terminal commands with support for opening files/directories, editing in code editors, and running applications",
+    "Execute terminal commands with support for opening files/directories, editing in code editors, and running applications. All commands require user approval before execution via confirmation dialog.",
   parameters: z.object({
     command: z.string().optional().describe("The shell command to execute"),
     action: z

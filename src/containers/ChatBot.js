@@ -866,7 +866,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                     // Now check if we have the ref
                     if (terminalRef?.current) {
                       // Wait for terminal to be ready if not already
-                      if (!terminalRef.current.isTerminalReady()) {
+                      if (!terminalRef.current?.isTerminalReady()) {
                         const terminalReady = await waitForCondition(
                           () => terminalRef.current?.isTerminalReady(),
                           TERMINAL_READY_TIMEOUT,
@@ -879,7 +879,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
                       // Execute in terminal panel (Tauri mode)
                       const result =
-                        await terminalRef.current.executeInTerminal(
+                        await terminalRef.current?.executeInTerminal(
                           confirmation.command,
                         );
 
