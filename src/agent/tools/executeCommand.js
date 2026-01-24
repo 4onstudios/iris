@@ -1,10 +1,11 @@
-import { exec, spawn } from "child_process";
+import { exec, spawn, execFile } from "child_process";
 import { promisify } from "util";
 import path from "path";
 import { z } from "zod";
 import os from "os";
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 /**
  * Enhanced command execution tool with support for:
@@ -176,25 +177,81 @@ export async function executeCommand({
       });
     }
 
-    // Execute regular command
+    // Execute regular command using safer parameterized execution when possible
     const startTime = Date.now();
-    const { stdout, stderr } = await execAsync(command, {
-      cwd: absoluteCwd,
-      timeout,
-      maxBuffer: 1024 * 1024 * 10, // 10MB buffer
-      env: { ...process.env, ...env },
-    });
-    const executionTime = Date.now() - startTime;
 
-    return {
-      success: true,
-      command,
-      cwd: absoluteCwd,
-      stdout: stdout.trim(),
-      stderr: stderr.trim(),
-      executionTime,
-      exitCode: 0,
-    };
+    // Parse command into base command and arguments
+    const parts = command.trim().split(/\s+/);
+    const baseCommand = parts[0];
+    const args = parts.slice(1);
+
+    // Use execFile (no shell) for simple commands without shell features
+    // This is safer as it doesn't interpret shell metacharacters
+    const needsShell = /[`$();|&<>]/.test(command);
+
+    try {
+      let stdout, stderr;
+
+      if (!needsShell && args.length > 0) {
+        // Safe path: Use execFile without shell for parameterized execution
+        const result = await execFileAsync(baseCommand, args, {
+          cwd: absoluteCwd,
+          timeout,
+          maxBuffer: 1024 * 1024 * 10, // 10MB buffer
+          env: { ...process.env, ...env },
+        });
+        stdout = result.stdout;
+        stderr = result.stderr;
+      } else if (!needsShell) {
+        // Single command without arguments
+        const result = await execFileAsync(baseCommand, [], {
+          cwd: absoluteCwd,
+          timeout,
+          maxBuffer: 1024 * 1024 * 10,
+          env: { ...process.env, ...env },
+        });
+        stdout = result.stdout;
+        stderr = result.stderr;
+      } else {
+        // Commands with shell features (after validation) - fallback to shell execution
+        // Note: These have been pre-validated against injection patterns above
+        const result = await execAsync(command, {
+          cwd: absoluteCwd,
+          timeout,
+          maxBuffer: 1024 * 1024 * 10,
+          env: { ...process.env, ...env },
+        });
+        stdout = result.stdout;
+        stderr = result.stderr;
+      }
+
+      const executionTime = Date.now() - startTime;
+
+      return {
+        success: true,
+        command,
+        cwd: absoluteCwd,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+        executionTime,
+        exitCode: 0,
+        executionMethod: needsShell ? "shell" : "direct",
+      };
+    } catch (execError) {
+      // Command execution failed
+      const executionTime = Date.now() - startTime;
+      return {
+        success: false,
+        command,
+        cwd: absoluteCwd,
+        error: execError.message,
+        stdout: execError.stdout ? execError.stdout.trim() : "",
+        stderr: execError.stderr ? execError.stderr.trim() : "",
+        exitCode: execError.code || 1,
+        timedOut: execError.killed && execError.signal === "SIGTERM",
+        executionTime,
+      };
+    }
   } catch (error) {
     // Command failed or timed out
     return {
