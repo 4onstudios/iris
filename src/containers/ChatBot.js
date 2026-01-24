@@ -13,6 +13,7 @@ import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
+import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 
 import "../styles/ChatBot.css";
 import { isTauri } from "../library/tauri";
@@ -44,7 +45,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             console.log(
               "📂 Restored conversation history:",
               parsed.length,
-              "messages"
+              "messages",
             );
             return parsed;
           }
@@ -115,7 +116,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       () => {
         console.log("📢 Changes accepted from inline button");
         setAreChangesAccepted(true);
-      }
+      },
     );
 
     const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
@@ -137,7 +138,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         const messagesToSave = messages.filter((m) => !m.isLoading);
         localStorage.setItem(
           "iris_conversation_history",
-          JSON.stringify(messagesToSave)
+          JSON.stringify(messagesToSave),
         );
       } catch (error) {
         console.error("Failed to save conversation history:", error);
@@ -158,7 +159,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           const parsed = JSON.parse(savedContext);
           contextStoreRef.current.import(parsed);
           console.log(
-            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`
+            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`,
           );
         }
       } catch (error) {
@@ -190,14 +191,14 @@ const ChatBot = ({ auth, isExpanded }) => {
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
         const existingIndex = prev.findIndex(
-          (f) => f.path === currentFile.path
+          (f) => f.path === currentFile.path,
         );
 
         let newFiles = [...prev];
 
         // Remove other auto-added files
         newFiles = newFiles.filter(
-          (f) => !f.isAuto || f.path === currentFile.path
+          (f) => !f.isAuto || f.path === currentFile.path,
         );
 
         if (existingIndex !== -1) {
@@ -216,7 +217,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             }
             // We need to find the index in the filtered list (newFiles)
             const newIndex = newFiles.findIndex(
-              (f) => f.path === currentFile.path
+              (f) => f.path === currentFile.path,
             );
             if (newIndex !== -1) {
               newFiles[newIndex] = {
@@ -231,7 +232,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           if (isDevelopment) {
             console.log(
               "📌 Auto-adding current file to context (auto):",
-              currentFile.path
+              currentFile.path,
             );
           }
           return [{ ...currentFile, isAuto: true }, ...newFiles];
@@ -297,7 +298,7 @@ const ChatBot = ({ auth, isExpanded }) => {
   const executeToolCallsAndContinue = async (
     toolCalls,
     conversationHistory,
-    abortSignal
+    abortSignal,
   ) => {
     console.log("🔄 Executing pending tool calls and continuing...");
 
@@ -366,7 +367,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         return `**Tool:** ${tr.name}\n**Args:** ${JSON.stringify(
           tr.args,
           null,
-          2
+          2,
         )}\n**Result:**\n\`\`\`\n${resultStr}\n\`\`\``;
       })
       .join("\n\n");
@@ -410,7 +411,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       {
         signal: abortSignal,
         timeout: 5 * 60 * 1000,
-      }
+      },
     );
 
     if (!response.data.success) {
@@ -468,7 +469,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     workspaceStructure,
     abortSignal,
     setMessages,
-    newMessages
+    newMessages,
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
@@ -552,7 +553,7 @@ const ChatBot = ({ auth, isExpanded }) => {
     const isNewQuestion =
       initialMessage.length > 30 ||
       /\b(add|create|refactor|update|change|fix|build|implement|make|write|generate|show|explain|how|what|why)\b/i.test(
-        initialMessage
+        initialMessage,
       );
 
     if (isNewQuestion) {
@@ -562,7 +563,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       console.log("🆕 Detected new question - clarification detection enabled");
     } else if (previousWasWaitingForInput) {
       console.log(
-        "📝 User responding to previous clarification - skipping clarification detection"
+        "📝 User responding to previous clarification - skipping clarification detection",
       );
     }
 
@@ -578,7 +579,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         userMessages: conversationMessages.filter((m) => m.role === "user")
           .length,
         assistantMessages: conversationMessages.filter(
-          (m) => m.role === "assistant"
+          (m) => m.role === "assistant",
         ).length,
       });
     }
@@ -603,7 +604,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           contextStore.add(
             `discovered_files_${tool}`,
             `Found ${result.files.length} files: ${fileList}`,
-            { tool, timestamp: Date.now() }
+            { tool, timestamp: Date.now() },
           );
         }
 
@@ -625,7 +626,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             contextStore.add(
               `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
               result.content.substring(0, 5000), // Limit size
-              { tool, filePath, timestamp: Date.now() }
+              { tool, filePath, timestamp: Date.now() },
             );
           }
         }
@@ -636,7 +637,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           contextStore.add(
             `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
             JSON.stringify(result.symbols),
-            { tool, filePath, timestamp: Date.now() }
+            { tool, filePath, timestamp: Date.now() },
           );
         }
       }
@@ -658,7 +659,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       iterationCount++;
       const iterationStatus = completionTracker.incrementIteration();
       console.log(
-        `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`
+        `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
       );
 
       // Check if we should force completion
@@ -753,7 +754,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           {
             signal: abortSignal,
             timeout: 5 * 60 * 1000, // 5 minutes timeout for long-running operations
-          }
+          },
         );
 
         if (isDevelopment) {
@@ -784,6 +785,105 @@ const ChatBot = ({ auth, isExpanded }) => {
           };
         }
 
+        // Check if response requires user confirmation for commands
+        if (response.data.requiresConfirmation) {
+          // Add confirmation messages to chat - batch all at once
+          const confirmations = response.data.pendingConfirmations || [];
+
+          // Create all confirmation messages
+          const confirmationMessages = confirmations.map((confirmation) => {
+            const confirmationId = `confirm-${Date.now()}-${Math.random()
+              .toString(36)
+              .substr(2, 9)}`;
+
+            return {
+              id: confirmationId,
+              type: "command_confirmation",
+              sender: "system",
+              command: confirmation.command,
+              action: confirmation.action,
+              target: confirmation.target,
+              confirmationData: confirmation,
+              onApprove: async () => {
+                // Call backend to execute the command
+                try {
+                  const execResponse = await axios.post(
+                    isTauri()
+                      ? "http://localhost:8080/api/agent/command-confirmation"
+                      : "/api/agent/command-confirmation",
+                    {
+                      confirmationId: confirmation.confirmationId,
+                      approved: true,
+                      toolArgs: confirmation.toolArgs,
+                    },
+                  );
+
+                  // Add result to chat
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `result-${Date.now()}`,
+                      sender: "assistant",
+                      message:
+                        execResponse.data.result?.output ||
+                        "Command executed successfully",
+                      isComplete: true,
+                      toolResults: [
+                        {
+                          name: confirmation.toolName,
+                          args: confirmation.toolArgs,
+                          result: execResponse.data.result,
+                        },
+                      ],
+                    },
+                  ]);
+                } catch (error) {
+                  console.error("❌ Command execution failed:", error);
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `error-${Date.now()}`,
+                      sender: "assistant",
+                      message: `Command execution failed: ${error.message}`,
+                      isComplete: true,
+                    },
+                  ]);
+                }
+              },
+              onSkip: () => {
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `skip-${Date.now()}`,
+                    sender: "assistant",
+                    message: "Command execution skipped",
+                    isComplete: true,
+                  },
+                ]);
+              },
+              isUserSubmitted: false,
+              isComplete: true,
+            };
+          });
+
+          // Add all confirmation messages at once, removing the loading placeholder
+          setMessages((prev) => {
+            // Remove the last loading message (empty message with isLoading: true)
+            const withoutLoading = prev.filter(
+              (msg, index) =>
+                !(
+                  index === prev.length - 1 &&
+                  msg.isLoading &&
+                  msg.message === ""
+                ),
+            );
+            return [...withoutLoading, ...confirmationMessages];
+          });
+
+          // Stop here - don't continue processing
+          return { success: true, requiresConfirmation: true };
+        }
+
         let aiResponse = response.data.response;
         const toolCalls = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
@@ -809,10 +909,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔧 Tool Calls Details:", toolCalls);
         console.log(
           "🔧 Executed Tool Results:",
-          executedToolResults?.length || 0
+          executedToolResults?.length || 0,
         );
         console.log(
-          `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`
+          `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`,
         );
 
         // Process executed tool results (tools that already ran on server)
@@ -821,7 +921,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.log("📊 Processing executed tool results for UI updates");
           console.log(
             "📊 Executed tool results data:",
-            JSON.stringify(executedToolResults, null, 2)
+            JSON.stringify(executedToolResults, null, 2),
           );
 
           // Add to cumulative array for return value
@@ -830,7 +930,7 @@ const ChatBot = ({ auth, isExpanded }) => {
               name: tr.name,
               args: tr.args,
               result: tr.result,
-            }))
+            })),
           );
 
           setMessages((prev) => {
@@ -860,7 +960,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.warn(
             "⚠️ AI requested",
             toolCalls.length,
-            "tools - this may indicate looping"
+            "tools - this may indicate looping",
           );
         }
 
@@ -916,14 +1016,14 @@ const ChatBot = ({ auth, isExpanded }) => {
         // Check if the original user question implies they want to DO something (not just ask about files)
         const userWantsToAct =
           /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
-            initialMessage
+            initialMessage,
           );
 
         console.log(
           "🎯 userWantsToAct:",
           userWantsToAct,
           "for message:",
-          initialMessage
+          initialMessage,
         );
 
         // If agent returns empty/minimal response with tool calls after seeing tool results,
@@ -940,7 +1040,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           (!aiResponse || aiResponse.trim().length < 10)
         ) {
           console.warn(
-            "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed"
+            "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed",
           );
           // Override response to be helpful
           aiResponse =
@@ -984,7 +1084,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             aiResponse &&
             (/which (one|file|option|index)/i.test(aiResponse) ||
               /please (choose|select|specify|clarify|tell me)/i.test(
-                aiResponse
+                aiResponse,
               ) ||
               /would you like (me )?to/i.test(aiResponse) ||
               /do you want/i.test(aiResponse) ||
@@ -997,7 +1097,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           "needsUserClarification:",
           needsUserClarification,
           "userWantsToAct:",
-          userWantsToAct
+          userWantsToAct,
         );
 
         // If no tool calls, we're done
@@ -1017,7 +1117,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.log("📊 Completion Report:\n", finalReport);
           console.log(
             "📊 All executed tool results:",
-            allExecutedToolResults.length
+            allExecutedToolResults.length,
           );
           console.groupEnd();
 
@@ -1034,7 +1134,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         // If agent is asking for user choice/input, STOP and wait for user response
         if (isAskingForChoice && aiResponse && aiResponse.trim().length > 0) {
           console.log(
-            "❓ Agent is asking for user input - stopping auto-execution"
+            "❓ Agent is asking for user input - stopping auto-execution",
           );
           console.log("🔧 Tool calls will be held until user responds");
 
@@ -1062,7 +1162,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         if (previousHadToolResults) {
           toolResultIterations++;
           console.warn(
-            `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`
+            `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
           );
 
           // For informational questions, allow agent to continue reading files (e.g., readFile after searchFiles)
@@ -1072,7 +1172,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           // STRICT: Only allow limited iterations after tool results, then FORCE STOP
           if (toolResultIterations >= maxIterationsAfterResults) {
             console.warn(
-              "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response."
+              "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
             );
 
             // Add the assistant response even though it has tool calls
@@ -1218,13 +1318,13 @@ const ChatBot = ({ auth, isExpanded }) => {
                 if (!isAbsolutePath && workspaceRoot) {
                   if (isDevelopment) {
                     console.log(
-                      `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`
+                      `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`,
                     );
                   }
                   enhancedArgs.workspacePath = workspaceRoot;
                 } else if (!isAbsolutePath && !workspaceRoot) {
                   console.warn(
-                    "⚠️ Relative path provided but no workspaceRoot available"
+                    "⚠️ Relative path provided but no workspaceRoot available",
                   );
                 }
               } else if (workspaceRoot) {
@@ -1232,7 +1332,7 @@ const ChatBot = ({ auth, isExpanded }) => {
                 if (isDevelopment) {
                   console.log(
                     "🔧 No workspacePath provided, using workspaceRoot:",
-                    workspaceRoot
+                    workspaceRoot,
                   );
                 }
                 enhancedArgs.workspacePath = workspaceRoot;
@@ -1282,7 +1382,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         const toolResultsMessage = toolResults
           .map(
             (tr) =>
-              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`
+              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`,
           )
           .join("\n\n");
 
@@ -1298,7 +1398,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             (tc, index) => ({
               ...tc,
               result: toolResults[index]?.result || null,
-            })
+            }),
           );
         }
 
@@ -1306,7 +1406,7 @@ const ChatBot = ({ auth, isExpanded }) => {
         const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
         if (allToolsFailed) {
           console.warn(
-            "⚠️ All tools failed - letting agent respond to failures"
+            "⚠️ All tools failed - letting agent respond to failures",
           );
           // Don't break - let the agent see the failures and respond appropriately
         }
@@ -1314,10 +1414,10 @@ const ChatBot = ({ auth, isExpanded }) => {
         console.log("🔄 Continuing conversation with tool results...");
         console.log(
           "📊 Current conversation length:",
-          conversationMessages.length
+          conversationMessages.length,
         );
         console.log(
-          "🎯 Next iteration will send tool results to agent for final response"
+          "🎯 Next iteration will send tool results to agent for final response",
         );
 
         // Loop will continue to next iteration
@@ -1451,7 +1551,7 @@ const ChatBot = ({ auth, isExpanded }) => {
             workspaceRootPath = savedPath;
             console.log(
               "🖥️ Using Tauri workspace path from localStorage:",
-              savedPath
+              savedPath,
             );
           }
         }
@@ -1467,7 +1567,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.log(
             "📋 User-selected files:",
             filesInContext.length,
-            "files"
+            "files",
           );
         }
 
@@ -1500,14 +1600,14 @@ const ChatBot = ({ auth, isExpanded }) => {
             if (isTauri()) {
               try {
                 const { readTextFile } = await tauriImport(
-                  "@tauri-apps/api/fs"
+                  "@tauri-apps/api/fs",
                 );
                 const content = await readTextFile(file.path);
                 if (isDevelopment) {
                   console.log(
                     "✅ Tauri file read successfully:",
                     content.length,
-                    "chars"
+                    "chars",
                   );
                 }
 
@@ -1543,7 +1643,7 @@ const ChatBot = ({ auth, isExpanded }) => {
                 console.log(
                   "✅ Content read successfully, length:",
                   content.length,
-                  "chars"
+                  "chars",
                 );
 
                 filesWithContent.push({
@@ -1570,12 +1670,12 @@ const ChatBot = ({ auth, isExpanded }) => {
 
           console.log(
             "✅ User-selected files with content:",
-            filesWithContent.length
+            filesWithContent.length,
           );
           console.groupEnd();
         } else {
           console.log(
-            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is"
+            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
           );
           filesWithContent.push(...filesInContext);
         }
@@ -1588,7 +1688,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           workspaceStructureInfo = window.workspaceStructure || null;
           if (workspaceStructureInfo) {
             console.log(
-              "📊 Using workspace structure from window.workspaceStructure"
+              "📊 Using workspace structure from window.workspaceStructure",
             );
           } else {
             console.log("⚠️ Web workspace but no structure available");
@@ -1598,14 +1698,14 @@ const ChatBot = ({ auth, isExpanded }) => {
           workspaceStructureInfo = window.tauriWorkspaceStructure || null;
           if (workspaceStructureInfo) {
             console.log(
-              "📊 Using workspace structure from window.tauriWorkspaceStructure"
+              "📊 Using workspace structure from window.tauriWorkspaceStructure",
             );
           } else {
             console.log("⚠️ Tauri workspace but no structure available");
           }
         } else {
           console.log(
-            "📊 Filesystem workspace: AI will discover structure using tools"
+            "📊 Filesystem workspace: AI will discover structure using tools",
           );
         }
         console.groupEnd();
@@ -1621,8 +1721,14 @@ const ChatBot = ({ auth, isExpanded }) => {
           workspaceStructureInfo,
           abortController.signal,
           setMessages,
-          newMessages
+          newMessages,
         );
+
+        // If commands require confirmation, stop here and don't update messages
+        // The confirmation handler already added the confirmation messages
+        if (result.requiresConfirmation) {
+          return;
+        }
 
         if (result.success) {
           let responseText = result.response;
@@ -1640,7 +1746,7 @@ const ChatBot = ({ auth, isExpanded }) => {
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
           console.log(
             "📦 Tool results to preserve:",
-            existingToolResults.length
+            existingToolResults.length,
           );
 
           setMessages([
@@ -1714,7 +1820,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       filesInContext,
       selectedModel,
       handleAIConversationWithTools,
-    ]
+    ],
   );
 
   const onStopGeneration = useCallback(() => {
@@ -1752,7 +1858,7 @@ const ChatBot = ({ auth, isExpanded }) => {
       // Send the action as a new message to the AI
       onSendMessage(action, false);
     },
-    [onSendMessage]
+    [onSendMessage],
   );
 
   // Handle clicking on file references in chat messages
@@ -1778,6 +1884,17 @@ const ChatBot = ({ auth, isExpanded }) => {
   }, []);
 
   const renderChatMessages = useCallback(() => {
+    console.log("🎬 renderChatMessages - Total messages:", messages.length);
+    console.log(
+      "📋 Message types:",
+      messages.map(
+        (m, i) =>
+          `${i}: type=${m.type}, isLoading=${
+            m.isLoading
+          }, hasCommand=${!!m.command}`,
+      ),
+    );
+
     return messages.map((messagePayload, index) => {
       const {
         isUserSubmitted,
@@ -1786,7 +1903,35 @@ const ChatBot = ({ auth, isExpanded }) => {
         isLoading,
         toolResults,
         codeReferences,
+        type,
+        command,
+        action,
+        target,
+        onApprove,
+        onSkip,
       } = messagePayload;
+
+      // Handle command confirmation messages
+      if (type === "command_confirmation") {
+        const confirmationData = {
+          type: "command_confirmation",
+          command,
+          onApprove,
+          onSkip,
+        };
+
+        return (
+          <ChatMessage
+            key={index}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={index === messages.length - 1}
+            onFileClick={handleFileClick}
+          >
+            {confirmationData}
+          </ChatMessage>
+        );
+      }
 
       return (
         <ChatMessage

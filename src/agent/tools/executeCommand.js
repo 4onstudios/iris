@@ -1,0 +1,469 @@
+import { exec, spawn } from "child_process";
+import { promisify } from "util";
+import path from "path";
+import { z } from "zod";
+import os from "os";
+
+const execAsync = promisify(exec);
+
+/**
+ * Enhanced command execution tool with support for:
+ * - Opening files/directories in code editor
+ * - Running long-running processes
+ * - Environment-specific command adaptation
+ */
+
+/**
+ * Get the appropriate command for opening a file based on OS
+ */
+function getOpenCommand() {
+  const platform = os.platform();
+  if (platform === "darwin") return "open"; // macOS
+  if (platform === "win32") return "start"; // Windows
+  return "xdg-open"; // Linux
+}
+
+/**
+ * Get the appropriate code editor command based on installed editors
+ */
+async function detectCodeEditor() {
+  const editors = ["code", "code-insiders", "nano", "vim", "nvim"];
+
+  for (const editor of editors) {
+    try {
+      await execAsync(`which ${editor}`);
+      return editor;
+    } catch {
+      // Editor not found, try next
+    }
+  }
+
+  return "code"; // Default fallback
+}
+
+/**
+ * Pending commands awaiting user confirmation
+ * Key: confirmationId, Value: {command, action, target, resolve}
+ */
+const pendingConfirmations = new Map();
+
+/**
+ * Request confirmation for a command
+ * Returns a special "pending" result that the frontend will handle
+ */
+function requestConfirmation(commandInfo) {
+  const confirmationId = `cmd_${Date.now()}_${Math.random()
+    .toString(36)
+    .substr(2, 9)}`;
+
+  return {
+    status: "pending_confirmation",
+    confirmationId,
+    command: commandInfo.command,
+    action: commandInfo.action,
+    target: commandInfo.target,
+  };
+}
+
+/**
+ * Enhanced terminal command execution
+ * @param {Object} params - The parameters for running a command
+ * @param {string} params.command - The command to execute
+ * @param {string} [params.action] - Special action: 'open', 'edit', 'run', etc.
+ * @param {string} [params.target] - Target file/directory for special actions
+ * @param {string} [params.cwd] - Current working directory for the command
+ * @param {number} [params.timeout=30000] - Timeout in milliseconds
+ * @param {Object} [params.env] - Environment variables
+ * @param {boolean} [params.detached=false] - Run command detached (don't wait for completion)
+ * @param {boolean} [params.skipConfirmation=false] - Skip user confirmation (used after user approves)
+ * @returns {Promise<Object>} Object containing success status and command output or error
+ */
+export async function executeCommand({
+  command,
+  action,
+  target,
+  cwd = process.cwd(),
+  timeout = 30000,
+  env = {},
+  detached = false,
+  skipConfirmation = false,
+}) {
+  try {
+    // Validate input
+    if (!command && !action) {
+      return {
+        success: false,
+        error: "Either 'command' or 'action' is required",
+      };
+    }
+
+    // Security: Block dangerous commands
+    const dangerousPatterns = [
+      /rm\s+-rf\s+\//, // rm -rf /
+      /:\(\)\{.*;\};/, // Fork bomb
+      /mkfs/, // Format filesystem
+      /dd\s+if=/, // Disk operations
+      />\s*\/dev\/sda/, // Writing to disk
+    ];
+
+    const commandToCheck = command || action;
+    for (const pattern of dangerousPatterns) {
+      if (pattern.test(commandToCheck)) {
+        return {
+          success: false,
+          error: "Command blocked for safety reasons",
+        };
+      }
+    }
+
+    // Resolve working directory
+    const absoluteCwd = path.resolve(cwd);
+
+    // Request confirmation unless skipConfirmation is true
+    if (!skipConfirmation) {
+      const commandDisplay = command || `${action} ${target || ""}`;
+      return requestConfirmation({
+        command: commandDisplay,
+        action,
+        target,
+        cwd: absoluteCwd,
+      });
+    }
+
+    // Handle special actions
+    if (action) {
+      return handleSpecialAction({
+        action,
+        target,
+        cwd: absoluteCwd,
+        timeout,
+        env,
+        detached,
+      });
+    }
+
+    // Execute regular command
+    const startTime = Date.now();
+    const { stdout, stderr } = await execAsync(command, {
+      cwd: absoluteCwd,
+      timeout,
+      maxBuffer: 1024 * 1024 * 10, // 10MB buffer
+      env: { ...process.env, ...env },
+    });
+    const executionTime = Date.now() - startTime;
+
+    return {
+      success: true,
+      command,
+      cwd: absoluteCwd,
+      stdout: stdout.trim(),
+      stderr: stderr.trim(),
+      executionTime,
+      exitCode: 0,
+    };
+  } catch (error) {
+    // Command failed or timed out
+    return {
+      success: false,
+      command: command || action,
+      error: error.message,
+      stdout: error.stdout ? error.stdout.trim() : "",
+      stderr: error.stderr ? error.stderr.trim() : "",
+      exitCode: error.code || 1,
+      timedOut: error.killed && error.signal === "SIGTERM",
+    };
+  }
+}
+
+/**
+ * Handle special actions like opening files
+ */
+async function handleSpecialAction({
+  action,
+  target,
+  cwd,
+  timeout,
+  env,
+  detached,
+}) {
+  const startTime = Date.now();
+
+  switch (action) {
+    case "open":
+      return handleOpenAction(target, cwd, timeout, env, detached);
+
+    case "edit":
+      return handleEditAction(target, cwd, timeout, env);
+
+    case "run":
+      return handleRunAction(target, cwd, timeout, env, detached);
+
+    case "browse":
+      return handleBrowseAction(target, cwd, timeout, env);
+
+    default:
+      return {
+        success: false,
+        error: `Unknown action: ${action}. Supported actions: open, edit, run, browse`,
+      };
+  }
+}
+
+/**
+ * Open a file or directory (using system default application)
+ */
+async function handleOpenAction(target, cwd, timeout, env, detached) {
+  if (!target) {
+    return {
+      success: false,
+      error: "Target file/directory is required for 'open' action",
+    };
+  }
+
+  const absolutePath = path.isAbsolute(target)
+    ? target
+    : path.join(cwd, target);
+  const openCmd = getOpenCommand();
+
+  try {
+    const startTime = Date.now();
+
+    if (detached) {
+      // Spawn detached process (don't wait for completion)
+      spawn(openCmd, [absolutePath], {
+        detached: true,
+        cwd,
+        env: { ...process.env, ...env },
+      }).unref();
+
+      return {
+        success: true,
+        action: "open",
+        target: absolutePath,
+        message: `Opened ${target} in system default application`,
+        executionTime: Date.now() - startTime,
+      };
+    } else {
+      // Wait for completion
+      await execAsync(`${openCmd} "${absolutePath}"`, {
+        timeout,
+        env: { ...process.env, ...env },
+      });
+
+      return {
+        success: true,
+        action: "open",
+        target: absolutePath,
+        message: `Opened ${target} successfully`,
+        executionTime: Date.now() - startTime,
+      };
+    }
+  } catch (error) {
+    return {
+      success: false,
+      action: "open",
+      target,
+      error: error.message,
+    };
+  }
+}
+
+/**
+ * Open a file in code editor
+ */
+async function handleEditAction(target, cwd, timeout, env) {
+  if (!target) {
+    return {
+      success: false,
+      error: "Target file is required for 'edit' action",
+    };
+  }
+
+  const absolutePath = path.isAbsolute(target)
+    ? target
+    : path.join(cwd, target);
+
+  try {
+    const startTime = Date.now();
+    const editor = await detectCodeEditor();
+
+    // For VS Code, use 'code' to open the file
+    if (editor === "code" || editor === "code-insiders") {
+      spawn(editor, [absolutePath], {
+        detached: true,
+        cwd,
+        env: { ...process.env, ...env },
+      }).unref();
+    } else {
+      // For other editors, execute directly
+      await execAsync(`${editor} "${absolutePath}"`, {
+        timeout,
+        cwd,
+        env: { ...process.env, ...env },
+      });
+    }
+
+    return {
+      success: true,
+      action: "edit",
+      target: absolutePath,
+      editor,
+      message: `Opened ${target} in ${editor}`,
+      executionTime: Date.now() - startTime,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      action: "edit",
+      target,
+      error: error.message,
+    };
+  }
+}
+
+/**
+ * Run an executable or script
+ */
+async function handleRunAction(target, cwd, timeout, env, detached) {
+  if (!target) {
+    return {
+      success: false,
+      error: "Target executable/script is required for 'run' action",
+    };
+  }
+
+  const absolutePath = path.isAbsolute(target)
+    ? target
+    : path.join(cwd, target);
+
+  try {
+    const startTime = Date.now();
+
+    if (detached) {
+      // Spawn detached process
+      spawn(absolutePath, {
+        detached: true,
+        cwd,
+        env: { ...process.env, ...env },
+      }).unref();
+
+      return {
+        success: true,
+        action: "run",
+        target: absolutePath,
+        message: `Started ${target} in background`,
+        executionTime: Date.now() - startTime,
+      };
+    } else {
+      // Wait for completion
+      const { stdout, stderr } = await execAsync(`"${absolutePath}"`, {
+        timeout,
+        cwd,
+        maxBuffer: 1024 * 1024 * 10,
+        env: { ...process.env, ...env },
+      });
+
+      return {
+        success: true,
+        action: "run",
+        target: absolutePath,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+        executionTime: Date.now() - startTime,
+      };
+    }
+  } catch (error) {
+    return {
+      success: false,
+      action: "run",
+      target,
+      error: error.message,
+      stdout: error.stdout ? error.stdout.trim() : "",
+      stderr: error.stderr ? error.stderr.trim() : "",
+    };
+  }
+}
+
+/**
+ * Open a URL in default browser
+ */
+async function handleBrowseAction(target, cwd, timeout, env) {
+  if (!target) {
+    return {
+      success: false,
+      error: "URL is required for 'browse' action",
+    };
+  }
+
+  try {
+    const startTime = Date.now();
+    const openCmd = getOpenCommand();
+
+    // Ensure URL has protocol
+    let url = target;
+    if (!url.match(/^https?:\/\//)) {
+      url = `http://${url}`;
+    }
+
+    spawn(openCmd, [url], {
+      detached: true,
+      env: { ...process.env, ...env },
+    }).unref();
+
+    return {
+      success: true,
+      action: "browse",
+      target: url,
+      message: `Opening ${url} in default browser`,
+      executionTime: Date.now() - startTime,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      action: "browse",
+      target,
+      error: error.message,
+    };
+  }
+}
+
+/**
+ * Tool metadata for agent system
+ */
+export const executeCommandTool = {
+  description:
+    "Execute terminal commands with support for opening files/directories, editing in code editors, and running applications",
+  parameters: z.object({
+    command: z.string().optional().describe("The shell command to execute"),
+    action: z
+      .enum(["open", "edit", "run", "browse"])
+      .optional()
+      .describe(
+        "Special action: 'open' (open file/dir in default app), 'edit' (open in code editor), 'run' (execute file), 'browse' (open URL)",
+      ),
+    target: z
+      .string()
+      .optional()
+      .describe(
+        "Target file, directory, URL, or executable for special actions",
+      ),
+    cwd: z
+      .string()
+      .default(process.cwd())
+      .describe("Current working directory for the command"),
+    timeout: z.number().default(30000).describe("Timeout in milliseconds"),
+    env: z
+      .record(z.string())
+      .optional()
+      .describe("Environment variables to pass to the command"),
+    detached: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Run command detached (don't wait for completion) - useful for long-running processes",
+      ),
+  }),
+  execute: executeCommand,
+};
+
+export default executeCommandTool;
