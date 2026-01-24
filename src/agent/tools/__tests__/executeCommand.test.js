@@ -38,11 +38,25 @@ async function runTests() {
       command: "rm -rf /",
     });
 
-    if (!result.success && result.error.includes("blocked")) {
+    // Security check should happen BEFORE confirmation, returning success: false
+    if (
+      result.success === false &&
+      result.error &&
+      result.error.includes("blocked") &&
+      result.status !== "pending_confirmation"
+    ) {
       console.log("✅ Correctly blocked dangerous command");
+      console.log("   Security check bypassed confirmation as expected");
       passed++;
+    } else if (result.status === "pending_confirmation") {
+      console.log(
+        "❌ Dangerous command should be blocked immediately, not sent to confirmation",
+      );
+      console.log("   Got:", result);
+      failed++;
     } else {
-      console.log("❌ Should block rm -rf /");
+      console.log("❌ Should block rm -rf / with success: false and error");
+      console.log("   Got:", result);
       failed++;
     }
   } catch (error) {
