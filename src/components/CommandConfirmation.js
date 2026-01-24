@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import "../styles/CommandConfirmation.css";
 
 /**
@@ -7,13 +7,23 @@ import "../styles/CommandConfirmation.css";
  */
 export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
   const [isProcessing, setIsProcessing] = useState(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleApprove = async () => {
     setIsProcessing(true);
     try {
       await onApprove();
     } finally {
-      setIsProcessing(false);
+      // Only update state if component is still mounted
+      if (isMountedRef.current) {
+        setIsProcessing(false);
+      }
     }
   };
 
@@ -22,7 +32,10 @@ export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
     try {
       await onSkip();
     } finally {
-      setIsProcessing(false);
+      // Only update state if component is still mounted
+      if (isMountedRef.current) {
+        setIsProcessing(false);
+      }
     }
   };
 

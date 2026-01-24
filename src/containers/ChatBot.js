@@ -23,7 +23,7 @@ import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
-const ChatBot = ({ auth, isExpanded }) => {
+const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
   // // Debug: Log whenever currentFile changes (dev only)
@@ -805,38 +805,132 @@ const ChatBot = ({ auth, isExpanded }) => {
               target: confirmation.target,
               confirmationData: confirmation,
               onApprove: async () => {
-                // Call backend to execute the command
-                try {
-                  const execResponse = await axios.post(
-                    isTauri()
-                      ? "http://localhost:8080/api/agent/command-confirmation"
-                      : "/api/agent/command-confirmation",
-                    {
-                      confirmationId: confirmation.confirmationId,
-                      approved: true,
-                      toolArgs: confirmation.toolArgs,
-                    },
-                  );
+                // Remove the confirmation message first
+                setMessages((prev) =>
+                  prev.filter((msg) => msg.id !== confirmationId),
+                );
 
-                  // Add result to chat
-                  setMessages((prev) => [
-                    ...prev,
-                    {
-                      id: `result-${Date.now()}`,
-                      sender: "assistant",
-                      message:
-                        execResponse.data.result?.output ||
-                        "Command executed successfully",
-                      isComplete: true,
-                      toolResults: [
-                        {
-                          name: confirmation.toolName,
-                          args: confirmation.toolArgs,
-                          result: execResponse.data.result,
-                        },
-                      ],
-                    },
-                  ]);
+                // Check if we're in Tauri mode
+                const isTauriMode = isTauri();
+
+                try {
+                  if (isTauriMode) {
+                    // First, check if terminal ref exists. If not, open terminal first
+                    if (!terminalRef?.current && onOpenTerminal) {
+                      onOpenTerminal();
+
+                      // Wait for terminal ref to become available (max 2 seconds)
+                      for (let i = 0; i < 20; i++) {
+                        await new Promise((resolve) =>
+                          setTimeout(resolve, 100),
+                        );
+                        if (terminalRef?.current) {
+                          break;
+                        }
+                      }
+                    }
+
+                    // Now check if we have the ref
+                    if (terminalRef?.current) {
+                      // Check if terminal is ready
+                      let isTerminalReady =
+                        terminalRef.current.isTerminalReady();
+
+                      if (!isTerminalReady) {
+                        // Wait for terminal to initialize (max 5 seconds)
+                        for (let i = 0; i < 50; i++) {
+                          await new Promise((resolve) =>
+                            setTimeout(resolve, 100),
+                          );
+                          isTerminalReady =
+                            terminalRef.current.isTerminalReady();
+                          if (isTerminalReady) {
+                            break;
+                          }
+                        }
+                      }
+
+                      if (isTerminalReady) {
+                        // Execute in terminal panel (Tauri mode)
+                        const result =
+                          await terminalRef.current.executeInTerminal(
+                            confirmation.command,
+                          );
+
+                        if (result.success) {
+                          setMessages((prev) => [
+                            ...prev,
+                            {
+                              id: `result-${Date.now()}`,
+                              sender: "assistant",
+                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                              isComplete: true,
+                              toolResults: [
+                                {
+                                  name: confirmation.toolName,
+                                  args: confirmation.toolArgs,
+                                  result: {
+                                    output: "Command sent to terminal",
+                                  },
+                                },
+                              ],
+                            },
+                          ]);
+                        } else {
+                          throw new Error(
+                            result.error || "Failed to execute in terminal",
+                          );
+                        }
+                      } else {
+                        // Terminal not ready after waiting, fall back to backend
+                        throw new Error("Terminal not available");
+                      }
+                    } else {
+                      // No terminal ref available after waiting, fall back to backend
+                      throw new Error("Terminal ref not available");
+                    }
+                  } else {
+                    // Not in Tauri mode - use backend
+                    const execResponse = await axios.post(
+                      isTauri()
+                        ? "http://localhost:8080/api/agent/command-confirmation"
+                        : "/api/agent/command-confirmation",
+                      {
+                        confirmationId: confirmation.confirmationId,
+                        approved: true,
+                        toolArgs: confirmation.toolArgs,
+                      },
+                    );
+
+                    // Add result to chat
+                    const output =
+                      execResponse.data.result?.output ||
+                      "Command executed successfully";
+                    const exitCode = execResponse.data.result?.exitCode;
+
+                    setMessages((prev) => [
+                      ...prev,
+                      {
+                        id: `result-${Date.now()}`,
+                        sender: "assistant",
+                        message: `**Command:** \`${
+                          confirmation.command
+                        }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                          exitCode !== undefined
+                            ? `\n\n**Exit code:** ${exitCode}`
+                            : ""
+                        }`,
+                        isComplete: true,
+                        toolResults: [
+                          {
+                            name: confirmation.toolName,
+                            args: confirmation.toolArgs,
+                            result: execResponse.data.result,
+                          },
+                        ],
+                      },
+                    ]);
+                  }
                 } catch (error) {
                   console.error("❌ Command execution failed:", error);
                   setMessages((prev) => [
@@ -851,6 +945,12 @@ const ChatBot = ({ auth, isExpanded }) => {
                 }
               },
               onSkip: () => {
+                // Remove the confirmation message
+                setMessages((prev) =>
+                  prev.filter((msg) => msg.id !== confirmationId),
+                );
+
+                // Add skip message
                 setMessages((prev) => [
                   ...prev,
                   {

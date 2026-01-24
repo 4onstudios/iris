@@ -1,4 +1,11 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, {
+  useState,
+  useRef,
+  useEffect,
+  useCallback,
+  useImperativeHandle,
+  forwardRef,
+} from "react";
 import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import { WebLinksAddon } from "xterm-addon-web-links";
@@ -16,7 +23,7 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
-const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
+const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
   const [history, setHistory] = useState([]);
   const [currentInput, setCurrentInput] = useState("");
   const [commandHistory, setCommandHistory] = useState([]);
@@ -47,6 +54,67 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
     setSecurityWarningDismissed(true);
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
   }, []);
+
+  // Expose method to execute commands in terminal via ref
+  useImperativeHandle(
+    ref,
+    () => ({
+      executeInTerminal: async (command) => {
+        console.log("📡 executeInTerminal called with command:", command);
+        console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
+
+        if (!useRealTerminal || !isOpen) {
+          console.warn("❌ Terminal not available for command execution");
+          return { success: false, error: "Terminal not available" };
+        }
+
+        const sessionKey = workingDir || "default";
+        console.log("📡 Looking for session with key:", sessionKey);
+        const session = terminalSessions.get(sessionKey);
+        console.log(
+          "📡 Session found:",
+          !!session,
+          "terminalId:",
+          session?.terminalId,
+        );
+
+        if (!session || !session.terminalId) {
+          console.warn("❌ No active terminal session");
+          return { success: false, error: "No active terminal session" };
+        }
+
+        try {
+          console.log("✍️ Writing to terminal:", session.terminalId);
+          // Write the command to the terminal with newline to execute it
+          await invoke("write_to_terminal", {
+            terminalId: session.terminalId,
+            data: command + "\n",
+          });
+          console.log("✅ Command successfully sent to terminal");
+          return { success: true };
+        } catch (error) {
+          console.error("❌ Failed to execute command in terminal:", error);
+          return { success: false, error: error.message };
+        }
+      },
+      isTerminalReady: () => {
+        const sessionKey = workingDir || "default";
+        const session = terminalSessions.get(sessionKey);
+        const isReady =
+          useRealTerminal && isOpen && session && session.terminalId;
+        console.log("🔍 isTerminalReady check:", {
+          useRealTerminal,
+          isOpen,
+          sessionKey,
+          hasSession: !!session,
+          terminalId: session?.terminalId,
+          isReady,
+        });
+        return isReady;
+      },
+    }),
+    [useRealTerminal, isOpen, workingDir],
+  );
 
   // Security warning modal ref for focus trapping
   const securityModalRef = useRef(null);
@@ -531,9 +599,13 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
           return;
         }
 
+        console.log("✅ Terminal initialized with ID:", id);
         const session = terminalSessions.get(sessionKey);
         if (session) {
           session.terminalId = id;
+          console.log("✅ Session updated with terminalId:", id);
+        } else {
+          console.error("❌ No session found for key:", sessionKey);
         }
       })
       .catch((error) => {
@@ -972,6 +1044,6 @@ const TerminalPanel = ({ isOpen, onClose, onToggle }) => {
       </div>
     </div>
   );
-};
+});
 
 export default TerminalPanel;

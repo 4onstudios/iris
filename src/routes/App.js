@@ -82,13 +82,14 @@ const App = (props) => {
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
-    persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
-      .length > 0
+      persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
+        .length > 0,
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const terminalRef = useRef(null);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
@@ -104,7 +105,7 @@ const App = (props) => {
   // Clear diff state on app load for clean slate
   useEffect(() => {
     console.log(
-      "🧹 App loaded - starting with clean diff state (VS Code style)"
+      "🧹 App loaded - starting with clean diff state (VS Code style)",
     );
     setDiffTabs({});
     setCurrentDiffData(null);
@@ -283,7 +284,7 @@ const App = (props) => {
               const result = await saveFileWithFeedback(
                 fileHandle,
                 oldContent,
-                filePath
+                filePath,
               );
 
               if (result.success) {
@@ -304,7 +305,7 @@ const App = (props) => {
                 console.log(`💾 Reverted changes saved to disk: ${filePath}`);
               } else {
                 console.error(
-                  `❌ Failed to save reverted changes: ${result.message}`
+                  `❌ Failed to save reverted changes: ${result.message}`,
                 );
               }
             } catch (err) {
@@ -312,7 +313,7 @@ const App = (props) => {
             }
           } else {
             console.warn(
-              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`
+              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`,
             );
           }
         }
@@ -340,7 +341,7 @@ const App = (props) => {
         }
 
         console.log("✅ Diff tab closed for:", filePath);
-      }
+      },
     );
 
     return () => unsubscribe();
@@ -356,12 +357,12 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_DIFFS, () => {
       console.log(
-        "📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs (VS Code style)"
+        "📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs (VS Code style)",
       );
 
       // Close all diff tabs
       setOpenTabs((prev) =>
-        prev.filter((tab) => !tab.path.startsWith("diff://"))
+        prev.filter((tab) => !tab.path.startsWith("diff://")),
       );
 
       // Clear all diff data
@@ -409,8 +410,8 @@ const App = (props) => {
         if (activeTabRef.current === tab.path && timeSinceLastEdit < 5000) {
           console.log(
             `⏭️ Skipping ${tab.path} - user actively editing (${Math.round(
-              timeSinceLastEdit / 1000
-            )}s ago)`
+              timeSinceLastEdit / 1000,
+            )}s ago)`,
           );
           continue;
         }
@@ -435,15 +436,17 @@ const App = (props) => {
           ) {
             console.log(`📝 File changed externally: ${tab.path}`);
             console.log(
-              `   Memory: ${currentContent?.length || 0} chars, Disk: ${diskContent.length
-              } chars`
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
+                diskContent.length
+              } chars`,
             );
             console.log(
-              `   First 100 chars of disk: ${diskContent.substring(0, 100)}`
+              `   First 100 chars of disk: ${diskContent.substring(0, 100)}`,
             );
             console.log(
-              `   First 100 chars of memory: ${currentContent?.substring(0, 100) || "undefined"
-              }`
+              `   First 100 chars of memory: ${
+                currentContent?.substring(0, 100) || "undefined"
+              }`,
             );
 
             // Update file contents cache
@@ -531,7 +534,7 @@ const App = (props) => {
     const restoreSession = async () => {
       // Filter out diff tabs - they are session-only and shouldn't be restored
       const regularTabs = persistedData.openTabs.filter(
-        (tab) => !tab.path?.startsWith("diff://")
+        (tab) => !tab.path?.startsWith("diff://"),
       );
 
       if (regularTabs.length === 0) {
@@ -542,7 +545,7 @@ const App = (props) => {
       console.log(
         "🔄 Restoring",
         regularTabs.length,
-        "tabs (filtered out diff tabs)..."
+        "tabs (filtered out diff tabs)...",
       );
 
       try {
@@ -566,7 +569,7 @@ const App = (props) => {
                 content = null;
               } else {
                 const { readTextFile } = await tauriImport(
-                  "@tauri-apps/api/fs"
+                  "@tauri-apps/api/fs",
                 );
                 content = await readTextFile(tab.path);
               }
@@ -583,7 +586,7 @@ const App = (props) => {
                 };
                 console.log(
                   "[DIFF-DEBUG] 🔵 Stored original for restored file:",
-                  tab.path
+                  tab.path,
                 );
               }
 
@@ -615,7 +618,7 @@ const App = (props) => {
           console.log(
             "[DIFF-DEBUG] ✅ Set originalContents for",
             Object.keys(restoredOriginals).length,
-            "restored files"
+            "restored files",
           );
 
           // Show only successfully restored tabs
@@ -623,7 +626,7 @@ const App = (props) => {
           if (allTabs.length > 0) {
             setOpenTabs(allTabs);
             console.log(
-              `✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`
+              `✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`,
             );
           }
 
@@ -652,7 +655,7 @@ const App = (props) => {
 
         console.log(
           "🌐 Web mode - directory handle loaded:",
-          directoryHandle.name
+          directoryHandle.name,
         );
 
         // Verify permission
@@ -677,7 +680,7 @@ const App = (props) => {
         console.log(
           "📂 Found",
           Object.keys(savedHandles).length,
-          "saved handles"
+          "saved handles",
         );
 
         const restoredContents = {};
@@ -715,7 +718,7 @@ const App = (props) => {
               console.log(
                 "⚠️ No saved handle for",
                 tab.path,
-                "- getting from directory"
+                "- getting from directory",
               );
               handle = await getFileHandleFromPath(directoryHandle, tab.path);
               // Save it for next time
@@ -766,7 +769,7 @@ const App = (props) => {
               };
               console.log(
                 "[DIFF-DEBUG] 🔵 Stored original for restored file:",
-                tab.path
+                tab.path,
               );
             }
 
@@ -798,7 +801,7 @@ const App = (props) => {
         console.log(
           "[DIFF-DEBUG] ✅ Set originalContents for",
           Object.keys(restoredOriginals).length,
-          "restored files (Web mode)"
+          "restored files (Web mode)",
         );
 
         // Show all tabs (including failed ones - they can be re-opened)
@@ -819,7 +822,7 @@ const App = (props) => {
         setActiveTab(persistedData.activeTab);
       } finally {
         console.log(
-          "✅ Restoration complete, setting isRestoringFiles to false"
+          "✅ Restoration complete, setting isRestoringFiles to false",
         );
         setIsRestoringFiles(false);
       }
@@ -893,7 +896,7 @@ const App = (props) => {
 
           // Update the tab with the handle
           const updatedTabs = openTabs.map((tab) =>
-            tab.path === path ? { ...tab, handle } : tab
+            tab.path === path ? { ...tab, handle } : tab,
           );
           setOpenTabs(updatedTabs);
 
@@ -961,13 +964,13 @@ const App = (props) => {
         console.log(`   First 100 chars: ${storedContent.substring(0, 100)}`);
         console.log(
           `   Last 100 chars: ${storedContent.substring(
-            storedContent.length - 100
-          )}`
+            storedContent.length - 100,
+          )}`,
         );
         console.log(
           `   Content hash: ${storedContent.length}-${storedContent.charCodeAt(
-            0
-          )}-${storedContent.charCodeAt(storedContent.length - 1)}`
+            0,
+          )}-${storedContent.charCodeAt(storedContent.length - 1)}`,
         );
       }
 
@@ -981,7 +984,7 @@ const App = (props) => {
         const fileType = getFileType(name);
         if (fileType === "code") {
           console.log(
-            `✅ Loading content for ${path}, length: ${fileContents[path].length}`
+            `✅ Loading content for ${path}, length: ${fileContents[path].length}`,
           );
           setState((prevState) => ({
             ...prevState,
@@ -1077,17 +1080,17 @@ const App = (props) => {
     console.log(`📂 Opening new file: ${path}`);
     console.log(`   Content length: ${fileContent?.length || 0} chars`);
     console.log(
-      `   First 50 chars: ${fileContent?.substring(0, 50) || "null"}...`
+      `   First 50 chars: ${fileContent?.substring(0, 50) || "null"}...`,
     );
 
     setFileContents((prev) => {
       console.log(
-        `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`
+        `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`,
       );
 
       const newContents = { ...prev, [path]: fileContent };
       console.log(
-        `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`
+        `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`,
       );
       return newContents;
     });
@@ -1214,7 +1217,7 @@ const App = (props) => {
         const result = await saveFileWithFeedback(
           fileHandle,
           modifiedContent,
-          filePath
+          filePath,
         );
 
         if (result.success) {
@@ -1235,24 +1238,24 @@ const App = (props) => {
           console.log(`💾 Accepted changes saved to disk: ${filePath}`);
         } else {
           console.error(
-            `❌ Failed to save accepted changes: ${result.message}`
+            `❌ Failed to save accepted changes: ${result.message}`,
           );
           alert(
-            `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`
+            `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`,
           );
         }
       } catch (err) {
         console.error(`❌ Error saving accepted changes:`, err);
         alert(
-          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`
+          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`,
         );
       }
     } else {
       console.warn(
-        `⚠️ No file handle found for ${filePath}, changes not saved to disk`
+        `⚠️ No file handle found for ${filePath}, changes not saved to disk`,
       );
       alert(
-        `Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.`
+        `Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.`,
       );
     }
   };
@@ -1272,7 +1275,7 @@ const App = (props) => {
     if (originalContent === undefined) {
       console.error(`❌ Cannot revert ${filePath} - no original content found`);
       alert(
-        `Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.`
+        `Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.`,
       );
       // Still close the diff tab even if we can't revert
       handleCloseDiffTab(filePath);
@@ -1306,23 +1309,23 @@ const App = (props) => {
         const result = await saveFileWithFeedback(
           fileHandle,
           originalContent,
-          filePath
+          filePath,
         );
 
         if (result.success) {
           console.log(`💾 Reverted changes saved to disk: ${filePath}`);
         } else {
           console.error(
-            `❌ Failed to save reverted changes: ${result.message}`
+            `❌ Failed to save reverted changes: ${result.message}`,
           );
           alert(
-            `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`
+            `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`,
           );
         }
       } catch (err) {
         console.error(`❌ Error saving reverted changes:`, err);
         alert(
-          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`
+          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`,
         );
       }
     }
@@ -1501,7 +1504,7 @@ const App = (props) => {
       console.error(`❌ Tab not found for path: "${path}"`);
       console.log(
         "Available tabs:",
-        openTabs.map((t) => t.path)
+        openTabs.map((t) => t.path),
       );
       return;
     }
@@ -1536,10 +1539,10 @@ const App = (props) => {
       console.log(`✅ Using cached content for: ${path}`);
       console.log(`📊 Content length: ${fileContents[path].length} chars`);
       console.log(
-        `📊 First 50 chars: ${fileContents[path].substring(0, 50)}...`
+        `📊 First 50 chars: ${fileContents[path].substring(0, 50)}...`,
       );
       console.log(
-        `📊 All fileContents keys: ${Object.keys(fileContents).join(", ")}`
+        `📊 All fileContents keys: ${Object.keys(fileContents).join(", ")}`,
       );
 
       // Ensure we're loading the correct file's content
@@ -1553,10 +1556,10 @@ const App = (props) => {
       console.log(`   - Requested path: ${path}`);
       console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
       console.log(
-        `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`
+        `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`,
       );
       console.log(
-        `   - Content preview: ${contentToLoad.substring(0, 100)}...`
+        `   - Content preview: ${contentToLoad.substring(0, 100)}...`,
       );
       console.log(`   - isSwitchingTabRef: ${isSwitchingTabRef.current}`);
 
@@ -1627,7 +1630,7 @@ const App = (props) => {
             }));
           } else {
             console.log(
-              `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`
+              `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`,
             );
           }
         }
@@ -1654,7 +1657,7 @@ const App = (props) => {
 
             // Update tab with handle
             const updatedTabs = openTabs.map((t) =>
-              t.path === path ? { ...t, handle } : t
+              t.path === path ? { ...t, handle } : t,
             );
             setOpenTabs(updatedTabs);
             setFileHandles((prev) => ({ ...prev, [path]: handle }));
@@ -1680,7 +1683,7 @@ const App = (props) => {
           // Web mode - existing logic
           try {
             console.log(
-              "🔄 Attempting to re-fetch file handle from directory..."
+              "🔄 Attempting to re-fetch file handle from directory...",
             );
             const directoryHandle = await loadDirectoryHandle();
 
@@ -1691,7 +1694,7 @@ const App = (props) => {
 
               for (let i = 0; i < parts.length - 1; i++) {
                 currentHandle = await currentHandle.getDirectoryHandle(
-                  parts[i]
+                  parts[i],
                 );
               }
 
@@ -1710,7 +1713,7 @@ const App = (props) => {
 
               // Update tab with new handle
               const updatedTabs = openTabs.map((t) =>
-                t.path === path ? { ...t, handle: fileHandle } : t
+                t.path === path ? { ...t, handle: fileHandle } : t,
               );
               setOpenTabs(updatedTabs);
 
@@ -1741,7 +1744,7 @@ const App = (props) => {
         }
 
         alert(
-          `Could not load file: ${err.message}. Try clicking it from the sidebar.`
+          `Could not load file: ${err.message}. Try clicking it from the sidebar.`,
         );
       }
     } else {
@@ -1922,7 +1925,7 @@ const App = (props) => {
       data?.isUserInput !== false && !isSwitchingTabRef.current;
 
     console.log(
-      `📝 onCodeChange: isUserInput=${data?.isUserInput}, isUserEdit=${isUserEdit}, isSwitching=${isSwitchingTabRef.current}, currentFile=${currentFileRef.current?.path}`
+      `📝 onCodeChange: isUserInput=${data?.isUserInput}, isUserEdit=${isUserEdit}, isSwitching=${isSwitchingTabRef.current}, currentFile=${currentFileRef.current?.path}`,
     );
 
     if (isUserEdit) {
@@ -1940,14 +1943,14 @@ const App = (props) => {
     // ONLY update fileContents when the user is actually editing (isUserEdit=true)
     if (!isUserEdit) {
       console.log(
-        `⏭️ Programmatic change detected - skipping fileContents update`
+        `⏭️ Programmatic change detected - skipping fileContents update`,
       );
 
       // CRITICAL: Reset the switching flag after the programmatic change completes
       // This allows subsequent user edits to be properly tracked
       if (isSwitchingTabRef.current) {
         console.log(
-          `✅ Tab switch complete - resetting isSwitchingTabRef to false`
+          `✅ Tab switch complete - resetting isSwitchingTabRef to false`,
         );
         isSwitchingTabRef.current = false;
       }
@@ -1968,7 +1971,7 @@ const App = (props) => {
 
     if (!currentPath) {
       console.warn(
-        "[DIFF-DEBUG] No currentPath available, skipping content update"
+        "[DIFF-DEBUG] No currentPath available, skipping content update",
       );
       setState((prevState) => ({
         ...prevState,
@@ -1986,10 +1989,10 @@ const App = (props) => {
       currentFileRef.current.path !== currentPath
     ) {
       console.warn(
-        `⚠️ Content mismatch detected! Editor shows ${currentPath} but currentFile is ${currentFileRef.current.path}`
+        `⚠️ Content mismatch detected! Editor shows ${currentPath} but currentFile is ${currentFileRef.current.path}`,
       );
       console.warn(
-        `   This usually happens during tab switches - skipping content update to prevent corruption`
+        `   This usually happens during tab switches - skipping content update to prevent corruption`,
       );
 
       setState((prevState) => ({
@@ -2007,10 +2010,10 @@ const App = (props) => {
     // If they don't match, we're in a race condition and should abort
     if (currentFileRef.current?.path !== currentPath) {
       console.error(
-        `🚨 CRITICAL: File path mismatch! activeTab="${currentPath}" but currentFile="${currentFileRef.current?.path}"`
+        `🚨 CRITICAL: File path mismatch! activeTab="${currentPath}" but currentFile="${currentFileRef.current?.path}"`,
       );
       console.error(
-        `   This is a bug - aborting content update to prevent corruption`
+        `   This is a bug - aborting content update to prevent corruption`,
       );
       console.error(`   Content length: ${newContent.length} chars`);
       console.error(`   First 100 chars: ${newContent.substring(0, 100)}...`);
@@ -2031,12 +2034,12 @@ const App = (props) => {
     console.log(`   activeTab: ${currentPath}`);
     console.log(`   currentFile: ${currentFileRef.current?.path}`);
     console.log(
-      `   Match: ${currentPath === currentFileRef.current?.path ? "✅" : "❌"}`
+      `   Match: ${currentPath === currentFileRef.current?.path ? "✅" : "❌"}`,
     );
 
     setFileContents((prev) => {
       console.log(
-        `   Previous keys in fileContents: ${Object.keys(prev).join(", ")}`
+        `   Previous keys in fileContents: ${Object.keys(prev).join(", ")}`,
       );
 
       // Extra verification before updating
@@ -2051,8 +2054,8 @@ const App = (props) => {
       };
       console.log(
         `   Updated keys in fileContents: ${Object.keys(newContents).join(
-          ", "
-        )}`
+          ", ",
+        )}`,
       );
 
       return newContents;
@@ -2091,7 +2094,7 @@ const App = (props) => {
     // This prevents reading stale content if there's a race condition
     if (currentFile.path !== activeTabRef.current) {
       console.error(
-        `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`
+        `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`,
       );
       alert(`Error: Cannot save - file mismatch detected. Please try again.`);
       return;
@@ -2109,15 +2112,16 @@ const App = (props) => {
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
-        `   fileContents[${currentFile.path}] length: ${fileContents[currentFile.path]?.length || "N/A"
-        }`
+        `   fileContents[${currentFile.path}] length: ${
+          fileContents[currentFile.path]?.length || "N/A"
+        }`,
       );
 
       // Check if file is writable
       const writable = await isFileWritable(currentFile.handle);
       if (!writable) {
         alert(
-          'This file was opened with an old method. Please re-open the folder using "Open Folder" to enable saving.'
+          'This file was opened with an old method. Please re-open the folder using "Open Folder" to enable saving.',
         );
         return;
       }
@@ -2126,7 +2130,7 @@ const App = (props) => {
       const result = await saveFileWithFeedback(
         currentFile.handle,
         content,
-        currentFile.path
+        currentFile.path,
       );
 
       if (result.success) {
@@ -2218,7 +2222,7 @@ const App = (props) => {
     // Create diff data using diff library
     const { added, removed, diffContent } = calculateDiffWithLibrary(
       originalContent,
-      currentContent
+      currentContent,
     );
     const diffData = {
       filePath: activeTab,
@@ -2398,7 +2402,7 @@ const App = (props) => {
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
-    (t) => !t.path?.startsWith("diff://")
+    (t) => !t.path?.startsWith("diff://"),
   ).length;
   if (isRestoringFiles && regularTabsCount > 0) {
     return (
@@ -2468,8 +2472,9 @@ const App = (props) => {
 
             <div className="body">
               <div
-                className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                  }`}
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
               >
                 {isSidebarVisible && (
                   <ResizablePanel
@@ -2498,8 +2503,8 @@ const App = (props) => {
                   />
                   {/* Render DiffViewer for diff tabs */}
                   {activeTab &&
-                    activeTab.startsWith("diff://") &&
-                    diffTabs[activeTab] ? (
+                  activeTab.startsWith("diff://") &&
+                  diffTabs[activeTab] ? (
                     <DiffViewer
                       filePath={diffTabs[activeTab].filePath}
                       diffContent={diffTabs[activeTab].diffContent}
@@ -2556,7 +2561,17 @@ const App = (props) => {
                     side="right"
                     storageKey="chatbot"
                   >
-                    <ChatBot isExpanded={isChatBotVisible} />
+                    <ChatBot
+                      isExpanded={isChatBotVisible}
+                      terminalRef={terminalRef}
+                      onOpenTerminal={() => {
+                        console.log(
+                          "🚀 onOpenTerminal callback triggered, setting isTerminalOpen to true",
+                        );
+                        setIsTerminalOpen(true);
+                        console.log("✅ setIsTerminalOpen(true) called");
+                      }}
+                    />
                   </ResizablePanel>
                 )}
               </div>
@@ -2578,7 +2593,7 @@ const App = (props) => {
                         const deltaY = startY - e.clientY;
                         const newHeight = Math.min(
                           Math.max(startHeight + deltaY, 100),
-                          600
+                          600,
                         );
                         setTerminalHeight(newHeight);
                       };
@@ -2586,7 +2601,7 @@ const App = (props) => {
                       const handleMouseUp = () => {
                         document.removeEventListener(
                           "mousemove",
-                          handleMouseMove
+                          handleMouseMove,
                         );
                         document.removeEventListener("mouseup", handleMouseUp);
                       };
@@ -2596,6 +2611,7 @@ const App = (props) => {
                     }}
                   />
                   <TerminalPanel
+                    ref={terminalRef}
                     isOpen={isTerminalOpen}
                     onClose={() => setIsTerminalOpen(false)}
                     onToggle={() => setIsTerminalOpen((prev) => !prev)}
