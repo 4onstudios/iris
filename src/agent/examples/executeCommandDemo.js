@@ -9,7 +9,7 @@
  * Similar to OpenCode's capabilities!
  */
 
-import { createCodingAgent } from "../src/agent/index.js";
+import { createCodingAgent } from "../index.js";
 
 async function demonstrateExecuteCommand() {
   const agent = createCodingAgent("gpt-4o", process.cwd());

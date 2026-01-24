@@ -2019,6 +2019,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
     return messages.map((messagePayload, index) => {
       const {
+        id,
         isUserSubmitted,
         message,
         isComplete,
@@ -2042,7 +2043,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         return (
           <ChatMessage
-            key={index}
+            key={id || `msg-${index}`}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -2055,7 +2056,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
       return (
         <ChatMessage
-          key={index}
+          key={id || `msg-${index}`}
           isUserSubmitted={isUserSubmitted}
           onRegenerateResponse={onRegenerateResponse}
           isComplete={isComplete}

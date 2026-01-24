@@ -223,13 +223,17 @@ export async function executeCommand({
     }
 
     // Check for command injection attempts
-    // Allow certain safe uses of these characters
-    const isSafeCommand =
-      /^(echo|cat|ls|pwd|cd|mkdir|touch|cp|mv|which|npm|node|git)\s/.test(
-        commandToCheck,
+    // Only exempt safe commands that don't contain shell operators
+    const baseCommandMatch = commandToCheck.match(/^(\S+)/);
+    const baseCommand = baseCommandMatch ? baseCommandMatch[1] : "";
+    const isSafeBaseCommand =
+      /^(echo|cat|ls|pwd|cd|mkdir|touch|cp|mv|which|npm|node|git)$/.test(
+        baseCommand,
       );
+    const hasShellOperators = /[`$();|&<>]/.test(commandToCheck);
 
-    if (!isSafeCommand) {
+    // If it's a safe command but has shell operators, still check for injection
+    if (!isSafeBaseCommand || hasShellOperators) {
       for (const pattern of injectionPatterns) {
         if (pattern.test(commandToCheck)) {
           return {
@@ -245,7 +249,16 @@ export async function executeCommand({
     const absoluteCwd = path.resolve(cwd);
 
     // Validate cwd stays within workspace
+    // SECURITY: workspaceRoot should be explicitly provided by agent configuration
+    // Fallback to process.cwd() only as last resort and may not represent actual workspace
     const validationRoot = workspaceRoot || process.cwd();
+
+    if (!workspaceRoot) {
+      console.warn(
+        `⚠️  Security warning: workspaceRoot not provided, using process.cwd() for validation: ${validationRoot}`,
+      );
+    }
+
     if (!isPathWithinWorkspace(absoluteCwd, validationRoot)) {
       return {
         success: false,
