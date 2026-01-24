@@ -13,7 +13,6 @@ import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
 import { Send, AiAgent } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
-import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 
 import "../styles/ChatBot.css";
 import { isTauri } from "../library/tauri";
@@ -813,49 +812,70 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 // Check if we're in Tauri mode
                 const isTauriMode = isTauri();
 
+                // Terminal readiness timeout constants
+                const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
+                const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
+                const POLL_INTERVAL = 100; // Check every 100ms
+
+                /**
+                 * Wait for a condition to be true with timeout
+                 * @param {Function} condition - Function that returns true when ready
+                 * @param {number} timeout - Maximum time to wait in ms
+                 * @param {number} interval - Polling interval in ms
+                 * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
+                 */
+                const waitForCondition = (condition, timeout, interval = POLL_INTERVAL) => {
+                  return new Promise((resolve) => {
+                    const startTime = Date.now();
+                    const check = () => {
+                      if (condition()) {
+                        resolve(true);
+                      } else if (Date.now() - startTime >= timeout) {
+                        resolve(false);
+                      } else {
+                        setTimeout(check, interval);
+                      }
+                    };
+                    check();
+                  });
+                };
+
                 try {
                   if (isTauriMode) {
                     // First, check if terminal ref exists. If not, open terminal first
                     if (!terminalRef?.current && onOpenTerminal) {
                       onOpenTerminal();
 
-                      // Wait for terminal ref to become available (max 2 seconds)
-                      for (let i = 0; i < 20; i++) {
-                        await new Promise((resolve) =>
-                          setTimeout(resolve, 100),
-                        );
-                        if (terminalRef?.current) {
-                          break;
-                        }
+                      // Wait for terminal ref to become available
+                      const refAvailable = await waitForCondition(
+                        () => !!terminalRef?.current,
+                        TERMINAL_REF_TIMEOUT
+                      );
+
+                      if (!refAvailable) {
+                        throw new Error("Terminal ref not available after timeout");
                       }
                     }
 
                     // Now check if we have the ref
                     if (terminalRef?.current) {
-                      // Check if terminal is ready
-                      let isTerminalReady =
-                        terminalRef.current.isTerminalReady();
+                      // Wait for terminal to be ready if not already
+                      if (!terminalRef.current.isTerminalReady()) {
+                        const terminalReady = await waitForCondition(
+                          () => terminalRef.current?.isTerminalReady(),
+                          TERMINAL_READY_TIMEOUT
+                        );
 
-                      if (!isTerminalReady) {
-                        // Wait for terminal to initialize (max 5 seconds)
-                        for (let i = 0; i < 50; i++) {
-                          await new Promise((resolve) =>
-                            setTimeout(resolve, 100),
-                          );
-                          isTerminalReady =
-                            terminalRef.current.isTerminalReady();
-                          if (isTerminalReady) {
-                            break;
-                          }
+                        if (!terminalReady) {
+                          throw new Error("Terminal not ready after timeout");
                         }
                       }
 
-                      if (isTerminalReady) {
-                        // Execute in terminal panel (Tauri mode)
-                        const result =
-                          await terminalRef.current.executeInTerminal(
-                            confirmation.command,
-                          );
+                      // Execute in terminal panel (Tauri mode)
+                      const result =
+                        await terminalRef.current.executeInTerminal(
+                          confirmation.command,
+                        );
 
                         if (result.success) {
                           setMessages((prev) => [
@@ -882,13 +902,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                           );
                         }
                       } else {
-                        // Terminal not ready after waiting, fall back to backend
-                        throw new Error("Terminal not available");
+                        throw new Error("Terminal ref not available");
                       }
-                    } else {
-                      // No terminal ref available after waiting, fall back to backend
-                      throw new Error("Terminal ref not available");
-                    }
                   } else {
                     // Not in Tauri mode - use backend
                     const execResponse = await axios.post(
