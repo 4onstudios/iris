@@ -378,7 +378,6 @@ async function handleSpecialAction({
   env,
   detached,
 }) {
-  const startTime = Date.now();
 
   switch (action) {
     case "open":
