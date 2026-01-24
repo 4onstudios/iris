@@ -26,7 +26,7 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Run linting
-        run: npm run lint ./src
+        run: npm run lint
 
       - name: Run executeCommand tests
         run: echo "Skipping executeCommand tests (requires user confirmation)"
