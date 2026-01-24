@@ -265,7 +265,7 @@ const App = (props) => {
     });
 
     return () => unsubscribe();
-  }, []); // No dependencies needed - uses refs
+  }, []); // No dependencies needed - uses refs (fileContentsRef)
 
   /* Listen for close specific diff tab event */
   useEffect(() => {
