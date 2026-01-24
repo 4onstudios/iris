@@ -108,6 +108,10 @@ const App = (props) => {
     );
     setDiffTabs({});
     setCurrentDiffData(null);
+    setDiffStatus({});
+    
+    // CRITICAL: Also clear any diff tabs that might have been persisted
+    setOpenTabs((prev) => prev.filter((tab) => !tab.path?.startsWith("diff://")));
   }, []);
 
   // originalContents is session-only (not persisted to localStorage)
@@ -238,11 +242,30 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
       console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
+      
+      const { filePath, originalContent, modifiedContent } = diffData;
+      
+      // CRITICAL: Check if the modified content matches the current file content
+      // This prevents showing diffs for already-accepted changes after app reload
+      const currentContent = fileContentsRef.current[filePath];
+      
+      // If modified content matches current content, the changes were already accepted
+      if (currentContent && modifiedContent === currentContent) {
+        console.log("⏭️ Changes already applied - skipping diff tab");
+        return;
+      }
+      
+      // If original and modified are identical, no changes to show
+      if (originalContent === modifiedContent) {
+        console.log("⏭️ No changes detected - skipping diff tab");
+        return;
+      }
+      
       openDiffTab(diffData);
     });
 
     return () => unsubscribe();
-  }, []); // No dependencies needed - openDiffTab uses functional updates
+  }, []); // No dependencies needed - uses refs
 
   /* Listen for close specific diff tab event */
   useEffect(() => {
@@ -1233,6 +1256,9 @@ const App = (props) => {
             [filePath]: newOriginal,
           };
           console.log(`💾 Accepted changes saved to disk: ${filePath}`);
+          
+          // CRITICAL: Close the diff tab after accepting to prevent it from reappearing
+          handleCloseDiffTab(filePath);
         } else {
           console.error(
             `❌ Failed to save accepted changes: ${result.message}`

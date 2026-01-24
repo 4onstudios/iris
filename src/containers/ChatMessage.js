@@ -14,6 +14,30 @@ import { Refresh } from "../components/icons";
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
 
+// Global set to track opened diffs across all ChatMessage instances and app reloads
+// This prevents duplicate diff tabs when chat messages are restored from localStorage
+const getGlobalOpenedDiffs = () => {
+  if (!window._globalOpenedDiffs) {
+    // Try to restore from localStorage
+    try {
+      const stored = localStorage.getItem('iris_opened_diffs');
+      window._globalOpenedDiffs = stored ? new Set(JSON.parse(stored)) : new Set();
+    } catch (e) {
+      window._globalOpenedDiffs = new Set();
+    }
+  }
+  return window._globalOpenedDiffs;
+};
+
+const saveGlobalOpenedDiffs = () => {
+  try {
+    const diffs = Array.from(getGlobalOpenedDiffs());
+    localStorage.setItem('iris_opened_diffs', JSON.stringify(diffs));
+  } catch (e) {
+    console.error('Failed to save opened diffs:', e);
+  }
+};
+
 const ChatMessage = ({
   isLoading,
   children,
@@ -26,8 +50,6 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
-  // Track which diffs we've already opened to avoid duplicates
-  const openedDiffsRef = useRef(new Set());
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
 
@@ -58,6 +80,8 @@ const ChatMessage = ({
     }
     processedResultsRef.current = currentSignature;
 
+    const globalOpenedDiffs = getGlobalOpenedDiffs();
+
     stableToolResults.forEach((toolResult) => {
       const rawResult = toolResult.result;
       const name = toolResult.name || toolResult.tool;
@@ -75,9 +99,10 @@ const ChatMessage = ({
           toolResult.args?.filePath || result.filePath || "unknown";
         const diffKey = `${filePath}-${result.diff.substring(0, 100)}`;
 
-        // Only emit once per unique diff
-        if (!openedDiffsRef.current.has(diffKey)) {
-          openedDiffsRef.current.add(diffKey);
+        // Only emit once per unique diff (check global set that persists across reloads)
+        if (!globalOpenedDiffs.has(diffKey)) {
+          globalOpenedDiffs.add(diffKey);
+          saveGlobalOpenedDiffs();
 
           const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
           const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;

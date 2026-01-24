@@ -44,6 +44,12 @@ export const AgentProvider = ({ children }) => {
       // Clear previous diffs before starting new agent task
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      
+      // Clear the global opened diffs tracker so new agent tasks can show diffs
+      if (window._globalOpenedDiffs) {
+        window._globalOpenedDiffs.clear();
+        localStorage.removeItem('iris_opened_diffs');
+      }
 
       // Emit agent start event
       eventBus.emit(Events.AGENT_START, {
