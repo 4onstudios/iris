@@ -793,7 +793,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           const confirmationMessages = confirmations.map((confirmation) => {
             const confirmationId = `confirm-${Date.now()}-${Math.random()
               .toString(36)
-              .substr(2, 9)}`;
+              .slice(2, 11)}`;
 
             return {
               id: confirmationId,
