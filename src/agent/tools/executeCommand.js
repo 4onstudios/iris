@@ -97,7 +97,7 @@ export async function executeCommand({
       };
     }
 
-    // Security: Block dangerous commands
+    // Security: Block dangerous commands and injection patterns
     const dangerousPatterns = [
       /rm\s+-rf\s+\//, // rm -rf /
       /:\(\)\{.*;\};/, // Fork bomb
@@ -106,13 +106,47 @@ export async function executeCommand({
       />\s*\/dev\/sda/, // Writing to disk
     ];
 
+    // Command injection patterns
+    const injectionPatterns = [
+      /`[^`]*`/, // Backticks command substitution
+      /\$\([^)]*\)/, // $() command substitution
+      /;\s*[^;]/, // Semicolon command chaining
+      /\|\s*[^|]/, // Pipe command chaining
+      /&&\s*/, // AND command chaining
+      /\|\|\s*/, // OR command chaining
+      /&\s*$/, // Background execution at end
+      />\s*\/dev\//, // Writing to device files
+      /2>\s*&1/, // Redirect stderr to stdout (potential for hiding errors)
+    ];
+
     const commandToCheck = command || action;
+
+    // Check dangerous patterns
     for (const pattern of dangerousPatterns) {
       if (pattern.test(commandToCheck)) {
         return {
           success: false,
           error: "Command blocked for safety reasons",
         };
+      }
+    }
+
+    // Check for command injection attempts
+    // Allow certain safe uses of these characters
+    const isSafeCommand =
+      /^(echo|cat|ls|pwd|cd|mkdir|touch|cp|mv|which|npm|node|git)\s/.test(
+        commandToCheck,
+      );
+
+    if (!isSafeCommand) {
+      for (const pattern of injectionPatterns) {
+        if (pattern.test(commandToCheck)) {
+          return {
+            success: false,
+            error:
+              "Command contains potentially unsafe characters. Use simple commands without shell operators.",
+          };
+        }
       }
     }
 
