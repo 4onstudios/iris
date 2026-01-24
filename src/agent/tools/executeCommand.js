@@ -43,6 +43,22 @@ async function detectCodeEditor() {
 }
 
 /**
+ * Validate that a resolved path stays within workspace boundaries
+ * Prevents directory traversal attacks
+ * @param {string} resolvedPath - The absolute path to validate
+ * @param {string} workspacePath - The workspace root path
+ * @returns {boolean} - True if path is within workspace, false otherwise
+ */
+function isPathWithinWorkspace(resolvedPath, workspacePath) {
+  const normalizedResolved = path.resolve(resolvedPath);
+  const normalizedWorkspace = path.resolve(workspacePath);
+  
+  // Check if the resolved path starts with the workspace path
+  return normalizedResolved.startsWith(normalizedWorkspace + path.sep) || 
+         normalizedResolved === normalizedWorkspace;
+}
+
+/**
  * Request confirmation for a command
  * Returns a special "pending" result that the frontend will handle
  */
@@ -147,6 +163,15 @@ export async function executeCommand({
 
     // Resolve working directory
     const absoluteCwd = path.resolve(cwd);
+    
+    // Validate cwd stays within workspace (use process.cwd() as workspace root)
+    const workspaceRoot = process.cwd();
+    if (!isPathWithinWorkspace(absoluteCwd, workspaceRoot)) {
+      return {
+        success: false,
+        error: `Working directory is outside workspace boundary. Access denied for security.`,
+      };
+    }
 
     // Request confirmation unless skipConfirmation is true
     if (!skipConfirmation) {
@@ -308,6 +333,16 @@ async function handleOpenAction(target, cwd, timeout, env, detached) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
+  
+  // Validate target path stays within workspace
+  const workspaceRoot = process.cwd();
+  if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
+    return {
+      success: false,
+      error: `Access denied: Target path is outside workspace boundary.`,
+    };
+  }
+  
   const openCmd = getOpenCommand();
 
   try {
@@ -367,6 +402,15 @@ async function handleEditAction(target, cwd, timeout, env) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
+  
+  // Validate target path stays within workspace
+  const workspaceRoot = process.cwd();
+  if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
+    return {
+      success: false,
+      error: `Access denied: Target path is outside workspace boundary.`,
+    };
+  }
 
   try {
     const startTime = Date.now();
@@ -420,6 +464,15 @@ async function handleRunAction(target, cwd, timeout, env, detached) {
   const absolutePath = path.isAbsolute(target)
     ? target
     : path.join(cwd, target);
+  
+  // Validate target path stays within workspace
+  const workspaceRoot = process.cwd();
+  if (!isPathWithinWorkspace(absolutePath, workspaceRoot)) {
+    return {
+      success: false,
+      error: `Access denied: Target path is outside workspace boundary.`,
+    };
+  }
 
   try {
     const startTime = Date.now();
