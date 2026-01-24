@@ -2027,7 +2027,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         type,
         command,
         action,
-        target,
         onApprove,
         onSkip,
       } = messagePayload;
