@@ -824,7 +824,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                  * @param {number} interval - Polling interval in ms
                  * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
                  */
-                const waitForCondition = (condition, timeout, interval = POLL_INTERVAL) => {
+                const waitForCondition = (
+                  condition,
+                  timeout,
+                  interval = POLL_INTERVAL,
+                ) => {
                   return new Promise((resolve) => {
                     const startTime = Date.now();
                     const check = () => {
@@ -849,11 +853,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                       // Wait for terminal ref to become available
                       const refAvailable = await waitForCondition(
                         () => !!terminalRef?.current,
-                        TERMINAL_REF_TIMEOUT
+                        TERMINAL_REF_TIMEOUT,
                       );
 
                       if (!refAvailable) {
-                        throw new Error("Terminal ref not available after timeout");
+                        throw new Error(
+                          "Terminal ref not available after timeout",
+                        );
                       }
                     }
 
@@ -863,7 +869,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                       if (!terminalRef.current.isTerminalReady()) {
                         const terminalReady = await waitForCondition(
                           () => terminalRef.current?.isTerminalReady(),
-                          TERMINAL_READY_TIMEOUT
+                          TERMINAL_READY_TIMEOUT,
                         );
 
                         if (!terminalReady) {
@@ -877,33 +883,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                           confirmation.command,
                         );
 
-                        if (result.success) {
-                          setMessages((prev) => [
-                            ...prev,
-                            {
-                              id: `result-${Date.now()}`,
-                              sender: "assistant",
-                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                              isComplete: true,
-                              toolResults: [
-                                {
-                                  name: confirmation.toolName,
-                                  args: confirmation.toolArgs,
-                                  result: {
-                                    output: "Command sent to terminal",
-                                  },
+                      if (result.success) {
+                        setMessages((prev) => [
+                          ...prev,
+                          {
+                            id: `result-${Date.now()}`,
+                            sender: "assistant",
+                            message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                            isComplete: true,
+                            toolResults: [
+                              {
+                                name: confirmation.toolName,
+                                args: confirmation.toolArgs,
+                                result: {
+                                  output: "Command sent to terminal",
                                 },
-                              ],
-                            },
-                          ]);
-                        } else {
-                          throw new Error(
-                            result.error || "Failed to execute in terminal",
-                          );
-                        }
+                              },
+                            ],
+                          },
+                        ]);
                       } else {
-                        throw new Error("Terminal ref not available");
+                        throw new Error(
+                          result.error || "Failed to execute in terminal",
+                        );
                       }
+                    } else {
+                      throw new Error("Terminal ref not available");
+                    }
                   } else {
                     // Not in Tauri mode - use backend
                     const execResponse = await axios.post(
