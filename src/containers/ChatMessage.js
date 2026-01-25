@@ -22,7 +22,6 @@ const getGlobalOpenedDiffs = () => {
   if (!window._globalOpenedDiffs) {
     window._globalOpenedDiffs = new Set();
   }
-  }
   return window._globalOpenedDiffs;
 };
 
