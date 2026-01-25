@@ -21,9 +21,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: "npm"
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
+        env:
+          # Increase network timeout for flaky connections
+          NPM_CONFIG_FETCH_TIMEOUT: 300000
+          NPM_CONFIG_FETCH_RETRIES: 3
 
       - name: Run linting
         run: npm run lint
@@ -42,9 +47,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20.x"
+          cache: "npm"
 
       - name: Install dependencies
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
+        env:
+          NPM_CONFIG_FETCH_TIMEOUT: 300000
+          NPM_CONFIG_FETCH_RETRIES: 3
 
       - name: Build project
         run: npm run build
