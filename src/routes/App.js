@@ -2166,7 +2166,7 @@ const App = (props) => {
       const writable = await isFileWritable(currentFile.handle);
       if (!writable) {
         alert(
-          'This file was opened with an old method. Please re-open the folder using "Open Folder" to enable saving.',
+          "This file was opened with an old method. Please re-open the folder using 'Open Folder' to enable saving.",
         );
         return;
       }
