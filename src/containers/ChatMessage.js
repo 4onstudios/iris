@@ -15,9 +15,20 @@ import { Refresh } from "../components/icons";
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
 
+// Hash function to generate stable keys from content
+const hashString = (str) => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash = hash & hash; // Convert to 32-bit integer
+  }
+  return Math.abs(hash).toString(36);
+};
+
 // Global set to track opened diffs across all ChatMessage instances
-// Since diffKeys are now unique (timestamp-based), we don't persist across sessions
-// This prevents memory leaks from indefinite growth
+// We don't persist across sessions - cleared on app reload
+// diffKeys are content-based hashes, so same diff = same key
 const getGlobalOpenedDiffs = () => {
   if (!window._globalOpenedDiffs) {
     window._globalOpenedDiffs = new Set();
@@ -94,13 +105,11 @@ const ChatMessage = ({
         const filePath =
           toolResult.args?.filePath || result.filePath || "unknown";
 
-        // Generate unique key using timestamp and random value to prevent collisions
-        // Previous implementation used first 100 chars which could collide with similar diffs
-        const diffKey = `${filePath}-${Date.now()}-${Math.random()
-          .toString(36)
-          .substring(2, 11)}`;
+        // Generate stable key using content hash - same diff = same key
+        // This prevents reopening the same diff within a session
+        const diffKey = `${filePath}-${hashString(result.diff)}`;
 
-        // Only emit once per unique diff (check global set that persists across reloads)
+        // Only emit once per unique diff (within current session)
         if (!globalOpenedDiffs.has(diffKey)) {
           const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
           const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
