@@ -45,6 +45,11 @@ export const AgentProvider = ({ children }) => {
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
 
+      // Clear the global opened diffs tracker so new agent tasks can show diffs
+      if (window._globalOpenedDiffs) {
+        window._globalOpenedDiffs.clear();
+      }
+
       // Emit agent start event
       eventBus.emit(Events.AGENT_START, {
         task: task.name,
@@ -129,14 +134,14 @@ export const AgentProvider = ({ children }) => {
 
         // Update step status
         setSteps((prev) =>
-          prev.map((s, idx) => (idx === i ? { ...s, status: "complete" } : s))
+          prev.map((s, idx) => (idx === i ? { ...s, status: "complete" } : s)),
         );
       } catch (err) {
         // Update step status
         setSteps((prev) =>
           prev.map((s, idx) =>
-            idx === i ? { ...s, status: "error", error: err.message } : s
-          )
+            idx === i ? { ...s, status: "error", error: err.message } : s,
+          ),
         );
 
         throw err;

@@ -15,6 +15,30 @@ import { Refresh } from "../components/icons";
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
 
+// Hash function to generate stable keys from content
+const hashString = (str) => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0; // Convert to 32-bit integer
+  }
+  return Math.abs(hash).toString(36);
+};
+
+// Global set to track opened diffs across all ChatMessage instances
+// We don't persist across sessions - cleared on app reload
+// diffKeys are content-based hashes, so same diff = same key
+const getGlobalOpenedDiffs = () => {
+  if (!window._globalOpenedDiffs) {
+    window._globalOpenedDiffs = new Set();
+  }
+  return window._globalOpenedDiffs;
+};
+
+// Export for use in App.js
+export const globalOpenedDiffs = getGlobalOpenedDiffs();
+
 const ChatMessage = ({
   isLoading,
   children,
@@ -27,8 +51,6 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
-  // Track which diffs we've already opened to avoid duplicates
-  const openedDiffsRef = useRef(new Set());
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
 
@@ -59,6 +81,8 @@ const ChatMessage = ({
     }
     processedResultsRef.current = currentSignature;
 
+    const globalOpenedDiffs = getGlobalOpenedDiffs();
+
     stableToolResults.forEach((toolResult) => {
       const rawResult = toolResult.result;
       const name = toolResult.name || toolResult.tool;
@@ -74,12 +98,13 @@ const ChatMessage = ({
       ) {
         const filePath =
           toolResult.args?.filePath || result.filePath || "unknown";
-        const diffKey = `${filePath}-${result.diff.substring(0, 100)}`;
 
-        // Only emit once per unique diff
-        if (!openedDiffsRef.current.has(diffKey)) {
-          openedDiffsRef.current.add(diffKey);
+        // Generate stable key using content hash - same diff = same key
+        // This prevents reopening the same diff within a session
+        const diffKey = `${filePath}-${hashString(result.diff)}`;
 
+        // Only emit once per unique diff (within current session)
+        if (!globalOpenedDiffs.has(diffKey)) {
           const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
           const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
 
@@ -95,6 +120,7 @@ const ChatMessage = ({
             linesRemoved,
             originalContent: result.oldContent || "",
             modifiedContent: result.newContent || result.content || "",
+            diffKey, // Pass key so App.js can add it if diff is actually shown
             onAccept: () => {
               console.log("Changes accepted for:", filePath);
               // Close the diff tab after accepting

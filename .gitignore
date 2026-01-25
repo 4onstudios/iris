@@ -142,9 +142,6 @@ src/js/state/dist
 dist/
 build/
 
-# package lock file
-package-lock.json
-
 # Tauri build outputs (target/ is in src-tauri/.gitignore)
 
 # Database files

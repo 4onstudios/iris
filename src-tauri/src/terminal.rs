@@ -203,43 +203,34 @@ impl TerminalManager {
                 return Err("Invalid working directory: resolved path is not absolute".to_string());
             }
 
-            // On Windows, convert UNC path back to standard format while maintaining security
-            // This preserves the symlink resolution from canonicalization
-            let final_path = if cfg!(target_os = "windows") {
-                let path_str = canonical_path.to_string_lossy();
-                // Windows canonicalize() returns UNC-prefixed paths:
-                // - Local: \\?\C:\path -> C:\path
-                // - Network: \\?\UNC\server\share -> \\server\share
-                // Convert back to standard format for PowerShell compatibility
-                let converted = if path_str.starts_with(r"\\?\UNC\") {
-                    // Network path: \\?\UNC\server\share -> \\server\share
-                    let network_path = path_str
-                        .strip_prefix(r"\\?\UNC\")
-                        .expect("starts_with guard ensures strip_prefix succeeds");
-                    std::path::PathBuf::from(format!(r"\\{}", network_path))
-                } else if path_str.starts_with(r"\\?\") {
-                    // Local path: \\?\C:\path -> C:\path
-                    let local_path = path_str
-                        .strip_prefix(r"\\?\")
-                        .expect("starts_with guard ensures strip_prefix succeeds");
-                    std::path::PathBuf::from(local_path)
+            // On Windows, normalize away extended-length UNC prefixes (e.g. \\?\)
+            // while still using the canonicalized path to prevent symlink-based escapes.
+            #[cfg(target_os = "windows")]
+            let final_path = {
+                use std::path::PathBuf;
+                let canonical_str = canonical_path.to_string_lossy();
+                let normalized = if let Some(stripped) = canonical_str.strip_prefix(r"\\?\UNC\") {
+                    // \\?\UNC\server\share\path -> \\server\share\path
+                    format!(r"\\{}", stripped)
+                } else if let Some(stripped) = canonical_str.strip_prefix(r"\\?\") {
+                    // \\?\C:\path -> C:\path
+                    stripped.to_string()
                 } else {
-                    canonical_path.clone()
+                    canonical_str.to_string()
                 };
+                let final_path = PathBuf::from(normalized);
 
-                // Security check: ensure the converted path is still absolute
-                if !converted.is_absolute() {
+                // Security check: Verify path is still absolute after normalization
+                if !final_path.is_absolute() {
                     return Err(format!(
-                        "Invalid working directory: UNC path conversion resulted in non-absolute path: {}",
-                        converted.display()
+                        "Path normalization resulted in non-absolute path: {:?}",
+                        final_path
                     ));
                 }
-
-                converted
-            } else {
-                canonical_path
+                final_path
             };
-
+            #[cfg(not(target_os = "windows"))]
+            let final_path = canonical_path;
             println!("🔧 Setting terminal working directory to: {:?}", final_path);
             cmd.cwd(final_path);
         } else {
