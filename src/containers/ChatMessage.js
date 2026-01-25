@@ -21,7 +21,7 @@ const hashString = (str) => {
   for (let i = 0; i < str.length; i++) {
     const char = str.charCodeAt(i);
     hash = (hash << 5) - hash + char;
-    hash = hash & hash; // Convert to 32-bit integer
+    hash |= 0; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
 };
@@ -36,14 +36,8 @@ const getGlobalOpenedDiffs = () => {
   return window._globalOpenedDiffs;
 };
 
-const saveGlobalOpenedDiffs = () => {
-  // No longer persist to localStorage since keys are session-unique
-  // This prevents memory leaks from accumulating historical diff keys
-};
-
 // Export for use in App.js
 export const globalOpenedDiffs = getGlobalOpenedDiffs();
-export { saveGlobalOpenedDiffs };
 
 const ChatMessage = ({
   isLoading,

@@ -48,10 +48,7 @@ import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
-import {
-  globalOpenedDiffs,
-  saveGlobalOpenedDiffs,
-} from "../containers/ChatMessage";
+import { globalOpenedDiffs } from "../containers/ChatMessage";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
