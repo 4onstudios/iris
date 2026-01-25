@@ -278,7 +278,6 @@ const App = (props) => {
       // Only mark as opened if we actually show the diff
       if (diffKey && !globalOpenedDiffs.has(diffKey)) {
         globalOpenedDiffs.add(diffKey);
-        saveGlobalOpenedDiffs();
       }
 
       openDiffTab(diffData);
