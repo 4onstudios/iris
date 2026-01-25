@@ -7,6 +7,7 @@ import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import FileChangesSummary from "../components/FileChangesSummary";
+import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import { eventBus, Events } from "../library/eventBus";
 
 import { Refresh } from "../components/icons";
@@ -71,7 +72,7 @@ const ChatMessage = ({
         name: t.name || t.tool,
         filePath: t.args?.filePath,
         hasDiff: !!(t.result?.value?.diff || t.result?.diff),
-      }))
+      })),
     );
 
     // Skip if we've already processed these exact results
@@ -109,7 +110,7 @@ const ChatMessage = ({
 
           console.log(
             "📊 Agent made file changes, opening diff tab for:",
-            filePath
+            filePath,
           );
 
           eventBus.emit(Events.OPEN_DIFF_TAB, {
@@ -141,14 +142,14 @@ const ChatMessage = ({
   const extractFilePathFromCode = (code) => {
     // Match patterns like: // file: path/to/file.js or # file: path/to/file.py
     const fileMatch = code.match(
-      /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*([^\n*]+)/m
+      /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*([^\n*]+)/m,
     );
     if (fileMatch) {
       return fileMatch[1].trim();
     }
     // Match patterns like: // path/to/file.js:L10-L20
     const pathMatch = code.match(
-      /^(?:\/\/|#|--|\/\*)\s*([\w\-./]+\.[a-z]+)(?::L?(\d+)(?:-L?(\d+))?)?/m
+      /^(?:\/\/|#|--|\/\*)\s*([\w\-./]+\.[a-z]+)(?::L?(\d+)(?:-L?(\d+))?)?/m,
     );
     if (pathMatch) {
       return {
@@ -161,6 +162,23 @@ const ChatMessage = ({
   };
 
   const renderMessage = () => {
+    // Handle command confirmation messages
+    if (
+      typeof children === "object" &&
+      children?.type === "command_confirmation"
+    ) {
+      const { command, onApprove, onSkip } = children;
+      return (
+        <div className="messageContent">
+          <CommandConfirmationMessage
+            command={command}
+            onApprove={onApprove}
+            onSkip={onSkip}
+          />
+        </div>
+      );
+    }
+
     if (isLoading) {
       return (
         <div className="thinking-indicator">
@@ -195,7 +213,7 @@ const ChatMessage = ({
                 // Clean code (remove file path comment if present)
                 const cleanCode = codeString.replace(
                   /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
-                  ""
+                  "",
                 );
 
                 return (
@@ -219,7 +237,7 @@ const ChatMessage = ({
                         className="copy-code-btn"
                         onClick={(event) => {
                           navigator.clipboard.writeText(
-                            cleanCode || codeString
+                            cleanCode || codeString,
                           );
                           const btn = event.currentTarget;
                           const originalText = btn.textContent;
@@ -386,7 +404,7 @@ const ChatMessage = ({
             onKeepAll={() => {
               console.log(
                 "Keeping all changes:",
-                fileChanges.map((f) => f.filePath)
+                fileChanges.map((f) => f.filePath),
               );
               // Emit event to collapse the footer panel
               console.log("🔥 Emitting CHANGES_ACCEPTED event");
@@ -396,14 +414,14 @@ const ChatMessage = ({
             onUndoAll={async () => {
               console.log(
                 "Undoing all changes:",
-                fileChanges.map((f) => f.filePath)
+                fileChanges.map((f) => f.filePath),
               );
 
               // Revert each file to its old content by emitting reject events
               for (const file of fileChanges) {
                 if (file.oldContent !== undefined) {
                   console.log(
-                    `♻️ Reverting ${file.filePath} to original content`
+                    `♻️ Reverting ${file.filePath} to original content`,
                   );
 
                   // Emit event to revert this specific file

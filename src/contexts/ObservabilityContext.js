@@ -169,7 +169,7 @@ export const ObservabilityProvider = ({ children }) => {
       case "cache_hit":
         return `Cache hit! Saved ${data.tokensSaved} tokens (total: ${data.totalSaved})`;
       case "cache_miss":
-        return `Cache miss for query`;
+        return "Cache miss for query";
       case "agent_start":
         return `Agent started: ${data.task || "unknown task"}`;
       case "agent_step":

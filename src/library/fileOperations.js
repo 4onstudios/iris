@@ -66,7 +66,7 @@ export const writeFileContent = async (
     const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
 
     // CRITICAL LOGGING: Verify what we're writing where
-    console.log(`💾 [Tauri] WRITE OPERATION:`);
+    console.log("💾 [Tauri] WRITE OPERATION:");
     console.log(`   Target path: ${fileHandle.path}`);
     console.log(`   Content length: ${content.length} chars`);
     console.log(`   First 100 chars: ${content.substring(0, 100)}`);
@@ -109,7 +109,7 @@ export const writeFileContent = async (
 
   // Legacy/unsupported mode
   throw new Error(
-    'File handle does not support writing. Please re-open the folder using "Open Folder".'
+    "File handle does not support writing. Please re-open the folder using \"Open Folder\"."
   );
 };
 

@@ -1030,14 +1030,14 @@ const FileExplorer = () => {
     if (!confirm(`Delete ${filePath}?`)) return;
 
     if (isTauriApp) {
-      const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
+      const { removeFile } = await tauriImport("@tauri-apps/api/fs");
       await removeFile(filePath);
+      await refreshFileStructure();
     } else {
-      // This would be for the web
-      await removeDir(filePath, { recursive: true });
+      // File deletion not implemented for web mode
+      alert("File deletion is only supported in the desktop application.");
+      return;
     }
-
-    await refreshFileStructure();
   };
 
   const renderContextMenu = () => {

@@ -93,7 +93,7 @@ const PaymentCard = () => {
         .then((data) => {
           if (data?.status === "success") {
             const newPaymentList = paymentList.filter(
-              (el) => el.id !== paymentId
+              (el) => el.id !== paymentId,
             );
             setPaymentList(newPaymentList);
           }
@@ -134,7 +134,10 @@ const PaymentCard = () => {
         paymentList &&
         paymentList.map((payment) => {
           return (
-            <div className="paymentListItem">
+            <div
+              key={payment.id || payment.card?.last4}
+              className="paymentListItem"
+            >
               <div className="paymentListItemContainer">
                 <div>
                   <p>

@@ -149,7 +149,7 @@ export async function searchFiles({
 export const searchFilesTool = {
   description: "Search for files using glob patterns or read specific line ranges from a file",
   parameters: z.object({
-    pattern: z.string().optional().describe('Glob pattern to search for files (e.g., "**/*.js", "src/**/*.json")'),
+    pattern: z.string().optional().describe("Glob pattern to search for files (e.g., \"**/*.js\", \"src/**/*.json\")"),
     filePath: z.string().optional().describe("Specific file path to read (alternative to pattern)"),
     startLine: z.number().optional().describe("Starting line number to read (1-indexed, inclusive)"),
     endLine: z.number().optional().describe("Ending line number to read (1-indexed, inclusive)"),

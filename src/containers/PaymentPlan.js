@@ -14,9 +14,9 @@ export default class PaymentPlan extends Component {
   renderFeatures() {
     const { isSelected, features } = this.props;
 
-    return features.map((feature) => {
+    return features.map((feature, index) => {
       return (
-        <div className="planFeature">
+        <div key={index} className="planFeature">
           <img
             src={
               isSelected
