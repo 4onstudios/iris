@@ -15,30 +15,20 @@ import { Refresh } from "../components/icons";
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
 
-// Global set to track opened diffs across all ChatMessage instances and app reloads
-// This prevents duplicate diff tabs when chat messages are restored from localStorage
+// Global set to track opened diffs across all ChatMessage instances
+// Since diffKeys are now unique (timestamp-based), we don't persist across sessions
+// This prevents memory leaks from indefinite growth
 const getGlobalOpenedDiffs = () => {
   if (!window._globalOpenedDiffs) {
-    // Try to restore from localStorage
-    try {
-      const stored = localStorage.getItem("iris_opened_diffs");
-      window._globalOpenedDiffs = stored
-        ? new Set(JSON.parse(stored))
-        : new Set();
-    } catch (e) {
-      window._globalOpenedDiffs = new Set();
-    }
+    window._globalOpenedDiffs = new Set();
+  }
   }
   return window._globalOpenedDiffs;
 };
 
 const saveGlobalOpenedDiffs = () => {
-  try {
-    const diffs = Array.from(getGlobalOpenedDiffs());
-    localStorage.setItem("iris_opened_diffs", JSON.stringify(diffs));
-  } catch (e) {
-    console.error("Failed to save opened diffs:", e);
-  }
+  // No longer persist to localStorage since keys are session-unique
+  // This prevents memory leaks from accumulating historical diff keys
 };
 
 // Export for use in App.js
