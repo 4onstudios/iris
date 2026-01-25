@@ -8,13 +8,18 @@ const execAsync = promisify(exec);
 
 /**
  * Tool for running terminal commands
- * NOTE: This now uses executeCommand internally which requires user confirmation
+ *
+ * IMPORTANT: All commands require user confirmation before execution.
+ * This function delegates to executeCommand, which returns a pending_confirmation
+ * status that triggers a user approval dialog in the UI. The command only executes
+ * after the user explicitly approves it.
+ *
  * @param {Object} params - The parameters for running a command
  * @param {string} params.command - The command to execute
  * @param {string} [params.cwd] - Current working directory for the command
  * @param {number} [params.timeout=30000] - Timeout in milliseconds
  * @param {Object} [params.env] - Environment variables
- * @param {boolean} [params.skipConfirmation=false] - Skip user confirmation (used internally after approval)
+ * @param {boolean} [params.skipConfirmation=false] - Skip user confirmation (used internally after user approves)
  * @returns {Promise<Object>} Object containing success status and command output or error
  */
 export async function runTerminalCommand({

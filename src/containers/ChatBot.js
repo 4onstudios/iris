@@ -22,6 +22,29 @@ import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
+/**
+ * Wait for a condition to be true with timeout
+ * @param {Function} condition - Function that returns true when ready
+ * @param {number} timeout - Maximum time to wait in ms
+ * @param {number} interval - Polling interval in ms
+ * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
+ */
+const waitForCondition = (condition, timeout, interval = 100) => {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const check = () => {
+      if (condition()) {
+        resolve(true);
+      } else if (Date.now() - startTime >= timeout) {
+        resolve(false);
+      } else {
+        setTimeout(check, interval);
+      }
+    };
+    check();
+  });
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
@@ -821,33 +844,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
                   const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
                   const POLL_INTERVAL = 100; // Check every 100ms
-
-                  /**
-                   * Wait for a condition to be true with timeout
-                   * @param {Function} condition - Function that returns true when ready
-                   * @param {number} timeout - Maximum time to wait in ms
-                   * @param {number} interval - Polling interval in ms
-                   * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
-                   */
-                  const waitForCondition = (
-                    condition,
-                    timeout,
-                    interval = POLL_INTERVAL,
-                  ) => {
-                    return new Promise((resolve) => {
-                      const startTime = Date.now();
-                      const check = () => {
-                        if (condition()) {
-                          resolve(true);
-                        } else if (Date.now() - startTime >= timeout) {
-                          resolve(false);
-                        } else {
-                          setTimeout(check, interval);
-                        }
-                      };
-                      check();
-                    });
-                  };
 
                   try {
                     if (isTauriMode) {
