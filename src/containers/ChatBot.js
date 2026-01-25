@@ -790,202 +790,208 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           const confirmations = response.data.pendingConfirmations || [];
 
           // Create all confirmation messages
-          const confirmationMessages = confirmations.map((confirmation) => {
-            const confirmationId = `confirm-${Date.now()}-${Math.random()
-              .toString(36)
-              .slice(2, 11)}`;
+          const confirmationMessages = confirmations.map(
+            (confirmation, index) => {
+              // Use crypto.randomUUID() if available, fallback to Date.now() + random + index
+              const confirmationId =
+                typeof crypto !== "undefined" && crypto.randomUUID
+                  ? `confirm-${crypto.randomUUID()}`
+                  : `confirm-${Date.now()}-${index}-${Math.random()
+                      .toString(36)
+                      .slice(2, 11)}`;
 
-            return {
-              id: confirmationId,
-              type: "command_confirmation",
-              sender: "system",
-              command: confirmation.command,
-              action: confirmation.action,
-              target: confirmation.target,
-              confirmationData: confirmation,
-              onApprove: async () => {
-                // Remove the confirmation message first
-                setMessages((prev) =>
-                  prev.filter((msg) => msg.id !== confirmationId),
-                );
+              return {
+                id: confirmationId,
+                type: "command_confirmation",
+                sender: "system",
+                command: confirmation.command,
+                action: confirmation.action,
+                target: confirmation.target,
+                confirmationData: confirmation,
+                onApprove: async () => {
+                  // Remove the confirmation message first
+                  setMessages((prev) =>
+                    prev.filter((msg) => msg.id !== confirmationId),
+                  );
 
-                // Check if we're in Tauri mode
-                const isTauriMode = isTauri();
+                  // Check if we're in Tauri mode
+                  const isTauriMode = isTauri();
 
-                // Terminal readiness timeout constants
-                const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
-                const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
-                const POLL_INTERVAL = 100; // Check every 100ms
+                  // Terminal readiness timeout constants
+                  const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
+                  const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
+                  const POLL_INTERVAL = 100; // Check every 100ms
 
-                /**
-                 * Wait for a condition to be true with timeout
-                 * @param {Function} condition - Function that returns true when ready
-                 * @param {number} timeout - Maximum time to wait in ms
-                 * @param {number} interval - Polling interval in ms
-                 * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
-                 */
-                const waitForCondition = (
-                  condition,
-                  timeout,
-                  interval = POLL_INTERVAL,
-                ) => {
-                  return new Promise((resolve) => {
-                    const startTime = Date.now();
-                    const check = () => {
-                      if (condition()) {
-                        resolve(true);
-                      } else if (Date.now() - startTime >= timeout) {
-                        resolve(false);
-                      } else {
-                        setTimeout(check, interval);
-                      }
-                    };
-                    check();
-                  });
-                };
+                  /**
+                   * Wait for a condition to be true with timeout
+                   * @param {Function} condition - Function that returns true when ready
+                   * @param {number} timeout - Maximum time to wait in ms
+                   * @param {number} interval - Polling interval in ms
+                   * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
+                   */
+                  const waitForCondition = (
+                    condition,
+                    timeout,
+                    interval = POLL_INTERVAL,
+                  ) => {
+                    return new Promise((resolve) => {
+                      const startTime = Date.now();
+                      const check = () => {
+                        if (condition()) {
+                          resolve(true);
+                        } else if (Date.now() - startTime >= timeout) {
+                          resolve(false);
+                        } else {
+                          setTimeout(check, interval);
+                        }
+                      };
+                      check();
+                    });
+                  };
 
-                try {
-                  if (isTauriMode) {
-                    // First, check if terminal ref exists. If not, open terminal first
-                    if (!terminalRef?.current && onOpenTerminal) {
-                      onOpenTerminal();
+                  try {
+                    if (isTauriMode) {
+                      // First, check if terminal ref exists. If not, open terminal first
+                      if (!terminalRef?.current && onOpenTerminal) {
+                        onOpenTerminal();
 
-                      // Wait for terminal ref to become available
-                      const refAvailable = await waitForCondition(
-                        () => !!terminalRef?.current,
-                        TERMINAL_REF_TIMEOUT,
-                      );
-
-                      if (!refAvailable) {
-                        throw new Error(
-                          "Terminal ref not available after timeout",
-                        );
-                      }
-                    }
-
-                    // Now check if we have the ref
-                    if (terminalRef?.current) {
-                      // Wait for terminal to be ready if not already
-                      if (!terminalRef.current?.isTerminalReady()) {
-                        const terminalReady = await waitForCondition(
-                          () => terminalRef.current?.isTerminalReady(),
-                          TERMINAL_READY_TIMEOUT,
+                        // Wait for terminal ref to become available
+                        const refAvailable = await waitForCondition(
+                          () => !!terminalRef?.current,
+                          TERMINAL_REF_TIMEOUT,
                         );
 
-                        if (!terminalReady) {
-                          throw new Error("Terminal not ready after timeout");
+                        if (!refAvailable) {
+                          throw new Error(
+                            "Terminal ref not available after timeout",
+                          );
                         }
                       }
 
-                      // Execute in terminal panel (Tauri mode)
-                      const result =
-                        await terminalRef.current?.executeInTerminal(
-                          confirmation.command,
-                        );
+                      // Now check if we have the ref
+                      if (terminalRef?.current) {
+                        // Wait for terminal to be ready if not already
+                        if (!terminalRef.current?.isTerminalReady()) {
+                          const terminalReady = await waitForCondition(
+                            () => terminalRef.current?.isTerminalReady(),
+                            TERMINAL_READY_TIMEOUT,
+                          );
 
-                      if (result.success) {
-                        setMessages((prev) => [
-                          ...prev,
-                          {
-                            id: `result-${Date.now()}`,
-                            sender: "assistant",
-                            message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                            isComplete: true,
-                            toolResults: [
-                              {
-                                name: confirmation.toolName,
-                                args: confirmation.toolArgs,
-                                result: {
-                                  output: "Command sent to terminal",
+                          if (!terminalReady) {
+                            throw new Error("Terminal not ready after timeout");
+                          }
+                        }
+
+                        // Execute in terminal panel (Tauri mode)
+                        const result =
+                          await terminalRef.current?.executeInTerminal(
+                            confirmation.command,
+                          );
+
+                        if (result.success) {
+                          setMessages((prev) => [
+                            ...prev,
+                            {
+                              id: `result-${Date.now()}`,
+                              sender: "assistant",
+                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                              isComplete: true,
+                              toolResults: [
+                                {
+                                  name: confirmation.toolName,
+                                  args: confirmation.toolArgs,
+                                  result: {
+                                    output: "Command sent to terminal",
+                                  },
                                 },
-                              },
-                            ],
-                          },
-                        ]);
+                              ],
+                            },
+                          ]);
+                        } else {
+                          throw new Error(
+                            result.error || "Failed to execute in terminal",
+                          );
+                        }
                       } else {
-                        throw new Error(
-                          result.error || "Failed to execute in terminal",
-                        );
+                        throw new Error("Terminal ref not available");
                       }
                     } else {
-                      throw new Error("Terminal ref not available");
+                      // Not in Tauri mode - use backend
+                      const execResponse = await axios.post(
+                        isTauri()
+                          ? "http://localhost:8080/api/agent/command-confirmation"
+                          : "/api/agent/command-confirmation",
+                        {
+                          confirmationId: confirmation.confirmationId,
+                          approved: true,
+                          toolArgs: confirmation.toolArgs,
+                        },
+                      );
+
+                      // Add result to chat
+                      const output =
+                        execResponse.data.result?.output ||
+                        "Command executed successfully";
+                      const exitCode = execResponse.data.result?.exitCode;
+
+                      setMessages((prev) => [
+                        ...prev,
+                        {
+                          id: `result-${Date.now()}`,
+                          sender: "assistant",
+                          message: `**Command:** \`${
+                            confirmation.command
+                          }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                            exitCode !== undefined
+                              ? `\n\n**Exit code:** ${exitCode}`
+                              : ""
+                          }`,
+                          isComplete: true,
+                          toolResults: [
+                            {
+                              name: confirmation.toolName,
+                              args: confirmation.toolArgs,
+                              result: execResponse.data.result,
+                            },
+                          ],
+                        },
+                      ]);
                     }
-                  } else {
-                    // Not in Tauri mode - use backend
-                    const execResponse = await axios.post(
-                      isTauri()
-                        ? "http://localhost:8080/api/agent/command-confirmation"
-                        : "/api/agent/command-confirmation",
-                      {
-                        confirmationId: confirmation.confirmationId,
-                        approved: true,
-                        toolArgs: confirmation.toolArgs,
-                      },
-                    );
-
-                    // Add result to chat
-                    const output =
-                      execResponse.data.result?.output ||
-                      "Command executed successfully";
-                    const exitCode = execResponse.data.result?.exitCode;
-
+                  } catch (error) {
+                    console.error("❌ Command execution failed:", error);
                     setMessages((prev) => [
                       ...prev,
                       {
-                        id: `result-${Date.now()}`,
+                        id: `error-${Date.now()}`,
                         sender: "assistant",
-                        message: `**Command:** \`${
-                          confirmation.command
-                        }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
-                          exitCode !== undefined
-                            ? `\n\n**Exit code:** ${exitCode}`
-                            : ""
-                        }`,
+                        message: `Command execution failed: ${error.message}`,
                         isComplete: true,
-                        toolResults: [
-                          {
-                            name: confirmation.toolName,
-                            args: confirmation.toolArgs,
-                            result: execResponse.data.result,
-                          },
-                        ],
                       },
                     ]);
                   }
-                } catch (error) {
-                  console.error("❌ Command execution failed:", error);
+                },
+                onSkip: () => {
+                  // Remove the confirmation message
+                  setMessages((prev) =>
+                    prev.filter((msg) => msg.id !== confirmationId),
+                  );
+
+                  // Add skip message
                   setMessages((prev) => [
                     ...prev,
                     {
-                      id: `error-${Date.now()}`,
+                      id: `skip-${Date.now()}`,
                       sender: "assistant",
-                      message: `Command execution failed: ${error.message}`,
+                      message: "Command execution skipped",
                       isComplete: true,
                     },
                   ]);
-                }
-              },
-              onSkip: () => {
-                // Remove the confirmation message
-                setMessages((prev) =>
-                  prev.filter((msg) => msg.id !== confirmationId),
-                );
-
-                // Add skip message
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `skip-${Date.now()}`,
-                    sender: "assistant",
-                    message: "Command execution skipped",
-                    isComplete: true,
-                  },
-                ]);
-              },
-              isUserSubmitted: false,
-              isComplete: true,
-            };
-          });
+                },
+                isUserSubmitted: false,
+                isComplete: true,
+              };
+            },
+          );
 
           // Add all confirmation messages at once, removing the loading placeholder
           setMessages((prev) => {

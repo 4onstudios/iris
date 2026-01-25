@@ -33,7 +33,8 @@ async function detectCodeEditor() {
 
   for (const editor of editors) {
     try {
-      await execAsync(`which ${editor}`);
+      // Use execFileAsync for security - no shell interpolation
+      await execFileAsync("which", [editor]);
       return editor;
     } catch {
       // Editor not found, try next
@@ -198,15 +199,12 @@ export async function executeCommand({
     ];
 
     // Command injection patterns
+    // Note: User approval required for ALL commands, so focus on truly dangerous patterns
     const injectionPatterns = [
       /`[^`]*`/, // Backticks command substitution
       /\$\([^)]*\)/, // $() command substitution
-      /;\s*[^;]/, // Semicolon command chaining
-      /\|\s*[^|]/, // Pipe command chaining
-      /&&\s*/, // AND command chaining
-      /\|\|\s*/, // OR command chaining
-      /&\s*$/, // Background execution at end
       />\s*\/dev\//, // Writing to device files
+      // Note: Chaining operators (&&, ||, ;, |) are allowed since user approves each command
       // Note: 2>&1 is safe and commonly used, not blocked
     ];
 
@@ -296,7 +294,7 @@ export async function executeCommand({
 
     // Parse command into base command and arguments
     const parts = command.trim().split(/\s+/);
-    const baseCommand = parts[0];
+    const execCommand = parts[0];
     const args = parts.slice(1);
 
     // Use execFile (no shell) for simple commands without shell features
@@ -308,7 +306,7 @@ export async function executeCommand({
 
       if (!needsShell && args.length > 0) {
         // Safe path: Use execFile without shell for parameterized execution
-        const result = await execFileAsync(baseCommand, args, {
+        const result = await execFileAsync(execCommand, args, {
           cwd: absoluteCwd,
           timeout,
           maxBuffer: 1024 * 1024 * 10, // 10MB buffer
@@ -318,7 +316,7 @@ export async function executeCommand({
         stderr = result.stderr;
       } else if (!needsShell) {
         // Single command without arguments
-        const result = await execFileAsync(baseCommand, [], {
+        const result = await execFileAsync(execCommand, [], {
           cwd: absoluteCwd,
           timeout,
           maxBuffer: 1024 * 1024 * 10,
