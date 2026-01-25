@@ -52,7 +52,7 @@ export const tauriTools = {
           .replace(/^\//, "");
         const fileHandle = await getFileHandle(
           window.directoryHandle,
-          cleanPath
+          cleanPath,
         );
         const file = await fileHandle.getFile();
         const content = await file.text();
@@ -113,7 +113,7 @@ export const tauriTools = {
         let oldContent = "";
         try {
           const fileHandle = await current.getFileHandle(
-            parts[parts.length - 1]
+            parts[parts.length - 1],
           );
           const file = await fileHandle.getFile();
           oldContent = await file.text();
@@ -131,7 +131,7 @@ export const tauriTools = {
         // Get file handle and write
         const fileHandle = await current.getFileHandle(
           parts[parts.length - 1],
-          { create: true }
+          { create: true },
         );
         const writable = await fileHandle.createWritable();
         await writable.write(content);
@@ -146,7 +146,7 @@ export const tauriTools = {
           oldContent,
           content,
           "original",
-          "modified"
+          "modified",
         );
 
         // Calculate lines added/removed
@@ -213,7 +213,7 @@ export const tauriTools = {
         oldContent,
         content,
         "original",
-        "modified"
+        "modified",
       );
 
       // Calculate lines added/removed
@@ -301,7 +301,7 @@ export const tauriTools = {
         const contents = await listDir(rootHandle, cleanPath, 0);
         const files = contents.filter((item) => item.type === "file");
         const directories = contents.filter(
-          (item) => item.type === "directory"
+          (item) => item.type === "directory",
         );
 
         return {
@@ -362,7 +362,7 @@ export const tauriTools = {
       };
 
       const contents = await listDir(dirPath);
-      const files = contents.filter((item = item.type === "file"));
+      const files = contents.filter((item) => item.type === "file");
       const directories = contents.filter((item) => item.type === "directory");
 
       return {
@@ -668,7 +668,7 @@ export const tauriTools = {
 
       const searchPattern = new RegExp(
         searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-        caseSensitive ? "g" : "gi"
+        caseSensitive ? "g" : "gi",
       );
 
       const results = [];
@@ -800,7 +800,7 @@ export const tauriTools = {
         }
 
         console.log(
-          `✅ Web workspace: ${dirCount} directories, ${fileCount} files`
+          `✅ Web workspace: ${dirCount} directories, ${fileCount} files`,
         );
         console.groupEnd();
 
@@ -905,7 +905,7 @@ export const tauriTools = {
 
         tree = await buildTree(workspacePath);
         console.log(
-          `✅ Tree built: ${dirCount} directories, ${fileCount} files`
+          `✅ Tree built: ${dirCount} directories, ${fileCount} files`,
         );
       }
 
@@ -1008,7 +1008,7 @@ export const tauriTools = {
         currentContent,
         updatedContent,
         "original",
-        "modified"
+        "modified",
       );
 
       // Calculate lines added/removed from diff

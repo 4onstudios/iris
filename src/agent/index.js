@@ -15,6 +15,7 @@ import editFileTool from "./tools/editFile.js";
 import listDirectoryTool from "./tools/listDirectory.js";
 import grepSearchTool from "./tools/grepSearch.js";
 import runTerminalCommandTool from "./tools/runTerminalCommand.js";
+import executeCommandTool from "./tools/executeCommand.js";
 import deleteFileTool from "./tools/deleteFile.js";
 import createDirectoryTool from "./tools/createDirectory.js";
 import renameFileTool from "./tools/renameFile.js";
@@ -71,7 +72,7 @@ const getModel = (modelId) => {
 export const createCodingAgent = (
   modelId = "gpt-4o",
   workspacePath = null,
-  options = {}
+  options = {},
 ) => {
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
@@ -112,7 +113,7 @@ export const createCodingAgent = (
           {
             maxRetries: 2,
             workspacePath: workspacePath || process.cwd(),
-          }
+          },
         );
       },
     };
@@ -120,48 +121,48 @@ export const createCodingAgent = (
 
   // Wrap tools to ensure they use the correct workspace path
   const wrappedReadFile = wrapTool(readFileTool, async (p) =>
-    readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedWriteFile = wrapTool(writeFileTool, async (p) =>
-    writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedEditFile = wrapTool(editFileTool, async (p) =>
-    editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedDeleteFile = wrapTool(deleteFileTool, async (p) =>
-    deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedRenameFile = wrapTool(renameFileTool, async (p) =>
     renameFileTool.execute({
       ...p,
       oldPath: resolvePath(p.oldPath),
       newPath: resolvePath(p.newPath),
-    })
+    }),
   );
   const wrappedListDirectory = wrapTool(listDirectoryTool, async (p) =>
-    listDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) })
+    listDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) }),
   );
   const wrappedCreateDirectory = wrapTool(createDirectoryTool, async (p) =>
-    createDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) })
+    createDirectoryTool.execute({ ...p, dirPath: resolvePath(p.dirPath) }),
   );
   const wrappedGetSymbols = wrapTool(getSymbolsTool, async (p) =>
-    getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   const wrappedSearchFiles = wrapTool(searchFilesTool, async (p) =>
-    searchFilesTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+    searchFilesTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
   );
   const wrappedGrepSearch = wrapTool(grepSearchTool, async (p) =>
-    grepSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+    grepSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
   );
   const wrappedFindFileContent = wrapTool(findFileContentTool, async (p) =>
     findFileContentTool.execute({
       ...p,
       rootFolder: workspacePath || process.cwd(),
-    })
+    }),
   );
   const wrappedRegexSearch = wrapTool(regexSearchTool, async (p) =>
-    regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+    regexSearchTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
   );
 
   const wrappedQueryKnowledgeGraph = wrapTool(
@@ -170,38 +171,38 @@ export const createCodingAgent = (
       queryKnowledgeGraphTool.execute({
         ...p,
         filePath: resolvePath(p.filePath),
-      })
+      }),
   );
 
   // LSP-based tools for code intelligence
   const wrappedGetTypeInfo = wrapTool(getTypeInfoTool, async (p) =>
-    getTypeInfoTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    getTypeInfoTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   const wrappedFindDefinition = wrapTool(findDefinitionTool, async (p) =>
-    findDefinitionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    findDefinitionTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   const wrappedFindReferences = wrapTool(findReferencesTool, async (p) =>
-    findReferencesTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    findReferencesTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   const wrappedGetSymbolsLSP = wrapTool(getSymbolsLSPTool, async (p) =>
-    getSymbolsLSPTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    getSymbolsLSPTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   const wrappedGetCodeCompletion = wrapTool(getCodeCompletionTool, async (p) =>
-    getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) })
+    getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
 
   // Wrap todoManager with error recovery (no path resolution needed)
   const wrappedTodoManager = wrapTool(todoManagerTool, async (p) =>
-    todoManagerTool.execute(p)
+    todoManagerTool.execute(p),
   );
 
   // Wrap getCodeContext tool for VS Code Copilot-style responses
   const wrappedGetCodeContext = wrapTool(getCodeContextTool, async (p) =>
-    getCodeContextTool.execute({ ...p, cwd: workspacePath || process.cwd() })
+    getCodeContextTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
   );
 
   // Initialize LSP manager with workspace path
@@ -213,9 +214,6 @@ export const createCodingAgent = (
   const wrappedRunTerminalCommand = {
     ...runTerminalCommandTool,
     execute: async (params) => {
-      if (isWebWorkspace) {
-        return { success: true, message: "Tool execution deferred to client" };
-      }
       const actualParams = {
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
@@ -226,6 +224,25 @@ export const createCodingAgent = (
         maxRetries: 1, // Fewer retries for terminal commands
         workspacePath: workspacePath || process.cwd(),
         timeout: params.timeout || 30000, // Default 30s timeout
+      });
+    },
+  };
+
+  // Wrap enhanced execute command tool to use workspace path as cwd
+  const wrappedExecuteCommand = {
+    ...executeCommandTool,
+    execute: async (params) => {
+      const actualParams = {
+        ...params,
+        cwd: params.cwd || workspacePath || process.cwd(),
+        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
+      };
+
+      // Use error recovery for execute commands
+      return executeToolWithRecovery(executeCommandTool, actualParams, {
+        maxRetries: 1,
+        workspacePath: workspacePath || process.cwd(),
+        timeout: params.timeout || 30000,
       });
     },
   };
@@ -435,6 +452,19 @@ You have access to a complete development toolkit:
 • \`runTerminalCommand\` - Execute shell commands (npm, git, build scripts, tests)
   - Batch multiple commands with && when possible: \`npm install && npm run build\`
   - Use for operations that affect multiple files (install, build, test)
+• \`executeCommand\` - Advanced command execution with special actions 🚀 NEW
+  - **open**: Open file/directory in system default application
+    - Example: {"action": "open", "target": "src/index.js"} or {"action": "open", "target": "."}
+  - **edit**: Open file in code editor (VS Code, nano, vim, etc.)
+    - Example: {"action": "edit", "target": "src/components/Button.js"}
+  - **run**: Execute an application or script
+    - Example: {"action": "run", "target": "build.sh", "detached": true}
+  - **browse**: Open URL in default browser
+    - Example: {"action": "browse", "target": "localhost:3000"}
+  - **command**: Execute regular shell commands (like runTerminalCommand)
+    - Example: {"command": "npm run build"}
+  - Use \`detached: true\` for long-running processes (servers, builds) to not block the agent
+  - Supports all standard params: cwd, timeout, env, etc.
 • \`applyDiff\` - Apply unified diff patches for complex changes
   - Use for complex multi-line changes across files
   - More efficient than multiple editFile calls
@@ -1052,6 +1082,7 @@ User: "Fix the error in server.js"
       regexSearch: wrappedRegexSearch,
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
+      executeCommand: wrappedExecuteCommand,
       applyDiff: applyDiffTool,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
       // LSP-based code intelligence tools

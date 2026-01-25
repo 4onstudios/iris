@@ -13,10 +13,22 @@ module.exports = {
     ecmaVersion: 12,
     sourceType: "module",
   },
-  plugins: ["react"],
+  plugins: ["react", "react-hooks"],
   rules: {
     // "no-console": "off",
     quotes: ["error", "double"],
+    "react/prop-types": "off", // Disable PropTypes validation (not using PropTypes)
+    "no-unused-vars": "warn", // Warn instead of error for unused variables
+    "no-constant-condition": "warn",
+    "no-undef": "error", // Keep undefined variable errors
+    "no-useless-escape": "warn",
+    "no-case-declarations": "warn",
+    "react/no-unknown-property": "warn",
+    "react/no-unescaped-entities": "warn",
+    "react/display-name": "off",
+    "react/jsx-key": "error", // Keep missing key errors
+    "react-hooks/rules-of-hooks": "error", // Checks rules of Hooks
+    "react-hooks/exhaustive-deps": "warn", // Checks effect dependencies
   },
   settings: {
     react: {

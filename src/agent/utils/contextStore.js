@@ -257,7 +257,7 @@ export class CompletionTracker {
     const minutes = Math.floor(elapsed / 60000);
     const seconds = Math.floor((elapsed % 60000) / 1000);
 
-    let report = `## Task Completion Summary\n\n`;
+    let report = "## Task Completion Summary\n\n";
     report += `**Iterations:** ${this.currentIteration}/${this.maxIterations}\n`;
     report += `**Time elapsed:** ${minutes}m ${seconds}s\n`;
     report += `**Last action:** ${this.lastActionType || "None"}\n\n`;
@@ -279,7 +279,7 @@ export class CompletionTracker {
     }
 
     if (this.consecutiveErrorsWithoutAction > 0) {
-      report += `### ⚠️ Issues\n`;
+      report += "### ⚠️ Issues\n";
       report += `- ${this.consecutiveErrorsWithoutAction} consecutive errors without progress\n\n`;
     }
 

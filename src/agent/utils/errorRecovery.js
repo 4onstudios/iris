@@ -165,27 +165,27 @@ const getErrorSuggestion = (error, toolName) => {
   const message = error.message.toLowerCase();
 
   if (message.includes("not found") || message.includes("enoent")) {
-    return `File or directory not found. Try using searchFiles to locate the correct path, or verify the path exists in the workspace.`;
+    return "File or directory not found. Try using searchFiles to locate the correct path, or verify the path exists in the workspace.";
   }
 
   if (message.includes("permission")) {
-    return `Permission denied. Check file permissions or try a different approach that doesn't require elevated access.`;
+    return "Permission denied. Check file permissions or try a different approach that doesn't require elevated access.";
   }
 
   if (message.includes("timeout")) {
-    return `Operation timed out. The file or operation may be too large. Try processing smaller chunks or using a different approach.`;
+    return "Operation timed out. The file or operation may be too large. Try processing smaller chunks or using a different approach.";
   }
 
   if (message.includes("syntax") || message.includes("parse")) {
-    return `Syntax or parsing error. Verify the content format and try again with corrected syntax.`;
+    return "Syntax or parsing error. Verify the content format and try again with corrected syntax.";
   }
 
   if (message.includes("network") || message.includes("connection")) {
-    return `Network or connection error. Check internet connectivity and try again.`;
+    return "Network or connection error. Check internet connectivity and try again.";
   }
 
   // Generic suggestion
-  return `Operation failed. Review the error message and try an alternative approach or break the task into smaller steps.`;
+  return "Operation failed. Review the error message and try an alternative approach or break the task into smaller steps.";
 };
 
 /**

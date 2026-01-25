@@ -117,7 +117,7 @@ router.post("/chat", async (req, res) => {
       } catch (error) {
         console.warn(
           "⚠️ Failed to generate environment snapshot:",
-          error.message
+          error.message,
         );
         // Continue without snapshot
       }
@@ -191,7 +191,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
       // Check if files already have content (from web workspace)
       const filesHaveContent = safeFilesInContext.some(
-        (f) => f.content !== undefined
+        (f) => f.content !== undefined,
       );
 
       if (filesHaveContent) {
@@ -271,7 +271,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Check if last message contains tool results (indicates continuation after tool execution)
     const lastMessage = messages[messages.length - 1];
     const hasToolResults = lastMessage?.content?.includes(
-      "Tool execution results:"
+      "Tool execution results:",
     );
 
     // Extract any relevant options from the request body
@@ -304,7 +304,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let responseText = result.text || "";
     if (responseText.length > 12000) {
       console.log(
-        `⚠️ Truncating long response: ${responseText.length} chars -> 12000 chars`
+        `⚠️ Truncating long response: ${responseText.length} chars -> 12000 chars`,
       );
       responseText = truncateEnvironmentResponse(responseText);
     }
@@ -355,7 +355,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               console.log(`  Tool result name: ${item.toolName}`);
               console.log(
                 `  Tool result raw item:`,
-                JSON.stringify(item, null, 2)
+                JSON.stringify(item, null, 2),
               );
               console.log(`  Tool result value:`, toolResult);
               console.log(`  Tool args:`, args);
@@ -379,7 +379,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           if (item.type === "tool-call" && item.toolName) {
             console.log(
               `  Tool call: ${item.toolName}`,
-              item.input || item.args
+              item.input || item.args,
             );
 
             // Sanitize args for web workspace to prevent path hallucinations
@@ -452,12 +452,40 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.log("Final tool calls count:", toolCalls.length);
     console.log("Executed tool results count:", executedToolResults.length);
 
+    // Check if any tool results are pending user confirmation
+    const pendingConfirmations = executedToolResults.filter(
+      (toolResult) =>
+        toolResult.result?.status === "pending_confirmation" ||
+        toolResult.result?.value?.status === "pending_confirmation",
+    );
+
+    if (pendingConfirmations.length > 0) {
+      // Return special response for command confirmation
+      return res.json({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: pendingConfirmations.map((tool) => {
+          const result = tool.result?.value || tool.result;
+          return {
+            confirmationId: result.confirmationId,
+            command: result.command,
+            action: result.action,
+            target: result.target,
+            toolName: tool.name,
+            toolArgs: tool.args,
+          };
+        }),
+        response:
+          "The following commands require your approval before execution:",
+      });
+    }
+
     // Check if max steps was reached
     const stepsCount = result.steps?.length || 0;
     const maxStepsReached = stepsCount >= maxSteps && toolCalls.length > 0;
 
     console.log(
-      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`
+      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`,
     );
 
     // ✅ FIX: Return the correct response object
@@ -483,6 +511,57 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       error: error.message || "Failed to generate response",
       errorDetails:
         process.env.NODE_ENV === "development" ? error.stack : undefined,
+    });
+  }
+});
+
+// POST /api/agent/command-confirmation - Handle user approval/skip for command execution
+router.post("/command-confirmation", async (req, res) => {
+  try {
+    const { confirmationId, approved, toolArgs } = req.body;
+
+    if (!confirmationId || typeof approved !== "boolean") {
+      return res.status(400).json({
+        error: "confirmationId and approved (boolean) are required",
+      });
+    }
+
+    console.log(
+      `📋 Command confirmation ${confirmationId}: ${
+        approved ? "✅ Approved" : "❌ Skipped"
+      }`,
+    );
+
+    if (!approved) {
+      return res.json({
+        success: true,
+        skipped: true,
+        output: "Command execution skipped by user",
+      });
+    }
+
+    // User approved - execute the command
+    // Import executeCommand function
+    const { executeCommand } = await import(
+      "../src/agent/tools/executeCommand.js"
+    );
+
+    // Execute with approval bypass (since user already approved)
+    const result = await executeCommand({
+      ...toolArgs,
+      skipConfirmation: true, // Flag to bypass confirmation check
+    });
+
+    res.json({
+      success: true,
+      approved: true,
+      result,
+    });
+  } catch (error) {
+    console.error("❌ Command execution error:", error);
+    res.status(500).json({
+      success: false,
+      error: error.message || "Failed to execute command",
     });
   }
 });
