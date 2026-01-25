@@ -221,6 +221,14 @@ impl TerminalManager {
                     canonical_str.to_string()
                 };
                 final_path = PathBuf::from(normalized);
+
+                // Security check: Verify path is still absolute after normalization
+                if !final_path.is_absolute() {
+                    return Err(format!(
+                        "Path normalization resulted in non-absolute path: {:?}",
+                        final_path
+                    ));
+                }
             }
             println!("🔧 Setting terminal working directory to: {:?}", final_path);
             cmd.cwd(final_path);

@@ -48,6 +48,10 @@ import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
+import {
+  globalOpenedDiffs,
+  saveGlobalOpenedDiffs,
+} from "../containers/ChatMessage";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -110,9 +114,11 @@ const App = (props) => {
     setDiffTabs({});
     setCurrentDiffData(null);
     setDiffStatus({});
-    
+
     // CRITICAL: Also clear any diff tabs that might have been persisted
-    setOpenTabs((prev) => prev.filter((tab) => !tab.path?.startsWith("diff://")));
+    setOpenTabs((prev) =>
+      prev.filter((tab) => !tab.path?.startsWith("diff://")),
+    );
   }, []);
 
   // originalContents is session-only (not persisted to localStorage)
@@ -243,25 +249,31 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
       console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
-      
-      const { filePath, originalContent, modifiedContent } = diffData;
-      
+
+      const { filePath, originalContent, modifiedContent, diffKey } = diffData;
+
       // CRITICAL: Check if the modified content matches the current file content
       // This prevents showing diffs for already-accepted changes after app reload
       const currentContent = fileContentsRef.current[filePath];
-      
+
       // If modified content matches current content, the changes were already accepted
       if (currentContent && modifiedContent === currentContent) {
         console.log("⏭️ Changes already applied - skipping diff tab");
         return;
       }
-      
+
       // If original and modified are identical, no changes to show
       if (originalContent === modifiedContent) {
         console.log("⏭️ No changes detected - skipping diff tab");
         return;
       }
-      
+
+      // Only mark as opened if we actually show the diff
+      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
+        globalOpenedDiffs.add(diffKey);
+        saveGlobalOpenedDiffs();
+      }
+
       openDiffTab(diffData);
     });
 
@@ -1259,7 +1271,7 @@ const App = (props) => {
             [filePath]: newOriginal,
           };
           console.log(`💾 Accepted changes saved to disk: ${filePath}`);
-          
+
           // CRITICAL: Close the diff tab after accepting to prevent it from reappearing
           handleCloseDiffTab(filePath);
         } else {
@@ -1796,7 +1808,7 @@ const App = (props) => {
       "/src/components/Button.js":
         "import React from 'react';\n\nconst Button = ({ children }) => {\n  return <button>{children}</button>;\n};\n\nexport default Button;",
       "/package.json":
-        "{\n  \"name\": \"iris\",\n  \"version\": \"1.0.0\",\n  \"description\": \"AI Code Assistant\"\n}",
+        '{\n  "name": "iris",\n  "version": "1.0.0",\n  "description": "AI Code Assistant"\n}',
     };
 
     return (
@@ -2147,7 +2159,7 @@ const App = (props) => {
       const writable = await isFileWritable(currentFile.handle);
       if (!writable) {
         alert(
-          "This file was opened with an old method. Please re-open the folder using \"Open Folder\" to enable saving.",
+          'This file was opened with an old method. Please re-open the folder using "Open Folder" to enable saving.',
         );
         return;
       }

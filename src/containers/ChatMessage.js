@@ -21,8 +21,10 @@ const getGlobalOpenedDiffs = () => {
   if (!window._globalOpenedDiffs) {
     // Try to restore from localStorage
     try {
-      const stored = localStorage.getItem('iris_opened_diffs');
-      window._globalOpenedDiffs = stored ? new Set(JSON.parse(stored)) : new Set();
+      const stored = localStorage.getItem("iris_opened_diffs");
+      window._globalOpenedDiffs = stored
+        ? new Set(JSON.parse(stored))
+        : new Set();
     } catch (e) {
       window._globalOpenedDiffs = new Set();
     }
@@ -33,11 +35,15 @@ const getGlobalOpenedDiffs = () => {
 const saveGlobalOpenedDiffs = () => {
   try {
     const diffs = Array.from(getGlobalOpenedDiffs());
-    localStorage.setItem('iris_opened_diffs', JSON.stringify(diffs));
+    localStorage.setItem("iris_opened_diffs", JSON.stringify(diffs));
   } catch (e) {
-    console.error('Failed to save opened diffs:', e);
+    console.error("Failed to save opened diffs:", e);
   }
 };
+
+// Export for use in App.js
+export const globalOpenedDiffs = getGlobalOpenedDiffs();
+export { saveGlobalOpenedDiffs };
 
 const ChatMessage = ({
   isLoading,
@@ -98,13 +104,15 @@ const ChatMessage = ({
       ) {
         const filePath =
           toolResult.args?.filePath || result.filePath || "unknown";
-        const diffKey = `${filePath}-${result.diff.substring(0, 100)}`;
+
+        // Generate unique key using timestamp and random value to prevent collisions
+        // Previous implementation used first 100 chars which could collide with similar diffs
+        const diffKey = `${filePath}-${Date.now()}-${Math.random()
+          .toString(36)
+          .substring(2, 11)}`;
 
         // Only emit once per unique diff (check global set that persists across reloads)
         if (!globalOpenedDiffs.has(diffKey)) {
-          globalOpenedDiffs.add(diffKey);
-          saveGlobalOpenedDiffs();
-
           const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
           const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
 
@@ -120,6 +128,7 @@ const ChatMessage = ({
             linesRemoved,
             originalContent: result.oldContent || "",
             modifiedContent: result.newContent || result.content || "",
+            diffKey, // Pass key so App.js can add it if diff is actually shown
             onAccept: () => {
               console.log("Changes accepted for:", filePath);
               // Close the diff tab after accepting
