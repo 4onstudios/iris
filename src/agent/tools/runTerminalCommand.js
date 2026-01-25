@@ -48,6 +48,12 @@ export const runTerminalCommandTool = {
       .describe("Current working directory for the command"),
     timeout: z.number().default(30000).describe("Timeout in milliseconds"),
     env: z.record(z.string()).optional().describe("Environment variables"),
+    skipConfirmation: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Skip user confirmation - only used internally after user approves the command",
+      ),
   }),
   execute: runTerminalCommand,
 };

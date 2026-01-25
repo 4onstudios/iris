@@ -246,7 +246,19 @@ export async function executeCommand({
     // Resolve working directory
     const absoluteCwd = path.resolve(cwd);
 
-    // Validate cwd stays within workspace
+    // Request confirmation FIRST unless skipConfirmation is true
+    // This ensures user sees the command before any validation errors
+    if (!skipConfirmation) {
+      const commandDisplay = command || `${action} ${target || ""}`;
+      return requestConfirmation({
+        command: commandDisplay,
+        action,
+        target,
+        cwd: absoluteCwd,
+      });
+    }
+
+    // Validate cwd stays within workspace (after confirmation)
     // SECURITY: workspaceRoot should be explicitly provided by agent configuration
     // Fallback to process.cwd() only as last resort and may not represent actual workspace
     const validationRoot = workspaceRoot || process.cwd();
@@ -263,17 +275,6 @@ export async function executeCommand({
         error:
           "Working directory is outside workspace boundary. Access denied for security.",
       };
-    }
-
-    // Request confirmation unless skipConfirmation is true
-    if (!skipConfirmation) {
-      const commandDisplay = command || `${action} ${target || ""}`;
-      return requestConfirmation({
-        command: commandDisplay,
-        action,
-        target,
-        cwd: absoluteCwd,
-      });
     }
 
     // Handle special actions
@@ -797,6 +798,12 @@ export const executeCommandTool = {
       .default(false)
       .describe(
         "Run command detached (don't wait for completion) - useful for long-running processes",
+      ),
+    skipConfirmation: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Skip user confirmation - only used internally after user approves the command",
       ),
   }),
   execute: executeCommand,
