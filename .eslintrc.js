@@ -13,7 +13,7 @@ module.exports = {
     ecmaVersion: 12,
     sourceType: "module",
   },
-  plugins: ["react"],
+  plugins: ["react", "react-hooks"],
   rules: {
     // "no-console": "off",
     quotes: ["error", "double"],
@@ -27,7 +27,8 @@ module.exports = {
     "react/no-unescaped-entities": "warn",
     "react/display-name": "off",
     "react/jsx-key": "error", // Keep missing key errors
-    "react-hooks/exhaustive-deps": "off", // Rule not found, disable it
+    "react-hooks/rules-of-hooks": "error", // Checks rules of Hooks
+    "react-hooks/exhaustive-deps": "warn", // Checks effect dependencies
   },
   settings: {
     react: {
