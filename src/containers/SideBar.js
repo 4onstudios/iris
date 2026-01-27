@@ -4,6 +4,7 @@ import { Files, PullRequest, Integrate, Activity } from "../components/icons";
 import Search from "../components/icons/Search.js";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
+import SearchPanel from "../components/SearchPanel";
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
   const [activeTab, setActiveTab] = useState("files");
@@ -118,18 +119,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
           {/* Search Tab */}
           {activeTab === "search" && isExpanded && (
             <div className="sidebar-tab-content" data-tab="search">
-              <div className="sidebar-content">
-                <div className="sidebar-title">SEARCH</div>
-                <input
-                  type="text"
-                  placeholder="Search files..."
-                  className="search-input"
-                  autoFocus
-                />
-                <div className="empty-state" style={{ marginTop: "16px" }}>
-                  No results
-                </div>
-              </div>
+              <SearchPanel />
             </div>
           )}
 

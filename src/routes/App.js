@@ -143,6 +143,8 @@ const App = (props) => {
   // Keep refs in sync with state
   useEffect(() => {
     fileContentsRef.current = fileContents;
+    // Expose to window for SearchPanel
+    window.fileContentsCache = fileContents;
   }, [fileContents]);
 
   useEffect(() => {

@@ -126,7 +126,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
         setCurrentFileChanges(changes);
-        setAreChangesAccepted(false);
+        setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
       }
     }
   }, [messages]);
@@ -138,12 +138,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       () => {
         console.log("📢 Changes accepted from inline button");
         setAreChangesAccepted(true);
+        // CRITICAL: Also clear currentFileChanges so footer disappears
+        setCurrentFileChanges([]);
       },
     );
 
     const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
       console.log("📢 Changes undone from inline button");
       setAreChangesAccepted(true);
+      // CRITICAL: Also clear currentFileChanges so footer disappears
+      setCurrentFileChanges([]);
     });
 
     return () => {
@@ -157,7 +161,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     if (messages.length > 0) {
       try {
         // Only save non-loading messages to avoid saving incomplete states
-        const messagesToSave = messages.filter((m) => !m.isLoading);
+        // CRITICAL: Remove toolResults to prevent diff tabs from reappearing on reload
+        const messagesToSave = messages
+          .filter((m) => !m.isLoading)
+          .map((m) => {
+            const { toolResults, ...rest } = m;
+            return rest; // Save everything except toolResults
+          });
         localStorage.setItem(
           "iris_conversation_history",
           JSON.stringify(messagesToSave),
