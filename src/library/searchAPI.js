@@ -1,21 +1,27 @@
 import { isTauri } from "./tauri";
 
-export async function searchWorkspace({ query, caseSensitive, wholeWord, useRegex }) {
-  console.log('🔍 searchWorkspace called:', { query, isTauri: isTauri() });
-  
+export async function searchWorkspace({
+  query,
+  caseSensitive,
+  wholeWord,
+  useRegex,
+}) {
+  console.log("🔍 searchWorkspace called:", { query, isTauri: isTauri() });
+
   if (isTauri()) {
-    const workspaceRoot = window.workspaceRoot || localStorage.getItem('tauriDirectoryPath');
-    console.log('📁 workspaceRoot:', workspaceRoot);
-    
+    const workspaceRoot =
+      window.workspaceRoot || localStorage.getItem("tauriDirectoryPath");
+    console.log("📁 workspaceRoot:", workspaceRoot);
+
     if (!workspaceRoot) {
-      console.warn('❌ No workspace root - please open a folder first');
+      console.warn("❌ No workspace root - please open a folder first");
       return { success: false, results: [] };
     }
 
     try {
       const { invoke } = await import("@tauri-apps/api");
-      console.log('🚀 Invoking search_files...');
-      
+      console.log("🚀 Invoking search_files...");
+
       const result = await invoke("search_files", {
         searchText: query,
         cwd: workspaceRoot,
@@ -23,14 +29,14 @@ export async function searchWorkspace({ query, caseSensitive, wholeWord, useRege
         regex: useRegex,
         wholeWord,
       });
-      
-      console.log('✅ Tauri search result:', result);
-      
+
+      console.log("✅ Tauri search result:", result);
+
       return {
         success: true,
-        results: result.results.map(r => ({
+        results: result.results.map((r) => ({
           file: r.relativePath,
-          matches: r.matches.map(m => ({
+          matches: r.matches.map((m) => ({
             line: m.lineNumber,
             content: m.line,
           })),
@@ -43,14 +49,14 @@ export async function searchWorkspace({ query, caseSensitive, wholeWord, useRege
   } else {
     // Web fallback - search open files only
     const fileContents = window.fileContentsCache || {};
-    console.log('🌐 Web search - files:', Object.keys(fileContents));
+    console.log("🌐 Web search - files:", Object.keys(fileContents));
     const results = [];
 
     Object.entries(fileContents).forEach(([filePath, content]) => {
-      if (!content || typeof content !== 'string') return;
+      if (!content || typeof content !== "string") return;
 
       const matches = [];
-      const lines = content.split('\n');
+      const lines = content.split("\n");
 
       lines.forEach((line, index) => {
         let searchText = query;
@@ -64,13 +70,16 @@ export async function searchWorkspace({ query, caseSensitive, wholeWord, useRege
         let found = false;
         if (useRegex) {
           try {
-            const regex = new RegExp(query, caseSensitive ? 'g' : 'gi');
+            const regex = new RegExp(query, caseSensitive ? "g" : "gi");
             found = regex.test(line);
           } catch (e) {
             found = lineText.includes(searchText);
           }
         } else if (wholeWord) {
-          const regex = new RegExp(`\\b${searchText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, caseSensitive ? 'g' : 'gi');
+          const regex = new RegExp(
+            `\\b${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+            caseSensitive ? "g" : "gi",
+          );
           found = regex.test(line);
         } else {
           found = lineText.includes(searchText);
@@ -86,7 +95,7 @@ export async function searchWorkspace({ query, caseSensitive, wholeWord, useRege
       }
     });
 
-    console.log('✅ Web search results:', results.length, 'files');
+    console.log("✅ Web search results:", results.length, "files");
     return { success: true, results };
   }
 }
