@@ -11,14 +11,17 @@ const SearchPanel = () => {
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState(new Set());
+  const [regexError, setRegexError] = useState(null);
 
   const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
       setResults([]);
+      setRegexError(null);
       return;
     }
 
     setIsSearching(true);
+    setRegexError(null);
 
     // Request fileContents from App via eventBus
     const fileContentsPromise = new Promise((resolve) => {
@@ -31,7 +34,11 @@ const SearchPanel = () => {
 
     const fileContents = await fileContentsPromise;
 
-    const { success, results: searchResults } = await searchWorkspace({
+    const {
+      success,
+      results: searchResults,
+      regexError: error,
+    } = await searchWorkspace({
       query: searchQuery,
       caseSensitive,
       wholeWord,
@@ -40,6 +47,7 @@ const SearchPanel = () => {
     });
 
     setResults(success ? searchResults : []);
+    setRegexError(error || null);
     setIsSearching(false);
   }, [searchQuery, caseSensitive, wholeWord, useRegex]);
 
@@ -126,6 +134,12 @@ const SearchPanel = () => {
       </div>
 
       <div className="search-results">
+        {regexError && (
+          <div className="search-error" title={regexError}>
+            ⚠️ Invalid regex: {regexError}
+          </div>
+        )}
+
         {isSearching && <div className="search-status">Searching...</div>}
 
         {!isSearching && searchQuery && results.length === 0 && (

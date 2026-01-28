@@ -9,7 +9,22 @@ export async function searchWorkspace({
 }) {
   console.log("🔍 searchWorkspace called:", { query, isTauri: isTauri() });
 
+  // Validate regex if useRegex is enabled
+  let regexError = null;
+  if (useRegex) {
+    try {
+      new RegExp(query, caseSensitive ? "g" : "gi");
+    } catch (e) {
+      regexError = e.message;
+      console.warn("⚠️ Invalid regex pattern:", regexError);
+    }
+  }
+
   if (isTauri()) {
+    // Don't search if regex is invalid
+    if (regexError) {
+      return { success: false, results: [], regexError };
+    }
     const workspaceRoot =
       window.workspaceRoot || localStorage.getItem("tauriDirectoryPath");
     console.log("📁 workspaceRoot:", workspaceRoot);
@@ -97,6 +112,6 @@ export async function searchWorkspace({
     });
 
     console.log("✅ Web search results:", results.length, "files");
-    return { success: true, results };
+    return { success: true, results, regexError };
   }
 }
