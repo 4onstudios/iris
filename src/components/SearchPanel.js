@@ -21,7 +21,7 @@ const SearchPanel = () => {
     }
 
     setIsSearching(true);
-    
+
     const { success, results: searchResults } = await searchWorkspace({
       query: searchQuery,
       caseSensitive,
@@ -57,14 +57,10 @@ const SearchPanel = () => {
   const openFile = (file, line) => {
     // Emit event to switch to the file tab
     eventBus.emit(Events.FILE_SELECT, file);
-    
+
     // Small delay to ensure tab is switched before scrolling
     setTimeout(() => {
-      // Scroll to line if CodeMirror is available
-      if (window.codeMirrorInstance) {
-        window.codeMirrorInstance.scrollIntoView({ line: line - 1, ch: 0 });
-        window.codeMirrorInstance.setCursor({ line: line - 1, ch: 0 });
-      }
+      eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
     }, 100);
   };
 
@@ -76,7 +72,7 @@ const SearchPanel = () => {
         <div className="search-title">SEARCH</div>
         <button
           className="search-other"
-          onClick={() => { }}
+          onClick={() => {}}
           title="Other Functions"
         >
           ⇄
@@ -117,7 +113,6 @@ const SearchPanel = () => {
             </button>
           </div>
         </div>
-
       </div>
 
       <div className="search-results">
@@ -130,13 +125,18 @@ const SearchPanel = () => {
         {!isSearching && results.length > 0 && (
           <>
             <div className="search-summary">
-              {totalMatches} result{totalMatches !== 1 ? "s" : ""} in {results.length} file{results.length !== 1 ? "s" : ""}
+              {totalMatches} result{totalMatches !== 1 ? "s" : ""} in{" "}
+              {results.length} file{results.length !== 1 ? "s" : ""}
             </div>
             {results.map(({ file, matches }) => {
               const getFileName = (path) => {
                 return path.split(/[/\\]/).pop();
-              }
-              console.log("Rendering results for file:", getFileName(file), matches);
+              };
+              console.log(
+                "Rendering results for file:",
+                getFileName(file),
+                matches,
+              );
               return (
                 <div key={file} className="search-file-group">
                   <div
@@ -146,7 +146,9 @@ const SearchPanel = () => {
                     <span className="search-file-icon">
                       {expandedFiles.has(file) ? "▼" : "▶"}
                     </span>
-                    <span className="search-file-name">{getFileName(file)}</span>
+                    <span className="search-file-name">
+                      {getFileName(file)}
+                    </span>
                     <span className="search-file-count">{matches.length}</span>
                   </div>
                   {expandedFiles.has(file) && (
@@ -157,7 +159,9 @@ const SearchPanel = () => {
                           className="search-match"
                           onClick={() => openFile(file, match.line)}
                         >
-                          <span className="search-match-line">{match.line}</span>
+                          <span className="search-match-line">
+                            {match.line}
+                          </span>
                           <span className="search-match-content">
                             {match.content}
                           </span>
@@ -166,7 +170,7 @@ const SearchPanel = () => {
                     </div>
                   )}
                 </div>
-              )
+              );
             })}
           </>
         )}

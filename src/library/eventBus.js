@@ -152,6 +152,9 @@ export const Events = {
   CHANGES_ACCEPTED: "ui:changes:accepted",
   CHANGES_UNDONE: "ui:changes:undone",
 
+  // Editor events
+  EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
+
   // Agent events
   AGENT_START: "agent:start",
   AGENT_COMPLETE: "agent:complete",
