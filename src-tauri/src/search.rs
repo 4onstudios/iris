@@ -31,14 +31,9 @@ pub fn search_files(
     regex: bool,
     whole_word: bool,
 ) -> Result<SearchResponse, String> {
-    let search_lower = if !case_sensitive {
-        search_text.to_lowercase()
-    } else {
-        search_text.clone()
-    };
-
     let mut results = Vec::new();
     let cwd_path = Path::new(&cwd);
+    let search_lower = search_text.to_lowercase();
 
     for entry in WalkDir::new(&cwd)
         .follow_links(false)
@@ -100,7 +95,7 @@ pub fn search_files(
                     if case_sensitive {
                         line.contains(&search_text)
                     } else {
-                        line.to_lowercase().contains(&search_text.to_lowercase())
+                        line.to_lowercase().contains(&search_lower)
                     }
                 };
 

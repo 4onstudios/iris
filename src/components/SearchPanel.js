@@ -88,13 +88,6 @@ const SearchPanel = () => {
     <div className="search-panel">
       <div className="search-header">
         <div className="search-title">SEARCH</div>
-        <button
-          className="search-other"
-          onClick={() => {}}
-          title="Other Functions"
-        >
-          ⇄
-        </button>
       </div>
 
       <div className="search-inputs">
