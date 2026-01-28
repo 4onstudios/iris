@@ -68,6 +68,25 @@ export async function searchWorkspace({
     console.log("🌐 Web search - files:", Object.keys(contents));
     const results = [];
 
+    // Pre-compile regex patterns outside the file loop for better performance
+    let compiledRegex = null;
+    let compiledWholeWordRegex = null;
+
+    if (useRegex) {
+      try {
+        compiledRegex = new RegExp(query, caseSensitive ? "g" : "gi");
+      } catch (e) {
+        // Invalid regex - will fall back to substring matching
+      }
+    }
+
+    if (wholeWord && !useRegex) {
+      compiledWholeWordRegex = new RegExp(
+        `\\b${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        caseSensitive ? "g" : "gi",
+      );
+    }
+
     Object.entries(contents).forEach(([filePath, content]) => {
       if (!content || typeof content !== "string") return;
 
@@ -84,25 +103,20 @@ export async function searchWorkspace({
         }
 
         let found = false;
-        if (useRegex) {
-          try {
-            const regex = new RegExp(query, caseSensitive ? "g" : "gi");
-            found = regex.test(line);
-          } catch (e) {
-            found = lineText.includes(searchText);
-          }
-        } else if (wholeWord) {
-          const regex = new RegExp(
-            `\\b${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
-            caseSensitive ? "g" : "gi",
-          );
-          found = regex.test(line);
+        if (useRegex && compiledRegex) {
+          // Reset lastIndex for global flag
+          compiledRegex.lastIndex = 0;
+          found = compiledRegex.test(line);
+        } else if (wholeWord && compiledWholeWordRegex) {
+          compiledWholeWordRegex.lastIndex = 0;
+          found = compiledWholeWordRegex.test(line);
         } else {
           found = lineText.includes(searchText);
         }
 
         if (found) {
-          matches.push({ line: index + 1, content: line.trim() || line });
+          // Preserve original line content (including indentation) for consistent behavior with Rust backend
+          matches.push({ line: index + 1, content: line });
         }
       });
 

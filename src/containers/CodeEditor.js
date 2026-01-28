@@ -76,6 +76,9 @@ import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 
+// Animation duration for search highlight fade-out (must match CodeEditor.css @keyframes searchHighlightFade)
+const SEARCH_HIGHLIGHT_DURATION = 2000; // 2 seconds
+
 // Custom theme using CSS variables
 const customTheme = EditorView.baseTheme({
   ".cm-gutters": {
@@ -645,7 +648,7 @@ const CodeEditor = ({
               effects: removeLineHighlight.of(null),
             });
           }
-        }, 2000);
+        }, SEARCH_HIGHLIGHT_DURATION);
       },
     );
 

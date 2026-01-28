@@ -4,6 +4,9 @@ use std::fs;
 use std::path::Path;
 use walkdir::WalkDir;
 
+// Maximum file size to read (10MB) - prevents memory exhaustion attacks
+const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchMatch {
     #[serde(rename = "lineNumber")]
@@ -62,6 +65,13 @@ pub fn search_files(
 
         if !text_exts.contains(&ext) {
             continue;
+        }
+
+        // Check file size before reading to prevent memory exhaustion
+        if let Ok(metadata) = fs::metadata(path) {
+            if metadata.len() > MAX_FILE_SIZE {
+                continue; // Skip files larger than 10MB
+            }
         }
 
         if let Ok(content) = fs::read_to_string(path) {

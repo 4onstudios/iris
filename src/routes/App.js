@@ -145,9 +145,16 @@ const App = (props) => {
     fileContentsRef.current = fileContents;
 
     // Listen for file contents requests from SearchPanel
-    const unsubscribe = eventBus.subscribe(Events.REQUEST_FILE_CONTENTS, () => {
-      eventBus.emit("file:contents:response", fileContents);
-    });
+    const unsubscribe = eventBus.subscribe(
+      Events.REQUEST_FILE_CONTENTS,
+      ({ requestId }) => {
+        // Include request ID in response to match with the requesting search
+        eventBus.emit(Events.FILE_CONTENTS_RESPONSE, {
+          id: requestId,
+          contents: fileContents,
+        });
+      },
+    );
 
     return () => {
       if (unsubscribe) unsubscribe();
@@ -160,6 +167,11 @@ const App = (props) => {
 
   useEffect(() => {
     currentFileRef.current = currentFile;
+
+    // Emit FILE_LOADED event when a file is loaded and ready
+    if (currentFile?.path) {
+      eventBus.emit(Events.FILE_LOADED, { filePath: currentFile.path });
+    }
   }, [currentFile]);
 
   useEffect(() => {

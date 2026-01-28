@@ -129,6 +129,7 @@ export const Events = {
   FILE_SAVE: "file:save",
   FILE_SCAN: "file:scan",
   FILE_SELECT: "file:select", // Select file in explorer
+  FILE_LOADED: "file:loaded", // File content has been loaded and is ready
 
   // Chat events
   CHAT_MESSAGE: "chat:message",
@@ -152,6 +153,7 @@ export const Events = {
   CHANGES_ACCEPTED: "ui:changes:accepted",
   CHANGES_UNDONE: "ui:changes:undone",
   REQUEST_FILE_CONTENTS: "ui:request_file_contents",
+  FILE_CONTENTS_RESPONSE: "ui:file_contents_response",
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
