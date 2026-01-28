@@ -143,8 +143,15 @@ const App = (props) => {
   // Keep refs in sync with state
   useEffect(() => {
     fileContentsRef.current = fileContents;
-    // Expose to window for SearchPanel
-    window.fileContentsCache = fileContents;
+
+    // Listen for file contents requests from SearchPanel
+    const unsubscribe = eventBus.subscribe(Events.REQUEST_FILE_CONTENTS, () => {
+      eventBus.emit("file:contents:response", fileContents);
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
   }, [fileContents]);
 
   useEffect(() => {

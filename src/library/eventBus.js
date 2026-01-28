@@ -151,6 +151,7 @@ export const Events = {
   CLEAR_ALL_DIFFS: "ui:diff:clear_all",
   CHANGES_ACCEPTED: "ui:changes:accepted",
   CHANGES_UNDONE: "ui:changes:undone",
+  REQUEST_FILE_CONTENTS: "ui:request_file_contents",
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",

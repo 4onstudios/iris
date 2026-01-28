@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useCallback } from "react";
-import { FileContext } from "../routes/App";
 import { eventBus, Events } from "../library/eventBus";
 import { searchWorkspace } from "../library/searchAPI";
 import "../styles/SearchPanel.css";
 
 const SearchPanel = () => {
-  const fileContext = React.useContext(FileContext);
   const [searchQuery, setSearchQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
@@ -22,11 +20,23 @@ const SearchPanel = () => {
 
     setIsSearching(true);
 
+    // Request fileContents from App via eventBus
+    const fileContentsPromise = new Promise((resolve) => {
+      const handler = (contents) => resolve(contents);
+      eventBus.subscribe("file:contents:response", handler);
+      eventBus.emit(Events.REQUEST_FILE_CONTENTS);
+      // Timeout to avoid hanging if no response
+      setTimeout(() => resolve({}), 1000);
+    });
+
+    const fileContents = await fileContentsPromise;
+
     const { success, results: searchResults } = await searchWorkspace({
       query: searchQuery,
       caseSensitive,
       wholeWord,
       useRegex,
+      fileContents,
     });
 
     setResults(success ? searchResults : []);

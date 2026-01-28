@@ -54,12 +54,11 @@
 }
 
 .search-input {
-  width: 50%;
+  width: 100%;
   padding: 6px 8px;
   padding-right: 100px;
   background: var(--background-secondary);
-  border: 1px solid white;
-  /* border: 1px solid var(--border-color); */
+  border: 1px solid var(--border-color);
   border-radius: 4px;
   color: var(--text-primary);
   font-size: 13px;

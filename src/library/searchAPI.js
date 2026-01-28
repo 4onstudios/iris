@@ -5,6 +5,7 @@ export async function searchWorkspace({
   caseSensitive,
   wholeWord,
   useRegex,
+  fileContents,
 }) {
   console.log("🔍 searchWorkspace called:", { query, isTauri: isTauri() });
 
@@ -48,11 +49,11 @@ export async function searchWorkspace({
     }
   } else {
     // Web fallback - search open files only
-    const fileContents = window.fileContentsCache || {};
-    console.log("🌐 Web search - files:", Object.keys(fileContents));
+    const contents = fileContents || {};
+    console.log("🌐 Web search - files:", Object.keys(contents));
     const results = [];
 
-    Object.entries(fileContents).forEach(([filePath, content]) => {
+    Object.entries(contents).forEach(([filePath, content]) => {
       if (!content || typeof content !== "string") return;
 
       const matches = [];
