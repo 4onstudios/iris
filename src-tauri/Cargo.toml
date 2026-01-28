@@ -24,6 +24,7 @@ log = "0.4"
 tauri = { version = "1.5",  features = [ "path-all", "window-all", "fs-all", "dialog-all", "shell-open"] }
 portable-pty = "0.8"
 uuid = { version = "1", features = ["v4"] }
+walkdir = "2"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

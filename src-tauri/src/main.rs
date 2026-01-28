@@ -8,6 +8,7 @@ use std::time::Duration;
 use std::sync::Arc;
 
 mod terminal;
+mod search;
 
 use terminal::TerminalManager;
 
@@ -114,6 +115,7 @@ fn main() {
         .manage(Arc::new(TerminalManager::new()))
         .invoke_handler(tauri::generate_handler![
             greet,
+            search::search_files,
             terminal::create_terminal,
             terminal::write_to_terminal,
             terminal::resize_terminal,

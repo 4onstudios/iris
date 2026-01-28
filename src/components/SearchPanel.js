@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { FileContext } from "../routes/App";
 import { eventBus, Events } from "../library/eventBus";
+import { searchWorkspace } from "../library/searchAPI";
 import "../styles/SearchPanel.css";
 
 const SearchPanel = () => {
@@ -13,66 +14,22 @@ const SearchPanel = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState(new Set());
 
-  const performSearch = useCallback(() => {
+  const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
       setResults([]);
       return;
     }
 
     setIsSearching(true);
-    const searchResults = [];
-
-    // Get file contents from App.js context
-    const fileContents = window.fileContentsCache || {};
-
-    Object.entries(fileContents).forEach(([filePath, content]) => {
-      if (!content || typeof content !== 'string') return;
-
-      const matches = [];
-      const lines = content.split('\n');
-
-      lines.forEach((line, index) => {
-        let searchText = searchQuery;
-        let lineText = line;
-
-        if (!caseSensitive) {
-          searchText = searchText.toLowerCase();
-          lineText = lineText.toLowerCase();
-        }
-
-        let found = false;
-        if (useRegex) {
-          try {
-            const regex = new RegExp(searchQuery, caseSensitive ? 'g' : 'gi');
-            found = regex.test(line);
-          } catch (e) {
-            // Invalid regex, fall back to plain text
-            found = lineText.includes(searchText);
-          }
-        } else if (wholeWord) {
-          const regex = new RegExp(`\\b${searchText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, caseSensitive ? 'g' : 'gi');
-          found = regex.test(line);
-        } else {
-          found = lineText.includes(searchText);
-        }
-
-        if (found) {
-          matches.push({
-            line: index + 1,
-            content: line.trim() || line,
-          });
-        }
-      });
-
-      if (matches.length > 0) {
-        searchResults.push({
-          file: filePath,
-          matches,
-        });
-      }
+    
+    const { success, results: searchResults } = await searchWorkspace({
+      query: searchQuery,
+      caseSensitive,
+      wholeWord,
+      useRegex,
     });
 
-    setResults(searchResults);
+    setResults(success ? searchResults : []);
     setIsSearching(false);
   }, [searchQuery, caseSensitive, wholeWord, useRegex]);
 
