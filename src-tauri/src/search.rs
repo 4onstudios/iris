@@ -1,3 +1,4 @@
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -58,11 +59,12 @@ pub fn search_files(
 
         let path = entry.path();
         let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-        
-        let text_exts = ["js", "jsx", "ts", "tsx", "json", "css", "html", "md", "txt", 
-                         "py", "java", "c", "cpp", "h", "go", "rs", "rb", "php", "sh", 
-                         "yml", "yaml", "xml", "sql"];
-        
+
+        let text_exts = [
+            "js", "jsx", "ts", "tsx", "json", "css", "html", "md", "txt", "py", "java", "c", "cpp",
+            "h", "go", "rs", "rb", "php", "sh", "yml", "yaml", "xml", "sql",
+        ];
+
         if !text_exts.contains(&ext) {
             continue;
         }
@@ -71,10 +73,35 @@ pub fn search_files(
             let mut matches = Vec::new();
 
             for (line_num, line) in content.lines().enumerate() {
-                let found = if case_sensitive {
-                    line.contains(&search_text)
+                let found = if regex {
+                    // Try to compile and use regex
+                    let pattern = if case_sensitive {
+                        search_text.clone()
+                    } else {
+                        format!("(?i){}", search_text)
+                    };
+                    match Regex::new(&pattern) {
+                        Ok(re) => re.is_match(line),
+                        Err(_) => false, // Invalid regex - no match
+                    }
+                } else if whole_word {
+                    // Match whole words only
+                    let pattern = if case_sensitive {
+                        format!(r"\b{}\b", regex::escape(&search_text))
+                    } else {
+                        format!(r"(?i)\b{}\b", regex::escape(&search_text))
+                    };
+                    match Regex::new(&pattern) {
+                        Ok(re) => re.is_match(line),
+                        Err(_) => false,
+                    }
                 } else {
-                    line.to_lowercase().contains(&search_lower)
+                    // Simple substring matching
+                    if case_sensitive {
+                        line.contains(&search_text)
+                    } else {
+                        line.to_lowercase().contains(&search_text.to_lowercase())
+                    }
                 };
 
                 if found {

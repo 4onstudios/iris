@@ -25,6 +25,7 @@ tauri = { version = "1.5",  features = [ "path-all", "window-all", "fs-all", "di
 portable-pty = "0.8"
 uuid = { version = "1", features = ["v4"] }
 walkdir = "2"
+regex = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
