@@ -45,7 +45,9 @@ pub fn search_files(
         } else {
             // Check if pattern already contains case-insensitive modifiers to avoid conflicts
             // Only add (?i) if pattern doesn't already have case-related flags
-            if text.contains("(?i)") || text.contains("(?-i)") || text.contains("(?flags:") {
+            // Note: This is a simple heuristic check. Combined flags like (?im) or (?i-m)
+            // are not detected, but duplicate (?i) flags are harmless in the regex crate.
+            if text.contains("(?i)") || text.contains("(?-i)") {
                 // Pattern already has case modifiers - use as-is
                 text.to_string()
             } else {

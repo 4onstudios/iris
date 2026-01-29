@@ -25,7 +25,6 @@ import {
 import {
   saveFileWithFeedback,
   isFileWritable,
-  writeFileContent,
 } from "../library/fileOperations";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
 import TerminalPanel from "../components/TerminalPanel";
@@ -205,7 +204,7 @@ const App = (props) => {
   useEffect(() => {
     if (
       pendingFileLoadedPath &&
-      currentFileRef.current === pendingFileLoadedPath
+      currentFileRef.current?.path === pendingFileLoadedPath
     ) {
       // Content is now rendered, emit the FILE_LOADED event
       eventBus.emit(Events.FILE_LOADED, { filePath: pendingFileLoadedPath });
