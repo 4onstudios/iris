@@ -201,8 +201,8 @@ const SearchPanel = () => {
             <button
               className={`search-option ${wholeWord ? "active" : ""}`}
               onClick={() => setWholeWord(!wholeWord)}
-              title="Match Whole Word"
-              aria-label="Match Whole Word"
+              title="Match Whole Word Only"
+              aria-label="Match Whole Word Only"
             >
               ab
             </button>
