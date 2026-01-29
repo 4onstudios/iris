@@ -167,7 +167,6 @@ const App = (props) => {
       if (unsubscribe) unsubscribe();
     };
   }, []); // Empty dependency array - subscription created once
-  }, [originalContents]);
 
   useEffect(() => {
     currentFileRef.current = currentFile;
@@ -1538,18 +1537,25 @@ const App = (props) => {
     console.log(`🔤 Detected language: ${detectedLanguage}`);
 
     // If we already have content, use it
-    if (fileContents[path]) {
+    if (fileContentsRef.current[path]) {
       console.log(`✅ Using cached content for: ${path}`);
-      console.log(`📊 Content length: ${fileContents[path].length} chars`);
       console.log(
-        `📊 First 50 chars: ${fileContents[path].substring(0, 50)}...`,
+        `📊 Content length: ${fileContentsRef.current[path].length} chars`,
       );
       console.log(
-        `📊 All fileContents keys: ${Object.keys(fileContents).join(", ")}`,
+        `📊 First 50 chars: ${fileContentsRef.current[path].substring(
+          0,
+          50,
+        )}...`,
+      );
+      console.log(
+        `📊 All fileContents keys: ${Object.keys(fileContentsRef.current).join(
+          ", ",
+        )}`,
       );
 
       // Ensure we're loading the correct file's content
-      const contentToLoad = fileContents[path];
+      const contentToLoad = fileContentsRef.current[path];
       const lines = contentToLoad.split("\n");
       console.log(`📊 Content lines: ${lines.length}`);
       console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);

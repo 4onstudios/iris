@@ -167,6 +167,10 @@ const SearchPanel = () => {
     openFileCleanupRef.current = cleanup;
   };
 
+  const getFileName = (path) => {
+    return path.split(/[/\\]/).pop();
+  };
+
   const totalMatches = results.reduce((sum, r) => sum + r.matches.length, 0);
 
   return (
@@ -234,9 +238,6 @@ const SearchPanel = () => {
               {results.length} file{results.length !== 1 ? "s" : ""}
             </div>
             {results.map(({ file, matches }) => {
-              const getFileName = (path) => {
-                return path.split(/[/\\]/).pop();
-              };
               return (
                 <div key={file} className="search-file-group">
                   <div
