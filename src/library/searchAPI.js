@@ -94,14 +94,6 @@ export async function searchWorkspace({
       const lines = content.split("\n");
 
       lines.forEach((line, index) => {
-        let searchText = query;
-        let lineText = line;
-
-        if (!caseSensitive) {
-          searchText = searchText.toLowerCase();
-          lineText = lineText.toLowerCase();
-        }
-
         let found = false;
         if (useRegex && compiledRegex) {
           // Reset lastIndex for global flag
@@ -111,6 +103,15 @@ export async function searchWorkspace({
           compiledWholeWordRegex.lastIndex = 0;
           found = compiledWholeWordRegex.test(line);
         } else {
+          // Substring matching - only lowercase when needed for case-insensitive matching
+          let searchText = query;
+          let lineText = line;
+
+          if (!caseSensitive) {
+            searchText = searchText.toLowerCase();
+            lineText = lineText.toLowerCase();
+          }
+
           found = lineText.includes(searchText);
         }
 

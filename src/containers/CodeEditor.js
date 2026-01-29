@@ -76,13 +76,13 @@ import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 
-// Animation duration for search highlight fade-out (must match CodeEditor.css @keyframes searchHighlightFade)
+// Animation duration for search highlight fade-out (must match CodeEditor.css --search-highlight-duration)
 const SEARCH_HIGHLIGHT_DURATION =
   parseInt(
-    getComputedStyle(document.documentElement).getPropertyValue(
-      "--search-highlight-duration",
-    ),
-  ) || 2000; // 2 seconds (fallback in case CSS var is not available)
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--search-highlight-duration")
+      .trim(),
+  ) || 2000; // milliseconds (fallback in case CSS var is not available)
 
 // Custom theme using CSS variables
 const customTheme = EditorView.baseTheme({
@@ -399,6 +399,7 @@ const CodeEditor = ({
   const editorRef = useRef(null);
   const editorViewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
+  const highlightTimeoutRef = useRef(null); // Track highlight removal timeout to prevent conflicts
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
@@ -646,21 +647,31 @@ const CodeEditor = ({
         });
         view.focus();
 
+        // Clear any pending highlight removal timeout to prevent old timeouts
+        // from clearing the new highlight if user clicks multiple results rapidly
+        if (highlightTimeoutRef.current) {
+          clearTimeout(highlightTimeoutRef.current);
+        }
+
         // Remove highlight after animation completes
-        setTimeout(() => {
+        highlightTimeoutRef.current = setTimeout(() => {
           if (editorViewRef.current) {
             editorViewRef.current.dispatch({
               effects: removeLineHighlight.of(null),
             });
           }
+          highlightTimeoutRef.current = null;
         }, SEARCH_HIGHLIGHT_DURATION);
       },
     );
 
     return () => {
       if (unsubscribe) unsubscribe();
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+      }
     };
-  }, [currentFile?.path]);
+  }, []); // Empty array - handler checks file match at event time, avoiding unnecessary recreations
 
   // Resize editor when sidebar visibility changes, container resizes, or window resizes
   useEffect(() => {

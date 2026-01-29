@@ -38,6 +38,26 @@ pub fn search_files(
     let cwd_path = Path::new(&cwd);
     let search_lower = search_text.to_lowercase();
 
+    // Validate regex patterns upfront (consistent with JavaScript validation)
+    if regex {
+        let pattern = if case_sensitive {
+            search_text.clone()
+        } else {
+            format!("(?i){}", search_text)
+        };
+        Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?;
+    }
+
+    // Validate whole-word regex pattern
+    if whole_word && !regex {
+        let pattern = if case_sensitive {
+            format!(r"\b{}\b", regex::escape(&search_text))
+        } else {
+            format!(r"(?i)\b{}\b", regex::escape(&search_text))
+        };
+        Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?;
+    }
+
     for entry in WalkDir::new(&cwd)
         .follow_links(false)
         .into_iter()
@@ -76,13 +96,14 @@ pub fn search_files(
             let mut matches = Vec::new();
 
             // Pre-compile regex patterns once per file for better performance
+            // (Already validated, so unwrap is safe)
             let regex_pattern = if regex {
                 let pattern = if case_sensitive {
                     search_text.clone()
                 } else {
                     format!("(?i){}", search_text)
                 };
-                Regex::new(&pattern).ok()
+                Some(Regex::new(&pattern).unwrap())
             } else {
                 None
             };
@@ -93,7 +114,7 @@ pub fn search_files(
                 } else {
                     format!(r"(?i)\b{}\b", regex::escape(&search_text))
                 };
-                Regex::new(&pattern).ok()
+                Some(Regex::new(&pattern).unwrap())
             } else {
                 None
             };

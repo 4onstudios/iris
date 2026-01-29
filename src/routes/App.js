@@ -185,7 +185,9 @@ const App = (props) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
       console.log(`📑 TAB_SWITCH event received: ${filePath}`);
-      switchTab(filePath);
+      switchTab(filePath).catch((err) => {
+        console.error(`❌ Error switching to tab ${filePath}:`, err);
+      });
     });
 
     return () => {
@@ -1544,11 +1546,19 @@ const App = (props) => {
             code: fileContent.split("\n"),
           }));
 
+          // Emit FILE_LOADED event immediately (synchronously) for SearchPanel
+          // Don't wait for useEffect, as setCurrentFile is async
+          eventBus.emit(Events.FILE_LOADED, { filePath: path });
+
           console.log(`✅ Successfully opened file: ${path}`);
           return;
         } catch (err) {
           console.error(`❌ Failed to open file: ${path}`, err);
-          alert(`Failed to open file: ${path}. ${err && err.message ? err.message : ""}`);
+          alert(
+            `Failed to open file: ${path}. ${
+              err && err.message ? err.message : ""
+            }`,
+          );
           return;
         }
       } else {

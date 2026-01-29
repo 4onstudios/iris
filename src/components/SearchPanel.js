@@ -102,6 +102,7 @@ const SearchPanel = () => {
         performSearch();
       } else {
         setResults([]);
+        setRegexError(null);
       }
     }, 300);
 
