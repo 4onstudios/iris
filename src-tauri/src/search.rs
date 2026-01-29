@@ -43,7 +43,15 @@ pub fn search_files(
         if case_sens {
             text.to_string()
         } else {
-            format!("(?i){}", text)
+            // Check if pattern already contains case-insensitive modifiers to avoid conflicts
+            // Only add (?i) if pattern doesn't already have case-related flags
+            if text.contains("(?i)") || text.contains("(?-i)") || text.contains("(?flags:") {
+                // Pattern already has case modifiers - use as-is
+                text.to_string()
+            } else {
+                // Safe to add (?i) prefix for case-insensitive matching
+                format!("(?i){}", text)
+            }
         }
     };
 
@@ -51,7 +59,15 @@ pub fn search_files(
         if case_sens {
             format!(r"\b{}\b", regex::escape(text))
         } else {
-            format!(r"(?i)\b{}\b", regex::escape(text))
+            // For whole word patterns, check for existing case modifiers
+            let escaped = regex::escape(text);
+            if text.contains("(?i)") || text.contains("(?-i)") || text.contains("(?flags:") {
+                // User pattern has case modifiers - escape and wrap with word boundaries
+                format!(r"\b{}\b", escaped)
+            } else {
+                // Safe to add case-insensitive flag
+                format!(r"(?i)\b{}\b", escaped)
+            }
         }
     };
 

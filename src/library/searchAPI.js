@@ -21,10 +21,8 @@ export async function searchWorkspace({
   }
 
   if (isTauri()) {
-    // Don't search if regex is invalid
-    if (regexError) {
-      return { success: false, results: [], regexError };
-    }
+    // Note: Tauri backend will validate regex and handle invalid patterns gracefully
+    // We don't pre-validate here to allow fallback behavior on the backend
     const workspaceRoot =
       window.workspaceRoot || localStorage.getItem("tauriDirectoryPath");
     console.log("📁 workspaceRoot:", workspaceRoot);
@@ -57,10 +55,15 @@ export async function searchWorkspace({
             content: m.line,
           })),
         })),
+        regexError, // Include any pre-validation errors for consistency with web mode
       };
     } catch (err) {
       console.error("❌ Tauri search error:", err);
-      return { success: false, results: [] };
+      return {
+        success: false,
+        results: [],
+        regexError: err.message || String(err),
+      };
     }
   } else {
     // Web fallback - search open files only

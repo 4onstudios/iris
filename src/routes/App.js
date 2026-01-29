@@ -1066,7 +1066,7 @@ const App = (props) => {
   };
 
   // Open a diff tab to show file changes (read-only)
-  const openDiffTab = (diffData) => {
+  const openDiffTab = useCallback((diffData) => {
     const {
       filePath,
       diffContent,
@@ -1124,7 +1124,7 @@ const App = (props) => {
       path: diffPath,
       isDiff: true,
     });
-  };
+  }, []);
 
   /* Listen for diff tab open events */
   useEffect(() => {
@@ -1165,7 +1165,7 @@ const App = (props) => {
     });
 
     return () => unsubscribe();
-  }, []); // No dependencies needed - uses refs (fileContentsRef)
+  }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
 
   const handleAcceptChanges = async (filePath) => {
     const diffPath = `diff://${filePath}`;
