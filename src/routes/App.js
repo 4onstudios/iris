@@ -193,7 +193,7 @@ const App = (props) => {
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [openTabs]);
+  }, [openTabs, switchTab]);
 
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {

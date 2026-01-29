@@ -14,6 +14,7 @@ const SearchPanel = () => {
   const [regexError, setRegexError] = useState(null);
   const requestIdRef = useRef(0); // Track request IDs to prevent race conditions
   const openFileCleanupRef = useRef(null); // Track active openFile cleanup (subscriptions/timeouts)
+  const openFileRequestRef = useRef(null); // Track expected file path for most recent openFile request
 
   const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
@@ -139,6 +140,9 @@ const SearchPanel = () => {
     // Emit event to switch to the file tab
     eventBus.emit(Events.TAB_SWITCH, file);
 
+    // Track this as the most recent openFile request
+    openFileRequestRef.current = file;
+
     // Wait for file to be loaded before scrolling, with a fallback timeout
     const FILE_LOAD_TIMEOUT = 1000; // 1 second fallback timeout
     let unsubscribe = null;
@@ -152,7 +156,8 @@ const SearchPanel = () => {
 
     // Listen for file loaded confirmation
     unsubscribe = eventBus.subscribe(Events.FILE_LOADED, ({ filePath }) => {
-      if (filePath === file) {
+      // Only respond if this is still the most recent openFile request
+      if (filePath === file && openFileRequestRef.current === file) {
         eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
         cleanup();
       }
@@ -160,7 +165,10 @@ const SearchPanel = () => {
 
     // Fallback timeout to prevent hanging if FILE_LOADED never fires
     timeoutId = setTimeout(() => {
-      eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
+      // Only scroll if this is still the most recent openFile request
+      if (openFileRequestRef.current === file) {
+        eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
+      }
       cleanup();
     }, FILE_LOAD_TIMEOUT);
 

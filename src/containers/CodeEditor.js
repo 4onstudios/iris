@@ -400,6 +400,7 @@ const CodeEditor = ({
   const editorViewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
   const highlightTimeoutRef = useRef(null); // Track highlight removal timeout to prevent conflicts
+  const currentFileRef = useRef(null); // Track current file to avoid stale closures in event handlers
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
@@ -435,6 +436,11 @@ const CodeEditor = ({
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, [showLanguageDropdown]);
+
+  // Keep currentFileRef in sync for event handlers
+  useEffect(() => {
+    currentFileRef.current = currentFile;
+  }, [currentFile]);
 
   // Initialize CodeMirror 6
   useEffect(() => {
@@ -629,7 +635,12 @@ const CodeEditor = ({
       Events.EDITOR_SCROLL_TO_LINE,
       ({ line, file }) => {
         if (!editorViewRef.current) return;
-        if (file && currentFile?.path && file !== currentFile.path) return;
+        if (
+          file &&
+          currentFileRef.current?.path &&
+          file !== currentFileRef.current.path
+        )
+          return;
 
         const view = editorViewRef.current;
         const doc = view.state.doc;
