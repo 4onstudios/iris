@@ -181,20 +181,6 @@ const App = (props) => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
-  // Listen for tab switch requests (e.g., from SearchPanel)
-  useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
-      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
-      switchTab(filePath).catch((err) => {
-        console.error(`❌ Error switching to tab ${filePath}:`, err);
-      });
-    });
-
-    return () => {
-      if (unsubscribe) unsubscribe();
-    };
-  }, [openTabs, switchTab]);
-
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
     if (currentFile) {
@@ -1827,6 +1813,21 @@ const App = (props) => {
       }));
     }
   };
+
+  // Listen for tab switch requests (e.g., from SearchPanel)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
+      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
+      switchTab(filePath).catch((err) => {
+        console.error(`❌ Error switching to tab ${filePath}:`, err);
+      });
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [openTabs, switchTab]);
+
   // Mock function to fetch file content
   const fetchFileContent = async (path) => {
     if (path instanceof File) {
