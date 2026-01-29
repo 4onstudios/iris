@@ -291,7 +291,7 @@ const SearchPanel = () => {
                           tabIndex={0}
                           onClick={() => openFile(file, match.line)}
                           onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
+                            if (e.key === "Enter") {
                               e.preventDefault();
                               openFile(file, match.line);
                             }
