@@ -56,18 +56,13 @@ pub fn search_files(
     };
 
     let build_whole_word_pattern = |text: &str, case_sens: bool| -> String {
+        // In whole_word mode (without regex), input is always literal text
+        // regex::escape() escapes all metacharacters, so user cannot provide regex modifiers
+        let escaped = regex::escape(text);
         if case_sens {
-            format!(r"\b{}\b", regex::escape(text))
+            format!(r"\b{}\b", escaped)
         } else {
-            // For whole word patterns, check for existing case modifiers
-            let escaped = regex::escape(text);
-            if text.contains("(?i)") || text.contains("(?-i)") || text.contains("(?flags:") {
-                // User pattern has case modifiers - escape and wrap with word boundaries
-                format!(r"\b{}\b", escaped)
-            } else {
-                // Safe to add case-insensitive flag
-                format!(r"(?i)\b{}\b", escaped)
-            }
+            format!(r"(?i)\b{}\b", escaped)
         }
     };
 

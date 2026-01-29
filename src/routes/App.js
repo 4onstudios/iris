@@ -105,6 +105,9 @@ const App = (props) => {
   // Track original file contents
   const [originalContents, setOriginalContents] = useState({});
 
+  // Track when to emit FILE_LOADED after content is rendered (avoids race conditions)
+  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState(null);
+
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
@@ -177,11 +180,12 @@ const App = (props) => {
   useEffect(() => {
     currentFileRef.current = currentFile;
 
-    // Emit FILE_LOADED event when a file is loaded and ready
-    if (currentFile?.path) {
+    // Emit FILE_LOADED for tab switches (when file is already loaded)
+    // Skip if there's a pending deferred emission (new file being opened)
+    if (currentFile?.path && !pendingFileLoadedPath) {
       eventBus.emit(Events.FILE_LOADED, { filePath: currentFile.path });
     }
-  }, [currentFile]);
+  }, [currentFile, pendingFileLoadedPath]);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
@@ -196,6 +200,18 @@ const App = (props) => {
       updateCurrentFile(fileWithCursor);
     }
   }, [currentFile, cursorInfo, updateCurrentFile]);
+
+  /* Emit FILE_LOADED event after content is rendered */
+  useEffect(() => {
+    if (
+      pendingFileLoadedPath &&
+      currentFileRef.current === pendingFileLoadedPath
+    ) {
+      // Content is now rendered, emit the FILE_LOADED event
+      eventBus.emit(Events.FILE_LOADED, { filePath: pendingFileLoadedPath });
+      setPendingFileLoadedPath(null);
+    }
+  }, [pendingFileLoadedPath, currentFile]);
 
   /* Listen for close specific diff tab event */
   useEffect(() => {
@@ -1551,11 +1567,9 @@ const App = (props) => {
               code: fileContent.split("\n"),
             }));
 
-            // Emit FILE_LOADED event after a short delay so React can apply state updates
-            // This helps avoid a race where SearchPanel scrolls before content is rendered
-            setTimeout(() => {
-              eventBus.emit(Events.FILE_LOADED, { filePath: path });
-            }, 0);
+            // Defer FILE_LOADED event until after React renders the content
+            // This prevents SearchPanel from scrolling before CodeMirror has content loaded
+            setPendingFileLoadedPath(path);
 
             console.log(`✅ Successfully opened file: ${path}`);
             return;
