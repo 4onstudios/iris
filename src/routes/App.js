@@ -143,15 +143,22 @@ const App = (props) => {
   // Keep refs in sync with state
   useEffect(() => {
     fileContentsRef.current = fileContents;
+  }, [fileContents]);
 
-    // Listen for file contents requests from SearchPanel
+  useEffect(() => {
+    originalContentsRef.current = originalContents;
+  }, [originalContents]);
+
+  // Listen for file contents requests from SearchPanel (uses ref to avoid recreating subscription)
+  useEffect(() => {
     const unsubscribe = eventBus.subscribe(
       Events.REQUEST_FILE_CONTENTS,
       ({ requestId }) => {
         // Include request ID in response to match with the requesting search
+        // Use ref to access current fileContents without recreating subscription
         eventBus.emit(Events.FILE_CONTENTS_RESPONSE, {
           id: requestId,
-          contents: fileContents,
+          contents: fileContentsRef.current,
         });
       },
     );
@@ -159,10 +166,7 @@ const App = (props) => {
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [fileContents]);
-
-  useEffect(() => {
-    originalContentsRef.current = originalContents;
+  }, []); // Empty dependency array - subscription created once
   }, [originalContents]);
 
   useEffect(() => {
@@ -178,80 +182,17 @@ const App = (props) => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
-  // DISABLED: Smart file polling was causing content mixing between files
-  // When users switch tabs quickly, the polling interval would read the old file
-  // but save it to the new file's path in fileContents, corrupting the cache.
-  // Users must manually reload files if they change externally (or we implement
-  // a proper file watcher with inotify/FSEvents in the future).
-
-  /* useEffect(() => {
-    if (!isTauri() || !currentFile?.handle?.isTauri) return;
-
-    const watchedFilePath = currentFile.handle.path;
-    const watchedFileKey = currentFile.path;
-
-    console.log("🔍 Setting up smart file polling for:", watchedFilePath);
-
-    const intervalId = setInterval(async () => {
-      try {
-        if (activeTabRef.current !== watchedFileKey) {
-          console.log(
-            `⏭️ Tab changed from ${watchedFileKey} to ${activeTabRef.current}, skipping poll`
-          );
-          return;
-        }
-
-        if (savingInProgressRef.current[watchedFileKey]) {
-          console.log("⏳ Skipping polling: save in progress");
-          return;
-        }
-
-        const lastChangeTime = window.lastEditorChange || 0;
-        const timeSinceLastChange = Date.now() - lastChangeTime;
-
-        if (timeSinceLastChange < 5000) {
-          return;
-        }
-
-        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-        const diskContent = await readTextFile(watchedFilePath);
-        const currentContent = fileContentsRef.current[watchedFileKey] || "";
-
-        if (diskContent !== currentContent) {
-          console.log(
-            `📝 File ${watchedFileKey} changed externally, reloading...`
-          );
-
-          if (activeTabRef.current === watchedFileKey) {
-            setFileContents((prev) => ({
-              ...prev,
-              [watchedFileKey]: diskContent,
-            }));
-
-            setState((prev) => ({
-              ...prev,
-              code: diskContent.split("\n"),
-            }));
-          } else {
-            console.log(
-              `⏭️ File changed but no longer active, skipping editor update`
-            );
-            setFileContents((prev) => ({
-              ...prev,
-              [watchedFileKey]: diskContent,
-            }));
-          }
-        }
-      } catch (err) {
-        console.error("❌ Error reading file:", err);
-      }
-    }, 3000);
+  // Listen for tab switch requests (e.g., from SearchPanel)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
+      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
+      switchTab(filePath);
+    });
 
     return () => {
-      console.log(`🛑 Cleaning up polling for: ${watchedFileKey}`);
-      clearInterval(intervalId);
+      if (unsubscribe) unsubscribe();
     };
-  }, [currentFile?.path, currentFile?.handle?.path]); */
+  }, [openTabs]);
 
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {

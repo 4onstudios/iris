@@ -68,13 +68,6 @@ const SearchPanel = () => {
     const fileContentsResponse = await fileContentsPromise;
     const fileContents = fileContentsResponse.contents || {};
 
-    // Log timeout warning in results if applicable
-    if (fileContentsResponse.timedOut) {
-      setRegexError(
-        "Unable to access file contents - search may be incomplete",
-      );
-    }
-
     const {
       success,
       results: searchResults,
@@ -89,9 +82,6 @@ const SearchPanel = () => {
 
     // Check if this search is still the most recent before updating state
     if (requestId !== requestIdRef.current) {
-      console.log(
-        `Discarding stale search results (ID: ${requestId}, current: ${requestIdRef.current})`,
-      );
       return;
     }
 
@@ -116,7 +106,9 @@ const SearchPanel = () => {
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [searchQuery, caseSensitive, wholeWord, useRegex, performSearch]);
+    // performSearch not in deps - already covered by its dependencies
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, caseSensitive, wholeWord, useRegex]);
 
   // Cleanup openFile subscriptions on unmount
   useEffect(() => {
@@ -144,7 +136,7 @@ const SearchPanel = () => {
     }
 
     // Emit event to switch to the file tab
-    eventBus.emit(Events.FILE_SELECT, file);
+    eventBus.emit(Events.TAB_SWITCH, file);
 
     // Wait for file to be loaded before scrolling, with a fallback timeout
     const FILE_LOAD_TIMEOUT = 1000; // 1 second fallback timeout
@@ -245,11 +237,6 @@ const SearchPanel = () => {
               const getFileName = (path) => {
                 return path.split(/[/\\]/).pop();
               };
-              console.log(
-                "Rendering results for file:",
-                getFileName(file),
-                matches,
-              );
               return (
                 <div key={file} className="search-file-group">
                   <div
