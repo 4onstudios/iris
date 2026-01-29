@@ -13,6 +13,7 @@ const SearchPanel = () => {
   const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [regexError, setRegexError] = useState(null);
   const requestIdRef = useRef(0); // Track request IDs to prevent race conditions
+  const openFileCleanupRef = useRef(null); // Track openFile cleanup to prevent memory leaks
 
   const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
@@ -86,9 +87,19 @@ const SearchPanel = () => {
       fileContents,
     });
 
+    // Check if this search is still the most recent before updating state
+    if (requestId !== requestIdRef.current) {
+      console.log(
+        `Discarding stale search results (ID: ${requestId}, current: ${requestIdRef.current})`,
+      );
+      return;
+    }
+
     setResults(success ? searchResults : []);
     setRegexError(
-      error || fileContentsResponse.timedOut
+      error
+        ? error
+        : fileContentsResponse.timedOut
         ? "Unable to access file contents - search may be incomplete"
         : null,
     );
@@ -107,6 +118,15 @@ const SearchPanel = () => {
     return () => clearTimeout(timer);
   }, [searchQuery, caseSensitive, wholeWord, useRegex, performSearch]);
 
+  // Cleanup openFile subscriptions on unmount
+  useEffect(() => {
+    return () => {
+      if (openFileCleanupRef.current) {
+        openFileCleanupRef.current();
+      }
+    };
+  }, []);
+
   const toggleFile = (file) => {
     setExpandedFiles((prev) => {
       const next = new Set(prev);
@@ -117,6 +137,12 @@ const SearchPanel = () => {
   };
 
   const openFile = (file, line) => {
+    // Clean up previous openFile if still pending
+    if (openFileCleanupRef.current) {
+      openFileCleanupRef.current();
+      openFileCleanupRef.current = null;
+    }
+
     // Emit event to switch to the file tab
     eventBus.emit(Events.FILE_SELECT, file);
 
@@ -128,6 +154,7 @@ const SearchPanel = () => {
     const cleanup = () => {
       if (unsubscribe) unsubscribe();
       if (timeoutId) clearTimeout(timeoutId);
+      openFileCleanupRef.current = null;
     };
 
     // Listen for file loaded confirmation
@@ -143,6 +170,9 @@ const SearchPanel = () => {
       eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
       cleanup();
     }, FILE_LOAD_TIMEOUT);
+
+    // Store cleanup function for component unmount or next openFile call
+    openFileCleanupRef.current = cleanup;
   };
 
   const totalMatches = results.reduce((sum, r) => sum + r.matches.length, 0);
@@ -192,7 +222,10 @@ const SearchPanel = () => {
       <div className="search-results">
         {regexError && (
           <div className="search-error" title={regexError}>
-            ⚠️ Invalid regex: {regexError}
+            ⚠️{" "}
+            {regexError.includes("Unable to access")
+              ? regexError
+              : `Invalid regex: ${regexError}`}
           </div>
         )}
 

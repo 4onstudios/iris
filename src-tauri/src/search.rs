@@ -43,11 +43,19 @@ pub fn search_files(
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            !name.starts_with('.')
-                && name != "node_modules"
-                && name != "dist"
-                && name != "build"
-                && name != "out"
+            // Skip hidden entries (starting with .)
+            if name.starts_with('.') {
+                return false;
+            }
+            // Only apply directory exclusions to directories, not files
+            if e.file_type().is_dir() {
+                return name != "node_modules"
+                    && name != "dist"
+                    && name != "build"
+                    && name != "out";
+            }
+            // Allow all non-hidden files to pass through
+            true
         })
         .filter_map(|e| e.ok())
     {
@@ -56,16 +64,6 @@ pub fn search_files(
         }
 
         let path = entry.path();
-        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
-
-        let text_exts = [
-            "js", "jsx", "ts", "tsx", "json", "css", "html", "md", "txt", "py", "java", "c", "cpp",
-            "h", "go", "rs", "rb", "php", "sh", "yml", "yaml", "xml", "sql",
-        ];
-
-        if !text_exts.contains(&ext) {
-            continue;
-        }
 
         // Check file size before reading to prevent memory exhaustion
         if let Ok(metadata) = fs::metadata(path) {
@@ -77,29 +75,34 @@ pub fn search_files(
         if let Ok(content) = fs::read_to_string(path) {
             let mut matches = Vec::new();
 
+            // Pre-compile regex patterns once per file for better performance
+            let regex_pattern = if regex {
+                let pattern = if case_sensitive {
+                    search_text.clone()
+                } else {
+                    format!("(?i){}", search_text)
+                };
+                Regex::new(&pattern).ok()
+            } else {
+                None
+            };
+
+            let whole_word_pattern = if whole_word && !regex {
+                let pattern = if case_sensitive {
+                    format!(r"\b{}\b", regex::escape(&search_text))
+                } else {
+                    format!(r"(?i)\b{}\b", regex::escape(&search_text))
+                };
+                Regex::new(&pattern).ok()
+            } else {
+                None
+            };
+
             for (line_num, line) in content.lines().enumerate() {
-                let found = if regex {
-                    // Try to compile and use regex
-                    let pattern = if case_sensitive {
-                        search_text.clone()
-                    } else {
-                        format!("(?i){}", search_text)
-                    };
-                    match Regex::new(&pattern) {
-                        Ok(re) => re.is_match(line),
-                        Err(_) => false, // Invalid regex - no match
-                    }
-                } else if whole_word {
-                    // Match whole words only
-                    let pattern = if case_sensitive {
-                        format!(r"\b{}\b", regex::escape(&search_text))
-                    } else {
-                        format!(r"(?i)\b{}\b", regex::escape(&search_text))
-                    };
-                    match Regex::new(&pattern) {
-                        Ok(re) => re.is_match(line),
-                        Err(_) => false,
-                    }
+                let found = if let Some(ref re) = regex_pattern {
+                    re.is_match(line)
+                } else if let Some(ref re) = whole_word_pattern {
+                    re.is_match(line)
                 } else {
                     // Simple substring matching
                     if case_sensitive {
