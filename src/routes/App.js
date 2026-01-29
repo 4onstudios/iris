@@ -1541,6 +1541,10 @@ const App = (props) => {
 
             // Detect language and update editor
             const detectedLanguage = detectLanguageFromFilename(fileName);
+
+            // Set flag to prevent onCodeChange from auto-saving during file open
+            isSwitchingTabRef.current = true;
+
             setState((prevState) => ({
               ...prevState,
               language: detectedLanguage,
@@ -1836,7 +1840,6 @@ const App = (props) => {
     },
     [
       openTabs,
-      fileContents,
       fileHandles,
       activeTab,
       setOpenTabs,
@@ -1860,7 +1863,7 @@ const App = (props) => {
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [openTabs, switchTab]);
+  }, [switchTab]); // Only switchTab - it already includes openTabs in its useCallback dependencies
 
   // Mock function to fetch file content
   const fetchFileContent = async (path) => {

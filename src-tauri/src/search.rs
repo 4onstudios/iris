@@ -135,7 +135,8 @@ pub fn search_files(
                     .strip_prefix(cwd_path)
                     .unwrap_or(path)
                     .to_string_lossy()
-                    .to_string();
+                    .to_string()
+                    .replace('\\', "/"); // Normalize to forward slashes for cross-platform consistency
 
                 results.push(FileSearchResult {
                     relative_path: relative,
