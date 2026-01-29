@@ -1551,9 +1551,11 @@ const App = (props) => {
               code: fileContent.split("\n"),
             }));
 
-            // Emit FILE_LOADED event immediately (synchronously) for SearchPanel
-            // Don't wait for useEffect, as setCurrentFile is async
-            eventBus.emit(Events.FILE_LOADED, { filePath: path });
+            // Emit FILE_LOADED event after a short delay so React can apply state updates
+            // This helps avoid a race where SearchPanel scrolls before content is rendered
+            setTimeout(() => {
+              eventBus.emit(Events.FILE_LOADED, { filePath: path });
+            }, 0);
 
             console.log(`✅ Successfully opened file: ${path}`);
             return;
