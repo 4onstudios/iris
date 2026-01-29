@@ -6,6 +6,8 @@ import {
   Compartment,
   RangeSet,
   Transaction,
+  StateEffect,
+  StateField,
 } from "@codemirror/state";
 import {
   EditorView,
@@ -18,6 +20,8 @@ import {
   rectangularSelection,
   crosshairCursor,
   gutters,
+  Decoration,
+  DecorationSet,
 } from "@codemirror/view";
 import {
   defaultKeymap,
@@ -66,10 +70,19 @@ import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
+import { eventBus, Events } from "../library/eventBus";
 
 import { PullRequest } from "../components/icons";
 
 import "../styles/CodeEditor.css";
+
+// Animation duration for search highlight fade-out (must match CodeEditor.css --search-highlight-duration)
+const SEARCH_HIGHLIGHT_DURATION =
+  parseInt(
+    getComputedStyle(document.documentElement)
+      .getPropertyValue("--search-highlight-duration")
+      .trim(),
+  ) || 2000; // milliseconds (fallback in case CSS var is not available)
 
 // Custom theme using CSS variables
 const customTheme = EditorView.baseTheme({
@@ -201,6 +214,34 @@ const customHighlightStyle = HighlightStyle.define([
   { tag: t.attributeName, color: "var(--color-syntax-attribute)" },
 ]);
 
+// Line highlight effect for search navigation
+const addLineHighlight = StateEffect.define();
+const removeLineHighlight = StateEffect.define();
+
+const lineHighlightField = StateField.define({
+  create() {
+    return Decoration.none;
+  },
+  update(decorations, transaction) {
+    decorations = decorations.map(transaction.changes);
+
+    for (let effect of transaction.effects) {
+      if (effect.is(addLineHighlight)) {
+        const line = transaction.state.doc.line(effect.value);
+        const deco = Decoration.line({
+          attributes: { class: "cm-search-highlight-line" },
+        }).range(line.from);
+        decorations = Decoration.set([deco]);
+      } else if (effect.is(removeLineHighlight)) {
+        decorations = Decoration.none;
+      }
+    }
+
+    return decorations;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116, mode: () => python() },
   {
@@ -314,7 +355,7 @@ const detectLanguageFromFilename = (filename) => {
     const language = LANGUAGES.find((lang) => lang.value === detectedValue);
     if (language) {
       console.log(
-        `🎨 Detected language ${language.label} from extension .${extension}`
+        `🎨 Detected language ${language.label} from extension .${extension}`,
       );
       return language;
     }
@@ -323,7 +364,7 @@ const detectLanguageFromFilename = (filename) => {
   // Default to JavaScript for common config files
   if (
     ["package.json", "tsconfig.json", ".eslintrc"].some((f) =>
-      filename.endsWith(f)
+      filename.endsWith(f),
     )
   ) {
     return LANGUAGES.find((lang) => lang.value === "json") || LANGUAGES[0];
@@ -358,6 +399,8 @@ const CodeEditor = ({
   const editorRef = useRef(null);
   const editorViewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
+  const highlightTimeoutRef = useRef(null); // Track highlight removal timeout to prevent conflicts
+  const currentFileRef = useRef(null); // Track current file to avoid stale closures in event handlers
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [totalLines, setTotalLines] = useState(0);
@@ -394,6 +437,11 @@ const CodeEditor = ({
     };
   }, [showLanguageDropdown]);
 
+  // Keep currentFileRef in sync for event handlers
+  useEffect(() => {
+    currentFileRef.current = currentFile;
+  }, [currentFile]);
+
   // Initialize CodeMirror 6
   useEffect(() => {
     if (!editorRef.current) return;
@@ -404,7 +452,7 @@ const CodeEditor = ({
     console.log(
       "Initializing editor with language:",
       language.label,
-      language.value
+      language.value,
     );
     console.log("Language mode:", langMode);
 
@@ -467,7 +515,7 @@ const CodeEditor = ({
         const newCode = update.state.doc.toString();
 
         console.log(
-          `📝 CodeEditor change detected, isUserInput: ${isUserInput}`
+          `📝 CodeEditor change detected, isUserInput: ${isUserInput}`,
         );
 
         // Pass information about whether this was a user edit
@@ -527,6 +575,7 @@ const CodeEditor = ({
         languageCompartment.current.of(langMode),
         updateListener,
         EditorView.lineWrapping,
+        lineHighlightField,
       ],
     });
 
@@ -579,6 +628,61 @@ const CodeEditor = ({
       effects: languageCompartment.current.reconfigure(langMode),
     });
   }, [language]);
+
+  // Scroll to line when requested (e.g., from search results)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.EDITOR_SCROLL_TO_LINE,
+      ({ line, file }) => {
+        if (!editorViewRef.current) return;
+        if (
+          file &&
+          currentFileRef.current?.path &&
+          file !== currentFileRef.current.path
+        )
+          return;
+
+        const view = editorViewRef.current;
+        const doc = view.state.doc;
+        const targetLine = Math.min(Math.max(1, line || 1), doc.lines);
+        const lineInfo = doc.line(targetLine);
+        const pos = lineInfo.from;
+
+        // Scroll and highlight the line
+        view.dispatch({
+          selection: { anchor: pos },
+          effects: [
+            EditorView.scrollIntoView(pos, { y: "center" }),
+            addLineHighlight.of(targetLine),
+          ],
+        });
+        view.focus();
+
+        // Clear any pending highlight removal timeout to prevent old timeouts
+        // from clearing the new highlight if user clicks multiple results rapidly
+        if (highlightTimeoutRef.current) {
+          clearTimeout(highlightTimeoutRef.current);
+        }
+
+        // Remove highlight after animation completes
+        highlightTimeoutRef.current = setTimeout(() => {
+          if (editorViewRef.current) {
+            editorViewRef.current.dispatch({
+              effects: removeLineHighlight.of(null),
+            });
+          }
+          highlightTimeoutRef.current = null;
+        }, SEARCH_HIGHLIGHT_DURATION);
+      },
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+      if (highlightTimeoutRef.current) {
+        clearTimeout(highlightTimeoutRef.current);
+      }
+    };
+  }, []); // Empty array - handler checks file match at event time, avoiding unnecessary recreations
 
   // Resize editor when sidebar visibility changes, container resizes, or window resizes
   useEffect(() => {

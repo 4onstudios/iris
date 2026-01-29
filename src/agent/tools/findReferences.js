@@ -54,7 +54,7 @@ Use this when you need to:
         filePath,
         line,
         character,
-        includeDeclaration
+        includeDeclaration,
       );
 
       if (!references || references.length === 0) {
@@ -115,7 +115,10 @@ Use this when you need to:
             count: locationsWithContext.length,
           });
         } catch (err) {
-          console.warn("Could not read reference context:", err.message);
+          console.warn(
+            "Could not read reference context:",
+            err?.message || String(err) || "Unknown error",
+          );
           filesWithContext.push({
             filePath: refPath,
             references: locations,

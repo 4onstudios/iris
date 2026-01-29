@@ -1,4 +1,10 @@
-import React, { useState, createContext, useEffect, useRef } from "react";
+import React, {
+  useState,
+  createContext,
+  useEffect,
+  useRef,
+  useCallback,
+} from "react";
 
 import withAuth from "../auth/withAuth";
 import Header from "../containers/Header";
@@ -19,7 +25,6 @@ import {
 import {
   saveFileWithFeedback,
   isFileWritable,
-  writeFileContent,
 } from "../library/fileOperations";
 import ObservabilityDashboard from "../components/ObservabilityDashboard";
 import TerminalPanel from "../components/TerminalPanel";
@@ -99,6 +104,9 @@ const App = (props) => {
   // Track original file contents
   const [originalContents, setOriginalContents] = useState({});
 
+  // Track when to emit FILE_LOADED after content is rendered (avoids race conditions)
+  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState(null);
+
   // Track current diff data for active file
   const [currentDiffData, setCurrentDiffData] = useState(null);
 
@@ -149,88 +157,38 @@ const App = (props) => {
     originalContentsRef.current = originalContents;
   }, [originalContents]);
 
+  // Listen for file contents requests from SearchPanel (uses ref to avoid recreating subscription)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.REQUEST_FILE_CONTENTS,
+      ({ requestId }) => {
+        // Include request ID in response to match with the requesting search
+        // Use ref to access current fileContents without recreating subscription
+        eventBus.emit(Events.FILE_CONTENTS_RESPONSE, {
+          id: requestId,
+          contents: fileContentsRef.current,
+        });
+      },
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, []); // Empty dependency array - subscription created once
+
   useEffect(() => {
     currentFileRef.current = currentFile;
-  }, [currentFile]);
+
+    // Emit FILE_LOADED for tab switches (when file is already loaded)
+    // Skip if there's a pending deferred emission (new file being opened)
+    if (currentFile?.path && !pendingFileLoadedPath) {
+      eventBus.emit(Events.FILE_LOADED, { filePath: currentFile.path });
+    }
+  }, [currentFile, pendingFileLoadedPath]);
 
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
-
-  // DISABLED: Smart file polling was causing content mixing between files
-  // When users switch tabs quickly, the polling interval would read the old file
-  // but save it to the new file's path in fileContents, corrupting the cache.
-  // Users must manually reload files if they change externally (or we implement
-  // a proper file watcher with inotify/FSEvents in the future).
-
-  /* useEffect(() => {
-    if (!isTauri() || !currentFile?.handle?.isTauri) return;
-
-    const watchedFilePath = currentFile.handle.path;
-    const watchedFileKey = currentFile.path;
-
-    console.log("🔍 Setting up smart file polling for:", watchedFilePath);
-
-    const intervalId = setInterval(async () => {
-      try {
-        if (activeTabRef.current !== watchedFileKey) {
-          console.log(
-            `⏭️ Tab changed from ${watchedFileKey} to ${activeTabRef.current}, skipping poll`
-          );
-          return;
-        }
-
-        if (savingInProgressRef.current[watchedFileKey]) {
-          console.log("⏳ Skipping polling: save in progress");
-          return;
-        }
-
-        const lastChangeTime = window.lastEditorChange || 0;
-        const timeSinceLastChange = Date.now() - lastChangeTime;
-
-        if (timeSinceLastChange < 5000) {
-          return;
-        }
-
-        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-        const diskContent = await readTextFile(watchedFilePath);
-        const currentContent = fileContentsRef.current[watchedFileKey] || "";
-
-        if (diskContent !== currentContent) {
-          console.log(
-            `📝 File ${watchedFileKey} changed externally, reloading...`
-          );
-
-          if (activeTabRef.current === watchedFileKey) {
-            setFileContents((prev) => ({
-              ...prev,
-              [watchedFileKey]: diskContent,
-            }));
-
-            setState((prev) => ({
-              ...prev,
-              code: diskContent.split("\n"),
-            }));
-          } else {
-            console.log(
-              `⏭️ File changed but no longer active, skipping editor update`
-            );
-            setFileContents((prev) => ({
-              ...prev,
-              [watchedFileKey]: diskContent,
-            }));
-          }
-        }
-      } catch (err) {
-        console.error("❌ Error reading file:", err);
-      }
-    }, 3000);
-
-    return () => {
-      console.log(`🛑 Cleaning up polling for: ${watchedFileKey}`);
-      clearInterval(intervalId);
-    };
-  }, [currentFile?.path, currentFile?.handle?.path]); */
 
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
@@ -242,46 +200,17 @@ const App = (props) => {
     }
   }, [currentFile, cursorInfo, updateCurrentFile]);
 
-  /* Listen for diff tab open events */
+  /* Emit FILE_LOADED event after content is rendered */
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
-      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
-
-      const { filePath, originalContent, modifiedContent, diffKey } = diffData;
-
-      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
-      const normalize = (str) =>
-        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
-
-      // CRITICAL: Check if the modified content matches the current file content
-      // This prevents showing diffs for already-accepted changes after app reload
-      const currentContent = fileContentsRef.current[filePath];
-
-      // If modified content matches current content, the changes were already accepted
-      if (
-        currentContent &&
-        normalize(modifiedContent) === normalize(currentContent)
-      ) {
-        console.log("⏭️ Changes already applied - skipping diff tab");
-        return;
-      }
-
-      // If original and modified are identical, no changes to show
-      if (normalize(originalContent) === normalize(modifiedContent)) {
-        console.log("⏭️ No changes detected - skipping diff tab");
-        return;
-      }
-
-      // Only mark as opened if we actually show the diff
-      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
-        globalOpenedDiffs.add(diffKey);
-      }
-
-      openDiffTab(diffData);
-    });
-
-    return () => unsubscribe();
-  }, []); // No dependencies needed - uses refs (fileContentsRef)
+    if (
+      pendingFileLoadedPath &&
+      currentFileRef.current?.path === pendingFileLoadedPath
+    ) {
+      // Content is now rendered, emit the FILE_LOADED event
+      eventBus.emit(Events.FILE_LOADED, { filePath: pendingFileLoadedPath });
+      setPendingFileLoadedPath(null);
+    }
+  }, [pendingFileLoadedPath, currentFile]);
 
   /* Listen for close specific diff tab event */
   useEffect(() => {
@@ -985,7 +914,11 @@ const App = (props) => {
           return;
         } catch (err) {
           console.error("❌ Error reloading file:", err);
-          alert(`Error loading file: ${err.message}`);
+          alert(
+            `Error loading file: ${
+              err?.message || String(err) || "Unknown error"
+            }`,
+          );
           return;
         }
       }
@@ -1148,7 +1081,7 @@ const App = (props) => {
   };
 
   // Open a diff tab to show file changes (read-only)
-  const openDiffTab = (diffData) => {
+  const openDiffTab = useCallback((diffData) => {
     const {
       filePath,
       diffContent,
@@ -1206,7 +1139,35 @@ const App = (props) => {
       path: diffPath,
       isDiff: true,
     });
-  };
+  }, []);
+
+  /* Listen for diff tab open events */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
+      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
+
+      const { filePath, originalContent, modifiedContent, diffKey } = diffData;
+
+      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
+      const normalize = (str) =>
+        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+
+      // If original and modified are identical, no changes to show
+      if (normalize(originalContent) === normalize(modifiedContent)) {
+        console.log("⏭️ No changes detected - skipping diff tab");
+        return;
+      }
+
+      // Only mark as opened if we actually show the diff
+      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
+        globalOpenedDiffs.add(diffKey);
+      }
+
+      openDiffTab(diffData);
+    });
+
+    return () => unsubscribe();
+  }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
 
   const handleAcceptChanges = async (filePath) => {
     const diffPath = `diff://${filePath}`;
@@ -1288,7 +1249,9 @@ const App = (props) => {
       } catch (err) {
         console.error("❌ Error saving accepted changes:", err);
         alert(
-          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`,
+          `Warning: Changes accepted but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nPlease save manually with Cmd+S`,
         );
       }
     } else {
@@ -1366,7 +1329,9 @@ const App = (props) => {
       } catch (err) {
         console.error("❌ Error saving reverted changes:", err);
         alert(
-          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`,
+          `Warning: Changes discarded in memory but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nFile may be out of sync with disk.`,
         );
       }
     }
@@ -1538,173 +1503,201 @@ const App = (props) => {
     setFileContents(newFileContents);
   };
 
-  const switchTab = async (path) => {
-    console.log(`🔄 switchTab called with path: "${path}"`);
-    const tab = openTabs.find((t) => t.path === path);
-    if (!tab) {
-      console.error(`❌ Tab not found for path: "${path}"`);
-      console.log(
-        "Available tabs:",
-        openTabs.map((t) => t.path),
-      );
-      return;
-    }
+  const switchTab = useCallback(
+    async (path) => {
+      console.log(`🔄 switchTab called with path: "${path}"`);
+      const tab = openTabs.find((t) => t.path === path);
+      if (!tab) {
+        console.log(
+          `⚠️ Tab not found for path: "${path}", attempting to open file...`,
+        );
 
-    console.log(`✅ Found tab: ${tab.name}`);
-
-    // CRITICAL: Set active tab and current file immediately AND SYNCHRONOUSLY
-    // This prevents race conditions where activeTabRef and currentFileRef get out of sync
-    // during rapid tab switches, which was causing File A content to overwrite File C
-    setActiveTab(path);
-    setCurrentFile(tab);
-
-    // Force synchronize the refs immediately (don't wait for useEffect)
-    activeTabRef.current = path;
-    currentFileRef.current = tab;
-
-    // CRITICAL: Set switching flag IMMEDIATELY to prevent onCodeChange from updating fileContents
-    // This must happen BEFORE any content loading that might trigger CodeMirror updates
-    isSwitchingTabRef.current = true;
-
-    // Highlight file in explorer (skip for diff tabs)
-    if (!path.startsWith("diff://")) {
-      eventBus.emit(Events.FILE_SELECT, path);
-    }
-
-    // Auto-detect language from filename
-    const detectedLanguage = detectLanguageFromFilename(tab.name);
-    console.log(`🔤 Detected language: ${detectedLanguage}`);
-
-    // If we already have content, use it
-    if (fileContents[path]) {
-      console.log(`✅ Using cached content for: ${path}`);
-      console.log(`📊 Content length: ${fileContents[path].length} chars`);
-      console.log(
-        `📊 First 50 chars: ${fileContents[path].substring(0, 50)}...`,
-      );
-      console.log(
-        `📊 All fileContents keys: ${Object.keys(fileContents).join(", ")}`,
-      );
-
-      // Ensure we're loading the correct file's content
-      const contentToLoad = fileContents[path];
-      const lines = contentToLoad.split("\n");
-      console.log(`📊 Content lines: ${lines.length}`);
-      console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);
-
-      // CRITICAL: Verify the content we're about to load actually belongs to this file
-      console.log("🔍 Pre-load verification:");
-      console.log(`   - Requested path: ${path}`);
-      console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
-      console.log(
-        `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`,
-      );
-      console.log(
-        `   - Content preview: ${contentToLoad.substring(0, 100)}...`,
-      );
-      console.log(`   - isSwitchingTabRef: ${isSwitchingTabRef.current}`);
-
-      // Flag already set earlier - just verify it's true
-      if (!isSwitchingTabRef.current) {
-        console.warn("⚠️ isSwitchingTabRef should be true but is false!");
-        isSwitchingTabRef.current = true;
-      }
-
-      setState((prevState) => ({
-        ...prevState,
-        language: detectedLanguage,
-        code: lines,
-      }));
-      return;
-    }
-
-    console.log(`⚠️ No cached content for ${path}, attempting to load...`);
-
-    // If we don't have content but have a handle, try to load it
-    if (tab.handle) {
-      try {
-        console.log("Loading content for tab:", path);
-
-        let content;
-
-        // Handle Tauri files
-        if (tab.handle.isTauri) {
-          if (isImageFile(tab.name)) {
-            content = null;
-          } else {
+        // Try to open the file (for search results from unopened files in Tauri mode)
+        if (isTauri()) {
+          try {
             const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-            content = await readTextFile(tab.handle.path);
-          }
-        } else {
-          // Handle web files
-          const permission = await tab.handle.queryPermission({ mode: "read" });
-          if (permission !== "granted") {
-            await tab.handle.requestPermission({ mode: "read" });
-          }
+            const fileName = path.split(/[/\\]/).pop();
+            const fileContent = await readTextFile(path);
 
-          const fileData = await tab.handle.getFile();
+            // Create a new tab for this file
+            const newTab = {
+              name: fileName,
+              path: path,
+              handle: { isTauri: true, path: path },
+            };
 
-          if (isImageFile(tab.name)) {
-            content = null; // Don't read images as text
-          } else {
-            content = await fileData.text();
-          }
-        }
+            // Add to open tabs
+            setOpenTabs((prev) => [...prev, newTab]);
 
-        // Update file contents
-        setFileContents((prev) => ({
-          ...prev,
-          [path]: content,
-        }));
+            // Set file contents
+            setFileContents((prev) => ({
+              ...prev,
+              [path]: fileContent,
+            }));
 
-        if (content !== null && content !== undefined) {
-          // Only update editor if this path is still the current tab
-          // Use activeTabRef to check the most current value
-          if (activeTabRef.current === path) {
-            // Set flag to prevent auto-save trigger from tab switch
+            // Set as current file
+            setActiveTab(path);
+            setCurrentFile(newTab);
+            activeTabRef.current = path;
+            currentFileRef.current = newTab;
+
+            // Detect language and update editor
+            const detectedLanguage = detectLanguageFromFilename(fileName);
+
+            // Set flag to prevent onCodeChange from auto-saving during file open
             isSwitchingTabRef.current = true;
 
             setState((prevState) => ({
               ...prevState,
               language: detectedLanguage,
-              code: content.split("\n"),
+              code: fileContent.split("\n"),
             }));
-          } else {
-            console.log(
-              `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`,
+
+            // Defer FILE_LOADED event until after React renders the content
+            // This prevents SearchPanel from scrolling before CodeMirror has content loaded
+            setPendingFileLoadedPath(path);
+
+            console.log(`✅ Successfully opened file: ${path}`);
+            return;
+          } catch (err) {
+            console.error(`❌ Failed to open file: ${path}`, err);
+            alert(
+              `Failed to open file: ${path}. ${
+                err?.message || String(err) || "Unknown error"
+              }`,
             );
+            return;
           }
+        } else {
+          console.error(`❌ Tab not found and not in Tauri mode: "${path}"`);
+          console.log(
+            "Available tabs:",
+            openTabs.map((t) => t.path),
+          );
+          return;
+        }
+      }
+
+      console.log(`✅ Found tab: ${tab.name}`);
+
+      // CRITICAL: Set active tab and current file immediately AND SYNCHRONOUSLY
+      // This prevents race conditions where activeTabRef and currentFileRef get out of sync
+      // during rapid tab switches, which was causing File A content to overwrite File C
+      setActiveTab(path);
+      setCurrentFile(tab);
+
+      // Force synchronize the refs immediately (don't wait for useEffect)
+      activeTabRef.current = path;
+      currentFileRef.current = tab;
+
+      // CRITICAL: Set switching flag IMMEDIATELY to prevent onCodeChange from updating fileContents
+      // This must happen BEFORE any content loading that might trigger CodeMirror updates
+      isSwitchingTabRef.current = true;
+
+      // Highlight file in explorer (skip for diff tabs)
+      if (!path.startsWith("diff://")) {
+        eventBus.emit(Events.FILE_SELECT, path);
+      }
+
+      // Auto-detect language from filename
+      const detectedLanguage = detectLanguageFromFilename(tab.name);
+      console.log(`🔤 Detected language: ${detectedLanguage}`);
+
+      // If we already have content, use it
+      if (fileContentsRef.current[path]) {
+        console.log(`✅ Using cached content for: ${path}`);
+        console.log(
+          `📊 Content length: ${fileContentsRef.current[path].length} chars`,
+        );
+        console.log(
+          `📊 First 50 chars: ${fileContentsRef.current[path].substring(
+            0,
+            50,
+          )}...`,
+        );
+        console.log(
+          `📊 All fileContents keys: ${Object.keys(
+            fileContentsRef.current,
+          ).join(", ")}`,
+        );
+
+        // Ensure we're loading the correct file's content
+        const contentToLoad = fileContentsRef.current[path];
+        const lines = contentToLoad.split("\n");
+        console.log(`📊 Content lines: ${lines.length}`);
+        console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);
+
+        // CRITICAL: Verify the content we're about to load actually belongs to this file
+        console.log("🔍 Pre-load verification:");
+        console.log(`   - Requested path: ${path}`);
+        console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
+        console.log(
+          `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`,
+        );
+        console.log(
+          `   - Content preview: ${contentToLoad.substring(0, 100)}...`,
+        );
+        console.log(`   - isSwitchingTabRef: ${isSwitchingTabRef.current}`);
+
+        // Flag already set earlier - just verify it's true
+        if (!isSwitchingTabRef.current) {
+          console.warn("⚠️ isSwitchingTabRef should be true but is false!");
+          isSwitchingTabRef.current = true;
         }
 
-        console.log("Successfully loaded content for:", path);
-      } catch (err) {
-        console.error("Error loading file content:", err);
+        setState((prevState) => ({
+          ...prevState,
+          language: detectedLanguage,
+          code: lines,
+        }));
+        return;
+      }
 
-        // TRY TO RE-GET HANDLE
-        if (isTauri()) {
-          // For Tauri, just try to read the file directly
-          try {
-            console.log("🔄 Attempting to re-read Tauri file...");
+      console.log(`⚠️ No cached content for ${path}, attempting to load...`);
 
-            let content;
+      // If we don't have content but have a handle, try to load it
+      if (tab.handle) {
+        try {
+          console.log("Loading content for tab:", path);
+
+          let content;
+
+          // Handle Tauri files
+          if (tab.handle.isTauri) {
             if (isImageFile(tab.name)) {
               content = null;
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-              content = await readTextFile(path);
+              content = await readTextFile(tab.handle.path);
+            }
+          } else {
+            // Handle web files
+            const permission = await tab.handle.queryPermission({
+              mode: "read",
+            });
+            if (permission !== "granted") {
+              await tab.handle.requestPermission({ mode: "read" });
             }
 
-            const handle = { path, isTauri: true };
+            const fileData = await tab.handle.getFile();
 
-            // Update tab with handle
-            const updatedTabs = openTabs.map((t) =>
-              t.path === path ? { ...t, handle } : t,
-            );
-            setOpenTabs(updatedTabs);
-            setFileHandles((prev) => ({ ...prev, [path]: handle }));
-            setFileContents((prev) => ({ ...prev, [path]: content }));
+            if (isImageFile(tab.name)) {
+              content = null; // Don't read images as text
+            } else {
+              content = await fileData.text();
+            }
+          }
 
-            if (content && activeTabRef.current === path) {
+          // Update file contents
+          setFileContents((prev) => ({
+            ...prev,
+            [path]: content,
+          }));
+
+          if (content !== null && content !== undefined) {
+            // Only update editor if this path is still the current tab
+            // Use activeTabRef to check the most current value
+            if (activeTabRef.current === path) {
               // Set flag to prevent auto-save trigger from tab switch
               isSwitchingTabRef.current = true;
 
@@ -1713,56 +1706,41 @@ const App = (props) => {
                 language: detectedLanguage,
                 code: content.split("\n"),
               }));
+            } else {
+              console.log(
+                `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`,
+              );
             }
-
-            console.log("✅ Successfully re-read Tauri file!");
-            return;
-          } catch (tauriErr) {
-            console.error("Failed to re-read Tauri file:", tauriErr);
           }
-        } else {
-          // Web mode - existing logic
-          try {
-            console.log(
-              "🔄 Attempting to re-fetch file handle from directory...",
-            );
-            const directoryHandle = await loadDirectoryHandle();
 
-            if (directoryHandle) {
-              // Get handle from directory structure
-              const parts = path.split("/");
-              let currentHandle = directoryHandle;
+          console.log("Successfully loaded content for:", path);
+        } catch (err) {
+          console.error("Error loading file content:", err);
 
-              for (let i = 0; i < parts.length - 1; i++) {
-                currentHandle = await currentHandle.getDirectoryHandle(
-                  parts[i],
-                );
-              }
+          // TRY TO RE-GET HANDLE
+          if (isTauri()) {
+            // For Tauri, just try to read the file directly
+            try {
+              console.log("🔄 Attempting to re-read Tauri file...");
 
-              const fileName = parts[parts.length - 1];
-              const fileHandle = await currentHandle.getFileHandle(fileName);
-
-              // Read file (skip for images)
-              const fileData = await fileHandle.getFile();
               let content;
-
               if (isImageFile(tab.name)) {
-                content = null; // Don't read images as text
+                content = null;
               } else {
-                content = await fileData.text();
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs",
+                );
+                content = await readTextFile(path);
               }
 
-              // Update tab with new handle
+              const handle = { path, isTauri: true };
+
+              // Update tab with handle
               const updatedTabs = openTabs.map((t) =>
-                t.path === path ? { ...t, handle: fileHandle } : t,
+                t.path === path ? { ...t, handle } : t,
               );
               setOpenTabs(updatedTabs);
-
-              // Save handle
-              await saveFileHandle(path, fileHandle);
-              setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
-
-              // Set content
+              setFileHandles((prev) => ({ ...prev, [path]: handle }));
               setFileContents((prev) => ({ ...prev, [path]: content }));
 
               if (content && activeTabRef.current === path) {
@@ -1776,29 +1754,119 @@ const App = (props) => {
                 }));
               }
 
-              console.log("✅ Successfully re-fetched and loaded file!");
+              console.log("✅ Successfully re-read Tauri file!");
               return;
+            } catch (tauriErr) {
+              console.error("Failed to re-read Tauri file:", tauriErr);
             }
-          } catch (refetchErr) {
-            console.error("Failed to re-fetch file:", refetchErr);
-          }
-        }
+          } else {
+            // Web mode - existing logic
+            try {
+              console.log(
+                "🔄 Attempting to re-fetch file handle from directory...",
+              );
+              const directoryHandle = await loadDirectoryHandle();
 
-        alert(
-          `Could not load file: ${err.message}. Try clicking it from the sidebar.`,
-        );
+              if (directoryHandle) {
+                // Get handle from directory structure
+                const parts = path.split("/");
+                let currentHandle = directoryHandle;
+
+                for (let i = 0; i < parts.length - 1; i++) {
+                  currentHandle = await currentHandle.getDirectoryHandle(
+                    parts[i],
+                  );
+                }
+
+                const fileName = parts[parts.length - 1];
+                const fileHandle = await currentHandle.getFileHandle(fileName);
+
+                // Read file (skip for images)
+                const fileData = await fileHandle.getFile();
+                let content;
+
+                if (isImageFile(tab.name)) {
+                  content = null; // Don't read images as text
+                } else {
+                  content = await fileData.text();
+                }
+
+                // Update tab with new handle
+                const updatedTabs = openTabs.map((t) =>
+                  t.path === path ? { ...t, handle: fileHandle } : t,
+                );
+                setOpenTabs(updatedTabs);
+
+                // Save handle
+                await saveFileHandle(path, fileHandle);
+                setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
+
+                // Set content
+                setFileContents((prev) => ({ ...prev, [path]: content }));
+
+                if (content && activeTabRef.current === path) {
+                  // Set flag to prevent auto-save trigger from tab switch
+                  isSwitchingTabRef.current = true;
+
+                  setState((prevState) => ({
+                    ...prevState,
+                    language: detectedLanguage,
+                    code: content.split("\n"),
+                  }));
+                }
+
+                console.log("✅ Successfully re-fetched and loaded file!");
+                return;
+              }
+            } catch (refetchErr) {
+              console.error("Failed to re-fetch file:", refetchErr);
+            }
+          }
+
+          alert(
+            `Could not load file: ${
+              err?.message || String(err) || "Unknown error"
+            }. Try clicking it from the sidebar.`,
+          );
+        }
+      } else {
+        // No handle available - user needs to click from sidebar
+        console.warn("No handle for tab:", path);
+        setState((prevState) => ({
+          ...prevState,
+          code: [
+            `// File not loaded. Click "${tab.name}" from the sidebar to reload it.`,
+          ],
+        }));
       }
-    } else {
-      // No handle available - user needs to click from sidebar
-      console.warn("No handle for tab:", path);
-      setState((prevState) => ({
-        ...prevState,
-        code: [
-          `// File not loaded. Click "${tab.name}" from the sidebar to reload it.`,
-        ],
-      }));
-    }
-  };
+    },
+    [
+      openTabs,
+      fileHandles,
+      activeTab,
+      setOpenTabs,
+      setFileContents,
+      setActiveTab,
+      setCurrentFile,
+      setState,
+      setFileHandles,
+    ],
+  );
+
+  // Listen for tab switch requests (e.g., from SearchPanel)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
+      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
+      switchTab(filePath).catch((err) => {
+        console.error(`❌ Error switching to tab ${filePath}:`, err);
+      });
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [switchTab]); // Only switchTab - it already includes openTabs in its useCallback dependencies
+
   // Mock function to fetch file content
   const fetchFileContent = async (path) => {
     if (path instanceof File) {
@@ -2217,7 +2285,10 @@ const App = (props) => {
       }
     } catch (err) {
       console.error("Error saving file:", err);
-      alert("Error saving file: " + err.message);
+      alert(
+        "Error saving file: " +
+          (err?.message || String(err) || "Unknown error"),
+      );
       return false;
     }
   };

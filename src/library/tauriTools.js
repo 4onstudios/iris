@@ -898,7 +898,10 @@ export const tauriTools = {
 
             return items;
           } catch (err) {
-            console.error(`❌ Error reading directory ${dir}:`, err.message);
+            console.error(
+              `❌ Error reading directory ${dir}:`,
+              err?.message || String(err) || "Unknown error",
+            );
             return [];
           }
         };

@@ -47,7 +47,7 @@ Use this when you need to:
       const definitions = await lspManager.getDefinition(
         filePath,
         line,
-        character
+        character,
       );
 
       if (
@@ -92,7 +92,7 @@ Use this when you need to:
       try {
         const fileContent = await fs.readFile(
           primaryLocation.filePath,
-          "utf-8"
+          "utf-8",
         );
         const lines = fileContent.split("\n");
 
@@ -102,7 +102,10 @@ Use this when you need to:
 
         context = lines.slice(startLine, endLine).join("\n");
       } catch (err) {
-        console.warn("Could not read definition context:", err.message);
+        console.warn(
+          "Could not read definition context:",
+          err?.message || String(err) || "Unknown error",
+        );
       }
 
       return {

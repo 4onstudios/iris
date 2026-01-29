@@ -49,15 +49,15 @@ export async function getWorkspaceInfo({
     try {
       const { stdout: branch } = await execAsync(
         "git rev-parse --abbrev-ref HEAD",
-        { cwd: absolutePath }
+        { cwd: absolutePath },
       );
       const { stdout: remote } = await execAsync(
         "git config --get remote.origin.url",
-        { cwd: absolutePath }
+        { cwd: absolutePath },
       );
       const { stdout: rootPath } = await execAsync(
         "git rev-parse --show-toplevel",
-        { cwd: absolutePath }
+        { cwd: absolutePath },
       );
 
       gitInfo = {
@@ -156,11 +156,11 @@ export async function getWorkspaceInfo({
         if (directoryTree) {
           const allFiles = findAllNodes(
             directoryTree,
-            (node) => node.type === "file"
+            (node) => node.type === "file",
           );
           const allDirs = findAllNodes(
             directoryTree,
-            (node) => node.type === "directory"
+            (node) => node.type === "directory",
           );
 
           treeStats = {
@@ -274,7 +274,10 @@ async function buildDirectoryTree(dirPath, maxDepth = 3) {
       }
     } catch (err) {
       // Skip directories we can't read (permissions, etc.)
-      console.error(`Cannot read directory ${currentPath}:`, err.message);
+      console.error(
+        `Cannot read directory ${currentPath}:`,
+        err?.message || String(err) || "Unknown error",
+      );
     }
   }
 
@@ -292,19 +295,19 @@ export const getWorkspaceInfoTool = {
       .string()
       .optional()
       .describe(
-        "Leave empty to use current workspace. Only provide an absolute path if you need a different workspace."
+        "Leave empty to use current workspace. Only provide an absolute path if you need a different workspace.",
       ),
     includeTree: z
       .boolean()
       .default(false)
       .describe(
-        "Whether to include the full directory tree structure (useful for understanding folder organization)"
+        "Whether to include the full directory tree structure (useful for understanding folder organization)",
       ),
     maxDepth: z
       .number()
       .default(3)
       .describe(
-        "Maximum depth for directory tree (only used if includeTree is true)"
+        "Maximum depth for directory tree (only used if includeTree is true)",
       ),
   }),
   execute: getWorkspaceInfo,

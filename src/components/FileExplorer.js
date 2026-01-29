@@ -523,7 +523,9 @@ const FileExplorer = () => {
           };
         } catch (readErr) {
           console.error("❌ Read failed:", readErr);
-          alert(`Error: ${readErr.message}`);
+          alert(
+            `Error: ${readErr?.message || String(readErr) || "Unknown error"}`,
+          );
           return;
         }
       } else if (fileHandleCache[file.path] instanceof File) {
@@ -689,12 +691,13 @@ const FileExplorer = () => {
       console.log("✅ Opened");
     } catch (err) {
       console.error("❌ Error:", err);
-      if (err.message.includes("not found") || err.message.includes("handle")) {
+      const errorMsg = err?.message || String(err) || "Unknown error";
+      if (errorMsg.includes("not found") || errorMsg.includes("handle")) {
         alert(
           `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`,
         );
       } else {
-        alert(`Error: ${err.message}`);
+        alert(`Error: ${errorMsg}`);
       }
     }
   };
@@ -732,7 +735,10 @@ const FileExplorer = () => {
         }
       } catch (err) {
         console.error("Error:", err);
-        alert("Error opening folder: " + err.message);
+        alert(
+          "Error opening folder: " +
+            (err?.message || String(err) || "Unknown error"),
+        );
       }
       return;
     }
@@ -779,7 +785,7 @@ const FileExplorer = () => {
     } catch (err) {
       if (err.name !== "AbortError") {
         console.error("Error:", err);
-        alert(`Error: ${err.message}`);
+        alert(`Error: ${err?.message || String(err) || "Unknown error"}`);
         if (folderInputRef.current) {
           folderInputRef.current.click();
         }

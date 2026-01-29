@@ -140,7 +140,13 @@ export const AgentProvider = ({ children }) => {
         // Update step status
         setSteps((prev) =>
           prev.map((s, idx) =>
-            idx === i ? { ...s, status: "error", error: err.message } : s,
+            idx === i
+              ? {
+                  ...s,
+                  status: "error",
+                  error: err?.message || String(err) || "Unknown error",
+                }
+              : s,
           ),
         );
 

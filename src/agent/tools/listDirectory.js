@@ -123,7 +123,10 @@ export async function listDirectory({
           }
         } catch (err) {
           // Skip directories we can't read
-          console.error(`Cannot read directory ${currentPath}:`, err.message);
+          console.error(
+            `Cannot read directory ${currentPath}:`,
+            err?.message || String(err) || "Unknown error",
+          );
         }
       }
 
