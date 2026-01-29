@@ -191,47 +191,6 @@ const App = (props) => {
     }
   }, [currentFile, cursorInfo, updateCurrentFile]);
 
-  /* Listen for diff tab open events */
-  useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
-      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
-
-      const { filePath, originalContent, modifiedContent, diffKey } = diffData;
-
-      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
-      const normalize = (str) =>
-        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
-
-      // CRITICAL: Check if the modified content matches the current file content
-      // This prevents showing diffs for already-accepted changes after app reload
-      const currentContent = fileContentsRef.current[filePath];
-
-      // If modified content matches current content, the changes were already accepted
-      if (
-        currentContent &&
-        normalize(modifiedContent) === normalize(currentContent)
-      ) {
-        console.log("⏭️ Changes already applied - skipping diff tab");
-        return;
-      }
-
-      // If original and modified are identical, no changes to show
-      if (normalize(originalContent) === normalize(modifiedContent)) {
-        console.log("⏭️ No changes detected - skipping diff tab");
-        return;
-      }
-
-      // Only mark as opened if we actually show the diff
-      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
-        globalOpenedDiffs.add(diffKey);
-      }
-
-      openDiffTab(diffData);
-    });
-
-    return () => unsubscribe();
-  }, []); // No dependencies needed - uses refs (fileContentsRef)
-
   /* Listen for close specific diff tab event */
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(
@@ -934,7 +893,11 @@ const App = (props) => {
           return;
         } catch (err) {
           console.error("❌ Error reloading file:", err);
-          alert(`Error loading file: ${err.message}`);
+          alert(
+            `Error loading file: ${
+              err?.message || String(err) || "Unknown error"
+            }`,
+          );
           return;
         }
       }
@@ -1157,6 +1120,47 @@ const App = (props) => {
     });
   };
 
+  /* Listen for diff tab open events */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
+      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
+
+      const { filePath, originalContent, modifiedContent, diffKey } = diffData;
+
+      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
+      const normalize = (str) =>
+        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+
+      // CRITICAL: Check if the modified content matches the current file content
+      // This prevents showing diffs for already-accepted changes after app reload
+      const currentContent = fileContentsRef.current[filePath];
+
+      // If modified content matches current content, the changes were already accepted
+      if (
+        currentContent &&
+        normalize(modifiedContent) === normalize(currentContent)
+      ) {
+        console.log("⏭️ Changes already applied - skipping diff tab");
+        return;
+      }
+
+      // If original and modified are identical, no changes to show
+      if (normalize(originalContent) === normalize(modifiedContent)) {
+        console.log("⏭️ No changes detected - skipping diff tab");
+        return;
+      }
+
+      // Only mark as opened if we actually show the diff
+      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
+        globalOpenedDiffs.add(diffKey);
+      }
+
+      openDiffTab(diffData);
+    });
+
+    return () => unsubscribe();
+  }, []); // No dependencies needed - uses refs (fileContentsRef)
+
   const handleAcceptChanges = async (filePath) => {
     const diffPath = `diff://${filePath}`;
     const diffData = diffTabs[diffPath];
@@ -1237,7 +1241,9 @@ const App = (props) => {
       } catch (err) {
         console.error("❌ Error saving accepted changes:", err);
         alert(
-          `Warning: Changes accepted but save failed: ${err.message}\nPlease save manually with Cmd+S`,
+          `Warning: Changes accepted but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nPlease save manually with Cmd+S`,
         );
       }
     } else {
@@ -1315,7 +1321,9 @@ const App = (props) => {
       } catch (err) {
         console.error("❌ Error saving reverted changes:", err);
         alert(
-          `Warning: Changes discarded in memory but save failed: ${err.message}\nFile may be out of sync with disk.`,
+          `Warning: Changes discarded in memory but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nFile may be out of sync with disk.`,
         );
       }
     }
@@ -1542,7 +1550,7 @@ const App = (props) => {
           console.error(`❌ Failed to open file: ${path}`, err);
           alert(
             `Failed to open file: ${path}. ${
-              err && err.message ? err.message : ""
+              err?.message || String(err) || "Unknown error"
             }`,
           );
           return;
@@ -1799,7 +1807,9 @@ const App = (props) => {
         }
 
         alert(
-          `Could not load file: ${err.message}. Try clicking it from the sidebar.`,
+          `Could not load file: ${
+            err?.message || String(err) || "Unknown error"
+          }. Try clicking it from the sidebar.`,
         );
       }
     } else {
@@ -2246,7 +2256,10 @@ const App = (props) => {
       }
     } catch (err) {
       console.error("Error saving file:", err);
-      alert("Error saving file: " + err.message);
+      alert(
+        "Error saving file: " +
+          (err?.message || String(err) || "Unknown error"),
+      );
       return false;
     }
   };

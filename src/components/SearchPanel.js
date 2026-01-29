@@ -254,7 +254,19 @@ const SearchPanel = () => {
                 <div key={file} className="search-file-group">
                   <div
                     className="search-file-header"
+                    role="button"
+                    tabIndex={0}
                     onClick={() => toggleFile(file)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        toggleFile(file);
+                      }
+                    }}
+                    aria-expanded={expandedFiles.has(file)}
+                    aria-label={`${
+                      expandedFiles.has(file) ? "Collapse" : "Expand"
+                    } file ${getFileName(file)} with ${matches.length} matches`}
                   >
                     <span className="search-file-icon">
                       {expandedFiles.has(file) ? "▼" : "▶"}
@@ -270,7 +282,18 @@ const SearchPanel = () => {
                         <div
                           key={`${file}:${match.line}`}
                           className="search-match"
+                          role="button"
+                          tabIndex={0}
                           onClick={() => openFile(file, match.line)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              openFile(file, match.line);
+                            }
+                          }}
+                          aria-label={`Go to line ${
+                            match.line
+                          } in ${getFileName(file)}: ${match.content.trim()}`}
                         >
                           <span className="search-match-line">
                             {match.line}

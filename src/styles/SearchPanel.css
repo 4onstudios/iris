@@ -24,20 +24,6 @@
   margin-left: 10px;
 }
 
-.search-other {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 16px;
-}
-
-.search-toggle-replace:hover {
-  background: var(--background-hover);
-}
-
 .search-inputs {
   padding: 8px 8px;
   border-bottom: 1px solid var(--border-color);
@@ -148,6 +134,12 @@
   background: var(--background-hover);
 }
 
+.search-file-header:focus {
+  background: var(--background-hover);
+  outline: 2px solid var(--accent-color, #007acc);
+  outline-offset: -1px;
+}
+
 .search-file-icon {
   color: var(--text-secondary);
   font-size: 10px;
@@ -185,6 +177,12 @@
 
 .search-match:hover {
   background: var(--background-hover);
+}
+
+.search-match:focus {
+  background: var(--background-hover);
+  outline: 2px solid var(--accent-color, #007acc);
+  outline-offset: -1px;
 }
 
 .search-match-line {

@@ -163,7 +163,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         // Only save non-loading messages to avoid saving incomplete states
         // CRITICAL: Remove toolResults to prevent diff tabs from reappearing on reload
         const messagesToSave = messages
-          .filter((m) => !m.isLoading)
+          .filter((m) => {
+            // Filter out loading messages
+            if (m.isLoading) return false;
+
+            // Filter out messages with embedded tool result content that shouldn't persist
+            const content = m.message || m.content || "";
+            if (content.includes("Tool execution results:")) return false;
+            if (
+              content.includes("_Executing") &&
+              content.includes("tool(s)..._")
+            )
+              return false;
+
+            return true;
+          })
           .map((m) => {
             const { toolResults, ...rest } = m;
             return rest; // Save everything except toolResults

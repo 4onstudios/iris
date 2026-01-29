@@ -38,25 +38,37 @@ pub fn search_files(
     let cwd_path = Path::new(&cwd);
     let search_lower = search_text.to_lowercase();
 
-    // Validate regex patterns upfront (consistent with JavaScript validation)
-    if regex {
-        let pattern = if case_sensitive {
-            search_text.clone()
+    // Helper function to build pattern string - ensures consistency between validation and usage
+    let build_regex_pattern = |text: &str, case_sens: bool| -> String {
+        if case_sens {
+            text.to_string()
         } else {
-            format!("(?i){}", search_text)
-        };
-        Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?;
-    }
+            format!("(?i){}", text)
+        }
+    };
 
-    // Validate whole-word regex pattern
-    if whole_word && !regex {
-        let pattern = if case_sensitive {
-            format!(r"\b{}\b", regex::escape(&search_text))
+    let build_whole_word_pattern = |text: &str, case_sens: bool| -> String {
+        if case_sens {
+            format!(r"\b{}\b", regex::escape(text))
         } else {
-            format!(r"(?i)\b{}\b", regex::escape(&search_text))
-        };
-        Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?;
-    }
+            format!(r"(?i)\b{}\b", regex::escape(text))
+        }
+    };
+
+    // Compile regex patterns ONCE upfront - validates and creates reusable patterns
+    let regex_pattern: Option<Regex> = if regex {
+        let pattern = build_regex_pattern(&search_text, case_sensitive);
+        Some(Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?)
+    } else {
+        None
+    };
+
+    let whole_word_pattern: Option<Regex> = if whole_word && !regex {
+        let pattern = build_whole_word_pattern(&search_text, case_sensitive);
+        Some(Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?)
+    } else {
+        None
+    };
 
     for entry in WalkDir::new(&cwd)
         .follow_links(false)
@@ -95,30 +107,7 @@ pub fn search_files(
         if let Ok(content) = fs::read_to_string(path) {
             let mut matches = Vec::new();
 
-            // Pre-compile regex patterns once per file for better performance
-            // (Already validated, so unwrap is safe)
-            let regex_pattern = if regex {
-                let pattern = if case_sensitive {
-                    search_text.clone()
-                } else {
-                    format!("(?i){}", search_text)
-                };
-                Some(Regex::new(&pattern).unwrap())
-            } else {
-                None
-            };
-
-            let whole_word_pattern = if whole_word && !regex {
-                let pattern = if case_sensitive {
-                    format!(r"\b{}\b", regex::escape(&search_text))
-                } else {
-                    format!(r"(?i)\b{}\b", regex::escape(&search_text))
-                };
-                Some(Regex::new(&pattern).unwrap())
-            } else {
-                None
-            };
-
+            // Use pre-compiled patterns from upfront validation (no per-file recompilation)
             for (line_num, line) in content.lines().enumerate() {
                 let found = if let Some(ref re) = regex_pattern {
                     re.is_match(line)
