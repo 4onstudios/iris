@@ -13,7 +13,7 @@ const SearchPanel = () => {
   const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [regexError, setRegexError] = useState(null);
   const requestIdRef = useRef(0); // Track request IDs to prevent race conditions
-  const openFileCleanupRef = useRef(null); // Track openFile cleanup to prevent memory leaks
+  const openFileCleanupRef = useRef(null); // Track active openFile cleanup (subscriptions/timeouts)
 
   const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
