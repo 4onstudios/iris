@@ -104,6 +104,7 @@ const SearchPanel = () => {
       } else {
         setResults([]);
         setRegexError(null);
+        setIsSearching(false); // Clear searching indicator when query is cleared
       }
     }, 300);
 
@@ -205,6 +206,7 @@ const SearchPanel = () => {
               onClick={() => setCaseSensitive(!caseSensitive)}
               title="Match Case"
               aria-label="Match Case"
+              aria-pressed={caseSensitive}
             >
               Aa
             </button>
@@ -213,6 +215,7 @@ const SearchPanel = () => {
               onClick={() => setWholeWord(!wholeWord)}
               title="Match Whole Word Only"
               aria-label="Match Whole Word Only"
+              aria-pressed={wholeWord}
             >
               ab
             </button>
@@ -221,6 +224,7 @@ const SearchPanel = () => {
               onClick={() => setUseRegex(!useRegex)}
               title="Use Regular Expression"
               aria-label="Use Regular Expression"
+              aria-pressed={useRegex}
             >
               .*
             </button>
