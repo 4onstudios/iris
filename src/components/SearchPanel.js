@@ -108,7 +108,8 @@ const SearchPanel = () => {
     }, 300);
 
     return () => clearTimeout(timer);
-    // performSearch not in deps - already covered by its dependencies
+    // Intentionally omit performSearch: it's memoized with useCallback using
+    // the same dependencies, so including it here would be redundant.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, caseSensitive, wholeWord, useRegex]);
 
