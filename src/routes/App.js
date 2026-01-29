@@ -1548,7 +1548,7 @@ const App = (props) => {
           return;
         } catch (err) {
           console.error(`❌ Failed to open file: ${path}`, err);
-          alert(`Failed to open file: ${path}`);
+          alert(`Failed to open file: ${path}. ${err && err.message ? err.message : ""}`);
           return;
         }
       } else {
