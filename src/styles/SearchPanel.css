@@ -32,7 +32,7 @@
 .search-input-wrapper {
   position: relative;
   margin-bottom: 8px;
-  padding: 0px 4px 0px 4px;
+  padding: 0 4px;
 }
 
 .search-input-wrapper:last-child {
@@ -78,6 +78,12 @@
 
 .search-option:hover {
   background: var(--background-hover);
+}
+
+.search-option:focus {
+  background: var(--background-hover);
+  outline: 2px solid var(--accent-color, #007acc);
+  outline-offset: 1px;
 }
 
 .search-option.active {

@@ -167,14 +167,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             // Filter out loading messages
             if (m.isLoading) return false;
 
-            // Filter out messages with embedded tool result content that shouldn't persist
-            const content = m.message || m.content || "";
-            if (content.includes("Tool execution results:")) return false;
-            if (
-              content.includes("_Executing") &&
-              content.includes("tool(s)..._")
-            )
-              return false;
+            // Filter out temporary messages (tool execution indicators, results)
+            if (m.isTemporary) return false;
 
             return true;
           })
@@ -1519,6 +1513,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             isUserSubmitted: false,
             isComplete: false,
             isLoading: true,
+            isTemporary: true, // Don't persist loading indicators
             toolResults,
           },
         ]);
