@@ -1503,12 +1503,62 @@ const App = (props) => {
     console.log(`🔄 switchTab called with path: "${path}"`);
     const tab = openTabs.find((t) => t.path === path);
     if (!tab) {
-      console.error(`❌ Tab not found for path: "${path}"`);
       console.log(
-        "Available tabs:",
-        openTabs.map((t) => t.path),
+        `⚠️ Tab not found for path: "${path}", attempting to open file...`,
       );
-      return;
+
+      // Try to open the file (for search results from unopened files in Tauri mode)
+      if (isTauri()) {
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          const fileName = path.split(/[/\\]/).pop();
+          const fileContent = await readTextFile(path);
+
+          // Create a new tab for this file
+          const newTab = {
+            name: fileName,
+            path: path,
+            handle: { isTauri: true, path: path },
+          };
+
+          // Add to open tabs
+          setOpenTabs((prev) => [...prev, newTab]);
+
+          // Set file contents
+          setFileContents((prev) => ({
+            ...prev,
+            [path]: fileContent,
+          }));
+
+          // Set as current file
+          setActiveTab(path);
+          setCurrentFile(newTab);
+          activeTabRef.current = path;
+          currentFileRef.current = newTab;
+
+          // Detect language and update editor
+          const detectedLanguage = detectLanguageFromFilename(fileName);
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+            code: fileContent.split("\n"),
+          }));
+
+          console.log(`✅ Successfully opened file: ${path}`);
+          return;
+        } catch (err) {
+          console.error(`❌ Failed to open file: ${path}`, err);
+          alert(`Failed to open file: ${path}`);
+          return;
+        }
+      } else {
+        console.error(`❌ Tab not found and not in Tauri mode: "${path}"`);
+        console.log(
+          "Available tabs:",
+          openTabs.map((t) => t.path),
+        );
+        return;
+      }
     }
 
     console.log(`✅ Found tab: ${tab.name}`);

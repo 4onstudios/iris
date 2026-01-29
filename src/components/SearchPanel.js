@@ -194,6 +194,7 @@ const SearchPanel = () => {
               className={`search-option ${caseSensitive ? "active" : ""}`}
               onClick={() => setCaseSensitive(!caseSensitive)}
               title="Match Case"
+              aria-label="Match Case"
             >
               Aa
             </button>
@@ -201,6 +202,7 @@ const SearchPanel = () => {
               className={`search-option ${wholeWord ? "active" : ""}`}
               onClick={() => setWholeWord(!wholeWord)}
               title="Match Whole Word"
+              aria-label="Match Whole Word"
             >
               ab
             </button>
@@ -208,6 +210,7 @@ const SearchPanel = () => {
               className={`search-option ${useRegex ? "active" : ""}`}
               onClick={() => setUseRegex(!useRegex)}
               title="Use Regular Expression"
+              aria-label="Use Regular Expression"
             >
               .*
             </button>
@@ -254,9 +257,9 @@ const SearchPanel = () => {
                   </div>
                   {expandedFiles.has(file) && (
                     <div className="search-matches">
-                      {matches.map((match, idx) => (
+                      {matches.map((match) => (
                         <div
-                          key={idx}
+                          key={`${file}:${match.line}`}
                           className="search-match"
                           onClick={() => openFile(file, match.line)}
                         >
