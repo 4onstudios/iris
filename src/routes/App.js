@@ -1152,19 +1152,6 @@ const App = (props) => {
       const normalize = (str) =>
         str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
 
-      // CRITICAL: Check if the modified content matches the current file content
-      // This prevents showing diffs for already-accepted changes after app reload
-      const currentContent = fileContentsRef.current[filePath];
-
-      // If modified content matches current content, the changes were already accepted
-      if (
-        currentContent &&
-        normalize(modifiedContent) === normalize(currentContent)
-      ) {
-        console.log("⏭️ Changes already applied - skipping diff tab");
-        return;
-      }
-
       // If original and modified are identical, no changes to show
       if (normalize(originalContent) === normalize(modifiedContent)) {
         console.log("⏭️ No changes detected - skipping diff tab");
