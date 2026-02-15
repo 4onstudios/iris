@@ -180,14 +180,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         // Last 10 contexts only
         contextInfo += `- ${ctx.id}: ${ctx.preview}...\n`;
       }
-      contextInfo += `\n_Use this accumulated knowledge to build upon previous work._\n`;
+      contextInfo +=
+        "\n_Use this accumulated knowledge to build upon previous work._\n";
     }
 
     // Add safety check for filesInContext
     const safeFilesInContext = filesInContext || [];
 
     if (safeFilesInContext.length > 0) {
-      contextInfo += `\n\n**Files in Context:**`;
+      contextInfo += "\n\n**Files in Context:**";
 
       // Check if files already have content (from web workspace)
       const filesHaveContent = safeFilesInContext.some(
@@ -205,7 +206,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           } else if (file.error) {
             contextInfo += `*Error reading file: ${file.error}*\n`;
           } else {
-            contextInfo += `*Content not available*\n`;
+            contextInfo += "*Content not available*\n";
           }
         }
       } else if (!isWebWorkspace) {
@@ -231,7 +232,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         contextInfo += `\n${safeFilesInContext
           .map((f) => `- ${f.name}: ${f.path}`)
           .join("\n")}`;
-        contextInfo += `\n\n**Note:** File contents should be provided by the user or requested through the interface.`;
+        contextInfo +=
+          "\n\n**Note:** File contents should be provided by the user or requested through the interface.";
       }
     }
 
@@ -257,7 +259,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
       // If tool results were just provided, explicitly ask for a response
       if (hasToolResults) {
-        prompt += `\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.`;
+        prompt +=
+          "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
       }
     } else {
       prompt = `${message}${contextInfo}`;
@@ -354,11 +357,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               }
               console.log(`  Tool result name: ${item.toolName}`);
               console.log(
-                `  Tool result raw item:`,
+                "  Tool result raw item:",
                 JSON.stringify(item, null, 2),
               );
-              console.log(`  Tool result value:`, toolResult);
-              console.log(`  Tool args:`, args);
+              console.log("  Tool result value:", toolResult);
+              console.log("  Tool args:", args);
               executedToolResults.push({
                 name: item.toolName,
                 args: args,
