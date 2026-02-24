@@ -10,7 +10,7 @@ module.exports = {
       jsx: true,
       js: true,
     },
-    ecmaVersion: 12,
+    ecmaVersion: "latest",
     sourceType: "module",
   },
   plugins: ["react", "react-hooks"],
