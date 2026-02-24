@@ -3,7 +3,7 @@ name: code-review
 description: Reviews code for quality, style, and potential issues
 metadata:
   author: osim-uka
-  version: "1.5.0"
+  version: "1.0.0"
 compatibility: Designed for code review tasks, but can be adapted for general code analysis
 ---
 
