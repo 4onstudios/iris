@@ -124,7 +124,7 @@ router.post("/chat", async (req, res) => {
     }
 
     // Create agent with selected model and workspace path
-    const agent = createCodingAgent(modelId, workspacePath);
+    const agent = await createCodingAgent(modelId, workspacePath);
 
     // Build context from files
     let contextInfo = `

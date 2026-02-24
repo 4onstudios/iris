@@ -5,7 +5,6 @@ import { google } from "@ai-sdk/google";
 import path from "path";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
-// import { fastembed } from '@mastra/fastembed';
 
 // MY TOOLS
 import readFileTool from "./tools/readFile.js";
@@ -37,6 +36,8 @@ import getCodeContextTool from "./tools/getCodeContext.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 import { executeToolWithRecovery } from "./utils/errorRecovery.js";
+//for skills to be called by the workspace
+import { Workspace, LocalFilesystem } from '@mastra/core/workspace';
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -69,11 +70,22 @@ const getModel = (modelId) => {
   return openai(modelId);
 };
 
-export const createCodingAgent = (
+export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath = null,
   options = {},
 ) => {
+  //creating and initializing workspace
+  const workspace = new Workspace({
+    filesystem: new LocalFilesystem({ basePath: workspacePath || process.cwd() }),
+    skills: [path.join(workspacePath || process.cwd(), 'src/skills')],
+    bm25: true,
+  });
+
+  await workspace.init();
+  console.log("Workspace initialized, skills path:", workspace);
+
+
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
     ...getWorkspaceInfoTool,
@@ -371,6 +383,14 @@ You have access to a complete development toolkit:
   - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
   - Provides intelligent code context without re-reading files
 </project_understanding>
+
+<available_skills>
+  <skill>
+    <n>code-review</n>
+    <description>Reviews code for quality...</description>
+    <location>/path/to/skills/code-review/SKILL.md</location>
+  </skill>
+</available_skills>
 
 <code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
 • \`getTypeInfo\` - Get type information at a specific position
@@ -1066,7 +1086,7 @@ User: "Fix the error in server.js"
 `,
 
     model: getModel(modelId),
-
+    workspace,
     tools: {
       readFile: wrappedReadFile,
       searchFiles: wrappedSearchFiles,
@@ -1100,24 +1120,24 @@ User: "Fix the error in server.js"
     // Add memory for conversation context
     memory: options.enableMemory
       ? new Memory({
-          processors: [
-            new TokenLimiterProcessor(127000), // Limit to ~127k tokens
-          ],
-          storage: new LibSQLStore({
-            id: options.storageId || "custom-coding-agent-storage",
-            url: options.dbUrl || "file:./mastra.db",
-          }),
-          options: {
-            threads: { generateTitle: true },
-            semanticRecall: true,
-            workingMemory: { enabled: true },
-          },
-          // embedder: fastembed,
-          vector: new LibSQLVector({
-            id: options.vectorId || "custom-coding-agent-vector",
-            connectionUrl: options.dbUrl || "file:./mastra.db",
-          }),
-        })
+        processors: [
+          new TokenLimiterProcessor(127000), // Limit to ~127k tokens
+        ],
+        storage: new LibSQLStore({
+          id: options.storageId || "custom-coding-agent-storage",
+          url: options.dbUrl || "file:./mastra.db",
+        }),
+        options: {
+          threads: { generateTitle: true },
+          semanticRecall: true,
+          workingMemory: { enabled: true },
+        },
+        // embedder: fastembed,
+        vector: new LibSQLVector({
+          id: options.vectorId || "custom-coding-agent-vector",
+          connectionUrl: options.dbUrl || "file:./mastra.db",
+        }),
+      })
       : undefined,
 
     // Default configuration
@@ -1126,6 +1146,7 @@ User: "Fix the error in server.js"
       toolChoice: options.toolChoice || "auto",
       ...options.defaultOptions,
     },
+
   });
 };
 
