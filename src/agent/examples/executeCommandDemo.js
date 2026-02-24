@@ -12,7 +12,7 @@
 import { createCodingAgent } from "../index.js";
 
 async function demonstrateExecuteCommand() {
-  const agent = createCodingAgent("gpt-4o", process.cwd());
+  const agent = await createCodingAgent("gpt-4o", process.cwd());
 
   console.log("🚀 Agent Terminal & System Integration Demo\n");
 

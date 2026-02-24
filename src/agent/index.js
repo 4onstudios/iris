@@ -1,5 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
+import fs from "fs/promises";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import path from "path";
@@ -37,7 +38,7 @@ import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 import { executeToolWithRecovery } from "./utils/errorRecovery.js";
 //for skills to be called by the workspace
-import { Workspace, LocalFilesystem } from '@mastra/core/workspace';
+import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -75,16 +76,72 @@ export const createCodingAgent = async (
   workspacePath = null,
   options = {},
 ) => {
-  //creating and initializing workspace
-  const workspace = new Workspace({
-    filesystem: new LocalFilesystem({ basePath: workspacePath || process.cwd() }),
-    skills: [path.join(workspacePath || process.cwd(), 'src/skills')],
-    bm25: true,
-  });
+  // Skip filesystem workspace init for virtual/web paths (e.g. /workspace/*)
+  // that don't exist on the server's filesystem. Skills indexing is a no-op for
+  // those sessions; the web client provides its own file context instead.
+  const isVirtualPath =
+    workspacePath && workspacePath.startsWith("/workspace/");
+  const basePath = workspacePath || process.cwd();
 
-  await workspace.init();
-  console.log("Workspace initialized, skills path:", workspace);
+  // Dynamically enumerate skills from src/skills/* so the prompt stays accurate
+  // as skills are added or removed, without manual updates.
+  const skillsDir = isVirtualPath ? null : path.join(basePath, "src/skills");
+  let availableSkillsBlock = "";
+  if (skillsDir) {
+    try {
+      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
+      const skills = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
+        try {
+          const content = await fs.readFile(skillMdPath, "utf8");
+          const nameMatch = content.match(/^name:\s*(.+)$/m);
+          const descMatch = content.match(/^description:\s*(.+)$/m);
+          const name = nameMatch ? nameMatch[1].trim() : entry.name;
+          const description = descMatch
+            ? descMatch[1].trim()
+            : "No description available";
+          skills.push({ name, description, location: skillMdPath });
+        } catch {
+          // skip skill if SKILL.md is unreadable
+        }
+      }
+      if (skills.length > 0) {
+        availableSkillsBlock = [
+          "<available_skills>",
+          ...skills.map(
+            (s) =>
+              `  <skill>\n    <n>${s.name}</n>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
+          ),
+          "</available_skills>",
+        ].join("\n");
+      }
+    } catch {
+      // skills directory does not exist — leave block empty
+    }
+  }
 
+  if (!isVirtualPath) {
+    try {
+      const workspace = new Workspace({
+        filesystem: new LocalFilesystem({ basePath }),
+        skills: [path.join(basePath, "src/skills")],
+        bm25: true,
+      });
+      await workspace.init();
+      console.log("Workspace initialized, skills path:", workspace);
+    } catch (err) {
+      console.warn(
+        "⚠️ Workspace init failed, continuing without skills indexing:",
+        err.message,
+      );
+    }
+  } else {
+    console.log(
+      "⚠️ Virtual/web workspace detected — skipping filesystem initialization",
+    );
+  }
 
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
@@ -384,13 +441,7 @@ You have access to a complete development toolkit:
   - Provides intelligent code context without re-reading files
 </project_understanding>
 
-<available_skills>
-  <skill>
-    <n>code-review</n>
-    <description>Reviews code for quality...</description>
-    <location>/path/to/skills/code-review/SKILL.md</location>
-  </skill>
-</available_skills>
+${availableSkillsBlock}
 
 <code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
 • \`getTypeInfo\` - Get type information at a specific position
@@ -1120,24 +1171,24 @@ User: "Fix the error in server.js"
     // Add memory for conversation context
     memory: options.enableMemory
       ? new Memory({
-        processors: [
-          new TokenLimiterProcessor(127000), // Limit to ~127k tokens
-        ],
-        storage: new LibSQLStore({
-          id: options.storageId || "custom-coding-agent-storage",
-          url: options.dbUrl || "file:./mastra.db",
-        }),
-        options: {
-          threads: { generateTitle: true },
-          semanticRecall: true,
-          workingMemory: { enabled: true },
-        },
-        // embedder: fastembed,
-        vector: new LibSQLVector({
-          id: options.vectorId || "custom-coding-agent-vector",
-          connectionUrl: options.dbUrl || "file:./mastra.db",
-        }),
-      })
+          processors: [
+            new TokenLimiterProcessor(127000), // Limit to ~127k tokens
+          ],
+          storage: new LibSQLStore({
+            id: options.storageId || "custom-coding-agent-storage",
+            url: options.dbUrl || "file:./mastra.db",
+          }),
+          options: {
+            threads: { generateTitle: true },
+            semanticRecall: true,
+            workingMemory: { enabled: true },
+          },
+          // embedder: fastembed,
+          vector: new LibSQLVector({
+            id: options.vectorId || "custom-coding-agent-vector",
+            connectionUrl: options.dbUrl || "file:./mastra.db",
+          }),
+        })
       : undefined,
 
     // Default configuration
@@ -1146,9 +1197,8 @@ User: "Fix the error in server.js"
       toolChoice: options.toolChoice || "auto",
       ...options.defaultOptions,
     },
-
   });
 };
 
 // Export a default instance for quick usage
-export const codingAgent = createCodingAgent();
+export const codingAgent = await createCodingAgent();

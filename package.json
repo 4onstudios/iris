@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=14.18.2"
+    "node": ">=22.13.0"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^2.0.53",
@@ -45,7 +45,6 @@
     "diff": "^5.1.0",
     "framer-motion": "^5.3.3",
     "glob": "^13.0.0",
-    "mastra": "^0.18.5",
     "mixpanel-browser": "^2.45.0",
     "pyright": "^1.1.407",
     "react": "^16.13.0",
