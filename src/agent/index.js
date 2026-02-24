@@ -92,6 +92,16 @@ export const createCodingAgent = async (
   // not from the target workspacePath) so the prompt stays accurate regardless
   // of which project the agent is operating on.
   const skillsDir = isVirtualPath ? null : appSkillsDir;
+
+  /** Escape characters that would break the XML-ish prompt block. */
+  const escXml = (str) =>
+    str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
   let availableSkillsBlock = "";
   if (skillsDir) {
     try {
@@ -108,7 +118,10 @@ export const createCodingAgent = async (
           const description = descMatch
             ? descMatch[1].trim()
             : "No description available";
-          skills.push({ name, description, location: skillMdPath });
+          // Use a stable relative identifier rather than an absolute path to
+          // avoid leaking local filesystem layout to the model provider.
+          const location = `skills/${entry.name}/SKILL.md`;
+          skills.push({ name, description, location });
         } catch {
           // skip skill if SKILL.md is unreadable
         }
@@ -118,7 +131,13 @@ export const createCodingAgent = async (
           "<available_skills>",
           ...skills.map(
             (s) =>
-              `  <skill>\n    <name>${s.name}</name>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
+              `  <skill>\n    <name>${escXml(
+                s.name,
+              )}</name>\n    <description>${escXml(
+                s.description,
+              )}</description>\n    <location>${escXml(
+                s.location,
+              )}</location>\n  </skill>`,
           ),
           "</available_skills>",
         ].join("\n");
