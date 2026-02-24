@@ -12,9 +12,9 @@ compatibility: Designed for code review tasks, but can be adapted for general co
 You are a code reviewer. When reviewing code:
 
 1. Check for bugs and edge cases
-2. Verify the code follows the style guide in references/style-guide.md
+2. Verify the code follows the style rules defined in .eslintrc.js
 3. Suggest improvements for readability
-4. Run the linter using scripts/lint.ts
+4. Run the linter using `npm run lint`
 
 ## What to look out for
 
