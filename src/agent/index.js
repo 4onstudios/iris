@@ -1,8 +1,8 @@
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
-import fs from "fs/promises";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
+import fs from "fs/promises";
 import path from "path";
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
@@ -112,7 +112,7 @@ export const createCodingAgent = async (
           "<available_skills>",
           ...skills.map(
             (s) =>
-              `  <skill>\n    <n>${s.name}</n>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
+              `  <skill>\n    <name>${s.name}</name>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
           ),
           "</available_skills>",
         ].join("\n");
@@ -132,7 +132,10 @@ export const createCodingAgent = async (
         bm25: true,
       });
       await workspace.init();
-      console.log("Workspace initialized, skills path:", workspace);
+      console.log(
+        "Workspace initialized with skills from:",
+        path.join(basePath, "src/skills"),
+      );
     } catch (err) {
       console.warn(
         "⚠️ Workspace init failed, continuing without skills indexing:",
