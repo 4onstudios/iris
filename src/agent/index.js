@@ -120,7 +120,7 @@ export const createCodingAgent = async (
             : "No description available";
           // Use a stable relative identifier rather than an absolute path to
           // avoid leaking local filesystem layout to the model provider.
-          const location = `skills/${entry.name}/SKILL.md`;
+          const location = `src/skills/${entry.name}/SKILL.md`;
           skills.push({ name, description, location });
         } catch {
           // skip skill if SKILL.md is unreadable

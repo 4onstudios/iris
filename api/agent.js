@@ -13,6 +13,20 @@ const router = express.Router();
 // Cache environment snapshots per workspace to avoid regenerating
 const envSnapshotCache = new Map();
 
+// Cache agent instances keyed by "modelId:workspacePath" to avoid repeating
+// filesystem I/O (skills enumeration, workspace.init) on every request.
+const agentCache = new Map();
+
+async function getOrCreateAgent(modelId, workspacePath) {
+  const key = `${modelId}:${workspacePath}`;
+  if (agentCache.has(key)) {
+    return agentCache.get(key);
+  }
+  const agent = await createCodingAgent(modelId, workspacePath);
+  agentCache.set(key, agent);
+  return agent;
+}
+
 /**
  * Format directory tree for display
  */
@@ -123,8 +137,8 @@ router.post("/chat", async (req, res) => {
       }
     }
 
-    // Create agent with selected model and workspace path
-    const agent = await createCodingAgent(modelId, workspacePath);
+    // Get or create agent for this model/workspace combination
+    const agent = await getOrCreateAgent(modelId, workspacePath);
 
     // Build context from files
     let contextInfo = `
