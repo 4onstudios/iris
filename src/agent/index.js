@@ -130,7 +130,10 @@ export const createCodingAgent = async (
         bm25: true,
       });
       await workspace.init();
-      console.log("Workspace initialized, skills path:", workspace);
+      console.log(
+        "Workspace initialized with skills from:",
+        path.join(basePath, "src/skills"),
+      );
     } catch (err) {
       console.warn(
         "⚠️ Workspace init failed, continuing without skills indexing:",
