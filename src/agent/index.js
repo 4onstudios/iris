@@ -112,7 +112,7 @@ export const createCodingAgent = async (
           "<available_skills>",
           ...skills.map(
             (s) =>
-              `  <skill>\n    <n>${s.name}</n>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
+              `  <skill>\n    <name>${s.name}</name>\n    <description>${s.description}</description>\n    <location>${s.location}</location>\n  </skill>`,
           ),
           "</available_skills>",
         ].join("\n");
