@@ -4,6 +4,11 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import fs from "fs/promises";
 import path from "path";
+import { fileURLToPath } from "url";
+
+// Resolve iris's own skills directory relative to this module so it works
+// regardless of what workspacePath the caller passes in.
+const appSkillsDir = fileURLToPath(new URL("../skills", import.meta.url));
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 
@@ -83,9 +88,10 @@ export const createCodingAgent = async (
     workspacePath && workspacePath.startsWith("/workspace/");
   const basePath = workspacePath || process.cwd();
 
-  // Dynamically enumerate skills from src/skills/* so the prompt stays accurate
-  // as skills are added or removed, without manual updates.
-  const skillsDir = isVirtualPath ? null : path.join(basePath, "src/skills");
+  // Dynamically enumerate iris's own bundled skills (resolved from this module,
+  // not from the target workspacePath) so the prompt stays accurate regardless
+  // of which project the agent is operating on.
+  const skillsDir = isVirtualPath ? null : appSkillsDir;
   let availableSkillsBlock = "";
   if (skillsDir) {
     try {
@@ -128,7 +134,7 @@ export const createCodingAgent = async (
     try {
       workspace = new Workspace({
         filesystem: new LocalFilesystem({ basePath }),
-        skills: [path.join(basePath, "src/skills")],
+        skills: [appSkillsDir],
         bm25: true,
       });
       await workspace.init();
