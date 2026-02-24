@@ -122,9 +122,11 @@ export const createCodingAgent = async (
     }
   }
 
+  let workspace;
+
   if (!isVirtualPath) {
     try {
-      const workspace = new Workspace({
+      workspace = new Workspace({
         filesystem: new LocalFilesystem({ basePath }),
         skills: [path.join(basePath, "src/skills")],
         bm25: true,
