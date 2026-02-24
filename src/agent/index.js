@@ -157,10 +157,7 @@ export const createCodingAgent = async (
         bm25: true,
       });
       await workspace.init();
-      console.log(
-        "Workspace initialized with skills from:",
-        path.join(basePath, "src/skills"),
-      );
+      console.log("Workspace initialized with skills from:", appSkillsDir);
     } catch (err) {
       console.warn(
         "⚠️ Workspace init failed, continuing without skills indexing:",
@@ -1167,7 +1164,9 @@ User: "Fix the error in server.js"
 `,
 
     model: getModel(modelId),
-    workspace,
+    // workspace is undefined for virtual/web paths or when init fails;
+    // @mastra/core Agent safely skips workspace features when not provided.
+    workspace: workspace ?? null,
     tools: {
       readFile: wrappedReadFile,
       searchFiles: wrappedSearchFiles,
@@ -1230,5 +1229,6 @@ User: "Fix the error in server.js"
   });
 };
 
-// Export a default instance for quick usage
-export const codingAgent = await createCodingAgent();
+// createCodingAgent is the primary export. Callers should await it explicitly
+// rather than relying on a pre-initialized instance, to ensure environment
+// variables and database connections are ready before the agent is created.
