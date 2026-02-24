@@ -2,10 +2,15 @@ import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
+import fs from "fs/promises";
 import path from "path";
+import { fileURLToPath } from "url";
+
+// Resolve iris's own skills directory relative to this module so it works
+// regardless of what workspacePath the caller passes in.
+const appSkillsDir = fileURLToPath(new URL("../skills", import.meta.url));
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
-// import { fastembed } from '@mastra/fastembed';
 
 // MY TOOLS
 import readFileTool from "./tools/readFile.js";
@@ -37,6 +42,8 @@ import getCodeContextTool from "./tools/getCodeContext.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 import { executeToolWithRecovery } from "./utils/errorRecovery.js";
+//for skills to be called by the workspace
+import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -69,11 +76,100 @@ const getModel = (modelId) => {
   return openai(modelId);
 };
 
-export const createCodingAgent = (
+export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath = null,
   options = {},
 ) => {
+  // Skip filesystem workspace init for virtual/web paths (e.g. /workspace/*)
+  // that don't exist on the server's filesystem. Skills indexing is a no-op for
+  // those sessions; the web client provides its own file context instead.
+  const isVirtualPath =
+    workspacePath && workspacePath.startsWith("/workspace/");
+  const basePath = workspacePath || process.cwd();
+
+  // Dynamically enumerate iris's own bundled skills (resolved from this module,
+  // not from the target workspacePath) so the prompt stays accurate regardless
+  // of which project the agent is operating on.
+  const skillsDir = isVirtualPath ? null : appSkillsDir;
+
+  /** Escape characters that would break the XML-ish prompt block. */
+  const escXml = (str) =>
+    str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+
+  let availableSkillsBlock = "";
+  if (skillsDir) {
+    try {
+      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
+      const skills = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
+        try {
+          const content = await fs.readFile(skillMdPath, "utf8");
+          const nameMatch = content.match(/^name:\s*(.+)$/m);
+          const descMatch = content.match(/^description:\s*(.+)$/m);
+          const name = nameMatch ? nameMatch[1].trim() : entry.name;
+          const description = descMatch
+            ? descMatch[1].trim()
+            : "No description available";
+          // Use a stable relative identifier rather than an absolute path to
+          // avoid leaking local filesystem layout to the model provider.
+          const location = `src/skills/${entry.name}/SKILL.md`;
+          skills.push({ name, description, location });
+        } catch {
+          // skip skill if SKILL.md is unreadable
+        }
+      }
+      if (skills.length > 0) {
+        availableSkillsBlock = [
+          "<available_skills>",
+          ...skills.map(
+            (s) =>
+              `  <skill>\n    <name>${escXml(
+                s.name,
+              )}</name>\n    <description>${escXml(
+                s.description,
+              )}</description>\n    <location>${escXml(
+                s.location,
+              )}</location>\n  </skill>`,
+          ),
+          "</available_skills>",
+        ].join("\n");
+      }
+    } catch {
+      // skills directory does not exist — leave block empty
+    }
+  }
+
+  let workspace;
+
+  if (!isVirtualPath) {
+    try {
+      workspace = new Workspace({
+        filesystem: new LocalFilesystem({ basePath }),
+        skills: [appSkillsDir],
+        bm25: true,
+      });
+      await workspace.init();
+      console.log("Workspace initialized with skills from:", appSkillsDir);
+    } catch (err) {
+      console.warn(
+        "⚠️ Workspace init failed, continuing without skills indexing:",
+        err.message,
+      );
+    }
+  } else {
+    console.log(
+      "⚠️ Virtual/web workspace detected — skipping filesystem initialization",
+    );
+  }
+
   // Create a wrapped version of getWorkspaceInfo with the correct default path
   const wrappedGetWorkspaceInfo = {
     ...getWorkspaceInfoTool,
@@ -371,6 +467,8 @@ You have access to a complete development toolkit:
   - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
   - Provides intelligent code context without re-reading files
 </project_understanding>
+
+${availableSkillsBlock}
 
 <code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
 • \`getTypeInfo\` - Get type information at a specific position
@@ -1066,7 +1164,9 @@ User: "Fix the error in server.js"
 `,
 
     model: getModel(modelId),
-
+    // workspace is undefined for virtual/web paths or when init fails;
+    // @mastra/core Agent safely skips workspace features when not provided.
+    workspace: workspace ?? null,
     tools: {
       readFile: wrappedReadFile,
       searchFiles: wrappedSearchFiles,
@@ -1129,5 +1229,6 @@ User: "Fix the error in server.js"
   });
 };
 
-// Export a default instance for quick usage
-export const codingAgent = createCodingAgent();
+// createCodingAgent is the primary export. Callers should await it explicitly
+// rather than relying on a pre-initialized instance, to ensure environment
+// variables and database connections are ready before the agent is created.

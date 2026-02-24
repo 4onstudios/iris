@@ -1,12 +1,14 @@
 import "dotenv/config";
-import { codingAgent } from "./index.js";
+import { createCodingAgent } from "./index.js";
 
 async function main() {
-  const query = process.argv[2] || "Search for all JavaScript files in the src directory";
+  const query =
+    process.argv[2] || "Search for all JavaScript files in the src directory";
 
   console.log(`\nQuery: ${query}\n`);
 
-  const result = await codingAgent.generate(query);
+  const agent = await createCodingAgent();
+  const result = await agent.generate(query);
 
   console.log("Response:", result.text);
 
