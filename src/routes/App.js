@@ -97,6 +97,23 @@ const App = (props) => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const terminalRef = useRef(null);
 
+  // Split editor state
+  const [isSplitView, setIsSplitView] = useState(false);
+  const [rightPaneTabs, setRightPaneTabs] = useState([]);
+  const [rightPaneActiveTab, setRightPaneActiveTab] = useState(null);
+  const [rightPaneState, setRightPaneState] = useState({
+    language: DEFAULT_LANGUAGE,
+    code: [""],
+    diffs: [],
+  });
+  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
+  const [focusedPane, setFocusedPane] = useState("left");
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const rightPaneIsSwitchingRef = useRef(false);
+  const isSplitViewRef = useRef(false);
+  const focusedPaneRef = useRef("left");
+  const rightPaneTabsRef = useRef([]);
+
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
   const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
@@ -156,6 +173,19 @@ const App = (props) => {
   useEffect(() => {
     originalContentsRef.current = originalContents;
   }, [originalContents]);
+
+  // Keep split view refs in sync
+  useEffect(() => {
+    isSplitViewRef.current = isSplitView;
+  }, [isSplitView]);
+
+  useEffect(() => {
+    focusedPaneRef.current = focusedPane;
+  }, [focusedPane]);
+
+  useEffect(() => {
+    rightPaneTabsRef.current = rightPaneTabs;
+  }, [rightPaneTabs]);
 
   // Listen for file contents requests from SearchPanel (uses ref to avoid recreating subscription)
   useEffect(() => {
@@ -807,8 +837,155 @@ const App = (props) => {
     setState((prevState) => ({ ...prevState, language: language }));
   };
 
+  // ─── Split editor ─────────────────────────────────────────────────────────
+
+  const switchRightPaneTab = (path) => {
+    const tab = rightPaneTabsRef.current.find((t) => t.path === path);
+    if (!tab) return;
+    rightPaneIsSwitchingRef.current = true;
+    setRightPaneActiveTab(path);
+    setRightPaneCurrentFile(tab);
+    const content = fileContentsRef.current[path] || "";
+    const lang = detectLanguageFromFilename(tab.name);
+    setRightPaneState({ code: content.split("\n"), language: lang, diffs: [] });
+  };
+
+  const closeSplitView = () => {
+    setIsSplitView(false);
+    setRightPaneTabs([]);
+    setRightPaneActiveTab(null);
+    setRightPaneCurrentFile(null);
+    setFocusedPane("left");
+  };
+
+  const closeRightPaneTab = (path) => {
+    const newTabs = rightPaneTabsRef.current.filter((t) => t.path !== path);
+    setRightPaneTabs(newTabs);
+    rightPaneTabsRef.current = newTabs;
+    if (rightPaneActiveTab === path) {
+      if (newTabs.length > 0) {
+        switchRightPaneTab(newTabs[newTabs.length - 1].path);
+      } else {
+        closeSplitView();
+      }
+    }
+  };
+
+  const openSplitView = () => {
+    if (isSplitView) return;
+    if (!currentFile || !activeTab || activeTab.startsWith("diff://")) return;
+    rightPaneIsSwitchingRef.current = true;
+    const content = fileContentsRef.current[activeTab] || "";
+    const initialTabs = [currentFile];
+    setRightPaneTabs(initialTabs);
+    rightPaneTabsRef.current = initialTabs;
+    setRightPaneActiveTab(activeTab);
+    setRightPaneCurrentFile(currentFile);
+    setRightPaneState({
+      code: content.split("\n"),
+      language: state.language,
+      diffs: [],
+    });
+    setIsSplitView(true);
+    setFocusedPane("right");
+  };
+
+  const openFileInRightPane = async (file) => {
+    const { name, path, content, handle } = file;
+
+    // Load content if not already cached
+    let fileContent = fileContentsRef.current[path];
+    if (fileContent === undefined) {
+      if (handle?.isTauri) {
+        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+        fileContent = await readTextFile(handle.path);
+      } else if (content !== undefined) {
+        fileContent = content;
+      } else {
+        fileContent = "";
+      }
+      const newContents = { ...fileContentsRef.current, [path]: fileContent };
+      fileContentsRef.current = newContents;
+      setFileContents(newContents);
+      if (handle && !handle.isTauri) {
+        setFileHandles((prev) => ({ ...prev, [path]: handle }));
+      }
+    }
+
+    const tab = { name, path, handle };
+    const existing = rightPaneTabsRef.current.find((t) => t.path === path);
+    if (!existing) {
+      const newTabs = [...rightPaneTabsRef.current, tab];
+      setRightPaneTabs(newTabs);
+      rightPaneTabsRef.current = newTabs;
+    }
+    rightPaneIsSwitchingRef.current = true;
+    setRightPaneActiveTab(path);
+    setRightPaneCurrentFile(tab);
+    const lang = detectLanguageFromFilename(name);
+    setRightPaneState({
+      code: (fileContent || "").split("\n"),
+      language: lang,
+      diffs: [],
+    });
+  };
+
+  const onRightPaneCodeChange = (_editor, data, newCode) => {
+    const isUserEdit =
+      data?.isUserInput !== false && !rightPaneIsSwitchingRef.current;
+    if (!isUserEdit) {
+      if (rightPaneIsSwitchingRef.current) {
+        rightPaneIsSwitchingRef.current = false;
+      }
+      setRightPaneState((prev) => ({ ...prev, code: newCode.split("\n") }));
+      return;
+    }
+    const newCodeLines = newCode.split("\n");
+    setRightPaneState((prev) => ({ ...prev, code: newCodeLines }));
+    if (rightPaneActiveTab) {
+      const newContents = {
+        ...fileContentsRef.current,
+        [rightPaneActiveTab]: newCode,
+      };
+      fileContentsRef.current = newContents;
+      setFileContents(newContents);
+      // Sync to left pane editor if it shows the same file
+      if (activeTabRef.current === rightPaneActiveTab) {
+        setState((prev) => ({ ...prev, code: newCodeLines }));
+      }
+    }
+  };
+
+  const handleSplitDividerMouseDown = (e) => {
+    e.preventDefault();
+    const container = e.currentTarget.parentElement;
+    const handleMouseMove = (moveEvent) => {
+      const rect = container.getBoundingClientRect();
+      const newRatio = (moveEvent.clientX - rect.left) / rect.width;
+      setSplitRatio(Math.max(0.2, Math.min(0.8, newRatio)));
+    };
+    const handleMouseUp = () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+      document.body.style.cursor = "default";
+      document.body.style.userSelect = "auto";
+    };
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  };
+
+  // ─── End split editor ─────────────────────────────────────────────────────
+
   const openFile = async (file) => {
     const { name, path, content, handle } = file;
+
+    // Route to right pane when it is the focused pane
+    if (isSplitViewRef.current && focusedPaneRef.current === "right") {
+      await openFileInRightPane(file);
+      return;
+    }
 
     if (!path) {
       console.error("❌ CRITICAL: File path is undefined!");
@@ -1494,6 +1671,16 @@ const App = (props) => {
           ...prevState,
           code: ["# Paste your code here"],
         }));
+      }
+    }
+
+    // Also remove from right pane if present
+    if (isSplitViewRef.current) {
+      const rightTabIndex = rightPaneTabsRef.current.findIndex(
+        (t) => t.path === path,
+      );
+      if (rightTabIndex !== -1) {
+        closeRightPaneTab(path);
       }
     }
 
@@ -2506,11 +2693,20 @@ const App = (props) => {
         e.preventDefault();
         viewCurrentDiff();
       }
+      // Cmd+\ (Mac) or Ctrl+\ (Windows/Linux) - Toggle split editor
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        if (isSplitView) {
+          closeSplitView();
+        } else {
+          openSplitView();
+        }
+      }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentFile, state.code]);
+  }, [currentFile, state.code, isSplitView, openSplitView, closeSplitView]);
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
@@ -2606,61 +2802,155 @@ const App = (props) => {
                   </ResizablePanel>
                 )}
 
-                <div className="editor-container">
-                  <TabBar
-                    openTabs={openTabs}
-                    activeTab={activeTab}
-                    onTabClick={switchTab}
-                    onTabClose={closeTab}
-                  />
-                  {/* Render DiffViewer for diff tabs */}
-                  {activeTab &&
-                  activeTab.startsWith("diff://") &&
-                  diffTabs[activeTab] ? (
-                    <DiffViewer
-                      filePath={diffTabs[activeTab].filePath}
-                      diffContent={diffTabs[activeTab].diffContent}
-                      onAccept={() =>
-                        handleAcceptChanges(diffTabs[activeTab].filePath)
-                      }
-                      onReject={() =>
-                        handleRejectChanges(diffTabs[activeTab].filePath)
-                      }
-                      onClose={() =>
-                        handleCloseDiffTab(diffTabs[activeTab].filePath)
-                      }
-                      readOnly={false} // For now, diffs are actionable
-                      isAccepted={
-                        diffStatus[diffTabs[activeTab].filePath] === "accepted"
-                      }
+                <div
+                  className={`editor-container${
+                    isSplitView ? " split-view" : ""
+                  }`}
+                  onClick={() => {
+                    if (focusedPane !== "left") setFocusedPane("left");
+                  }}
+                >
+                  {/* Left editor pane */}
+                  <div
+                    className={`editor-pane${
+                      isSplitView && focusedPane === "left"
+                        ? " pane-focused"
+                        : ""
+                    }`}
+                    style={
+                      isSplitView
+                        ? { width: `${splitRatio * 100}%` }
+                        : undefined
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (focusedPane !== "left") setFocusedPane("left");
+                    }}
+                  >
+                    <TabBar
+                      openTabs={openTabs}
+                      activeTab={activeTab}
+                      onTabClick={switchTab}
+                      onTabClose={closeTab}
+                      onSplit={openSplitView}
+                      isSplitActive={isSplitView}
+                      isFocused={isSplitView && focusedPane === "left"}
                     />
-                  ) : currentFile && currentFile.isImage ? (
-                    renderImagePreview(currentFile)
-                  ) : (
-                    <CodeEditor
-                      code={code}
-                      diffs={diffs}
-                      onResolveDiff={onResolveDiff}
-                      onResolveAllDiffs={onResolveAllDiffs}
-                      onChange={onCodeChange}
-                      language={language}
-                      onSelectLanguage={onSelectLanguage}
-                      isRateLimited={isRateLimited}
-                      waitingForDiffResolution={waitingForDiffResolution}
-                      onSuggestChanges={onSuggestChanges}
-                      onCloseDiffAlert={() =>
-                        setState((prevState) => ({
-                          ...prevState,
-                          waitingForDiffResolution: false,
-                        }))
-                      }
-                      currentFile={currentFile}
-                      onSaveFile={saveCurrentFile}
-                      onCursorMove={setCursorInfo}
-                      isSidebarVisible={isSidebarVisible}
-                      currentDiffData={currentDiffData}
-                      onViewDiff={viewCurrentDiff}
+                    {/* Render DiffViewer for diff tabs */}
+                    {activeTab &&
+                    activeTab.startsWith("diff://") &&
+                    diffTabs[activeTab] ? (
+                      <DiffViewer
+                        filePath={diffTabs[activeTab].filePath}
+                        diffContent={diffTabs[activeTab].diffContent}
+                        onAccept={() =>
+                          handleAcceptChanges(diffTabs[activeTab].filePath)
+                        }
+                        onReject={() =>
+                          handleRejectChanges(diffTabs[activeTab].filePath)
+                        }
+                        onClose={() =>
+                          handleCloseDiffTab(diffTabs[activeTab].filePath)
+                        }
+                        readOnly={false}
+                        isAccepted={
+                          diffStatus[diffTabs[activeTab].filePath] ===
+                          "accepted"
+                        }
+                      />
+                    ) : currentFile && currentFile.isImage ? (
+                      renderImagePreview(currentFile)
+                    ) : (
+                      <CodeEditor
+                        code={code}
+                        diffs={diffs}
+                        onResolveDiff={onResolveDiff}
+                        onResolveAllDiffs={onResolveAllDiffs}
+                        onChange={onCodeChange}
+                        language={language}
+                        onSelectLanguage={onSelectLanguage}
+                        isRateLimited={isRateLimited}
+                        waitingForDiffResolution={waitingForDiffResolution}
+                        onSuggestChanges={onSuggestChanges}
+                        onCloseDiffAlert={() =>
+                          setState((prevState) => ({
+                            ...prevState,
+                            waitingForDiffResolution: false,
+                          }))
+                        }
+                        currentFile={currentFile}
+                        onSaveFile={saveCurrentFile}
+                        onCursorMove={setCursorInfo}
+                        isSidebarVisible={isSidebarVisible}
+                        currentDiffData={currentDiffData}
+                        onViewDiff={viewCurrentDiff}
+                      />
+                    )}
+                  </div>
+
+                  {/* Split divider */}
+                  {isSplitView && (
+                    <div
+                      className="split-divider"
+                      onMouseDown={handleSplitDividerMouseDown}
                     />
+                  )}
+
+                  {/* Right editor pane */}
+                  {isSplitView && (
+                    <div
+                      className={`editor-pane${
+                        focusedPane === "right" ? " pane-focused" : ""
+                      }`}
+                      style={{ flex: 1, minWidth: 0 }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (focusedPane !== "right") setFocusedPane("right");
+                      }}
+                    >
+                      <TabBar
+                        openTabs={rightPaneTabs}
+                        activeTab={rightPaneActiveTab}
+                        onTabClick={switchRightPaneTab}
+                        onTabClose={closeRightPaneTab}
+                        isSplitActive={isSplitView}
+                        isFocused={focusedPane === "right"}
+                        isRightPane={true}
+                        onClosePane={closeSplitView}
+                      />
+                      {rightPaneCurrentFile?.isImage ? (
+                        renderImagePreview(rightPaneCurrentFile)
+                      ) : rightPaneCurrentFile ? (
+                        <CodeEditor
+                          code={rightPaneState.code}
+                          diffs={[]}
+                          onResolveDiff={() => {}}
+                          onResolveAllDiffs={() => {}}
+                          onChange={onRightPaneCodeChange}
+                          language={rightPaneState.language}
+                          onSelectLanguage={(lang) =>
+                            setRightPaneState((prev) => ({
+                              ...prev,
+                              language: lang,
+                            }))
+                          }
+                          isRateLimited={false}
+                          waitingForDiffResolution={false}
+                          onSuggestChanges={() => {}}
+                          onCloseDiffAlert={() => {}}
+                          currentFile={rightPaneCurrentFile}
+                          onSaveFile={saveCurrentFile}
+                          onCursorMove={() => {}}
+                          isSidebarVisible={isSidebarVisible}
+                          currentDiffData={null}
+                          onViewDiff={() => {}}
+                        />
+                      ) : (
+                        <div className="editor-pane-empty">
+                          <p>Open a file to edit here</p>
+                        </div>
+                      )}
+                    </div>
                   )}
                 </div>
 
