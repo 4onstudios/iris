@@ -6,6 +6,7 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
+import { Files } from "../components/icons";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import { eventBus, Events } from "../library/eventBus";
@@ -228,7 +229,12 @@ const ChatMessage = ({
                           }
                           title={`Open ${filePath}`}
                         >
-                          📄 {filePath}
+                          <Files
+                            width={14}
+                            height={14}
+                            style={{ verticalAlign: "middle", marginRight: 4 }}
+                          />{" "}
+                          {filePath}
                           {startLine ? `:${startLine}` : ""}
                         </span>
                       ) : (
@@ -280,7 +286,7 @@ const ChatMessage = ({
                     onClick={() => onFileClick && onFileClick(path, lineRange)}
                     title={`Open ${path}`}
                   >
-                    <span className="file-icon">📄</span>
+                    <Files className="file-icon" width={14} height={14} />
                     {inlineCode}
                   </span>
                 );

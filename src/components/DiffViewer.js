@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { Edit, CheckMark } from "./icons";
 import "../styles/DiffViewer.css";
 
 /**
@@ -43,7 +44,7 @@ const DiffViewer = ({
       {/* Header toolbar */}
       <div className="diff-viewer-header">
         <div className="diff-viewer-title">
-          <span className="diff-icon">📝</span>
+          <Edit className="diff-icon" width={16} height={16} />
           <span className="diff-file-path">{filePath}</span>
           <span className="diff-badge">Changes</span>
         </div>
@@ -76,7 +77,12 @@ const DiffViewer = ({
             <div className="diff-actions">
               {isAccepted ? (
                 <span className="changes-accepted-badge">
-                  ✓ Changes Accepted
+                  <CheckMark
+                    width={13}
+                    height={13}
+                    style={{ verticalAlign: "middle", marginRight: 3 }}
+                  />{" "}
+                  Changes Accepted
                 </span>
               ) : (
                 <>
@@ -85,7 +91,12 @@ const DiffViewer = ({
                     onClick={onAccept}
                     title="Accept Changes (⌘↵)"
                   >
-                    ✓ Accept
+                    <CheckMark
+                      width={13}
+                      height={13}
+                      style={{ verticalAlign: "middle", marginRight: 3 }}
+                    />{" "}
+                    Accept
                   </button>
                   <button
                     className="action-btn reject"

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use std::sync::Arc;
 
-mod terminal;
 mod search;
+mod terminal;
 
 use terminal::TerminalManager;
 
@@ -51,14 +51,14 @@ fn start_server() -> Result<std::process::Child, std::io::Error> {
     for path_opt in possible_paths {
         if let Some(server_path) = path_opt {
             if server_path.exists() {
-                println!("✅ Found server.js at: {:?}", server_path);
+                println!("[server] Found server.js at: {:?}", server_path);
 
                 return Command::new("node")
                     .arg(&server_path)
                     .current_dir(server_path.parent().unwrap())
                     .spawn();
             } else {
-                println!("❌ server.js not found at: {:?}", server_path);
+                println!("[server] server.js not found at: {:?}", server_path);
             }
         }
     }
@@ -72,27 +72,27 @@ fn start_server() -> Result<std::process::Child, std::io::Error> {
 fn main() {
     // Check if server is already running
     if check_server_running() {
-        println!("✅ Server is already running on port 8080");
+        println!("[server] Already running on port 8080");
     } else {
-        println!("⚠️  Server not detected on port 8080, attempting to start...");
+        println!("[server] Not detected on port 8080, attempting to start...");
 
         // Try to start the backend server
         match start_server() {
             Ok(child) => {
-                println!("✅ Server started with PID: {}", child.id());
+                println!("[server] Started with PID: {}", child.id());
                 println!("Waiting for server to be ready...");
 
                 // Wait a bit for server to start
                 std::thread::sleep(std::time::Duration::from_secs(2));
 
                 if check_server_running() {
-                    println!("✅ Server is ready!");
+                    println!("[server] Ready");
                 } else {
-                    eprintln!("⚠️  Server may not be ready yet, continuing anyway...");
+                    eprintln!("[server] May not be ready yet, continuing anyway...");
                 }
             }
             Err(e) => {
-                eprintln!("❌ Failed to start server: {}", e);
+                eprintln!("[server] Failed to start: {}", e);
                 eprintln!("");
                 eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
                 eprintln!("  MANUAL SERVER START REQUIRED");

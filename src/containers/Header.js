@@ -4,7 +4,14 @@ import useAuth from "../auth/useAuth";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
-import { AiAgent, Menu, Terminal, Settings } from "../components/icons";
+import {
+  AiAgent,
+  Menu,
+  Terminal,
+  Settings,
+  Search,
+  Activity,
+} from "../components/icons";
 
 import "../styles/Header.css";
 
@@ -77,7 +84,7 @@ const Header = ({
               onClick={onToggleObservability}
               title="Observability Dashboard (⌘K / Ctrl+K)"
             >
-              🔍
+              <Search width={16} height={16} />
             </button>
           )}
         </div>

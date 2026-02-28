@@ -231,10 +231,9 @@ impl TerminalManager {
             };
             #[cfg(not(target_os = "windows"))]
             let final_path = canonical_path;
-            println!("🔧 Setting terminal working directory to: {:?}", final_path);
             cmd.cwd(final_path);
         } else {
-            println!("⚠️ No working directory provided, using default");
+            // no working directory provided, shell will use its default
         }
 
         // Spawn child process
@@ -290,19 +289,11 @@ impl TerminalManager {
                 // SeqCst: Ensures all threads see the same order of stop_flag changes.
                 // Critical for shutdown coordination between close() and reader thread.
                 if stop_flag_clone.load(Ordering::SeqCst) {
-                    println!(
-                        "🛑 Terminal {} reader thread stopping (stop_flag set)",
-                        terminal_id_clone
-                    );
                     break;
                 }
                 match reader.read(&mut buffer) {
                     Ok(n) => {
                         if n == 0 {
-                            println!(
-                                "📭 Terminal {} reader thread exiting (EOF - PTY closed)",
-                                terminal_id_clone
-                            );
                             break;
                         }
 
@@ -320,7 +311,7 @@ impl TerminalManager {
                                     // Log overflow warning once to avoid spamming
                                     if !overflow_logged {
                                         println!(
-                                            "⚠️ Terminal {} output buffer overflow - oldest output dropped. \
+                                            "[terminal] {} output buffer overflow - oldest output dropped. \
                                             Frontend may not have reconnected in time.",
                                             terminal_id_clone
                                         );
@@ -338,17 +329,14 @@ impl TerminalManager {
                     }
                     Err(e) => {
                         println!(
-                            "❌ Terminal {} reader thread exiting (read error: {})",
+                            "[terminal] {} reader thread exiting (read error: {})",
                             terminal_id_clone, e
                         );
                         break;
                     }
                 }
             }
-            println!(
-                "✅ Terminal {} reader thread exited cleanly",
-                terminal_id_clone
-            );
+            // thread exits, no log needed
         });
 
         // Store session
@@ -368,7 +356,7 @@ impl TerminalManager {
         let mut sessions = self.sessions.lock().map_err(|e| {
             // Critical: Lock is poisoned. Clean up spawned resources before returning error.
             println!(
-                "🚨 Session lock poisoned during storage, cleaning up terminal {}",
+                "[terminal] Session lock poisoned during storage, cleaning up terminal {}",
                 terminal_id
             );
 
@@ -389,7 +377,7 @@ impl TerminalManager {
             if let Ok(mut thread_handle_guard) = session.reader_thread.lock() {
                 if let Some(handle) = thread_handle_guard.take() {
                     println!(
-                        "⏳ Joining reader thread for failed terminal {}",
+                        "[terminal] Joining reader thread for failed terminal {}",
                         terminal_id
                     );
                     let _ = handle.join(); // Best effort - may block if thread is hung
@@ -495,28 +483,22 @@ impl TerminalManager {
             if let Ok(mut child) = session.child.lock() {
                 if let Err(e) = child.kill() {
                     // kill() often fails if process already exited, which is expected
-                    println!(
-                        "ℹ️ Terminal {} kill returned: {} (process may have already exited)",
-                        terminal_id, e
-                    );
+                    let _ = e; // suppress unused warning
                 }
                 match child.wait() {
-                    Ok(status) => {
-                        println!(
-                            "✓ Terminal {} process reaped with status: {:?}",
-                            terminal_id, status
-                        );
+                    Ok(_status) => {
+                        // reaped cleanly
                     }
                     Err(e) => {
                         println!(
-                            "⚠️ Terminal {} failed to reap process: {} (potential zombie)",
+                            "[terminal] {} failed to reap process: {} (potential zombie)",
                             terminal_id, e
                         );
                     }
                 }
             } else {
                 println!(
-                    "⚠️ Terminal {} could not lock child process for cleanup",
+                    "[terminal] {} could not lock child process for cleanup",
                     terminal_id
                 );
             }
@@ -527,35 +509,23 @@ impl TerminalManager {
             // Join the reader thread to ensure it exits cleanly
             if let Ok(mut thread_handle) = session.reader_thread.lock() {
                 if let Some(handle) = thread_handle.take() {
-                    // Wait for thread to exit (no timeout - may block if thread is hung)
-                    // In practice, dropping the PTY above causes read() to return EOF,
-                    // allowing the thread to exit immediately. Only truly hung processes
-                    // (unresponsive to PTY closure) would cause indefinite blocking here.
-                    // Note: Rust's std::thread::JoinHandle doesn't support timeouts.
-                    println!(
-                        "⏳ Waiting for terminal {} reader thread to exit...",
-                        terminal_id
-                    );
                     match handle.join() {
                         Ok(_) => {
-                            println!(
-                                "✓ Terminal {} reader thread joined successfully",
-                                terminal_id
-                            );
+                            // joined cleanly
                         }
                         Err(e) => {
                             println!(
-                                "⚠️ Terminal {} reader thread panicked during join: {:?}",
+                                "[terminal] {} reader thread panicked during join: {:?}",
                                 terminal_id, e
                             );
                         }
                     }
                 } else {
-                    println!("ℹ️ Terminal {} reader thread already joined", terminal_id);
+                    // thread handle already consumed
                 }
             }
 
-            println!("✓ Terminal session {} closed", terminal_id);
+            // session removed
         }
         Ok(())
     }
@@ -579,7 +549,6 @@ impl TerminalManager {
             // Release ordering: Ensures any pending writes complete before reader
             // thread sees the paused flag. Pairs with Acquire in reader thread.
             session.paused.store(true, Ordering::Release);
-            println!("⏸️ Terminal {} output paused for reconnection", terminal_id);
             Ok(())
         } else {
             Err("Terminal not found".to_string())
@@ -615,7 +584,7 @@ impl TerminalManager {
                     // Log warning but continue - emit failure during reconnection is acceptable
                     // (window closed, listener not attached, etc). Terminal output is ephemeral.
                     println!(
-                        "⚠️ Terminal {} failed to emit buffered output during resume: {}",
+                        "[terminal] {} failed to emit buffered output during resume: {}",
                         terminal_id, e
                     );
                 }
@@ -631,10 +600,6 @@ impl TerminalManager {
             // Buffer lock is automatically released here when 'buffer' goes out of scope
             drop(buffer);
 
-            println!(
-                "▶️ Terminal {} output resumed, flushed {} buffered chunks",
-                terminal_id, buffered_count
-            );
             Ok(buffered_count)
         } else {
             Err("Terminal not found".to_string())
