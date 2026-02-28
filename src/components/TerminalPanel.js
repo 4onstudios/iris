@@ -14,7 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { fileSystem } from "../library/tauri";
-import { Folder, Warning } from "./icons";
+import { Folder, Warning, Zap, Edit } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
@@ -147,7 +147,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
 
     // Get all focusable elements within the modal
     const focusableElements = modal.querySelectorAll(
-      "button, [href], input, select, textarea, [tabindex]:not([tabindex=\"-1\"])",
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
     );
     const firstFocusable = focusableElements[0];
     const lastFocusable = focusableElements[focusableElements.length - 1];
@@ -310,8 +310,14 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
           // Session doesn't exist (shouldn't happen, but handle gracefully)
           // Clean up the handlers we just created since we can't store them
           console.warn("⚠️ Terminal session not found, cleaning up handlers");
-          if (unlisten) unlisten();
-          if (onDataDisposable) onDataDisposable.dispose();
+          if (unlisten) {
+            unlisten();
+            unlisten = null;
+          }
+          if (onDataDisposable) {
+            onDataDisposable.dispose();
+            onDataDisposable = null;
+          }
           throw new Error("Terminal session not found");
         }
 
@@ -322,38 +328,67 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
         // Clean up any listeners that were created before the error
         if (unlisten) {
           unlisten();
+          unlisten = null;
         }
         if (onDataDisposable) {
           onDataDisposable.dispose();
+          onDataDisposable = null;
         }
 
-        term.writeln(`\r\n✗ Error: ${error}`);
+        // term may already be disposed if cleanupTerminalSession ran concurrently
+        try {
+          term.writeln(`\r\n✗ Error: ${error}`);
+        } catch (_) {
+          /* disposed */
+        }
         setConnected(false);
 
-        // Dispose the xterm instance before falling back to simulated mode
-        // This prevents leaving orphaned DOM elements and memory leaks
-        // Note: This cleanup happens within the Promise.race catch block,
-        // which occurs before the creation lock is released, preventing concurrent access
         const sessionKey = workingDirRef.current || "default";
 
         // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
         try {
           const session = terminalSessions.get(sessionKey);
           if (session) {
+            // Session still exists — unexpected error, fall back to simulated mode
             if (session.pendingUnlisten) session.pendingUnlisten();
             terminalSessions.delete(sessionKey);
+            try {
+              term.dispose();
+            } catch (_) {
+              /* already disposed */
+            }
+            xtermRef.current = null;
+            fitAddonRef.current = null;
+            // Fall back to simulated terminal only when the error is unexpected
+            setUseRealTerminal(false);
+            addOutput(
+              "Real terminal unavailable, using simulated mode",
+              "system",
+            );
+          } else {
+            // Session already removed externally — don't override user's intent
+            try {
+              term.dispose();
+            } catch (_) {
+              /* already disposed */
+            }
+            xtermRef.current = null;
+            fitAddonRef.current = null;
           }
-          term.dispose();
-          xtermRef.current = null;
-          fitAddonRef.current = null;
+
+          // If a backend terminal was already created, close it to prevent resource leaks.
+          // This handles the race where create_terminal succeeded but the session was
+          // cleaned up before we could store the terminalId.
+          if (id) {
+            invoke("close_terminal", { terminalId: id }).catch((closeErr) =>
+              console.error("Failed to close leaked terminal:", closeErr),
+            );
+          }
         } catch (disposeError) {
           console.error("Error during terminal disposal:", disposeError);
-          // Continue to fallback even if disposal fails
+          // Continue regardless
         }
 
-        // Fall back to simulated terminal
-        setUseRealTerminal(false);
-        addOutput("Real terminal unavailable, using simulated mode", "system");
         return null;
       }
     },
@@ -363,6 +398,10 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
   // Helper function to cleanup terminal session
   const cleanupTerminalSession = useCallback(async (sessionKey) => {
     const session = terminalSessions.get(sessionKey);
+
+    // Always clear the creation lock so the next init attempt isn't blocked
+    terminalCreationLocks.delete(sessionKey);
+
     if (session) {
       // Clean up event handlers first
       if (session.unlisten) session.unlisten();
@@ -371,7 +410,15 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
 
       // Dispose xterm.js resources to prevent memory leaks
       if (session.term) {
-        session.term.dispose();
+        try {
+          session.term.dispose();
+        } catch (_) {
+          /* already disposed */
+        }
+        // Clear refs immediately so no stale pointer remains
+        if (xtermRef.current === session.term) xtermRef.current = null;
+        if (fitAddonRef.current === session.fitAddon)
+          fitAddonRef.current = null;
       }
 
       // Close backend terminal and wait for completion
@@ -530,7 +577,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
-      fontFamily: "\"Cascadia Code\", Menlo, Monaco, \"Courier New\", monospace",
+      fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
       theme: {
         background: "#1e1e1e",
         foreground: "#d4d4d4",
@@ -922,7 +969,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
               title="Switch to Real Terminal"
               onClick={() => setUseRealTerminal(true)}
             >
-              ⚡
+              <Zap width={14} height={14} />
             </button>
           )}
           {useRealTerminal && (
@@ -936,7 +983,7 @@ const TerminalPanel = forwardRef(({ isOpen, onClose, onToggle }, ref) => {
                 setUseRealTerminal(false);
               }}
             >
-              📝
+              <Edit width={14} height={14} />
             </button>
           )}
           <button
