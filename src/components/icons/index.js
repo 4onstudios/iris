@@ -34,3 +34,4 @@ export { default as Zap } from "./Zap";
 export { default as Coins } from "./Coins";
 export { default as DollarSign } from "./DollarSign";
 export { default as Gear } from "./Gear";
+export { default as Monitor } from "./Monitor";

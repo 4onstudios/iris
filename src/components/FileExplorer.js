@@ -1071,7 +1071,7 @@ const FileExplorer = () => {
                 setContextMenu(null);
               }}
             >
-              📄 New File
+              New File
             </div>
             <div
               className="context-menu-item"
@@ -1080,7 +1080,7 @@ const FileExplorer = () => {
                 setContextMenu(null);
               }}
             >
-              📁 New Folder
+              New Folder
             </div>
             <hr style={{ margin: "5px 0" }} />
           </>
@@ -1092,7 +1092,7 @@ const FileExplorer = () => {
             setContextMenu(null);
           }}
         >
-          🗑️ Delete
+          Delete
         </div>
       </div>
     );
@@ -1102,14 +1102,7 @@ const FileExplorer = () => {
     <div className="file-explorer">
       {renderContextMenu()}
       <div className="file-explorer-header">
-        <span className="file-explorer-title">
-          EXPLORER{" "}
-          {isTauriApp && (
-            <span className="tauri-badge" title="Native Desktop Mode">
-              🖥️
-            </span>
-          )}
-        </span>
+        <span className="file-explorer-title">EXPLORER</span>
 
         <div className="file-explorer-buttons">
           {fileStructure && (
@@ -1174,7 +1167,7 @@ const FileExplorer = () => {
                 }
               }}
             >
-              {isTauriApp ? "📂 Open Folder (Native)" : "Open Folder"}
+              {isTauriApp ? "Open Folder (Native)" : "Open Folder"}
             </button>
           </div>
         )}
