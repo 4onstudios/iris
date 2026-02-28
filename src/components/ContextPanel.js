@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
+import { CheckMark } from "./icons";
 import "../styles/ContextPanel.css";
 
 const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
@@ -292,7 +293,11 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
                         className="current-file-indicator"
                         title="Currently focused"
                       >
-                        📍
+                        <CheckMark
+                          width={10}
+                          height={10}
+                          color="var(--color-accent, #007acc)"
+                        />
                       </span>
                     )}
                     {isCurrentFile && file.cursorInfo && (

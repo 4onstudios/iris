@@ -919,7 +919,10 @@ const FileExplorer = () => {
           onDragStart={(e) => handleDragStart(e, node)}
         >
           <span className="file-icon" style={{ color: fileConfig.color }}>
-            {fileConfig.icon}
+            {(() => {
+              const Icon = fileConfig.icon;
+              return <Icon width={14} height={14} color={fileConfig.color} />;
+            })()}
           </span>
           <span className="file-name">{node.name}</span>
         </div>

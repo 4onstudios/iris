@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Search } from "./icons";
 import "../styles/RegexSearchResults.css";
 
 /**
@@ -39,7 +40,7 @@ const RegexSearchResults = ({
     return (
       <div className="regex-search-results empty">
         <div className="search-header">
-          <span className="search-icon">🔍</span>
+          <Search className="search-icon" width={18} height={18} />
           <h3>No matches found</h3>
         </div>
         <p className="search-description">
@@ -53,7 +54,7 @@ const RegexSearchResults = ({
   return (
     <div className="regex-search-results">
       <div className="search-header">
-        <span className="search-icon">🔍</span>
+        <Search className="search-icon" width={18} height={18} />
         <div className="header-content">
           <h3>Regex Search Results</h3>
           <p className="search-pattern">

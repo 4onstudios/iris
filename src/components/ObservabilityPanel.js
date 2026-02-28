@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useAgent } from "../contexts/AgentContext";
 import { eventBus } from "../library/eventBus";
+import { AiAgent, BarChart, CheckMark, CircleOutline } from "./icons";
 import "../styles/ObservabilityPanel.css";
 
 const ObservabilityPanel = () => {
@@ -68,7 +69,7 @@ const ObservabilityPanel = () => {
     if (eventType.startsWith("CACHE_")) return "cache";
     if (
       ["FILE_OPEN", "FILE_CLOSE", "FILE_SAVE", "CODE_CHANGE"].includes(
-        eventType
+        eventType,
       )
     )
       return "file";
@@ -193,7 +194,7 @@ const ObservabilityPanel = () => {
       {isRunning && currentTask && (
         <div className="agent-status">
           <div className="agent-status-header">
-            <span className="agent-icon">🤖</span>
+            <AiAgent className="agent-icon" width={16} height={16} />
             <span className="agent-task">{currentTask}</span>
           </div>
           <div className="agent-progress">
@@ -206,7 +207,20 @@ const ObservabilityPanel = () => {
             <div className="agent-steps">
               {steps.slice(-3).map((step, idx) => (
                 <div key={idx} className="agent-step">
-                  {step.completed ? "✅" : "⏳"} {step.description}
+                  {step.completed ? (
+                    <CheckMark
+                      width={12}
+                      height={12}
+                      color="var(--color-success, #4caf50)"
+                    />
+                  ) : (
+                    <CircleOutline
+                      width={12}
+                      height={12}
+                      color="var(--color-muted, #888)"
+                    />
+                  )}{" "}
+                  {step.description}
                 </div>
               ))}
             </div>
@@ -238,7 +252,7 @@ const ObservabilityPanel = () => {
 
         {filteredActivity.length === 0 ? (
           <div className="empty-activity">
-            <div className="empty-icon">📊</div>
+            <BarChart className="empty-icon" width={32} height={32} />
             <div className="empty-text">No activity yet</div>
             <div className="empty-subtext">
               Events will appear here as you use the system

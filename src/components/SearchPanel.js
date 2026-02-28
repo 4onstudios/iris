@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { eventBus, Events } from "../library/eventBus";
 import { searchWorkspace } from "../library/searchAPI";
+import { Warning } from "./icons";
 import "../styles/SearchPanel.css";
 
 const SearchPanel = () => {
@@ -235,7 +236,11 @@ const SearchPanel = () => {
       <div className="search-results">
         {regexError && (
           <div className="search-error" title={regexError}>
-            ⚠️{" "}
+            <Warning
+              width={14}
+              height={14}
+              style={{ verticalAlign: "middle", marginRight: 4 }}
+            />{" "}
             {regexError.includes("Unable to access")
               ? regexError
               : `Invalid regex: ${regexError}`}

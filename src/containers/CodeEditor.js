@@ -72,7 +72,7 @@ import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
 
-import { PullRequest } from "../components/icons";
+import { PullRequest, CheckMark, BarChart } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 
@@ -795,7 +795,12 @@ const CodeEditor = ({
                       gap: "4px",
                     }}
                   >
-                    📊 {currentDiffData.linesAdded}+/
+                    <BarChart
+                      width={13}
+                      height={13}
+                      style={{ verticalAlign: "middle" }}
+                    />{" "}
+                    {currentDiffData.linesAdded}+/
                     {currentDiffData.linesRemoved}-
                   </button>
                 )}
@@ -819,11 +824,7 @@ const CodeEditor = ({
                   }+S)`}
                   disabled={!isModified || isSaving}
                 >
-                  {isSaving
-                    ? "💾 Saving..."
-                    : isModified
-                    ? "💾 Save*"
-                    : "💾 Saved"}
+                  {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}
                 </button>
               </div>
             )}
@@ -911,7 +912,7 @@ const CodeEditor = ({
             onClick={() => setShowRuler(!showRuler)}
             title={showRuler ? "Hide Ruler" : "Show Ruler at Column 80"}
           >
-            {showRuler ? "📏" : "📐"}
+            {showRuler ? "⌫80" : "80col"}
           </span>
           {showLanguageDropdown && (
             <div className="language-dropdown-menu" ref={languageDropdownRef}>
@@ -929,7 +930,11 @@ const CodeEditor = ({
                   >
                     <span className="language-name">{lang.label}</span>
                     {language.value === lang.value && (
-                      <span className="language-checkmark">✓</span>
+                      <CheckMark
+                        className="language-checkmark"
+                        width={14}
+                        height={14}
+                      />
                     )}
                   </div>
                 ))}

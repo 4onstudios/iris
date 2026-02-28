@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { Warning } from "./icons";
 import "../styles/CommandConfirmation.css";
 
 /**
@@ -42,7 +43,7 @@ export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
   return (
     <div className="command-confirmation">
       <div className="confirmation-header">
-        <span className="confirmation-icon">⚠️</span>
+        <Warning className="confirmation-icon" width={18} height={18} />
         <span className="confirmation-title">Command Confirmation</span>
       </div>
 
