@@ -2792,6 +2792,13 @@ const App = (props) => {
                     side="left"
                     storageKey="sidebar"
                     forceWidth={isSidebarPanelExpanded ? null : 48}
+                    snapThreshold={120}
+                    onSnap={() => {
+                      setIsSidebarPanelExpanded(false);
+                    }}
+                    onExpand={() => {
+                      setIsSidebarPanelExpanded(true);
+                    }}
                   >
                     <Sidebar
                       isExpanded={isSidebarPanelExpanded}
