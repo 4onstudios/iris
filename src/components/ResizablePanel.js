@@ -9,6 +9,9 @@ const ResizablePanel = ({
   side = "left",
   storageKey = null,
   forceWidth = null,
+  snapThreshold = null,
+  onSnap = null,
+  onExpand = null,
 }) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
@@ -27,6 +30,28 @@ const ResizablePanel = ({
   const actualWidth = forceWidth !== null ? forceWidth : width;
   const [isDragging, setIsDragging] = useState(false);
   const panelRef = useRef(null);
+
+  // Keep refs in sync so drag handlers always see the latest prop values
+  const forceWidthRef = useRef(forceWidth);
+  const onExpandRef = useRef(onExpand);
+  const onSnapRef = useRef(onSnap);
+  const snapThresholdRef = useRef(snapThreshold);
+  const defaultWidthRef = useRef(defaultWidth);
+  useEffect(() => {
+    forceWidthRef.current = forceWidth;
+  }, [forceWidth]);
+  useEffect(() => {
+    onExpandRef.current = onExpand;
+  }, [onExpand]);
+  useEffect(() => {
+    onSnapRef.current = onSnap;
+  }, [onSnap]);
+  useEffect(() => {
+    snapThresholdRef.current = snapThreshold;
+  }, [snapThreshold]);
+  useEffect(() => {
+    defaultWidthRef.current = defaultWidth;
+  }, [defaultWidth]);
 
   // Save width to localStorage when it changes
   useEffect(() => {
@@ -51,6 +76,37 @@ const ResizablePanel = ({
         newWidth = containerRect.right - e.clientX;
       }
 
+      // If currently forced to collapsed width and user drags outward, expand
+      const currentForceWidth = forceWidthRef.current;
+      const currentOnExpand = onExpandRef.current;
+      const currentOnSnap = onSnapRef.current;
+      const currentSnapThreshold = snapThresholdRef.current;
+      const currentDefaultWidth = defaultWidthRef.current;
+
+      if (
+        currentForceWidth !== null &&
+        currentOnExpand &&
+        newWidth > currentForceWidth + 20
+      ) {
+        setWidth(Math.max(currentDefaultWidth, newWidth));
+        setIsDragging(false);
+        document.body.style.cursor = "default";
+        document.body.style.userSelect = "auto";
+        currentOnExpand();
+        return;
+      }
+      // Snap closed when dragged below threshold
+      if (
+        currentSnapThreshold !== null &&
+        currentOnSnap &&
+        newWidth < currentSnapThreshold
+      ) {
+        setIsDragging(false);
+        document.body.style.cursor = "default";
+        document.body.style.userSelect = "auto";
+        currentOnSnap();
+        return;
+      }
       // Clamp width between min and max
       newWidth = Math.max(minWidth, Math.min(maxWidth, newWidth));
       setWidth(newWidth);
@@ -76,12 +132,19 @@ const ResizablePanel = ({
   }, [isDragging, minWidth, maxWidth, side]);
 
   const handleMouseDown = (e) => {
-    // Disable resizing when forceWidth is set
-    if (forceWidth !== null) return;
-
     e.preventDefault();
     setIsDragging(true);
   };
+
+  const handleHandleClick = () => {
+    // When panel is collapsed (forceWidth set), a click expands it
+    if (forceWidthRef.current !== null && onExpandRef.current) {
+      setWidth(defaultWidthRef.current);
+      onExpandRef.current();
+    }
+  };
+
+  const isCollapsed = forceWidth !== null;
 
   return (
     <div
@@ -91,11 +154,10 @@ const ResizablePanel = ({
     >
       <div className="panel-content">{children}</div>
       <div
-        className={`resize-handle ${side} ${
-          forceWidth !== null ? "disabled" : ""
-        }`}
+        className={`resize-handle ${side}${isCollapsed ? " collapsed" : ""}`}
         onMouseDown={handleMouseDown}
-        style={{ cursor: forceWidth !== null ? "default" : "col-resize" }}
+        onClick={handleHandleClick}
+        style={{ cursor: "col-resize" }}
       >
         <div className="resize-handle-bar" />
       </div>

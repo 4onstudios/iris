@@ -1,12 +1,67 @@
+.tab-bar-wrapper {
+  display: flex;
+  align-items: stretch;
+  background-color: var(--color-bg-secondary);
+  border-bottom: 1px solid var(--color-border);
+  height: 35px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.tab-bar-wrapper.pane-focused {
+  border-bottom-color: var(--color-accent, #0078d4);
+}
+
 .tab-bar {
   display: flex;
   align-items: center;
-  background-color: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-border);
+  flex: 1;
   overflow-x: auto;
   overflow-y: hidden;
   height: 35px;
+}
+
+.tab-bar.empty {
+  min-height: 35px;
+}
+
+.tab-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
   flex-shrink: 0;
+  border-left: 1px solid var(--color-border);
+  background-color: var(--color-bg-secondary);
+}
+
+.tab-action-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--color-text-tertiary);
+  transition: color 0.15s ease, background-color 0.15s ease;
+  width: 24px;
+  height: 24px;
+}
+
+.tab-action-btn:hover {
+  color: var(--color-text-primary);
+  background-color: var(--color-bg-hover);
+}
+
+.tab-action-btn.split-btn.active {
+  color: var(--color-accent, #0078d4);
+}
+
+.tab-action-btn.close-pane-btn:hover {
+  color: var(--color-text-primary);
+  background-color: rgba(255, 80, 80, 0.15);
 }
 
 .tab {

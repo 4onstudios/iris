@@ -3,6 +3,22 @@ import { useObservability } from "../contexts/ObservabilityContext";
 import { useAgent } from "../contexts/AgentContext";
 import { knowledgeGraph } from "../library/knowledgeGraph";
 import { eventBus } from "../library/eventBus";
+import {
+  Search,
+  AiAgent,
+  BarChart,
+  Activity,
+  Edit,
+  Broadcast,
+  Target,
+  Coins,
+  DollarSign,
+  Warning,
+  Zap,
+  CheckMark,
+  CircleOutline,
+  Close,
+} from "./icons";
 import "../styles/ObservabilityDashboard.css";
 
 const ObservabilityDashboard = ({ isOpen, onClose }) => {
@@ -52,19 +68,26 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
   return (
     <div className="observability-dashboard">
       <div className="dashboard-header">
-        <h2>🔍 Observability Dashboard</h2>
+        <h2>
+          <Search
+            width={20}
+            height={20}
+            style={{ verticalAlign: "middle", marginRight: 6 }}
+          />{" "}
+          Observability Dashboard
+        </h2>
         <div className="header-actions">
           <button
             className="refresh-toggle"
             onClick={() => setAutoRefresh(!autoRefresh)}
           >
-            {autoRefresh ? "⏸️ Pause" : "▶️ Auto-refresh"}
+            {autoRefresh ? "Pause" : "Resume"}
           </button>
           <button className="download-btn" onClick={downloadSnapshot}>
-            💾 Export
+            Export
           </button>
           <button className="close-btn" onClick={onClose}>
-            ✕
+            <Close width={16} height={16} />
           </button>
         </div>
       </div>
@@ -74,31 +97,56 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
           className={activeTab === "metrics" ? "active" : ""}
           onClick={() => setActiveTab("metrics")}
         >
-          📊 Metrics
+          <BarChart
+            width={14}
+            height={14}
+            style={{ verticalAlign: "middle", marginRight: 4 }}
+          />{" "}
+          Metrics
         </button>
         <button
           className={activeTab === "graph" ? "active" : ""}
           onClick={() => setActiveTab("graph")}
         >
-          🕸️ Knowledge Graph
+          <Activity
+            width={14}
+            height={14}
+            style={{ verticalAlign: "middle", marginRight: 4 }}
+          />{" "}
+          Knowledge Graph
         </button>
         <button
           className={activeTab === "events" ? "active" : ""}
           onClick={() => setActiveTab("events")}
         >
-          📡 Events
+          <Broadcast
+            width={14}
+            height={14}
+            style={{ verticalAlign: "middle", marginRight: 4 }}
+          />{" "}
+          Events
         </button>
         <button
           className={activeTab === "agent" ? "active" : ""}
           onClick={() => setActiveTab("agent")}
         >
-          🤖 Agent Activity
+          <AiAgent
+            width={14}
+            height={14}
+            style={{ verticalAlign: "middle", marginRight: 4 }}
+          />{" "}
+          Agent Activity
         </button>
         <button
           className={activeTab === "logs" ? "active" : ""}
           onClick={() => setActiveTab("logs")}
         >
-          📝 Logs
+          <Edit
+            width={14}
+            height={14}
+            style={{ verticalAlign: "middle", marginRight: 4 }}
+          />{" "}
+          Logs
         </button>
       </div>
 
@@ -109,43 +157,50 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
               <MetricCard
                 title="Total Requests"
                 value={formatNumber(metrics.totalRequests)}
-                icon="🎯"
+                icon={<Target width={20} height={20} />}
                 color="blue"
               />
               <MetricCard
                 title="Tokens Used"
                 value={formatNumber(metrics.totalTokens)}
-                icon="🪙"
+                icon={<Coins width={20} height={20} />}
                 color="purple"
               />
               <MetricCard
                 title="Tokens Saved"
                 value={formatNumber(metrics.tokensSaved)}
-                icon="💰"
+                icon={<DollarSign width={20} height={20} />}
                 color="green"
               />
               <MetricCard
                 title="Cache Hit Rate"
                 value={`${metrics.cacheHitRate.toFixed(1)}%`}
-                icon="⚡"
+                icon={<Zap width={20} height={20} />}
                 color="orange"
               />
               <MetricCard
                 title="Cost Saved"
                 value={formatCurrency(metrics.costSaved)}
-                icon="💵"
+                icon={<DollarSign width={20} height={20} />}
                 color="green"
               />
               <MetricCard
                 title="Error Rate"
                 value={`${(metrics.errorRate * 100).toFixed(2)}%`}
-                icon="⚠️"
+                icon={<Warning width={20} height={20} />}
                 color="red"
               />
             </div>
 
             <div className="chart-section">
-              <h3>📈 Token Efficiency</h3>
+              <h3>
+                <BarChart
+                  width={16}
+                  height={16}
+                  style={{ verticalAlign: "middle", marginRight: 6 }}
+                />{" "}
+                Token Efficiency
+              </h3>
               <TokenEfficiencyChart
                 used={metrics.totalTokens}
                 saved={metrics.tokensSaved}
@@ -153,7 +208,14 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
             </div>
 
             <div className="kg-stats">
-              <h3>🕸️ Knowledge Graph Statistics</h3>
+              <h3>
+                <Activity
+                  width={16}
+                  height={16}
+                  style={{ verticalAlign: "middle", marginRight: 6 }}
+                />{" "}
+                Knowledge Graph Statistics
+              </h3>
               <KnowledgeGraphStats />
             </div>
           </div>
@@ -179,7 +241,14 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
         {activeTab === "events" && (
           <div className="events-view">
             <div className="events-header">
-              <h3>📡 Recent Events ({events.length})</h3>
+              <h3>
+                <Broadcast
+                  width={16}
+                  height={16}
+                  style={{ verticalAlign: "middle", marginRight: 6 }}
+                />{" "}
+                Recent Events ({events.length})
+              </h3>
               <button className="clear-btn" onClick={clearLogs}>
                 Clear
               </button>
@@ -199,7 +268,14 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
           <div className="agent-view">
             {isRunning && (
               <div className="current-task">
-                <h3>🤖 Current Task: {currentTask?.name}</h3>
+                <h3>
+                  <AiAgent
+                    width={16}
+                    height={16}
+                    style={{ verticalAlign: "middle", marginRight: 6 }}
+                  />{" "}
+                  Current Task: {currentTask?.name}
+                </h3>
                 <div className="progress-bar">
                   <div
                     className="progress-fill"
@@ -216,7 +292,14 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
             )}
 
             <div className="task-history">
-              <h3>📜 Task History ({results.length})</h3>
+              <h3>
+                <Edit
+                  width={16}
+                  height={16}
+                  style={{ verticalAlign: "middle", marginRight: 6 }}
+                />{" "}
+                Task History ({results.length})
+              </h3>
               <div className="history-list">
                 {results.map((result) => (
                   <TaskResultItem key={result.id} result={result} />
@@ -232,7 +315,14 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
         {activeTab === "logs" && (
           <div className="logs-view">
             <div className="logs-header">
-              <h3>📝 System Logs ({logs.length})</h3>
+              <h3>
+                <Edit
+                  width={16}
+                  height={16}
+                  style={{ verticalAlign: "middle", marginRight: 6 }}
+                />{" "}
+                System Logs ({logs.length})
+              </h3>
               <button className="clear-btn" onClick={clearLogs}>
                 Clear
               </button>
@@ -382,9 +472,9 @@ const EventItem = ({ event }) => (
 const StepItem = ({ step }) => (
   <div className={`step-item ${step.status}`}>
     <span className="step-status">
-      {step.status === "running" && "⏳"}
-      {step.status === "complete" && "✅"}
-      {step.status === "error" && "❌"}
+      {step.status === "running" && <CircleOutline width={12} height={12} />}
+      {step.status === "complete" && <CheckMark width={12} height={12} />}
+      {step.status === "error" && <Warning width={12} height={12} />}
     </span>
     <span className="step-name">{step.name}</span>
   </div>

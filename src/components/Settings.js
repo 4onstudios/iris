@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { Edit, AiAgent, Close, Lightbulb } from "./icons";
 import "../styles/Settings.css";
 
 // Settings keys
@@ -44,15 +45,15 @@ const saveSettings = (settings) => {
   try {
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE,
-      JSON.stringify(settings.autoSave)
+      JSON.stringify(settings.autoSave),
     );
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE_DELAY,
-      settings.autoSaveDelay.toString()
+      settings.autoSaveDelay.toString(),
     );
     localStorage.setItem(
       SETTINGS_KEYS.AGENT_MAX_STEPS,
-      settings.agentMaxSteps.toString()
+      settings.agentMaxSteps.toString(),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -73,7 +74,7 @@ export const updateSetting = (key, value) => {
   saveSettings(settings);
   // Dispatch event for components to listen
   window.dispatchEvent(
-    new CustomEvent("settingsChanged", { detail: { key, value, settings } })
+    new CustomEvent("settingsChanged", { detail: { key, value, settings } }),
   );
 };
 
@@ -98,7 +99,7 @@ const Settings = ({ isOpen, onClose }) => {
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: { key, value, settings: newSettings },
-      })
+      }),
     );
   };
 
@@ -108,15 +109,19 @@ const Settings = ({ isOpen, onClose }) => {
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: { settings: DEFAULT_SETTINGS },
-      })
+      }),
     );
   };
 
   if (!isOpen) return null;
 
   const tabs = [
-    { id: "editor", label: "Editor", icon: "📝" },
-    { id: "agent", label: "AI Agent", icon: "🤖" },
+    { id: "editor", label: "Editor", icon: <Edit width={16} height={16} /> },
+    {
+      id: "agent",
+      label: "AI Agent",
+      icon: <AiAgent width={16} height={16} />,
+    },
   ];
 
   const filteredSettings = {
@@ -221,7 +226,7 @@ const Settings = ({ isOpen, onClose }) => {
             onClick={onClose}
             title="Close (Esc)"
           >
-            ✕
+            <Close className="settings-close-icon" width={16} height={16} />
           </button>
         </div>
 
@@ -271,7 +276,8 @@ const Settings = ({ isOpen, onClose }) => {
             {/* Info Footer */}
             <div className="settings-info-footer">
               <p className="info-text">
-                💡 Settings are saved automatically and persist across sessions.
+                <Lightbulb className="info-icon" width={14} height={14} />{" "}
+                Settings are saved automatically and persist across sessions.
               </p>
             </div>
           </div>
