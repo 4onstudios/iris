@@ -42,8 +42,11 @@ import getCodeContextTool from "./tools/getCodeContext.js";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager.js";
 import { executeToolWithRecovery } from "./utils/errorRecovery.js";
+// Web Search tool
+import { webSearchTool } from "./tools/webSearch.js";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
+
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -153,14 +156,13 @@ export const createCodingAgent = async (
     try {
       workspace = new Workspace({
         filesystem: new LocalFilesystem({ basePath }),
-        skills: [appSkillsDir],
         bm25: true,
       });
       await workspace.init();
-      console.log("Workspace initialized with skills from:", appSkillsDir);
+      console.log("Workspace initialized");
     } catch (err) {
       console.warn(
-        "⚠️ Workspace init failed, continuing without skills indexing:",
+        "⚠️ Workspace init failed, continuing without workspace:",
         err.message,
       );
     }
@@ -299,6 +301,10 @@ export const createCodingAgent = async (
   // Wrap getCodeContext tool for VS Code Copilot-style responses
   const wrappedGetCodeContext = wrapTool(getCodeContextTool, async (p) =>
     getCodeContextTool.execute({ ...p, cwd: workspacePath || process.cwd() }),
+  );
+  // Wrap webSearch tool for real-time information retrieval
+  const wrappedWebSearch = wrapTool(webSearchTool, async (p) =>
+    webSearchTool.execute(p)
   );
 
   // Initialize LSP manager with workspace path
@@ -1195,29 +1201,31 @@ User: "Fix the error in server.js"
       getCodeContext: wrappedGetCodeContext,
       // Task management
       todoManager: wrappedTodoManager,
+      //for web search
+      webSearch: wrappedWebSearch,
     },
 
     // Add memory for conversation context
     memory: options.enableMemory
       ? new Memory({
-          processors: [
-            new TokenLimiterProcessor(127000), // Limit to ~127k tokens
-          ],
-          storage: new LibSQLStore({
-            id: options.storageId || "custom-coding-agent-storage",
-            url: options.dbUrl || "file:./mastra.db",
-          }),
-          options: {
-            threads: { generateTitle: true },
-            semanticRecall: true,
-            workingMemory: { enabled: true },
-          },
-          // embedder: fastembed,
-          vector: new LibSQLVector({
-            id: options.vectorId || "custom-coding-agent-vector",
-            connectionUrl: options.dbUrl || "file:./mastra.db",
-          }),
-        })
+        processors: [
+          new TokenLimiterProcessor(127000), // Limit to ~127k tokens
+        ],
+        storage: new LibSQLStore({
+          id: options.storageId || "custom-coding-agent-storage",
+          url: options.dbUrl || "file:./mastra.db",
+        }),
+        options: {
+          threads: { generateTitle: true },
+          semanticRecall: true,
+          workingMemory: { enabled: true },
+        },
+        // embedder: fastembed,
+        vector: new LibSQLVector({
+          id: options.vectorId || "custom-coding-agent-vector",
+          connectionUrl: options.dbUrl || "file:./mastra.db",
+        }),
+      })
       : undefined,
 
     // Default configuration
