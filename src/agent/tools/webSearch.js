@@ -9,39 +9,45 @@ import BrowserManager from "../../library/BrowserManager.js";
  * @returns {Promise<Object>} Search results
  */
 
+// Engine-specific selectors that target actual search result links,
+// avoiding nav/footer/ad anchors returned by a broad querySelectorAll("a").
+const RESULT_SELECTORS = {
+  duckduckgo: "[data-testid='result-title-a']",
+  bing: ".b_algo h2 a",
+};
+
 async function webSearch(query, engine = "duckduckgo", maxResults = 5) {
   if (!query) {
     throw new Error("Search query is required");
   }
-  //so now i am going to be using the BrowserManager class
-  //create an instance of the class
+
   const browserManager = await BrowserManager.getInstance();
-  //the next to creating a new page to perform the search after creating the instance
-  //just like opening a browser and want to create a new tab for searching
   const page = await browserManager.newPage();
 
-  //using duckduckgo search engine as our default and adding the query
   try {
     const url =
       engine === "duckduckgo"
         ? `https://duckduckgo.com/?q=${encodeURIComponent(query)}`
-        : `https://bing.com/?q=${encodeURIComponent(query)}`;
+        : `https://bing.com/search?q=${encodeURIComponent(query)}`;
 
-    //this takes the url and loaded on the page as a request awaiting response/search results
-    await page.goto(url, { waitUntil: "networkidle2" });
+    // "domcontentloaded" is sufficient for scraping rendered HTML and is
+    // significantly faster than "networkidle2".
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15000 });
 
-    //the result of the search
-    const results = await page.evaluate((maxResults) => {
-      //this is to return the first 5 results from the search
+    const selector = RESULT_SELECTORS[engine] ?? RESULT_SELECTORS.duckduckgo;
 
-      // and extract the title and link from the search results
-      return Array.from(document.querySelectorAll("a"))
-        .slice(0, maxResults)
-        .map((a) => ({
-          title: a.textContent,
-          url: a.href,
-        }));
-    }, maxResults);
+    const results = await page.evaluate(
+      (selector, maxResults) => {
+        return Array.from(document.querySelectorAll(selector))
+          .slice(0, maxResults)
+          .map((a) => ({
+            title: a.textContent.trim(),
+            url: a.href,
+          }));
+      },
+      selector,
+      maxResults,
+    );
 
     return results;
   } finally {
@@ -50,10 +56,10 @@ async function webSearch(query, engine = "duckduckgo", maxResults = 5) {
 }
 
 //this is the function that out webSearchTool will be calling
-export async function searchWeb({ query, engine }) {
+export async function searchWeb({ query, engine, maxResults = 5 }) {
   try {
     //performs web search and returns results, if failed it returns error
-    const results = await webSearch(query, engine);
+    const results = await webSearch(query, engine, maxResults);
 
     return {
       success: true,
@@ -75,6 +81,13 @@ export const webSearchTool = {
       .enum(["duckduckgo", "bing"])
       .default("duckduckgo")
       .describe("Search engine to use"),
+    maxResults: z
+      .number()
+      .int()
+      .min(1)
+      .max(20)
+      .default(5)
+      .describe("Maximum number of results to return"),
   }),
   execute: searchWeb,
 };
