@@ -1,4 +1,4 @@
-import puppeteer, { Browser, Page } from "puppeteer";
+import puppeteer from "puppeteer";
 
 //creating a class to manage the browsing activities and how it will be handled
 
@@ -10,7 +10,7 @@ class BrowserManager {
 
   static async getInstance() {
     //to check if there is an available browser instance,
-    //if none exists 
+    //if none exists
     if (!BrowserManager.instance) {
       //another one is created and initialied if none exists
       //only one should exist at a time to avoid any possible error/clashes
@@ -27,11 +27,8 @@ class BrowserManager {
       //works behind the sence and no need for user interaction with it
       headless: "new",
       //these arguments are for security reasons
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-      ]
-    })
+      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+    });
   }
 
   async newPage() {
@@ -39,17 +36,16 @@ class BrowserManager {
     //because  a page cannot be created without no browser instance.
     //if there is none the we return a new page from the browser instance created
     if (!this.browser) {
-      throw new Error("No Browser instance was found!")
+      throw new Error("No Browser instance was found!");
     }
     return this.browser.newPage();
   }
 
-  //another method of this class to  close the browser instance 
+  //another method of this class to  close the browser instance
   //after browsing activities are complete.
   async close() {
     await this.browser.close();
   }
-
 }
 
 export default BrowserManager;
