@@ -47,7 +47,18 @@ class BrowserManager {
   //another method of this class to  close the browser instance
   //after browsing activities are complete.
   async close() {
-    await this.browser.close();
+    if (!this.browser) {
+      return;
+    }
+    try {
+      await this.browser.close();
+    } catch (err) {
+      // Ignore errors from browsers that are already closed
+    } finally {
+      this.browser = null;
+      BrowserManager.instance = null;
+      BrowserManager.initPromise = null;
+    }
   }
 }
 
