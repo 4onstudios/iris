@@ -24,13 +24,18 @@ class BrowserManager {
   }
 
   async init() {
-    //we are going into the browser and creating a new instance from here.
+    // Running in headless mode so no visible browser window is opened.
+    // --no-sandbox / --disable-setuid-sandbox disable a major Chromium security
+    // boundary and should only be used in constrained environments (e.g. CI/Docker)
+    // where the OS sandbox is unavailable. Set BROWSER_NO_SANDBOX=true to opt in.
+    const noSandboxArgs =
+      process.env.BROWSER_NO_SANDBOX === "true"
+        ? ["--no-sandbox", "--disable-setuid-sandbox"]
+        : [];
+
     this.browser = await puppeteer.launch({
-      // Running in headless mode puppetter so it will not open a visible browser window
-      //works behind the sence and no need for user interaction with it
       headless: "new",
-      //these arguments are for security reasons
-      args: ["--no-sandbox", "--disable-setuid-sandbox"],
+      args: noSandboxArgs,
     });
   }
 
