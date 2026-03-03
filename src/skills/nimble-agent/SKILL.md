@@ -25,12 +25,12 @@ Extract data from websites using automated browser scraping when APIs are unavai
 ### Step 1: Receive Query
 When user asks to search or scrape:
 1. Extract the search query from user message
-2. Determine search engine (default: Google)
+2. Determine search engine (default: DuckDuckGo)
 3. Call `webSearch` tool
 
 ### Step 2: Execute Search
 ```javascript
 webSearch({
   query: "user's search query",
-  engine: "google" // or "duckduckgo"
+  engine: "duckduckgo" // or "bing"
 })
