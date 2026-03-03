@@ -19,7 +19,7 @@ class BrowserManager {
         throw err;
       });
     }
-    BrowserManager.initPromise;
+    await BrowserManager.initPromise;
     return BrowserManager.instance;
   }
 
