@@ -12,9 +12,14 @@ class BrowserManager {
       BrowserManager.initPromise = (async () => {
         BrowserManager.instance = new BrowserManager();
         await BrowserManager.instance.init();
-      })();
+      })().catch((err) => {
+        // Reset so the next caller can attempt initialization again
+        BrowserManager.initPromise = null;
+        BrowserManager.instance = null;
+        throw err;
+      });
     }
-    await BrowserManager.initPromise;
+    BrowserManager.initPromise;
     return BrowserManager.instance;
   }
 
