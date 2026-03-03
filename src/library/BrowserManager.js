@@ -3,20 +3,18 @@ import puppeteer from "puppeteer";
 //creating a class to manage the browsing activities and how it will be handled
 
 class BrowserManager {
-  // declaring instance variable
   static instance;
-  //no available browser instance at first so its null
+  static initPromise = null; // shared promise so concurrent callers all await the same init
   browser = null;
 
   static async getInstance() {
-    //to check if there is an available browser instance,
-    //if none exists
-    if (!BrowserManager.instance) {
-      //another one is created and initialied if none exists
-      //only one should exist at a time to avoid any possible error/clashes
-      BrowserManager.instance = new BrowserManager();
-      await BrowserManager.instance.init();
+    if (!BrowserManager.initPromise) {
+      BrowserManager.initPromise = (async () => {
+        BrowserManager.instance = new BrowserManager();
+        await BrowserManager.instance.init();
+      })();
     }
+    await BrowserManager.initPromise;
     return BrowserManager.instance;
   }
 

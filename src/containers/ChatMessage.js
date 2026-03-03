@@ -15,7 +15,6 @@ import { Refresh } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
-import Spinner from "../components/Spinner";
 
 // Hash function to generate stable keys from content
 const hashString = (str) => {
@@ -52,7 +51,6 @@ const ChatMessage = ({
   codeReferences,
   onContinueAction,
   onFileClick,
-  isSearchingWeb
 }) => {
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
@@ -195,15 +193,6 @@ const ChatMessage = ({
         </div>
       );
     }
-
-    if (isSearchingWeb) {
-      return (
-        <div className="thinking-indicator">
-          <Spinner size="medium" />
-        </div>
-      );
-    }
-
 
     return (
       <div className="messageContent markdown-body">

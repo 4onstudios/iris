@@ -86,8 +86,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
-  const [isSearchingWeb, setIsSearchingWeb] = useState(false);
-
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -250,7 +248,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
             existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
             existingFile.cursorInfo?.startLine !==
-            currentFile.cursorInfo?.startLine ||
+              currentFile.cursorInfo?.startLine ||
             existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
           ) {
             if (isDevelopment) {
@@ -347,11 +345,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     for (const toolCall of toolCalls) {
       const { name, args } = toolCall;
 
-      //to add a loading state for th web tool execution
-      if (name === "webSearch") {
-        setIsSearchingWeb(true);
-      }
-
       try {
         console.log(`🛠️ Executing: ${name}`);
 
@@ -399,9 +392,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           args,
           result: `Error: ${error.message}`,
         });
-      } finally {
-        //putting it off after execution
-        setIsSearchingWeb(false)
       }
     }
 
@@ -847,8 +837,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 typeof crypto !== "undefined" && crypto.randomUUID
                   ? `confirm-${crypto.randomUUID()}`
                   : `confirm-${Date.now()}-${index}-${Math.random()
-                    .toString(36)
-                    .slice(2, 11)}`;
+                      .toString(36)
+                      .slice(2, 11)}`;
 
               return {
                 id: confirmationId,
@@ -962,11 +952,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                         {
                           id: `result-${Date.now()}`,
                           sender: "assistant",
-                          message: `**Command:** \`${confirmation.command
-                            }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${exitCode !== undefined
+                          message: `**Command:** \`${
+                            confirmation.command
+                          }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                            exitCode !== undefined
                               ? `\n\n**Exit code:** ${exitCode}`
                               : ""
-                            }`,
+                          }`,
                           isComplete: true,
                           toolResults: [
                             {
@@ -1347,8 +1339,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 if (toolResults.length > 0 && toolResults[0].result?.files) {
                   const files = toolResults[0].result.files;
                   const fileList = files.map((f) => `- ${f.path}`).join("\n");
-                  finalResponse = `I found ${files.length} index file${files.length > 1 ? "s" : ""
-                    } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
+                  finalResponse = `I found ${files.length} index file${
+                    files.length > 1 ? "s" : ""
+                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
                 } else {
                   finalResponse =
                     "Based on the search results above, those are the files found. Let me know if you need more information!";
@@ -1631,24 +1624,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
       const newMessages = isRegeneration
         ? [
-          ...messages.slice(0, messages.length - 1),
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ]
+            ...messages.slice(0, messages.length - 1),
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ]
         : [
-          ...messages,
-          { message, isUserSubmitted: true, isComplete: false },
-          {
-            message: "",
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-          },
-        ];
+            ...messages,
+            { message, isUserSubmitted: true, isComplete: false },
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ];
 
       console.log("📨 New messages array length:", newMessages.length);
 
@@ -1932,10 +1925,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           console.error("Response data:", error.response?.data);
           console.error("Status code:", error.response?.status);
 
-          let errorMessage = `Error: ${error.response?.data?.error ||
+          let errorMessage = `Error: ${
+            error.response?.data?.error ||
             error.message ||
             "Failed to generate response"
-            }`;
+          }`;
 
           if (error.response?.status === 413) {
             errorMessage +=
@@ -2037,7 +2031,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       "📋 Message types:",
       messages.map(
         (m, i) =>
-          `${i}: type=${m.type}, isLoading=${m.isLoading
+          `${i}: type=${m.type}, isLoading=${
+            m.isLoading
           }, hasCommand=${!!m.command}`,
       ),
     );
@@ -2072,7 +2067,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
-            isSearchingWeb={isSearchingWeb}
             onFileClick={handleFileClick}
           >
             {confirmationData}
