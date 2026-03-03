@@ -46,6 +46,7 @@
     "framer-motion": "^5.3.3",
     "glob": "^13.0.0",
     "mixpanel-browser": "^2.45.0",
+    "puppeteer": "^24.37.5",
     "pyright": "^1.1.407",
     "react": "^16.13.0",
     "react-dom": "^16.13.0",

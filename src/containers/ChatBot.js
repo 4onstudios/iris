@@ -86,7 +86,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
-
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
