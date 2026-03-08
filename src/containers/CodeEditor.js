@@ -51,6 +51,7 @@ import {
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { lintKeymap } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
+import { CompletionContext } from "@codemirror/autocomplete";
 
 // Language modes
 import { python } from "@codemirror/lang-python";
@@ -120,9 +121,9 @@ const customTheme = EditorView.baseTheme({
     borderLeftWidth: "2px",
   },
   "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-    {
-      backgroundColor: "rgba(86, 156, 214, 0.35)",
-    },
+  {
+    backgroundColor: "rgba(86, 156, 214, 0.35)",
+  },
   ".cm-activeLine": {
     backgroundColor: "rgba(255, 255, 255, 0.05)",
   },
@@ -214,6 +215,48 @@ const customHighlightStyle = HighlightStyle.define([
   { tag: t.attributeName, color: "var(--color-syntax-attribute)" },
 ]);
 
+const html_tags = [
+  "div", "span", "p", "a", "img", "button", "input", "form", "label",
+  "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "table", "tr", "td",
+  "th", "thead", "tbody", "footer", "header", "nav", "section", "article",
+  "main", "aside", "video", "audio", "canvas", "svg", "script", "style",
+  "strong", "i"
+];
+
+const self_closing_tags = new Set([
+  "area", "base", "br", "col", "embed", "hr", "img", "input",
+  "link", "meta", "param", "source", "track", "wbr",
+]);
+
+const htmlCompletion = (context) => {
+  const match = context.matchBefore(/<\w*|\w+/);
+  if (!match || (match.from === match.to && !context.explicit)) return null;
+
+  const starts_with_angle = match.text.startsWith("<");
+  const char_before = context.state.sliceDoc(Math.max(0, match.from - 1), match.from);
+
+  // Only trigger when inside a tag-opening context
+  if (!starts_with_angle && char_before !== "<") return null;
+
+  return {
+    from: match.from,
+    options: html_tags.map((tag) => ({
+      label: `<${tag}>`,
+      type: "type",
+      apply: (view, _completion, start, end) => {
+        const is_self_closing = self_closing_tags.has(tag);
+        const insert = is_self_closing ? `<${tag} />` : `<${tag}></${tag}>`;
+        // Place cursor right after the opening ">" so you can type inside the tag
+        const cursor_offset = tag.length + 2; // length of "<tag>"
+        view.dispatch({
+          changes: { from: start, to: end, insert },
+          selection: { anchor: start + cursor_offset },
+        });
+      },
+    })),
+  };
+};
+
 // Line highlight effect for search navigation
 const addLineHighlight = StateEffect.define();
 const removeLineHighlight = StateEffect.define();
@@ -279,7 +322,7 @@ const LANGUAGES = [
   { label: "SQL", value: "sql", compilerId: 52, mode: () => sql() },
   { label: "Swift", value: "swift", compilerId: 85, mode: null },
   { label: "XML", value: "xml", compilerId: null, mode: () => xml() },
-  { label: "HTML", value: "html", compilerId: null, mode: () => html() },
+  { label: "HTML", value: "html", compilerId: null, mode: () => html({ autoCloseTags: true }) },
   { label: "CSS", value: "css", compilerId: null, mode: () => css() },
   { label: "JSON", value: "json", compilerId: null, mode: () => json() },
   {
@@ -557,7 +600,9 @@ const CodeEditor = ({
         syntaxHighlighting(customHighlightStyle),
         bracketMatching({ afterCursor: true }),
         closeBrackets(),
-        autocompletion(),
+        autocompletion({
+          override: [htmlCompletion],
+        }),
         rectangularSelection(),
         crosshairCursor(),
         highlightSelectionMatches(),
@@ -805,9 +850,8 @@ const CodeEditor = ({
                   </button>
                 )}
                 <button
-                  className={`save-button ${isModified ? "modified" : ""} ${
-                    isSaving ? "saving" : ""
-                  }`}
+                  className={`save-button ${isModified ? "modified" : ""} ${isSaving ? "saving" : ""
+                    }`}
                   onClick={async () => {
                     setIsSaving(true);
                     try {
@@ -819,9 +863,8 @@ const CodeEditor = ({
                       setIsSaving(false);
                     }
                   }}
-                  title={`Save File (${
-                    navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
-                  }+S)`}
+                  title={`Save File (${navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
+                    }+S)`}
                   disabled={!isModified || isSaving}
                 >
                   {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}
@@ -867,9 +910,8 @@ const CodeEditor = ({
             {renderPaywall()}
             <div
               ref={editorRef}
-              className={`codeEditor cm6-editor ${
-                isRateLimited ? "blocked" : ""
-              }`}
+              className={`codeEditor cm6-editor ${isRateLimited ? "blocked" : ""
+                }`}
               style={{ height: "100%", width: "100%" }}
             />
           </div>
@@ -923,9 +965,8 @@ const CodeEditor = ({
                 {LANGUAGES.map((lang) => (
                   <div
                     key={lang.value}
-                    className={`language-dropdown-item ${
-                      language.value === lang.value ? "active" : ""
-                    }`}
+                    className={`language-dropdown-item ${language.value === lang.value ? "active" : ""
+                      }`}
                     onClick={() => handleLanguageSelect(lang)}
                   >
                     <span className="language-name">{lang.label}</span>
