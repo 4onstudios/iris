@@ -863,8 +863,7 @@ const CodeEditor = ({
                       setIsSaving(false);
                     }
                   }}
-                  title={`Save File (${navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
-                    }+S)`}
+                  title={`Save File (${navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"}+S)`}
                   disabled={!isModified || isSaving}
                 >
                   {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}
