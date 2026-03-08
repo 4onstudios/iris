@@ -965,8 +965,7 @@ const CodeEditor = ({
                 {LANGUAGES.map((lang) => (
                   <div
                     key={lang.value}
-                    className={`language-dropdown-item ${language.value === lang.value ? "active" : ""
-                      }`}
+                    className={`language-dropdown-item ${language.value === lang.value ? "active" : ""}`}
                     onClick={() => handleLanguageSelect(lang)}
                   >
                     <span className="language-name">{lang.label}</span>
