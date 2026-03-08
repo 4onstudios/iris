@@ -909,8 +909,7 @@ const CodeEditor = ({
             {renderPaywall()}
             <div
               ref={editorRef}
-              className={`codeEditor cm6-editor ${isRateLimited ? "blocked" : ""
-                }`}
+              className={`codeEditor cm6-editor ${isRateLimited ? "blocked" : ""}`}
               style={{ height: "100%", width: "100%" }}
             />
           </div>
