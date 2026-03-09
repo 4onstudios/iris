@@ -68,12 +68,13 @@ const APP_EDITOR_ZOOM_STORAGE_KEY = "iris_editor_zoom";
 const APP_ZOOM_STEP = 0.1;
 const APP_ZOOM_MIN = 0.7;
 const APP_ZOOM_MAX = 1.6;
+const APP_ZOOM_DEFAULT = 0.7;
 
 const clampZoom = (value) =>
   Math.min(APP_ZOOM_MAX, Math.max(APP_ZOOM_MIN, value));
 
 const getStoredZoom = (storageKey) => {
-  if (typeof window === "undefined") return 1;
+  if (typeof window === "undefined") return APP_ZOOM_DEFAULT;
 
   const savedZoom = Number(window.localStorage.getItem(storageKey));
   if (Number.isFinite(savedZoom)) {
@@ -83,7 +84,7 @@ const getStoredZoom = (storageKey) => {
   const legacyZoom = Number(
     window.localStorage.getItem(LEGACY_APP_ZOOM_STORAGE_KEY),
   );
-  return Number.isFinite(legacyZoom) ? clampZoom(legacyZoom) : 1;
+  return Number.isFinite(legacyZoom) ? clampZoom(legacyZoom) : APP_ZOOM_DEFAULT;
 };
 
 const App = (props) => {
@@ -2767,10 +2768,10 @@ const App = (props) => {
         if (isZoomResetShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom(1);
+            setEditorZoom(APP_ZOOM_DEFAULT);
           } else {
-            setUiZoom(1);
-            setEditorZoom(1);
+            setUiZoom(APP_ZOOM_DEFAULT);
+            setEditorZoom(APP_ZOOM_DEFAULT);
           }
           return;
         }

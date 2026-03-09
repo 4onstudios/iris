@@ -19,6 +19,7 @@ const DEFAULT_SETTINGS = {
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 1.6;
 const ZOOM_STEP = 0.1;
+const ZOOM_DEFAULT = 0.7;
 
 // Settings storage
 const loadSettings = () => {
@@ -85,8 +86,8 @@ export const updateSetting = (key, value) => {
 const Settings = ({
   isOpen,
   onClose,
-  uiZoom = 1,
-  editorZoom = 1,
+  uiZoom = ZOOM_DEFAULT,
+  editorZoom = ZOOM_DEFAULT,
   onUiZoomChange,
   onEditorZoomChange,
 }) => {
@@ -141,15 +142,15 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
-    onUiZoomChange?.(1);
-    onEditorZoomChange?.(1);
+    onUiZoomChange?.(ZOOM_DEFAULT);
+    onEditorZoomChange?.(ZOOM_DEFAULT);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
           settings: {
             ...DEFAULT_SETTINGS,
-            uiZoom: 1,
-            editorZoom: 1,
+            uiZoom: ZOOM_DEFAULT,
+            editorZoom: ZOOM_DEFAULT,
           },
         },
       }),
