@@ -1,15 +1,21 @@
 @import './styles/theme.css';
 
 :root {
-  --app-zoom: 1;
-  --app-ui-font-size: calc(16px * var(--app-zoom));
-  --app-sidebar-title-font-size: calc(11px * var(--app-zoom));
-  --app-chat-font-size: calc(13px * var(--app-zoom));
-  --app-sidebar-font-size: calc(13px * var(--app-zoom));
-  --app-code-font-size: calc(14px * var(--app-zoom));
-  --app-code-large-font-size: calc(18px * var(--app-zoom));
-  --app-code-small-font-size: calc(13px * var(--app-zoom));
-  --app-input-padding-y: calc(14px * var(--app-zoom));
+  --app-ui-zoom: 1;
+  --app-editor-zoom: 1;
+  --app-ui-font-size: calc(16px * var(--app-ui-zoom));
+  --app-ui-title-font-size: calc(11px * var(--app-ui-zoom));
+  --app-ui-small-font-size: calc(12px * var(--app-ui-zoom));
+  --app-ui-body-font-size: calc(13px * var(--app-ui-zoom));
+  --app-ui-medium-font-size: calc(14px * var(--app-ui-zoom));
+  --app-ui-large-font-size: calc(18px * var(--app-ui-zoom));
+  --app-sidebar-title-font-size: var(--app-ui-title-font-size);
+  --app-chat-font-size: var(--app-ui-body-font-size);
+  --app-sidebar-font-size: var(--app-ui-body-font-size);
+  --app-code-font-size: calc(14px * var(--app-editor-zoom));
+  --app-code-large-font-size: calc(18px * var(--app-editor-zoom));
+  --app-code-small-font-size: calc(13px * var(--app-editor-zoom));
+  --app-input-padding-y: calc(14px * var(--app-ui-zoom));
 }
 
 body {

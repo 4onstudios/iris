@@ -62,13 +62,29 @@ import Sidebar from "../containers/SideBar";
 // Create context for file operations
 export const FileContext = createContext();
 
-const APP_ZOOM_STORAGE_KEY = "iris_app_zoom";
+const LEGACY_APP_ZOOM_STORAGE_KEY = "iris_app_zoom";
+const APP_UI_ZOOM_STORAGE_KEY = "iris_ui_zoom";
+const APP_EDITOR_ZOOM_STORAGE_KEY = "iris_editor_zoom";
 const APP_ZOOM_STEP = 0.1;
 const APP_ZOOM_MIN = 0.7;
 const APP_ZOOM_MAX = 1.6;
 
 const clampZoom = (value) =>
   Math.min(APP_ZOOM_MAX, Math.max(APP_ZOOM_MIN, value));
+
+const getStoredZoom = (storageKey) => {
+  if (typeof window === "undefined") return 1;
+
+  const savedZoom = Number(window.localStorage.getItem(storageKey));
+  if (Number.isFinite(savedZoom)) {
+    return clampZoom(savedZoom);
+  }
+
+  const legacyZoom = Number(
+    window.localStorage.getItem(LEGACY_APP_ZOOM_STORAGE_KEY),
+  );
+  return Number.isFinite(legacyZoom) ? clampZoom(legacyZoom) : 1;
+};
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -103,12 +119,12 @@ const App = (props) => {
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [appZoom, setAppZoom] = useState(() => {
-    if (typeof window === "undefined") return 1;
-
-    const savedZoom = Number(window.localStorage.getItem(APP_ZOOM_STORAGE_KEY));
-    return Number.isFinite(savedZoom) ? clampZoom(savedZoom) : 1;
-  });
+  const [uiZoom, setUiZoom] = useState(() =>
+    getStoredZoom(APP_UI_ZOOM_STORAGE_KEY),
+  );
+  const [editorZoom, setEditorZoom] = useState(() =>
+    getStoredZoom(APP_EDITOR_ZOOM_STORAGE_KEY),
+  );
   const terminalRef = useRef(null);
 
   // Split editor state
@@ -158,17 +174,29 @@ const App = (props) => {
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(APP_ZOOM_STORAGE_KEY, String(appZoom));
-    // Avoid CSS zoom for editor surfaces. WebKit desktop webviews can render
-    // the scaled UI correctly but still report pointer/caret coordinates using
-    // the unscaled layout space, which makes editor clicks land on the wrong
-    // character. Instead, expose a scaling variable and let components opt in
-    // via font-size / spacing calculations.
-    document.documentElement.style.setProperty("--app-zoom", String(appZoom));
+    window.localStorage.setItem(APP_UI_ZOOM_STORAGE_KEY, String(uiZoom));
+    // Keep workbench/UI sizing separate from editor font sizing so the editor
+    // can scale through font metrics instead of DOM zoom, matching VS Code's
+    // approach more closely and avoiding caret hit-testing issues.
+    document.documentElement.style.setProperty("--app-ui-zoom", String(uiZoom));
     return () => {
-      document.documentElement.style.removeProperty("--app-zoom");
+      document.documentElement.style.removeProperty("--app-ui-zoom");
     };
-  }, [appZoom]);
+  }, [uiZoom]);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      APP_EDITOR_ZOOM_STORAGE_KEY,
+      String(editorZoom),
+    );
+    document.documentElement.style.setProperty(
+      "--app-editor-zoom",
+      String(editorZoom),
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--app-editor-zoom");
+    };
+  }, [editorZoom]);
 
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
@@ -2700,25 +2728,50 @@ const App = (props) => {
           !e.shiftKey &&
           (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
 
+        const isEditorOnlyZoom = e.altKey;
+
         if (isZoomInShortcut) {
           e.preventDefault();
-          setAppZoom((prev) =>
-            clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
-          );
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
+            );
+          } else {
+            setUiZoom((prev) =>
+              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
+            );
+            setEditorZoom((prev) =>
+              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
+            );
+          }
           return;
         }
 
         if (isZoomOutShortcut) {
           e.preventDefault();
-          setAppZoom((prev) =>
-            clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
-          );
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
+            );
+          } else {
+            setUiZoom((prev) =>
+              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
+            );
+            setEditorZoom((prev) =>
+              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
+            );
+          }
           return;
         }
 
         if (isZoomResetShortcut) {
           e.preventDefault();
-          setAppZoom(1);
+          if (isEditorOnlyZoom) {
+            setEditorZoom(1);
+          } else {
+            setUiZoom(1);
+            setEditorZoom(1);
+          }
           return;
         }
       }
@@ -3107,6 +3160,10 @@ const App = (props) => {
             <Settings
               isOpen={isSettingsOpen}
               onClose={() => setIsSettingsOpen(false)}
+              uiZoom={uiZoom}
+              editorZoom={editorZoom}
+              onUiZoomChange={setUiZoom}
+              onEditorZoomChange={setEditorZoom}
             />
           </div>
         </FileContext.Provider>

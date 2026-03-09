@@ -16,6 +16,10 @@ const DEFAULT_SETTINGS = {
   agentMaxSteps: 25, // VS Code default
 };
 
+const ZOOM_MIN = 0.7;
+const ZOOM_MAX = 1.6;
+const ZOOM_STEP = 0.1;
+
 // Settings storage
 const loadSettings = () => {
   try {
@@ -78,7 +82,14 @@ export const updateSetting = (key, value) => {
   );
 };
 
-const Settings = ({ isOpen, onClose }) => {
+const Settings = ({
+  isOpen,
+  onClose,
+  uiZoom = 1,
+  editorZoom = 1,
+  onUiZoomChange,
+  onEditorZoomChange,
+}) => {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,6 +102,30 @@ const Settings = ({ isOpen, onClose }) => {
   }, [isOpen]);
 
   const handleSettingChange = (key, value) => {
+    if (key === "uiZoom") {
+      onUiZoomChange?.(value);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: { key, value, settings: { ...settings, uiZoom: value } },
+        }),
+      );
+      return;
+    }
+
+    if (key === "editorZoom") {
+      onEditorZoomChange?.(value);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: {
+            key,
+            value,
+            settings: { ...settings, editorZoom: value },
+          },
+        }),
+      );
+      return;
+    }
+
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -106,9 +141,17 @@ const Settings = ({ isOpen, onClose }) => {
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
+    onUiZoomChange?.(1);
+    onEditorZoomChange?.(1);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
-        detail: { settings: DEFAULT_SETTINGS },
+        detail: {
+          settings: {
+            ...DEFAULT_SETTINGS,
+            uiZoom: 1,
+            editorZoom: 1,
+          },
+        },
       }),
     );
   };
@@ -126,6 +169,28 @@ const Settings = ({ isOpen, onClose }) => {
 
   const filteredSettings = {
     editor: [
+      {
+        id: "uiZoom",
+        label: "UI Zoom",
+        description:
+          "Scales the sidebar, chat, dialogs, and other workbench UI.",
+        type: "number",
+        value: Number(uiZoom.toFixed(2)),
+        min: ZOOM_MIN,
+        max: ZOOM_MAX,
+        step: ZOOM_STEP,
+      },
+      {
+        id: "editorZoom",
+        label: "Editor Font Zoom",
+        description:
+          "Scales editor text, gutters, and line numbers without affecting caret hit-testing.",
+        type: "number",
+        value: Number(editorZoom.toFixed(2)),
+        min: ZOOM_MIN,
+        max: ZOOM_MAX,
+        step: ZOOM_STEP,
+      },
       {
         id: "autoSave",
         label: "Auto Save",
@@ -158,6 +223,32 @@ const Settings = ({ isOpen, onClose }) => {
         step: 1,
       },
     ],
+  };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSettings = Object.fromEntries(
+    Object.entries(filteredSettings).map(([tabId, items]) => [
+      tabId,
+      normalizedQuery
+        ? items.filter((item) => {
+            const haystack = `${item.label} ${item.description}`.toLowerCase();
+            return haystack.includes(normalizedQuery);
+          })
+        : items,
+    ]),
+  );
+
+  const parseNumberSettingValue = (setting, rawValue) => {
+    const parsedValue = Number.parseFloat(rawValue);
+    if (!Number.isFinite(parsedValue)) {
+      return setting.value;
+    }
+
+    if (Number.isFinite(setting.min) && Number.isFinite(setting.max)) {
+      return Math.min(setting.max, Math.max(setting.min, parsedValue));
+    }
+
+    return parsedValue;
   };
 
   const renderSetting = (setting) => {
@@ -195,7 +286,10 @@ const Settings = ({ isOpen, onClose }) => {
                 type="number"
                 value={setting.value}
                 onChange={(e) =>
-                  handleSettingChange(setting.id, parseInt(e.target.value))
+                  handleSettingChange(
+                    setting.id,
+                    parseNumberSettingValue(setting, e.target.value),
+                  )
                 }
                 min={setting.min}
                 max={setting.max}
@@ -204,7 +298,11 @@ const Settings = ({ isOpen, onClose }) => {
                 className="setting-number-input"
               />
               <span className="setting-unit">
-                {setting.id === "autoSaveDelay" ? "ms" : ""}
+                {setting.id === "autoSaveDelay"
+                  ? "ms"
+                  : setting.id === "uiZoom" || setting.id === "editorZoom"
+                  ? "x"
+                  : ""}
               </span>
             </div>
           </div>
@@ -268,8 +366,19 @@ const Settings = ({ isOpen, onClose }) => {
               <h2 className="section-title">
                 {tabs.find((t) => t.id === activeTab)?.label}
               </h2>
+              {activeTab === "editor" && (
+                <p className="settings-shortcut-hint">
+                  Use Cmd/Ctrl + +/-/0 for UI + editor zoom, or Cmd/Ctrl + Alt +
+                  +/-/0 for editor-only zoom.
+                </p>
+              )}
               <div className="settings-list">
-                {filteredSettings[activeTab]?.map(renderSetting)}
+                {visibleSettings[activeTab]?.map(renderSetting)}
+                {visibleSettings[activeTab]?.length === 0 && (
+                  <div className="settings-empty-state">
+                    No settings match "{searchQuery}".
+                  </div>
+                )}
               </div>
             </div>
 

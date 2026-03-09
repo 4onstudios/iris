@@ -117,7 +117,7 @@
 .file-icon {
   color: var(--color-text-secondary);
   flex-shrink: 0;
-  font-size: var(--app-code-font-size);
+  font-size: var(--app-ui-medium-font-size);
   display: inline-block;
   width: 16px;
   text-align: center;
@@ -213,7 +213,7 @@
 }
 
 .loading-message {
-  font-size: var(--app-code-font-size);
+  font-size: var(--app-ui-medium-font-size);
   color: #fff;
   margin-bottom: 10px;
   white-space: pre-line;
