@@ -148,19 +148,31 @@
 
 /* Draggable divider between split panes */
 .split-divider {
-  width: 4px;
+  width: 6px;
   flex-shrink: 0;
   background-color: var(--color-border);
   cursor: col-resize;
   position: relative;
   transition: background-color 0.15s ease;
   z-index: 10;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.split-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -6px;
+  right: -6px;
 }
 
 .split-divider:hover,
 .split-divider:active {
   background-color: var(--color-accent, #0078d4);
-  width: 4px;
+  width: 6px;
 }
 
 /* Improve panel transitions */

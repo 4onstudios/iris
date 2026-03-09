@@ -144,6 +144,7 @@ const App = (props) => {
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
   const rightPaneTabsRef = useRef([]);
+  const splitContainerRef = useRef(null);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
@@ -1012,22 +1013,73 @@ const App = (props) => {
     }
   };
 
-  const handleSplitDividerMouseDown = (e) => {
+  const updateSplitRatioFromClientX = useCallback((clientX) => {
+    const container = splitContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const rect = container.getBoundingClientRect();
+    const dividerWidth = 6;
+    const availableWidth = rect.width - dividerWidth;
+
+    if (availableWidth <= 0) {
+      return;
+    }
+
+    // Keep panes usable, but do not block dragging entirely on narrower
+    // layouts where sidebar/chat reduce the available editor width.
+    const minPaneWidth = Math.max(120, Math.min(220, availableWidth * 0.2));
+
+    const minRatio = minPaneWidth / availableWidth;
+    const maxRatio = 1 - minRatio;
+    const nextRatio = (clientX - rect.left - dividerWidth / 2) / availableWidth;
+
+    setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+  }, []);
+
+  const handleSplitDividerPointerDown = (e) => {
     e.preventDefault();
-    const container = e.currentTarget.parentElement;
-    const handleMouseMove = (moveEvent) => {
-      const rect = container.getBoundingClientRect();
-      const newRatio = (moveEvent.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.max(0.2, Math.min(0.8, newRatio)));
+    e.stopPropagation();
+
+    updateSplitRatioFromClientX(e.clientX);
+
+    const divider = e.currentTarget;
+    const { pointerId } = e;
+
+    if (typeof divider.setPointerCapture === "function") {
+      divider.setPointerCapture(pointerId);
+    }
+
+    const handlePointerMove = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      moveEvent.preventDefault();
+      updateSplitRatioFromClientX(moveEvent.clientX);
     };
-    const handleMouseUp = () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
+
+    const cleanupPointerDrag = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      divider.removeEventListener("pointermove", handlePointerMove);
+      divider.removeEventListener("pointerup", cleanupPointerDrag);
+      divider.removeEventListener("pointercancel", cleanupPointerDrag);
+
+      if (typeof divider.releasePointerCapture === "function") {
+        divider.releasePointerCapture(pointerId);
+      }
+
       document.body.style.cursor = "default";
       document.body.style.userSelect = "auto";
     };
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+
+    divider.addEventListener("pointermove", handlePointerMove);
+    divider.addEventListener("pointerup", cleanupPointerDrag);
+    divider.addEventListener("pointercancel", cleanupPointerDrag);
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
   };
@@ -2935,6 +2987,7 @@ const App = (props) => {
                   className={`editor-container${
                     isSplitView ? " split-view" : ""
                   }`}
+                  ref={splitContainerRef}
                   onClick={() => {
                     if (focusedPane !== "left") setFocusedPane("left");
                   }}
@@ -2948,7 +3001,11 @@ const App = (props) => {
                     }`}
                     style={
                       isSplitView
-                        ? { width: `${splitRatio * 100}%` }
+                        ? {
+                            flex: `0 0 ${splitRatio * 100}%`,
+                            width: `${splitRatio * 100}%`,
+                            maxWidth: `${splitRatio * 100}%`,
+                          }
                         : undefined
                     }
                     onClick={(e) => {
@@ -3021,7 +3078,10 @@ const App = (props) => {
                   {isSplitView && (
                     <div
                       className="split-divider"
-                      onMouseDown={handleSplitDividerMouseDown}
+                      onPointerDown={handleSplitDividerPointerDown}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Resize split editor panes"
                     />
                   )}
 
@@ -3031,7 +3091,12 @@ const App = (props) => {
                       className={`editor-pane${
                         focusedPane === "right" ? " pane-focused" : ""
                       }`}
-                      style={{ flex: 1, minWidth: 0 }}
+                      style={{
+                        flex: `0 0 ${(1 - splitRatio) * 100}%`,
+                        width: `${(1 - splitRatio) * 100}%`,
+                        maxWidth: `${(1 - splitRatio) * 100}%`,
+                        minWidth: 0,
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (focusedPane !== "right") setFocusedPane("right");
