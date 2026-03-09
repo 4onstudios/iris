@@ -214,6 +214,108 @@ const customHighlightStyle = HighlightStyle.define([
   { tag: t.attributeName, color: "var(--color-syntax-attribute)" },
 ]);
 
+const htmlTags = [
+  "div",
+  "span",
+  "p",
+  "a",
+  "img",
+  "button",
+  "input",
+  "form",
+  "label",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "li",
+  "table",
+  "tr",
+  "td",
+  "th",
+  "thead",
+  "tbody",
+  "footer",
+  "header",
+  "nav",
+  "section",
+  "article",
+  "main",
+  "aside",
+  "video",
+  "audio",
+  "canvas",
+  "svg",
+  "script",
+  "style",
+  "strong",
+  "i",
+];
+
+const selfClosingTags = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "param",
+  "source",
+  "track",
+  "wbr",
+]);
+
+const htmlCompletion = (context) => {
+  const match = context.matchBefore(/<\w*|\w+/);
+  if (!match || (match.from === match.to && !context.explicit)) return null;
+
+  const startsWithAngle = match.text.startsWith("<");
+  const charBefore = context.state.sliceDoc(
+    Math.max(0, match.from - 1),
+    match.from,
+  );
+
+  // Only trigger when inside a tag-opening context
+  if (!startsWithAngle && charBefore !== "<") return null;
+
+  return {
+    from: match.from,
+    options: htmlTags.map((tag) => ({
+      label: `<${tag}>`,
+      type: "type",
+      apply: (view, _completion, start, end) => {
+        const isSelfClosing = selfClosingTags.has(tag);
+        const insert = isSelfClosing ? `<${tag} />` : `<${tag}></${tag}>`;
+        // Place cursor immediately after `<tag>`; this lands inside paired tags
+        // and just before ` />` for self-closing tags.
+        const cursorOffset = tag.length + 2; // length of "<tag>"
+        view.dispatch({
+          changes: { from: start, to: end, insert },
+          selection: { anchor: start + cursorOffset },
+        });
+      },
+    })),
+  };
+};
+
+const getAutocompletionExtension = (languageValue) => {
+  if (languageValue === "html") {
+    return autocompletion({
+      override: [htmlCompletion],
+    });
+  }
+
+  return autocompletion();
+};
+
 // Line highlight effect for search navigation
 const addLineHighlight = StateEffect.define();
 const removeLineHighlight = StateEffect.define();
@@ -279,7 +381,12 @@ const LANGUAGES = [
   { label: "SQL", value: "sql", compilerId: 52, mode: () => sql() },
   { label: "Swift", value: "swift", compilerId: 85, mode: null },
   { label: "XML", value: "xml", compilerId: null, mode: () => xml() },
-  { label: "HTML", value: "html", compilerId: null, mode: () => html() },
+  {
+    label: "HTML",
+    value: "html",
+    compilerId: null,
+    mode: () => html({ autoCloseTags: true }),
+  },
   { label: "CSS", value: "css", compilerId: null, mode: () => css() },
   { label: "JSON", value: "json", compilerId: null, mode: () => json() },
   {
@@ -399,6 +506,7 @@ const CodeEditor = ({
   const editorRef = useRef(null);
   const editorViewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
+  const completionCompartment = useRef(new Compartment());
   const highlightTimeoutRef = useRef(null); // Track highlight removal timeout to prevent conflicts
   const currentFileRef = useRef(null); // Track current file to avoid stale closures in event handlers
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
@@ -448,6 +556,7 @@ const CodeEditor = ({
 
     // Get language mode
     const langMode = language.mode ? language.mode() : [];
+    const completionExtension = getAutocompletionExtension(language.value);
 
     console.log(
       "Initializing editor with language:",
@@ -557,7 +666,7 @@ const CodeEditor = ({
         syntaxHighlighting(customHighlightStyle),
         bracketMatching({ afterCursor: true }),
         closeBrackets(),
-        autocompletion(),
+        completionCompartment.current.of(completionExtension),
         rectangularSelection(),
         crosshairCursor(),
         highlightSelectionMatches(),
@@ -622,10 +731,14 @@ const CodeEditor = ({
 
     const view = editorViewRef.current;
     const langMode = language.mode ? language.mode() : [];
+    const completionExtension = getAutocompletionExtension(language.value);
 
-    // Reconfigure language using compartment
+    // Reconfigure language-specific extensions using compartments
     view.dispatch({
-      effects: languageCompartment.current.reconfigure(langMode),
+      effects: [
+        languageCompartment.current.reconfigure(langMode),
+        completionCompartment.current.reconfigure(completionExtension),
+      ],
     });
   }, [language]);
 
@@ -805,9 +918,13 @@ const CodeEditor = ({
                   </button>
                 )}
                 <button
-                  className={`save-button ${isModified ? "modified" : ""} ${
-                    isSaving ? "saving" : ""
-                  }`}
+                  className={[
+                    "save-button",
+                    isModified && "modified",
+                    isSaving && "saving",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
                   onClick={async () => {
                     setIsSaving(true);
                     try {
@@ -819,9 +936,7 @@ const CodeEditor = ({
                       setIsSaving(false);
                     }
                   }}
-                  title={`Save File (${
-                    navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
-                  }+S)`}
+                  title={`Save File (${navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"}+S)`}
                   disabled={!isModified || isSaving}
                 >
                   {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}
@@ -867,9 +982,9 @@ const CodeEditor = ({
             {renderPaywall()}
             <div
               ref={editorRef}
-              className={`codeEditor cm6-editor ${
-                isRateLimited ? "blocked" : ""
-              }`}
+              className={["codeEditor cm6-editor", isRateLimited && "blocked"]
+                .filter(Boolean)
+                .join(" ")}
               style={{ height: "100%", width: "100%" }}
             />
           </div>
@@ -923,9 +1038,12 @@ const CodeEditor = ({
                 {LANGUAGES.map((lang) => (
                   <div
                     key={lang.value}
-                    className={`language-dropdown-item ${
-                      language.value === lang.value ? "active" : ""
-                    }`}
+                    className={[
+                      "language-dropdown-item",
+                      language.value === lang.value && "active",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
                     onClick={() => handleLanguageSelect(lang)}
                   >
                     <span className="language-name">{lang.label}</span>
