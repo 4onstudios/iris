@@ -277,6 +277,17 @@ const App = (props) => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
 
+  useEffect(() => {
+    const selectedPath =
+      isSplitView && focusedPane === "right" ? rightPaneActiveTab : activeTab;
+
+    if (!selectedPath || selectedPath.startsWith("diff://")) {
+      return;
+    }
+
+    eventBus.emit(Events.FILE_SELECT, selectedPath);
+  }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
+
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
     if (currentFile) {
