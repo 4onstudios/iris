@@ -356,7 +356,9 @@
 
 .cm-editor .cm-scroller {
   overflow: auto !important;
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
   font-size: var(--app-code-font-size) !important;
+  line-height: 1.5;
 }
 
 .cm-editor .cm-gutters {
@@ -469,13 +471,6 @@
 
 .cm-line {
   padding: 0 4px;
-}
-
-/* Ensure proper spacing */
-.cm-editor .cm-scroller {
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-  font-size: var(--app-code-font-size);
-  line-height: 1.5;
 }
 
 /* Matching brackets */
