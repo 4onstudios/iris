@@ -76,15 +76,23 @@ const clampZoom = (value) =>
 const getStoredZoom = (storageKey) => {
   if (typeof window === "undefined") return APP_ZOOM_DEFAULT;
 
-  const savedZoom = Number(window.localStorage.getItem(storageKey));
-  if (Number.isFinite(savedZoom)) {
-    return clampZoom(savedZoom);
+  const storedValue = window.localStorage.getItem(storageKey);
+  if (storedValue !== null) {
+    const savedZoom = Number.parseFloat(storedValue);
+    if (Number.isFinite(savedZoom)) {
+      return clampZoom(savedZoom);
+    }
   }
 
-  const legacyZoom = Number(
-    window.localStorage.getItem(LEGACY_APP_ZOOM_STORAGE_KEY),
-  );
-  return Number.isFinite(legacyZoom) ? clampZoom(legacyZoom) : APP_ZOOM_DEFAULT;
+  const legacyValue = window.localStorage.getItem(LEGACY_APP_ZOOM_STORAGE_KEY);
+  if (legacyValue !== null) {
+    const legacyZoom = Number.parseFloat(legacyValue);
+    if (Number.isFinite(legacyZoom)) {
+      return clampZoom(legacyZoom);
+    }
+  }
+
+  return APP_ZOOM_DEFAULT;
 };
 
 const App = (props) => {
@@ -1024,10 +1032,10 @@ const App = (props) => {
     }
   };
 
-  const updateSplitRatioFromClientX = useCallback((clientX) => {
+  const getSplitRatioBounds = useCallback(() => {
     const container = splitContainerRef.current;
     if (!container) {
-      return;
+      return null;
     }
 
     const rect = container.getBoundingClientRect();
@@ -1035,7 +1043,7 @@ const App = (props) => {
     const availableWidth = rect.width - dividerWidth;
 
     if (availableWidth <= 0) {
-      return;
+      return null;
     }
 
     // Keep panes usable, but do not block dragging entirely on narrower
@@ -1044,10 +1052,60 @@ const App = (props) => {
 
     const minRatio = minPaneWidth / availableWidth;
     const maxRatio = 1 - minRatio;
-    const nextRatio = (clientX - rect.left - dividerWidth / 2) / availableWidth;
-
-    setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+    return { rect, dividerWidth, availableWidth, minRatio, maxRatio };
   }, []);
+
+  const updateSplitRatioFromClientX = useCallback(
+    (clientX) => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { rect, dividerWidth, availableWidth, minRatio, maxRatio } = bounds;
+      const nextRatio =
+        (clientX - rect.left - dividerWidth / 2) / availableWidth;
+
+      setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+    },
+    [getSplitRatioBounds],
+  );
+
+  const handleSplitDividerKeyDown = useCallback(
+    (e) => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { minRatio, maxRatio } = bounds;
+      const keyboardStep = e.shiftKey ? 0.1 : 0.02;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.max(minRatio, prev - keyboardStep));
+        return;
+      }
+
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.min(maxRatio, prev + keyboardStep));
+        return;
+      }
+
+      if (e.key === "Home") {
+        e.preventDefault();
+        setSplitRatio(minRatio);
+        return;
+      }
+
+      if (e.key === "End") {
+        e.preventDefault();
+        setSplitRatio(maxRatio);
+      }
+    },
+    [getSplitRatioBounds],
+  );
 
   const handleSplitDividerPointerDown = (e) => {
     e.preventDefault();
@@ -1900,10 +1958,8 @@ const App = (props) => {
       // This must happen BEFORE any content loading that might trigger CodeMirror updates
       isSwitchingTabRef.current = true;
 
-      // Highlight file in explorer (skip for diff tabs)
-      if (!path.startsWith("diff://")) {
-        eventBus.emit(Events.FILE_SELECT, path);
-      }
+      // Explorer selection is synchronized by the centralized effect that
+      // tracks active/focused panes, avoiding duplicate FILE_SELECT events.
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(tab.name);
@@ -3090,9 +3146,21 @@ const App = (props) => {
                     <div
                       className="split-divider"
                       onPointerDown={handleSplitDividerPointerDown}
+                      onKeyDown={handleSplitDividerKeyDown}
+                      tabIndex={0}
                       role="separator"
                       aria-orientation="vertical"
                       aria-label="Resize split editor panes"
+                      aria-valuemin={Math.round(
+                        (getSplitRatioBounds()?.minRatio || 0.2) * 100,
+                      )}
+                      aria-valuemax={Math.round(
+                        (getSplitRatioBounds()?.maxRatio || 0.8) * 100,
+                      )}
+                      aria-valuenow={Math.round(splitRatio * 100)}
+                      aria-valuetext={`${Math.round(
+                        splitRatio * 100,
+                      )} percent width for left editor pane`}
                     />
                   )}
 

@@ -189,6 +189,12 @@
   width: 6px;
 }
 
+.split-divider:focus-visible {
+  outline: 2px solid var(--color-accent, #0078d4);
+  outline-offset: -1px;
+  background-color: var(--color-accent, #0078d4);
+}
+
 /* Improve panel transitions */
 .resizable-panel {
   transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);

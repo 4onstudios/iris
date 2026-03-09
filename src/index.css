@@ -1,8 +1,8 @@
 @import './styles/theme.css';
 
 :root {
-  --app-ui-zoom: 0.7;
-  --app-editor-zoom: 0.7;
+  --app-ui-zoom: 1;
+  --app-editor-zoom: 1;
   --app-ui-font-size: calc(16px * var(--app-ui-zoom));
   --app-ui-title-font-size: calc(11px * var(--app-ui-zoom));
   --app-ui-small-font-size: calc(12px * var(--app-ui-zoom));

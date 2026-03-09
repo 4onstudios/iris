@@ -245,11 +245,15 @@ const Settings = ({
       return setting.value;
     }
 
+    const allowsFloat =
+      Number.isFinite(setting.step) && !Number.isInteger(setting.step);
+    const normalizedValue = allowsFloat ? parsedValue : Math.trunc(parsedValue);
+
     if (Number.isFinite(setting.min) && Number.isFinite(setting.max)) {
-      return Math.min(setting.max, Math.max(setting.min, parsedValue));
+      return Math.min(setting.max, Math.max(setting.min, normalizedValue));
     }
 
-    return parsedValue;
+    return normalizedValue;
   };
 
   const renderSetting = (setting) => {

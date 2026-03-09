@@ -15,6 +15,45 @@
     }(document, "script", "sphere-engine-compilers-jssdk"));
   </script>
 
+  <script>
+    (function () {
+      var DEFAULT_ZOOM = 0.7;
+      var MIN_ZOOM = 0.7;
+      var MAX_ZOOM = 1.6;
+
+      function clampZoom(value) {
+        return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+      }
+
+      function readZoom(storageKey) {
+        var storedValue = window.localStorage.getItem(storageKey);
+        if (storedValue !== null) {
+          var parsedStoredValue = Number.parseFloat(storedValue);
+          if (Number.isFinite(parsedStoredValue)) {
+            return clampZoom(parsedStoredValue);
+          }
+        }
+
+        var legacyValue = window.localStorage.getItem("iris_app_zoom");
+        if (legacyValue !== null) {
+          var parsedLegacyValue = Number.parseFloat(legacyValue);
+          if (Number.isFinite(parsedLegacyValue)) {
+            return clampZoom(parsedLegacyValue);
+          }
+        }
+
+        return DEFAULT_ZOOM;
+      }
+
+      var root = document.documentElement;
+      root.style.setProperty("--app-ui-zoom", String(readZoom("iris_ui_zoom")));
+      root.style.setProperty(
+        "--app-editor-zoom",
+        String(readZoom("iris_editor_zoom")),
+      );
+    })();
+  </script>
+
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#000000" />
