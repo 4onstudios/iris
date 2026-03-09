@@ -4,6 +4,7 @@
   align-items: center;
   justify-content: center;
   width: 100%;
+  box-sizing: border-box;
   flex: 1;
   background-color: var(--color-bg-primary);
   overflow-y: auto;

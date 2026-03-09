@@ -62,6 +62,14 @@ import Sidebar from "../containers/SideBar";
 // Create context for file operations
 export const FileContext = createContext();
 
+const APP_ZOOM_STORAGE_KEY = "iris_app_zoom";
+const APP_ZOOM_STEP = 0.1;
+const APP_ZOOM_MIN = 0.7;
+const APP_ZOOM_MAX = 1.6;
+
+const clampZoom = (value) =>
+  Math.min(APP_ZOOM_MAX, Math.max(APP_ZOOM_MIN, value));
+
 const App = (props) => {
   const [state, setState] = useState({
     language: DEFAULT_LANGUAGE,
@@ -95,6 +103,12 @@ const App = (props) => {
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [appZoom, setAppZoom] = useState(() => {
+    if (typeof window === "undefined") return 1;
+
+    const savedZoom = Number(window.localStorage.getItem(APP_ZOOM_STORAGE_KEY));
+    return Number.isFinite(savedZoom) ? clampZoom(savedZoom) : 1;
+  });
   const terminalRef = useRef(null);
 
   // Split editor state
@@ -142,6 +156,17 @@ const App = (props) => {
       prev.filter((tab) => !tab.path?.startsWith("diff://")),
     );
   }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEY, String(appZoom));
+    // Apply zoom to the root <html> element so that clientX/clientY and
+    // getBoundingClientRect() stay consistent (browser adjusts both when
+    // zoom is set on the root, preventing mismatches in resize handlers).
+    document.documentElement.style.zoom = String(appZoom);
+    return () => {
+      document.documentElement.style.zoom = "";
+    };
+  }, [appZoom]);
 
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
@@ -2655,6 +2680,47 @@ const App = (props) => {
   // Keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e) => {
+      const isModifierPressed = e.metaKey || e.ctrlKey;
+
+      if (isModifierPressed) {
+        // Zoom in:  Cmd/Ctrl + Shift + = (produces "+")
+        const isZoomInShortcut =
+          (e.shiftKey &&
+            (e.key === "+" || e.key === "=" || e.code === "Equal")) ||
+          e.code === "NumpadAdd";
+        // Zoom out: Cmd/Ctrl + Shift + - (produces "_")
+        const isZoomOutShortcut =
+          (e.shiftKey &&
+            (e.key === "_" || e.key === "-" || e.code === "Minus")) ||
+          e.code === "NumpadSubtract";
+        // Reset:    Cmd/Ctrl + 0
+        const isZoomResetShortcut =
+          !e.shiftKey &&
+          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
+
+        if (isZoomInShortcut) {
+          e.preventDefault();
+          setAppZoom((prev) =>
+            clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
+          );
+          return;
+        }
+
+        if (isZoomOutShortcut) {
+          e.preventDefault();
+          setAppZoom((prev) =>
+            clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
+          );
+          return;
+        }
+
+        if (isZoomResetShortcut) {
+          e.preventDefault();
+          setAppZoom(1);
+          return;
+        }
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key === "b") {
         e.preventDefault();
         setIsSidebarVisible((prev) => !prev);

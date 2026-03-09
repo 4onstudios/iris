@@ -3,6 +3,8 @@
     padding: 12px 16px;
     border-radius: 4px;
     color: var(--color-text-inverse);
+    font-size: 13px;
+    line-height: 1.5;
     margin-top: 12px;
     margin-bottom: 12px;
     background-color: var(--color-primary);
@@ -39,6 +41,8 @@
 
 .messageContent {
     font-weight: 400;
+    font-size: 13px;
+    line-height: 1.5;
 }
 
 /* Streaming cursor effect */
@@ -133,7 +137,7 @@
 }
 
 .codeBlock {
-    font-size: 14px;
+    font-size: 13px;
     margin-top: 10px !important;
     margin-bottom: 10px !important;
     border-radius: 7px !important;
@@ -179,7 +183,7 @@
 /* Markdown Styles */
 .markdown-body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.5;
     word-wrap: break-word;
     overflow-wrap: break-word;
