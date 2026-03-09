@@ -91,12 +91,14 @@ const customTheme = EditorView.baseTheme({
     color: "#858585",
     border: "none",
     borderRight: "1px solid #454545",
+    fontSize: "var(--app-code-font-size)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     padding: "0 8px",
     minWidth: "3ch",
     textAlign: "right",
     color: "#858585",
+    fontSize: "var(--app-code-font-size)",
   },
   ".cm-lineNumbers .cm-gutterElement[style*='visibility: hidden']": {
     display: "none",
@@ -112,7 +114,7 @@ const customTheme = EditorView.baseTheme({
   ".cm-content": {
     caretColor: "var(--color-text-primary)",
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
-    fontSize: "14px",
+    fontSize: "var(--app-code-font-size)",
     paddingBottom: "150px",
   },
   ".cm-cursor, .cm-dropCursor": {
@@ -142,6 +144,7 @@ const customTheme = EditorView.baseTheme({
   },
   ".cm-scroller": {
     fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
+    fontSize: "var(--app-code-font-size)",
     lineHeight: "1.5",
     paddingBottom: "300px",
   },
@@ -936,7 +939,9 @@ const CodeEditor = ({
                       setIsSaving(false);
                     }
                   }}
-                  title={`Save File (${navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"}+S)`}
+                  title={`Save File (${
+                    navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
+                  }+S)`}
                   disabled={!isModified || isSaving}
                 >
                   {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}

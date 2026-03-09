@@ -6,7 +6,7 @@
   height: 100%;
   background-color: var(--color-bg-primary);
   font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
-  font-size: 16px;
+  font-size: var(--app-ui-font-size);
   color: var(--color-text-primary);
   overflow: hidden;
   /* Prevent any scrolling at root level */

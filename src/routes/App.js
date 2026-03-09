@@ -159,12 +159,14 @@ const App = (props) => {
 
   useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEY, String(appZoom));
-    // Apply zoom to the root <html> element so that clientX/clientY and
-    // getBoundingClientRect() stay consistent (browser adjusts both when
-    // zoom is set on the root, preventing mismatches in resize handlers).
-    document.documentElement.style.zoom = String(appZoom);
+    // Avoid CSS zoom for editor surfaces. WebKit desktop webviews can render
+    // the scaled UI correctly but still report pointer/caret coordinates using
+    // the unscaled layout space, which makes editor clicks land on the wrong
+    // character. Instead, expose a scaling variable and let components opt in
+    // via font-size / spacing calculations.
+    document.documentElement.style.setProperty("--app-zoom", String(appZoom));
     return () => {
-      document.documentElement.style.zoom = "";
+      document.documentElement.style.removeProperty("--app-zoom");
     };
   }, [appZoom]);
 
