@@ -104,6 +104,8 @@
 }
 
 .editor-container {
+  --split-divider-width: 6px;
+  --split-divider-hit-slop: 6px;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -157,7 +159,7 @@
 
 /* Draggable divider between split panes */
 .split-divider {
-  width: 6px;
+  width: var(--split-divider-width);
   flex-shrink: 0;
   background-color: var(--color-border);
   cursor: col-resize;
@@ -174,8 +176,8 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: -6px;
-  right: -6px;
+  left: calc(var(--split-divider-hit-slop) * -1);
+  right: calc(var(--split-divider-hit-slop) * -1);
 }
 
 .editor-pane.pane-focused + .split-divider,
@@ -186,7 +188,7 @@
 .split-divider:hover,
 .split-divider:active {
   background-color: var(--color-accent, #0078d4);
-  width: 6px;
+  width: var(--split-divider-width);
 }
 
 .split-divider:focus-visible {

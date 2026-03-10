@@ -2,6 +2,7 @@ import React, {
   useState,
   createContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
 } from "react";
@@ -113,6 +114,7 @@ const App = (props) => {
   const [activeTab, setActiveTab] = useState(null);
   const [fileContents, setFileContents] = useState({});
   const [fileHandles, setFileHandles] = useState({});
+  const activeSplitDragCleanupRef = useRef(null);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
@@ -148,6 +150,8 @@ const App = (props) => {
   const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
   const [focusedPane, setFocusedPane] = useState("left");
   const [splitRatio, setSplitRatio] = useState(0.5);
+  const [splitRatioAccessibilityBounds, setSplitRatioAccessibilityBounds] =
+    useState({ minRatio: 0.2, maxRatio: 0.8 });
   const rightPaneIsSwitchingRef = useRef(false);
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
@@ -1039,7 +1043,12 @@ const App = (props) => {
     }
 
     const rect = container.getBoundingClientRect();
-    const dividerWidth = 6;
+    const dividerWidth =
+      Number.parseFloat(
+        window
+          .getComputedStyle(container)
+          .getPropertyValue("--split-divider-width"),
+      ) || 6;
     const availableWidth = rect.width - dividerWidth;
 
     if (availableWidth <= 0) {
@@ -1113,6 +1122,10 @@ const App = (props) => {
 
     const divider = e.currentTarget;
     const { pointerId } = e;
+    const previousBodyCursor = document.body.style.cursor;
+    const previousBodyUserSelect = document.body.style.userSelect;
+
+    activeSplitDragCleanupRef.current?.();
 
     if (typeof divider.focus === "function") {
       divider.focus();
@@ -1134,7 +1147,7 @@ const App = (props) => {
     };
 
     const cleanupPointerDrag = (moveEvent) => {
-      if (moveEvent.pointerId !== pointerId) {
+      if (moveEvent && moveEvent.pointerId !== pointerId) {
         return;
       }
 
@@ -1146,16 +1159,79 @@ const App = (props) => {
         divider.releasePointerCapture(pointerId);
       }
 
-      document.body.style.cursor = "default";
-      document.body.style.userSelect = "auto";
+      if (activeSplitDragCleanupRef.current === cleanupPointerDrag) {
+        activeSplitDragCleanupRef.current = null;
+      }
+
+      document.body.style.cursor = previousBodyCursor;
+      document.body.style.userSelect = previousBodyUserSelect;
     };
 
     divider.addEventListener("pointermove", handlePointerMove);
     divider.addEventListener("pointerup", cleanupPointerDrag);
     divider.addEventListener("pointercancel", cleanupPointerDrag);
+    activeSplitDragCleanupRef.current = cleanupPointerDrag;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
   };
+
+  useEffect(() => () => activeSplitDragCleanupRef.current?.(), []);
+
+  useLayoutEffect(() => {
+    if (!isSplitView) {
+      return undefined;
+    }
+
+    const updateSplitBounds = () => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const nextBounds = {
+        minRatio: bounds.minRatio,
+        maxRatio: bounds.maxRatio,
+      };
+
+      setSplitRatioAccessibilityBounds((prev) => {
+        if (
+          prev.minRatio === nextBounds.minRatio &&
+          prev.maxRatio === nextBounds.maxRatio
+        ) {
+          return prev;
+        }
+
+        return nextBounds;
+      });
+
+      setSplitRatio((prev) =>
+        Math.max(nextBounds.minRatio, Math.min(nextBounds.maxRatio, prev)),
+      );
+    };
+
+    updateSplitBounds();
+
+    const container = splitContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateSplitBounds);
+
+      return () => {
+        window.removeEventListener("resize", updateSplitBounds);
+      };
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      updateSplitBounds();
+    });
+
+    resizeObserver.observe(container);
+    window.addEventListener("resize", updateSplitBounds);
+
+    return () => {
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", updateSplitBounds);
+    };
+  }, [getSplitRatioBounds, isSplitView]);
 
   // ─── End split editor ─────────────────────────────────────────────────────
 
@@ -2978,8 +3054,6 @@ const App = (props) => {
     );
   }
 
-  const splitRatioBounds = isSplitView ? getSplitRatioBounds() : null;
-
   return (
     <ObservabilityProvider>
       <AgentProvider>
@@ -3159,10 +3233,10 @@ const App = (props) => {
                       aria-orientation="vertical"
                       aria-label="Resize split editor panes"
                       aria-valuemin={Math.round(
-                        (splitRatioBounds?.minRatio || 0.2) * 100,
+                        splitRatioAccessibilityBounds.minRatio * 100,
                       )}
                       aria-valuemax={Math.round(
-                        (splitRatioBounds?.maxRatio || 0.8) * 100,
+                        splitRatioAccessibilityBounds.maxRatio * 100,
                       )}
                       aria-valuenow={Math.round(splitRatio * 100)}
                       aria-valuetext={`${Math.round(
