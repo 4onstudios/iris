@@ -2,6 +2,7 @@ import React, {
   useState,
   createContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useCallback,
 } from "react";
@@ -54,6 +55,17 @@ import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
+import {
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
+  APP_UI_ZOOM_CONFIG,
+  editorZoomLevelToScale,
+  getStoredEditorZoomLevel,
+  getStoredUiZoom,
+  stepEditorZoomLevel,
+  stepUiZoomLevel,
+  uiZoomLevelToScale,
+} from "../library/appZoom";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -61,14 +73,6 @@ import Sidebar from "../containers/SideBar";
 
 // Create context for file operations
 export const FileContext = createContext();
-
-const APP_ZOOM_STORAGE_KEY = "iris_app_zoom";
-const APP_ZOOM_STEP = 0.1;
-const APP_ZOOM_MIN = 0.7;
-const APP_ZOOM_MAX = 1.6;
-
-const clampZoom = (value) =>
-  Math.min(APP_ZOOM_MAX, Math.max(APP_ZOOM_MIN, value));
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -88,6 +92,7 @@ const App = (props) => {
   const [activeTab, setActiveTab] = useState(null);
   const [fileContents, setFileContents] = useState({});
   const [fileHandles, setFileHandles] = useState({});
+  const activeSplitDragCleanupRef = useRef(null);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
@@ -103,12 +108,10 @@ const App = (props) => {
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [appZoom, setAppZoom] = useState(() => {
-    if (typeof window === "undefined") return 1;
-
-    const savedZoom = Number(window.localStorage.getItem(APP_ZOOM_STORAGE_KEY));
-    return Number.isFinite(savedZoom) ? clampZoom(savedZoom) : 1;
-  });
+  const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
+  const [editorZoom, setEditorZoom] = useState(() =>
+    getStoredEditorZoomLevel(),
+  );
   const terminalRef = useRef(null);
 
   // Split editor state
@@ -123,10 +126,14 @@ const App = (props) => {
   const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
   const [focusedPane, setFocusedPane] = useState("left");
   const [splitRatio, setSplitRatio] = useState(0.5);
+  const [splitRatioAccessibilityBounds, setSplitRatioAccessibilityBounds] =
+    useState({ minRatio: 0.2, maxRatio: 0.8 });
   const rightPaneIsSwitchingRef = useRef(false);
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
   const rightPaneTabsRef = useRef([]);
+  const splitContainerRef = useRef(null);
+  const splitDragBoundsRef = useRef(null);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
@@ -158,15 +165,32 @@ const App = (props) => {
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(APP_ZOOM_STORAGE_KEY, String(appZoom));
-    // Apply zoom to the root <html> element so that clientX/clientY and
-    // getBoundingClientRect() stay consistent (browser adjusts both when
-    // zoom is set on the root, preventing mismatches in resize handlers).
-    document.documentElement.style.zoom = String(appZoom);
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
+    // Keep workbench/UI sizing separate from editor font sizing so the editor
+    // can scale through font metrics instead of DOM zoom, avoiding caret
+    // hit-testing issues.
+    document.documentElement.style.setProperty(
+      "--app-ui-zoom",
+      String(uiZoomLevelToScale(uiZoom)),
+    );
     return () => {
-      document.documentElement.style.zoom = "";
+      document.documentElement.style.removeProperty("--app-ui-zoom");
     };
-  }, [appZoom]);
+  }, [uiZoom]);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      APP_ZOOM_STORAGE_KEYS.editor,
+      String(editorZoom),
+    );
+    document.documentElement.style.setProperty(
+      "--app-editor-zoom",
+      String(editorZoomLevelToScale(editorZoom)),
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--app-editor-zoom");
+    };
+  }, [editorZoom]);
 
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
@@ -244,6 +268,17 @@ const App = (props) => {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  useEffect(() => {
+    const selectedPath =
+      isSplitView && focusedPane === "right" ? rightPaneActiveTab : activeTab;
+
+    if (!selectedPath || selectedPath.startsWith("diff://")) {
+      return;
+    }
+
+    eventBus.emit(Events.FILE_SELECT, selectedPath);
+  }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
 
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
@@ -981,25 +1016,217 @@ const App = (props) => {
     }
   };
 
-  const handleSplitDividerMouseDown = (e) => {
+  const getSplitRatioBounds = useCallback(() => {
+    const container = splitContainerRef.current;
+    if (!container) {
+      return null;
+    }
+
+    const rect = container.getBoundingClientRect();
+    const dividerWidth =
+      Number.parseFloat(
+        window
+          .getComputedStyle(container)
+          .getPropertyValue("--split-divider-width"),
+      ) || 6;
+    const availableWidth = rect.width - dividerWidth;
+
+    if (availableWidth <= 0) {
+      return null;
+    }
+
+    // Keep panes usable, but do not block dragging entirely on narrower
+    // layouts where sidebar/chat reduce the available editor width.
+    const minPaneWidth = Math.max(120, Math.min(220, availableWidth * 0.2));
+
+    const minRatio = minPaneWidth / availableWidth;
+    const maxRatio = 1 - minRatio;
+    return { rect, dividerWidth, availableWidth, minRatio, maxRatio };
+  }, []);
+
+  const updateSplitRatioFromClientX = useCallback(
+    (clientX, boundsOverride = null) => {
+      const bounds =
+        boundsOverride ?? splitDragBoundsRef.current ?? getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { rect, dividerWidth, availableWidth, minRatio, maxRatio } = bounds;
+      const nextRatio =
+        (clientX - rect.left - dividerWidth / 2) / availableWidth;
+
+      setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+    },
+    [getSplitRatioBounds],
+  );
+
+  const handleSplitDividerKeyDown = useCallback(
+    (e) => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { minRatio, maxRatio } = bounds;
+      const keyboardStep = e.shiftKey ? 0.1 : 0.02;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.max(minRatio, prev - keyboardStep));
+        return;
+      }
+
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.min(maxRatio, prev + keyboardStep));
+        return;
+      }
+
+      if (e.key === "Home") {
+        e.preventDefault();
+        setSplitRatio(minRatio);
+        return;
+      }
+
+      if (e.key === "End") {
+        e.preventDefault();
+        setSplitRatio(maxRatio);
+      }
+    },
+    [getSplitRatioBounds],
+  );
+
+  const handleSplitDividerPointerDown = (e) => {
     e.preventDefault();
-    const container = e.currentTarget.parentElement;
-    const handleMouseMove = (moveEvent) => {
-      const rect = container.getBoundingClientRect();
-      const newRatio = (moveEvent.clientX - rect.left) / rect.width;
-      setSplitRatio(Math.max(0.2, Math.min(0.8, newRatio)));
+    e.stopPropagation();
+
+    const divider = e.currentTarget;
+    const { pointerId } = e;
+    const previousBodyCursor = document.body.style.cursor;
+    const previousBodyUserSelect = document.body.style.userSelect;
+
+    activeSplitDragCleanupRef.current?.();
+
+    if (typeof divider.focus === "function") {
+      divider.focus();
+    }
+
+    const dragBounds = getSplitRatioBounds();
+    if (!dragBounds) {
+      return;
+    }
+
+    splitDragBoundsRef.current = dragBounds;
+    updateSplitRatioFromClientX(e.clientX, dragBounds);
+
+    if (typeof divider.setPointerCapture === "function") {
+      divider.setPointerCapture(pointerId);
+    }
+
+    const handlePointerMove = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      moveEvent.preventDefault();
+      updateSplitRatioFromClientX(moveEvent.clientX);
     };
-    const handleMouseUp = () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-      document.body.style.cursor = "default";
-      document.body.style.userSelect = "auto";
+
+    const cleanupPointerDrag = (moveEvent) => {
+      if (moveEvent && moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      divider.removeEventListener("pointermove", handlePointerMove);
+      divider.removeEventListener("pointerup", cleanupPointerDrag);
+      divider.removeEventListener("pointercancel", cleanupPointerDrag);
+
+      if (typeof divider.releasePointerCapture === "function") {
+        divider.releasePointerCapture(pointerId);
+      }
+
+      if (activeSplitDragCleanupRef.current === cleanupPointerDrag) {
+        activeSplitDragCleanupRef.current = null;
+      }
+
+      splitDragBoundsRef.current = null;
+
+      document.body.style.cursor = previousBodyCursor;
+      document.body.style.userSelect = previousBodyUserSelect;
     };
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+
+    divider.addEventListener("pointermove", handlePointerMove);
+    divider.addEventListener("pointerup", cleanupPointerDrag);
+    divider.addEventListener("pointercancel", cleanupPointerDrag);
+    activeSplitDragCleanupRef.current = cleanupPointerDrag;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
   };
+
+  useEffect(() => () => activeSplitDragCleanupRef.current?.(), []);
+
+  useLayoutEffect(() => {
+    if (!isSplitView) {
+      return undefined;
+    }
+
+    const updateSplitBounds = () => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const nextBounds = {
+        minRatio: bounds.minRatio,
+        maxRatio: bounds.maxRatio,
+      };
+
+      if (activeSplitDragCleanupRef.current) {
+        splitDragBoundsRef.current = bounds;
+      }
+
+      setSplitRatioAccessibilityBounds((prev) => {
+        if (
+          prev.minRatio === nextBounds.minRatio &&
+          prev.maxRatio === nextBounds.maxRatio
+        ) {
+          return prev;
+        }
+
+        return nextBounds;
+      });
+
+      setSplitRatio((prev) =>
+        Math.max(nextBounds.minRatio, Math.min(nextBounds.maxRatio, prev)),
+      );
+    };
+
+    updateSplitBounds();
+
+    const container = splitContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateSplitBounds);
+
+      return () => {
+        splitDragBoundsRef.current = null;
+        window.removeEventListener("resize", updateSplitBounds);
+      };
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      updateSplitBounds();
+    });
+
+    resizeObserver.observe(container);
+    window.addEventListener("resize", updateSplitBounds);
+
+    return () => {
+      splitDragBoundsRef.current = null;
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", updateSplitBounds);
+    };
+  }, [getSplitRatioBounds, isSplitView]);
 
   // ─── End split editor ─────────────────────────────────────────────────────
 
@@ -1806,10 +2033,8 @@ const App = (props) => {
       // This must happen BEFORE any content loading that might trigger CodeMirror updates
       isSwitchingTabRef.current = true;
 
-      // Highlight file in explorer (skip for diff tabs)
-      if (!path.startsWith("diff://")) {
-        eventBus.emit(Events.FILE_SELECT, path);
-      }
+      // Explorer selection is synchronized by the centralized effect that
+      // tracks active/focused panes, avoiding duplicate FILE_SELECT events.
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(tab.name);
@@ -2698,25 +2923,50 @@ const App = (props) => {
           !e.shiftKey &&
           (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
 
+        const isEditorOnlyZoom = e.altKey;
+
         if (isZoomInShortcut) {
           e.preventDefault();
-          setAppZoom((prev) =>
-            clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
-          );
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          } else {
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          }
           return;
         }
 
         if (isZoomOutShortcut) {
           e.preventDefault();
-          setAppZoom((prev) =>
-            clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
-          );
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          } else {
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          }
           return;
         }
 
         if (isZoomResetShortcut) {
           e.preventDefault();
-          setAppZoom(1);
+          if (isEditorOnlyZoom) {
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+          } else {
+            setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+          }
           return;
         }
       }
@@ -2879,6 +3129,7 @@ const App = (props) => {
                   className={`editor-container${
                     isSplitView ? " split-view" : ""
                   }`}
+                  ref={splitContainerRef}
                   onClick={() => {
                     if (focusedPane !== "left") setFocusedPane("left");
                   }}
@@ -2892,7 +3143,12 @@ const App = (props) => {
                     }`}
                     style={
                       isSplitView
-                        ? { width: `${splitRatio * 100}%` }
+                        ? {
+                            flexGrow: splitRatio,
+                            flexShrink: 1,
+                            flexBasis: 0,
+                            minWidth: 0,
+                          }
                         : undefined
                     }
                     onClick={(e) => {
@@ -2965,7 +3221,22 @@ const App = (props) => {
                   {isSplitView && (
                     <div
                       className="split-divider"
-                      onMouseDown={handleSplitDividerMouseDown}
+                      onPointerDown={handleSplitDividerPointerDown}
+                      onKeyDown={handleSplitDividerKeyDown}
+                      tabIndex={0}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Resize split editor panes"
+                      aria-valuemin={Math.round(
+                        splitRatioAccessibilityBounds.minRatio * 100,
+                      )}
+                      aria-valuemax={Math.round(
+                        splitRatioAccessibilityBounds.maxRatio * 100,
+                      )}
+                      aria-valuenow={Math.round(splitRatio * 100)}
+                      aria-valuetext={`${Math.round(
+                        splitRatio * 100,
+                      )} percent width for left editor pane`}
                     />
                   )}
 
@@ -2975,7 +3246,12 @@ const App = (props) => {
                       className={`editor-pane${
                         focusedPane === "right" ? " pane-focused" : ""
                       }`}
-                      style={{ flex: 1, minWidth: 0 }}
+                      style={{
+                        flexGrow: 1 - splitRatio,
+                        flexShrink: 1,
+                        flexBasis: 0,
+                        minWidth: 0,
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (focusedPane !== "right") setFocusedPane("right");
@@ -3105,6 +3381,10 @@ const App = (props) => {
             <Settings
               isOpen={isSettingsOpen}
               onClose={() => setIsSettingsOpen(false)}
+              uiZoom={uiZoom}
+              editorZoom={editorZoom}
+              onUiZoomChange={setUiZoom}
+              onEditorZoomChange={setEditorZoom}
             />
           </div>
         </FileContext.Provider>

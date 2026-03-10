@@ -27,11 +27,12 @@
   height: 100%;
   width: 100%;
   font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-  font-size: 14px;
+  font-size: var(--app-code-font-size);
 }
 
 .cm6-editor .cm-editor {
   height: 100%;
+  font-size: inherit;
 }
 
 .cm6-editor .cm-scroller {
@@ -79,7 +80,7 @@
 
 .file-path {
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -87,7 +88,7 @@
 
 .modified-indicator {
   color: var(--color-warning, #ff9800);
-  font-size: 18px;
+  font-size: var(--app-ui-large-font-size);
   margin-left: 4px;
   animation: pulse 2s ease-in-out infinite;
 }
@@ -111,7 +112,7 @@
   padding: 6px 14px;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   transition: all 0.2s ease;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
@@ -213,7 +214,7 @@
   padding: 4px 12px;
   background-color: var(--color-bg-tertiary);
   border-top: 1px solid var(--color-border);
-  font-size: 12px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-secondary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   min-height: 26px;
@@ -270,7 +271,7 @@
   font-weight: 600;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-primary);
-  font-size: 13px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .language-dropdown-list {
@@ -298,11 +299,11 @@
 }
 
 .language-name {
-  font-size: 13px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .language-checkmark {
-  font-size: 14px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-primary);
   font-weight: bold;
 }
@@ -350,10 +351,14 @@
   background-color: var(--color-bg-primary) !important;
   color: var(--color-text-primary) !important;
   height: 100% !important;
+  font-size: var(--app-code-font-size) !important;
 }
 
 .cm-editor .cm-scroller {
   overflow: auto !important;
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-size: var(--app-code-font-size) !important;
+  line-height: 1.5;
 }
 
 .cm-editor .cm-gutters {
@@ -363,6 +368,7 @@
 
 .cm-editor .cm-lineNumbers .cm-gutterElement {
   color: var(--color-text-tertiary) !important;
+  font-size: var(--app-code-font-size) !important;
 }
 
 .cm-editor .cm-activeLineGutter {
@@ -379,7 +385,7 @@
   cursor: pointer !important;
   text-align: center !important;
   color: var(--color-text-secondary) !important;
-  font-size: 14px !important;
+  font-size: var(--app-code-font-size) !important;
   line-height: 1.5 !important;
   padding: 0 !important;
   display: flex !important;
@@ -460,16 +466,11 @@
   padding: 4px 0;
   padding-bottom: 300px;
   caret-color: var(--color-text-primary);
+  font-size: var(--app-code-font-size);
 }
 
 .cm-line {
   padding: 0 4px;
-}
-
-/* Ensure proper spacing */
-.cm-editor .cm-scroller {
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
-  line-height: 1.5;
 }
 
 /* Matching brackets */

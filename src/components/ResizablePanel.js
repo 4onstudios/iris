@@ -90,8 +90,7 @@ const ResizablePanel = ({
       ) {
         setWidth(Math.max(currentDefaultWidth, newWidth));
         setIsDragging(false);
-        document.body.style.cursor = "default";
-        document.body.style.userSelect = "auto";
+        restoreBodyStyles();
         currentOnExpand();
         return;
       }
@@ -102,8 +101,7 @@ const ResizablePanel = ({
         newWidth < currentSnapThreshold
       ) {
         setIsDragging(false);
-        document.body.style.cursor = "default";
-        document.body.style.userSelect = "auto";
+        restoreBodyStyles();
         currentOnSnap();
         return;
       }
@@ -112,10 +110,17 @@ const ResizablePanel = ({
       setWidth(newWidth);
     };
 
+    const previousBodyCursor = document.body.style.cursor;
+    const previousBodyUserSelect = document.body.style.userSelect;
+
+    const restoreBodyStyles = () => {
+      document.body.style.cursor = previousBodyCursor;
+      document.body.style.userSelect = previousBodyUserSelect;
+    };
+
     const handleMouseUp = () => {
       setIsDragging(false);
-      document.body.style.cursor = "default";
-      document.body.style.userSelect = "auto";
+      restoreBodyStyles();
     };
 
     if (isDragging) {
@@ -128,6 +133,10 @@ const ResizablePanel = ({
     return () => {
       document.removeEventListener("mousemove", handleMouseMove);
       document.removeEventListener("mouseup", handleMouseUp);
+
+      if (isDragging) {
+        restoreBodyStyles();
+      }
     };
   }, [isDragging, minWidth, maxWidth, side]);
 

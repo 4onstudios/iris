@@ -204,10 +204,23 @@
   margin: 0 0 20px 0;
 }
 
+.settings-shortcut-hint {
+  font-size: var(--app-ui-body-font-size);
+  color: var(--color-text-secondary);
+  margin: -8px 0 20px 0;
+  line-height: 1.5;
+}
+
 .settings-list {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.settings-empty-state {
+  font-size: var(--app-ui-body-font-size);
+  color: var(--color-text-secondary);
+  padding: 16px 0;
 }
 
 /* Setting Item */

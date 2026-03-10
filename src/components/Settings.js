@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { Edit, AiAgent, Close, Lightbulb } from "./icons";
+import {
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_UI_ZOOM_CONFIG,
+  uiZoomLevelToScale,
+} from "../library/appZoom";
 import "../styles/Settings.css";
 
 // Settings keys
@@ -78,7 +83,14 @@ export const updateSetting = (key, value) => {
   );
 };
 
-const Settings = ({ isOpen, onClose }) => {
+const Settings = ({
+  isOpen,
+  onClose,
+  uiZoom = APP_UI_ZOOM_CONFIG.defaultValue,
+  editorZoom = APP_EDITOR_ZOOM_CONFIG.defaultValue,
+  onUiZoomChange,
+  onEditorZoomChange,
+}) => {
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
   const [searchQuery, setSearchQuery] = useState("");
@@ -91,6 +103,30 @@ const Settings = ({ isOpen, onClose }) => {
   }, [isOpen]);
 
   const handleSettingChange = (key, value) => {
+    if (key === "uiZoom") {
+      onUiZoomChange?.(value);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: { key, value, settings: { ...settings, uiZoom: value } },
+        }),
+      );
+      return;
+    }
+
+    if (key === "editorZoom") {
+      onEditorZoomChange?.(value);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: {
+            key,
+            value,
+            settings: { ...settings, editorZoom: value },
+          },
+        }),
+      );
+      return;
+    }
+
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -106,9 +142,17 @@ const Settings = ({ isOpen, onClose }) => {
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
+    onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
+    onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
-        detail: { settings: DEFAULT_SETTINGS },
+        detail: {
+          settings: {
+            ...DEFAULT_SETTINGS,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
       }),
     );
   };
@@ -126,6 +170,29 @@ const Settings = ({ isOpen, onClose }) => {
 
   const filteredSettings = {
     editor: [
+      {
+        id: "uiZoom",
+        label: "Window Zoom Level",
+        description: `Adjust the overall app zoom level. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
+          uiZoomLevelToScale(uiZoom) * 100,
+        )}%.`,
+        type: "number",
+        value: Number(uiZoom.toFixed(2)),
+        min: APP_UI_ZOOM_CONFIG.min,
+        max: APP_UI_ZOOM_CONFIG.max,
+        step: APP_UI_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorZoom",
+        label: "Editor Zoom Level",
+        description:
+          "Adjust the editor text zoom level. Each step changes editor text sizing by about 10%.",
+        type: "number",
+        value: editorZoom,
+        min: APP_EDITOR_ZOOM_CONFIG.min,
+        max: APP_EDITOR_ZOOM_CONFIG.max,
+        step: APP_EDITOR_ZOOM_CONFIG.step,
+      },
       {
         id: "autoSave",
         label: "Auto Save",
@@ -158,6 +225,36 @@ const Settings = ({ isOpen, onClose }) => {
         step: 1,
       },
     ],
+  };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleSettings = Object.fromEntries(
+    Object.entries(filteredSettings).map(([tabId, items]) => [
+      tabId,
+      normalizedQuery
+        ? items.filter((item) => {
+            const haystack = `${item.label} ${item.description}`.toLowerCase();
+            return haystack.includes(normalizedQuery);
+          })
+        : items,
+    ]),
+  );
+
+  const parseNumberSettingValue = (setting, rawValue) => {
+    const parsedValue = Number.parseFloat(rawValue);
+    if (!Number.isFinite(parsedValue)) {
+      return setting.value;
+    }
+
+    const allowsFloat =
+      Number.isFinite(setting.step) && !Number.isInteger(setting.step);
+    const normalizedValue = allowsFloat ? parsedValue : Math.trunc(parsedValue);
+
+    if (Number.isFinite(setting.min) && Number.isFinite(setting.max)) {
+      return Math.min(setting.max, Math.max(setting.min, normalizedValue));
+    }
+
+    return normalizedValue;
   };
 
   const renderSetting = (setting) => {
@@ -195,7 +292,10 @@ const Settings = ({ isOpen, onClose }) => {
                 type="number"
                 value={setting.value}
                 onChange={(e) =>
-                  handleSettingChange(setting.id, parseInt(e.target.value))
+                  handleSettingChange(
+                    setting.id,
+                    parseNumberSettingValue(setting, e.target.value),
+                  )
                 }
                 min={setting.min}
                 max={setting.max}
@@ -204,7 +304,13 @@ const Settings = ({ isOpen, onClose }) => {
                 className="setting-number-input"
               />
               <span className="setting-unit">
-                {setting.id === "autoSaveDelay" ? "ms" : ""}
+                {setting.id === "autoSaveDelay"
+                  ? "ms"
+                  : setting.id === "uiZoom"
+                  ? "lvl"
+                  : setting.id === "editorZoom"
+                  ? "lvl"
+                  : ""}
               </span>
             </div>
           </div>
@@ -268,8 +374,19 @@ const Settings = ({ isOpen, onClose }) => {
               <h2 className="section-title">
                 {tabs.find((t) => t.id === activeTab)?.label}
               </h2>
+              {activeTab === "editor" && (
+                <p className="settings-shortcut-hint">
+                  Use Cmd/Ctrl + +/-/0 for UI + editor zoom, or Cmd/Ctrl + Alt +
+                  +/-/0 for editor-only zoom.
+                </p>
+              )}
               <div className="settings-list">
-                {filteredSettings[activeTab]?.map(renderSetting)}
+                {visibleSettings[activeTab]?.map(renderSetting)}
+                {visibleSettings[activeTab]?.length === 0 && (
+                  <div className="settings-empty-state">
+                    No settings match "{searchQuery}".
+                  </div>
+                )}
               </div>
             </div>
 

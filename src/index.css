@@ -1,10 +1,31 @@
 @import './styles/theme.css';
 
+:root {
+  --app-ui-zoom: 1;
+  --app-editor-zoom: 1;
+  --app-ui-font-size: calc(16px * var(--app-ui-zoom));
+  --app-ui-title-font-size: calc(11px * var(--app-ui-zoom));
+  --app-ui-small-font-size: calc(12px * var(--app-ui-zoom));
+  --app-ui-body-font-size: calc(13px * var(--app-ui-zoom));
+  --app-ui-medium-font-size: calc(14px * var(--app-ui-zoom));
+  --app-ui-large-font-size: calc(18px * var(--app-ui-zoom));
+  --app-sidebar-title-font-size: var(--app-ui-title-font-size);
+  --app-chat-font-size: var(--app-ui-body-font-size);
+  --app-sidebar-font-size: var(--app-ui-body-font-size);
+  --app-code-font-size: calc(14px * var(--app-editor-zoom));
+  --app-code-large-font-size: calc(18px * var(--app-editor-zoom));
+  --app-code-small-font-size: calc(13px * var(--app-editor-zoom));
+  --app-input-padding-y: calc(14px * var(--app-ui-zoom));
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  /* Prevent WKWebView (Tauri desktop) from auto-scaling text sizes */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
 }

@@ -33,14 +33,14 @@
     background: none;
     width: 100%;
     resize: none;
-    font-size: 13px;
+    font-size: var(--app-chat-font-size);
     line-height: 1.5;
     font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
     display: flex;
     flex-direction: row;
     align-items: center;
-    padding-top: 14px;
-    padding-bottom: 14px;
+    padding-top: var(--app-input-padding-y);
+    padding-bottom: var(--app-input-padding-y);
     padding-right: 15px;
 }
 
