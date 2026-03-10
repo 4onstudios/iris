@@ -1111,10 +1111,14 @@ const App = (props) => {
     e.preventDefault();
     e.stopPropagation();
 
-    updateSplitRatioFromClientX(e.clientX);
-
     const divider = e.currentTarget;
     const { pointerId } = e;
+
+    if (typeof divider.focus === "function") {
+      divider.focus();
+    }
+
+    updateSplitRatioFromClientX(e.clientX);
 
     if (typeof divider.setPointerCapture === "function") {
       divider.setPointerCapture(pointerId);
@@ -2974,6 +2978,8 @@ const App = (props) => {
     );
   }
 
+  const splitRatioBounds = isSplitView ? getSplitRatioBounds() : null;
+
   return (
     <ObservabilityProvider>
       <AgentProvider>
@@ -3069,9 +3075,10 @@ const App = (props) => {
                     style={
                       isSplitView
                         ? {
-                            flex: `0 0 ${splitRatio * 100}%`,
-                            width: `${splitRatio * 100}%`,
-                            maxWidth: `${splitRatio * 100}%`,
+                            flexGrow: splitRatio,
+                            flexShrink: 1,
+                            flexBasis: 0,
+                            minWidth: 0,
                           }
                         : undefined
                     }
@@ -3152,10 +3159,10 @@ const App = (props) => {
                       aria-orientation="vertical"
                       aria-label="Resize split editor panes"
                       aria-valuemin={Math.round(
-                        (getSplitRatioBounds()?.minRatio || 0.2) * 100,
+                        (splitRatioBounds?.minRatio || 0.2) * 100,
                       )}
                       aria-valuemax={Math.round(
-                        (getSplitRatioBounds()?.maxRatio || 0.8) * 100,
+                        (splitRatioBounds?.maxRatio || 0.8) * 100,
                       )}
                       aria-valuenow={Math.round(splitRatio * 100)}
                       aria-valuetext={`${Math.round(
@@ -3171,9 +3178,9 @@ const App = (props) => {
                         focusedPane === "right" ? " pane-focused" : ""
                       }`}
                       style={{
-                        flex: `0 0 ${(1 - splitRatio) * 100}%`,
-                        width: `${(1 - splitRatio) * 100}%`,
-                        maxWidth: `${(1 - splitRatio) * 100}%`,
+                        flexGrow: 1 - splitRatio,
+                        flexShrink: 1,
+                        flexBasis: 0,
                         minWidth: 0,
                       }}
                       onClick={(e) => {
