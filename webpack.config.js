@@ -6,7 +6,8 @@ import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
 import dotenv from "dotenv";
 import {
-  APP_ZOOM_CONFIG,
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_UI_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
 } from "./src/library/appZoom.js";
 
@@ -41,7 +42,10 @@ export default {
       template: "./public/index.html",
       favicon: "./public/images/favicon.png",
       templateParameters: {
-        appZoomConfig: APP_ZOOM_CONFIG,
+        appZoomConfig: {
+          ui: APP_UI_ZOOM_CONFIG,
+          editor: APP_EDITOR_ZOOM_CONFIG,
+        },
         appZoomStorageKeys: APP_ZOOM_STORAGE_KEYS,
       },
     }),

@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from "react";
 import { Edit, AiAgent, Close, Lightbulb } from "./icons";
-import { APP_ZOOM_CONFIG } from "../library/appZoom";
+import {
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_UI_ZOOM_CONFIG,
+  uiZoomLevelToScale,
+} from "../library/appZoom";
 import "../styles/Settings.css";
 
 // Settings keys
@@ -82,8 +86,8 @@ export const updateSetting = (key, value) => {
 const Settings = ({
   isOpen,
   onClose,
-  uiZoom = APP_ZOOM_CONFIG.defaultValue,
-  editorZoom = APP_ZOOM_CONFIG.defaultValue,
+  uiZoom = APP_UI_ZOOM_CONFIG.defaultValue,
+  editorZoom = APP_EDITOR_ZOOM_CONFIG.defaultValue,
   onUiZoomChange,
   onEditorZoomChange,
 }) => {
@@ -138,15 +142,15 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
-    onUiZoomChange?.(APP_ZOOM_CONFIG.defaultValue);
-    onEditorZoomChange?.(APP_ZOOM_CONFIG.defaultValue);
+    onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
+    onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
           settings: {
             ...DEFAULT_SETTINGS,
-            uiZoom: APP_ZOOM_CONFIG.defaultValue,
-            editorZoom: APP_ZOOM_CONFIG.defaultValue,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
           },
         },
       }),
@@ -168,25 +172,26 @@ const Settings = ({
     editor: [
       {
         id: "uiZoom",
-        label: "UI Zoom",
-        description:
-          "Scales the sidebar, chat, dialogs, and other workbench UI.",
+        label: "Window Zoom Level",
+        description: `Adjust the overall app zoom level. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
+          uiZoomLevelToScale(uiZoom) * 100,
+        )}%.`,
         type: "number",
         value: Number(uiZoom.toFixed(2)),
-        min: APP_ZOOM_CONFIG.min,
-        max: APP_ZOOM_CONFIG.max,
-        step: APP_ZOOM_CONFIG.step,
+        min: APP_UI_ZOOM_CONFIG.min,
+        max: APP_UI_ZOOM_CONFIG.max,
+        step: APP_UI_ZOOM_CONFIG.step,
       },
       {
         id: "editorZoom",
-        label: "Editor Font Zoom",
+        label: "Editor Zoom Level",
         description:
-          "Scales editor text, gutters, and line numbers without affecting caret hit-testing.",
+          "Adjust the editor text zoom level. Each step changes editor text sizing by about 10%.",
         type: "number",
-        value: Number(editorZoom.toFixed(2)),
-        min: APP_ZOOM_CONFIG.min,
-        max: APP_ZOOM_CONFIG.max,
-        step: APP_ZOOM_CONFIG.step,
+        value: editorZoom,
+        min: APP_EDITOR_ZOOM_CONFIG.min,
+        max: APP_EDITOR_ZOOM_CONFIG.max,
+        step: APP_EDITOR_ZOOM_CONFIG.step,
       },
       {
         id: "autoSave",
@@ -301,8 +306,10 @@ const Settings = ({
               <span className="setting-unit">
                 {setting.id === "autoSaveDelay"
                   ? "ms"
-                  : setting.id === "uiZoom" || setting.id === "editorZoom"
-                  ? "x"
+                  : setting.id === "uiZoom"
+                  ? "lvl"
+                  : setting.id === "editorZoom"
+                  ? "lvl"
                   : ""}
               </span>
             </div>

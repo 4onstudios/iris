@@ -56,10 +56,15 @@ import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
 import {
-  APP_ZOOM_CONFIG,
+  APP_EDITOR_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
-  getStoredZoom,
-  stepZoom,
+  APP_UI_ZOOM_CONFIG,
+  editorZoomLevelToScale,
+  getStoredEditorZoomLevel,
+  getStoredUiZoom,
+  stepEditorZoomLevel,
+  stepUiZoomLevel,
+  uiZoomLevelToScale,
 } from "../library/appZoom";
 
 import "../styles/App.css";
@@ -103,11 +108,9 @@ const App = (props) => {
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [uiZoom, setUiZoom] = useState(() =>
-    getStoredZoom(APP_ZOOM_STORAGE_KEYS.ui),
-  );
+  const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
   const [editorZoom, setEditorZoom] = useState(() =>
-    getStoredZoom(APP_ZOOM_STORAGE_KEYS.editor),
+    getStoredEditorZoomLevel(),
   );
   const terminalRef = useRef(null);
 
@@ -164,9 +167,12 @@ const App = (props) => {
   useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
     // Keep workbench/UI sizing separate from editor font sizing so the editor
-    // can scale through font metrics instead of DOM zoom, matching VS Code's
-    // approach more closely and avoiding caret hit-testing issues.
-    document.documentElement.style.setProperty("--app-ui-zoom", String(uiZoom));
+    // can scale through font metrics instead of DOM zoom, avoiding caret
+    // hit-testing issues.
+    document.documentElement.style.setProperty(
+      "--app-ui-zoom",
+      String(uiZoomLevelToScale(uiZoom)),
+    );
     return () => {
       document.documentElement.style.removeProperty("--app-ui-zoom");
     };
@@ -179,7 +185,7 @@ const App = (props) => {
     );
     document.documentElement.style.setProperty(
       "--app-editor-zoom",
-      String(editorZoom),
+      String(editorZoomLevelToScale(editorZoom)),
     );
     return () => {
       document.documentElement.style.removeProperty("--app-editor-zoom");
@@ -2922,10 +2928,16 @@ const App = (props) => {
         if (isZoomInShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
           } else {
-            setUiZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
-            setEditorZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
           }
           return;
         }
@@ -2933,10 +2945,16 @@ const App = (props) => {
         if (isZoomOutShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
           } else {
-            setUiZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
-            setEditorZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
           }
           return;
         }
@@ -2944,10 +2962,10 @@ const App = (props) => {
         if (isZoomResetShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom(APP_ZOOM_CONFIG.defaultValue);
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
           } else {
-            setUiZoom(APP_ZOOM_CONFIG.defaultValue);
-            setEditorZoom(APP_ZOOM_CONFIG.defaultValue);
+            setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
           }
           return;
         }

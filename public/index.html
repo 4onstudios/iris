@@ -15,8 +15,8 @@
     }(document, "script", "sphere-engine-compilers-jssdk"));
   </script>
 
-  <script id="app-zoom-config" type="application/json"><%- JSON.stringify(appZoomConfig) %></script>
-  <script id="app-zoom-storage-keys" type="application/json"><%- JSON.stringify(appZoomStorageKeys) %></script>
+  <script id="app-zoom-config" type="application/json"><%= JSON.stringify(appZoomConfig) %></script>
+  <script id="app-zoom-storage-keys" type="application/json"><%= JSON.stringify(appZoomStorageKeys) %></script>
 
   <script>
     (function () {
@@ -27,11 +27,45 @@
         document.getElementById("app-zoom-storage-keys").textContent,
       );
 
-      function clampZoom(value) {
-        return Math.min(ZOOM_CONFIG.max, Math.max(ZOOM_CONFIG.min, value));
+      function clampUiZoom(value) {
+        return Math.min(ZOOM_CONFIG.ui.max, Math.max(ZOOM_CONFIG.ui.min, value));
       }
 
-      function parseStoredZoomValue(rawValue) {
+      function clampLegacyUiScale(value) {
+        return Math.min(
+          1.6,
+          Math.max(0.7, value),
+        );
+      }
+
+      function clampEditorZoomLevel(value) {
+        return Math.min(
+          ZOOM_CONFIG.editor.max,
+          Math.max(ZOOM_CONFIG.editor.min, Math.trunc(value)),
+        );
+      }
+
+      function uiZoomLevelToScale(value) {
+        return Number((1.2 ** clampUiZoom(value)).toFixed(4));
+      }
+
+      function uiScaleToLevel(value) {
+        return clampUiZoom(
+          Number((Math.log(clampLegacyUiScale(value)) / Math.log(1.2)).toFixed(2)),
+        );
+      }
+
+      function editorZoomLevelToScale(value) {
+        return Number((1 + clampEditorZoomLevel(value) * 0.1).toFixed(2));
+      }
+
+      function editorScaleToLevel(value) {
+        return clampEditorZoomLevel(
+          Math.round((clampLegacyUiScale(value) - 1) / 0.1),
+        );
+      }
+
+      function parseStoredUiZoomValue(rawValue) {
         if (rawValue === null) {
           return null;
         }
@@ -41,48 +75,117 @@
           return null;
         }
 
-        return clampZoom(parsedValue);
+        return clampUiZoom(parsedValue);
+      }
+
+      function parseStoredLegacyUiScale(rawValue) {
+        if (rawValue === null) {
+          return null;
+        }
+
+        var parsedValue = Number.parseFloat(rawValue);
+        if (!Number.isFinite(parsedValue)) {
+          return null;
+        }
+
+        return clampLegacyUiScale(parsedValue);
+      }
+
+      function parseStoredEditorZoomLevel(rawValue) {
+        if (rawValue === null) {
+          return null;
+        }
+
+        var parsedValue = Number.parseFloat(rawValue);
+        if (!Number.isFinite(parsedValue)) {
+          return null;
+        }
+
+        return clampEditorZoomLevel(parsedValue);
       }
 
       function migrateLegacyZoomStorage() {
         var storedUiZoom = window.localStorage.getItem(ZOOM_STORAGE_KEYS.ui);
+        var storedLegacyUiZoom = window.localStorage.getItem(
+          ZOOM_STORAGE_KEYS.uiLegacy,
+        );
         var storedEditorZoom = window.localStorage.getItem(
           ZOOM_STORAGE_KEYS.editor,
         );
-        var parsedLegacyZoom = parseStoredZoomValue(
+        var storedLegacyEditorZoom = window.localStorage.getItem(
+          ZOOM_STORAGE_KEYS.editorLegacy,
+        );
+        var parsedLegacyZoom = parseStoredLegacyUiScale(
           window.localStorage.getItem(ZOOM_STORAGE_KEYS.legacy),
         );
+
+        if (storedUiZoom === null) {
+          var parsedLegacyUiZoom = parseStoredLegacyUiScale(storedLegacyUiZoom);
+          if (parsedLegacyUiZoom !== null) {
+            window.localStorage.setItem(
+              ZOOM_STORAGE_KEYS.ui,
+              String(uiScaleToLevel(parsedLegacyUiZoom)),
+            );
+            window.localStorage.removeItem(ZOOM_STORAGE_KEYS.uiLegacy);
+          }
+        }
+
+        if (storedEditorZoom === null) {
+          var parsedLegacyEditorZoom = parseStoredLegacyUiScale(
+            storedLegacyEditorZoom,
+          );
+          if (parsedLegacyEditorZoom !== null) {
+            window.localStorage.setItem(
+              ZOOM_STORAGE_KEYS.editor,
+              String(editorScaleToLevel(parsedLegacyEditorZoom)),
+            );
+            window.localStorage.removeItem(ZOOM_STORAGE_KEYS.editorLegacy);
+          }
+        }
 
         if (parsedLegacyZoom === null) {
           return null;
         }
 
-        if (storedUiZoom === null || storedEditorZoom === null) {
-          var normalizedLegacyZoom = String(parsedLegacyZoom);
+        if (storedUiZoom === null && storedLegacyUiZoom === null) {
           window.localStorage.setItem(
             ZOOM_STORAGE_KEYS.ui,
-            normalizedLegacyZoom,
+            String(uiScaleToLevel(parsedLegacyZoom)),
           );
+        }
+
+        if (storedEditorZoom === null && storedLegacyEditorZoom === null) {
           window.localStorage.setItem(
             ZOOM_STORAGE_KEYS.editor,
-            normalizedLegacyZoom,
+            String(editorScaleToLevel(parsedLegacyZoom)),
           );
-          window.localStorage.removeItem(ZOOM_STORAGE_KEYS.legacy);
-          return parsedLegacyZoom;
         }
 
         window.localStorage.removeItem(ZOOM_STORAGE_KEYS.legacy);
-        return null;
+        return parsedLegacyZoom;
       }
 
-      function readZoom(storageKey) {
+      function readUiZoom() {
         migrateLegacyZoomStorage();
 
-        var storedValue = parseStoredZoomValue(
-          window.localStorage.getItem(storageKey),
+        var storedValue = parseStoredUiZoomValue(
+          window.localStorage.getItem(ZOOM_STORAGE_KEYS.ui),
         );
         if (storedValue !== null) {
           return storedValue;
+        }
+
+        var legacyUiValue = parseStoredLegacyUiScale(
+          window.localStorage.getItem(ZOOM_STORAGE_KEYS.uiLegacy),
+        );
+        if (legacyUiValue !== null) {
+          var migratedLevel = uiScaleToLevel(legacyUiValue);
+          window.localStorage.setItem(
+            ZOOM_STORAGE_KEYS.ui,
+            String(migratedLevel),
+          );
+          window.localStorage.removeItem(ZOOM_STORAGE_KEYS.uiLegacy);
+          return migratedLevel;
         }
 
         var storedUiZoom = window.localStorage.getItem(ZOOM_STORAGE_KEYS.ui);
@@ -91,25 +194,51 @@
         );
 
         if (storedUiZoom === null && storedEditorZoom === null) {
-          var legacyValue = parseStoredZoomValue(
+          var legacyValue = parseStoredLegacyUiScale(
             window.localStorage.getItem(ZOOM_STORAGE_KEYS.legacy),
           );
           if (legacyValue !== null) {
-            return legacyValue;
+            return uiScaleToLevel(legacyValue);
           }
         }
 
-        return ZOOM_CONFIG.defaultValue;
+        return ZOOM_CONFIG.ui.defaultValue;
+      }
+
+      function readEditorZoomLevel() {
+        migrateLegacyZoomStorage();
+
+        var storedValue = parseStoredEditorZoomLevel(
+          window.localStorage.getItem(ZOOM_STORAGE_KEYS.editor),
+        );
+        if (storedValue !== null) {
+          return storedValue;
+        }
+
+        var legacyEditorValue = parseStoredLegacyUiScale(
+          window.localStorage.getItem(ZOOM_STORAGE_KEYS.editorLegacy),
+        );
+        if (legacyEditorValue !== null) {
+          var migratedLevel = editorScaleToLevel(legacyEditorValue);
+          window.localStorage.setItem(
+            ZOOM_STORAGE_KEYS.editor,
+            String(migratedLevel),
+          );
+          window.localStorage.removeItem(ZOOM_STORAGE_KEYS.editorLegacy);
+          return migratedLevel;
+        }
+
+        return ZOOM_CONFIG.editor.defaultValue;
       }
 
       var root = document.documentElement;
       root.style.setProperty(
         "--app-ui-zoom",
-        String(readZoom(ZOOM_STORAGE_KEYS.ui)),
+        String(uiZoomLevelToScale(readUiZoom())),
       );
       root.style.setProperty(
         "--app-editor-zoom",
-        String(readZoom(ZOOM_STORAGE_KEYS.editor)),
+        String(editorZoomLevelToScale(readEditorZoomLevel())),
       );
     })();
   </script>
