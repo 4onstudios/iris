@@ -5,6 +5,10 @@ import HtmlWebpackPlugin from "html-webpack-plugin";
 import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
 import dotenv from "dotenv";
+import {
+  APP_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
+} from "./src/library/appZoom.js";
 
 dotenv.config();
 
@@ -36,6 +40,10 @@ export default {
       inject: true,
       template: "./public/index.html",
       favicon: "./public/images/favicon.png",
+      templateParameters: {
+        appZoomConfig: APP_ZOOM_CONFIG,
+        appZoomStorageKeys: APP_ZOOM_STORAGE_KEYS,
+      },
     }),
     new CopyWebpackPlugin({
       patterns: [{ from: "./public/images", to: "images" }],
@@ -46,10 +54,10 @@ export default {
       "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK),
       "process.env.OPENAI_API_KEY": JSON.stringify(process.env.OPENAI_API_KEY),
       "process.env.ANTHROPIC_API_KEY": JSON.stringify(
-        process.env.ANTHROPIC_API_KEY
+        process.env.ANTHROPIC_API_KEY,
       ),
       "process.env.HUGGING_API_KEY": JSON.stringify(
-        process.env.HUGGING_API_KEY
+        process.env.HUGGING_API_KEY,
       ),
     }),
   ],

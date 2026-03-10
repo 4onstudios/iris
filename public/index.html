@@ -15,41 +15,101 @@
     }(document, "script", "sphere-engine-compilers-jssdk"));
   </script>
 
+  <script id="app-zoom-config" type="application/json"><%- JSON.stringify(appZoomConfig) %></script>
+  <script id="app-zoom-storage-keys" type="application/json"><%- JSON.stringify(appZoomStorageKeys) %></script>
+
   <script>
     (function () {
-      var DEFAULT_ZOOM = 0.7;
-      var MIN_ZOOM = 0.7;
-      var MAX_ZOOM = 1.6;
+      var ZOOM_CONFIG = JSON.parse(
+        document.getElementById("app-zoom-config").textContent,
+      );
+      var ZOOM_STORAGE_KEYS = JSON.parse(
+        document.getElementById("app-zoom-storage-keys").textContent,
+      );
 
       function clampZoom(value) {
-        return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+        return Math.min(ZOOM_CONFIG.max, Math.max(ZOOM_CONFIG.min, value));
+      }
+
+      function parseStoredZoomValue(rawValue) {
+        if (rawValue === null) {
+          return null;
+        }
+
+        var parsedValue = Number.parseFloat(rawValue);
+        if (!Number.isFinite(parsedValue)) {
+          return null;
+        }
+
+        return clampZoom(parsedValue);
+      }
+
+      function migrateLegacyZoomStorage() {
+        var storedUiZoom = window.localStorage.getItem(ZOOM_STORAGE_KEYS.ui);
+        var storedEditorZoom = window.localStorage.getItem(
+          ZOOM_STORAGE_KEYS.editor,
+        );
+        var parsedLegacyZoom = parseStoredZoomValue(
+          window.localStorage.getItem(ZOOM_STORAGE_KEYS.legacy),
+        );
+
+        if (parsedLegacyZoom === null) {
+          return null;
+        }
+
+        if (storedUiZoom === null || storedEditorZoom === null) {
+          var normalizedLegacyZoom = String(parsedLegacyZoom);
+          window.localStorage.setItem(
+            ZOOM_STORAGE_KEYS.ui,
+            normalizedLegacyZoom,
+          );
+          window.localStorage.setItem(
+            ZOOM_STORAGE_KEYS.editor,
+            normalizedLegacyZoom,
+          );
+          window.localStorage.removeItem(ZOOM_STORAGE_KEYS.legacy);
+          return parsedLegacyZoom;
+        }
+
+        window.localStorage.removeItem(ZOOM_STORAGE_KEYS.legacy);
+        return null;
       }
 
       function readZoom(storageKey) {
-        var storedValue = window.localStorage.getItem(storageKey);
+        migrateLegacyZoomStorage();
+
+        var storedValue = parseStoredZoomValue(
+          window.localStorage.getItem(storageKey),
+        );
         if (storedValue !== null) {
-          var parsedStoredValue = Number.parseFloat(storedValue);
-          if (Number.isFinite(parsedStoredValue)) {
-            return clampZoom(parsedStoredValue);
+          return storedValue;
+        }
+
+        var storedUiZoom = window.localStorage.getItem(ZOOM_STORAGE_KEYS.ui);
+        var storedEditorZoom = window.localStorage.getItem(
+          ZOOM_STORAGE_KEYS.editor,
+        );
+
+        if (storedUiZoom === null && storedEditorZoom === null) {
+          var legacyValue = parseStoredZoomValue(
+            window.localStorage.getItem(ZOOM_STORAGE_KEYS.legacy),
+          );
+          if (legacyValue !== null) {
+            return legacyValue;
           }
         }
 
-        var legacyValue = window.localStorage.getItem("iris_app_zoom");
-        if (legacyValue !== null) {
-          var parsedLegacyValue = Number.parseFloat(legacyValue);
-          if (Number.isFinite(parsedLegacyValue)) {
-            return clampZoom(parsedLegacyValue);
-          }
-        }
-
-        return DEFAULT_ZOOM;
+        return ZOOM_CONFIG.defaultValue;
       }
 
       var root = document.documentElement;
-      root.style.setProperty("--app-ui-zoom", String(readZoom("iris_ui_zoom")));
+      root.style.setProperty(
+        "--app-ui-zoom",
+        String(readZoom(ZOOM_STORAGE_KEYS.ui)),
+      );
       root.style.setProperty(
         "--app-editor-zoom",
-        String(readZoom("iris_editor_zoom")),
+        String(readZoom(ZOOM_STORAGE_KEYS.editor)),
       );
     })();
   </script>

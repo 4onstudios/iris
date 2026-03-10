@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Edit, AiAgent, Close, Lightbulb } from "./icons";
+import { APP_ZOOM_CONFIG } from "../library/appZoom";
 import "../styles/Settings.css";
 
 // Settings keys
@@ -15,11 +16,6 @@ const DEFAULT_SETTINGS = {
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
 };
-
-const ZOOM_MIN = 0.7;
-const ZOOM_MAX = 1.6;
-const ZOOM_STEP = 0.1;
-const ZOOM_DEFAULT = 0.7;
 
 // Settings storage
 const loadSettings = () => {
@@ -86,8 +82,8 @@ export const updateSetting = (key, value) => {
 const Settings = ({
   isOpen,
   onClose,
-  uiZoom = ZOOM_DEFAULT,
-  editorZoom = ZOOM_DEFAULT,
+  uiZoom = APP_ZOOM_CONFIG.defaultValue,
+  editorZoom = APP_ZOOM_CONFIG.defaultValue,
   onUiZoomChange,
   onEditorZoomChange,
 }) => {
@@ -142,15 +138,15 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
-    onUiZoomChange?.(ZOOM_DEFAULT);
-    onEditorZoomChange?.(ZOOM_DEFAULT);
+    onUiZoomChange?.(APP_ZOOM_CONFIG.defaultValue);
+    onEditorZoomChange?.(APP_ZOOM_CONFIG.defaultValue);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
           settings: {
             ...DEFAULT_SETTINGS,
-            uiZoom: ZOOM_DEFAULT,
-            editorZoom: ZOOM_DEFAULT,
+            uiZoom: APP_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_ZOOM_CONFIG.defaultValue,
           },
         },
       }),
@@ -177,9 +173,9 @@ const Settings = ({
           "Scales the sidebar, chat, dialogs, and other workbench UI.",
         type: "number",
         value: Number(uiZoom.toFixed(2)),
-        min: ZOOM_MIN,
-        max: ZOOM_MAX,
-        step: ZOOM_STEP,
+        min: APP_ZOOM_CONFIG.min,
+        max: APP_ZOOM_CONFIG.max,
+        step: APP_ZOOM_CONFIG.step,
       },
       {
         id: "editorZoom",
@@ -188,9 +184,9 @@ const Settings = ({
           "Scales editor text, gutters, and line numbers without affecting caret hit-testing.",
         type: "number",
         value: Number(editorZoom.toFixed(2)),
-        min: ZOOM_MIN,
-        max: ZOOM_MAX,
-        step: ZOOM_STEP,
+        min: APP_ZOOM_CONFIG.min,
+        max: APP_ZOOM_CONFIG.max,
+        step: APP_ZOOM_CONFIG.step,
       },
       {
         id: "autoSave",

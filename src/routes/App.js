@@ -55,6 +55,12 @@ import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
+import {
+  APP_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
+  getStoredZoom,
+  stepZoom,
+} from "../library/appZoom";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -62,39 +68,6 @@ import Sidebar from "../containers/SideBar";
 
 // Create context for file operations
 export const FileContext = createContext();
-
-const LEGACY_APP_ZOOM_STORAGE_KEY = "iris_app_zoom";
-const APP_UI_ZOOM_STORAGE_KEY = "iris_ui_zoom";
-const APP_EDITOR_ZOOM_STORAGE_KEY = "iris_editor_zoom";
-const APP_ZOOM_STEP = 0.1;
-const APP_ZOOM_MIN = 0.7;
-const APP_ZOOM_MAX = 1.6;
-const APP_ZOOM_DEFAULT = 0.7;
-
-const clampZoom = (value) =>
-  Math.min(APP_ZOOM_MAX, Math.max(APP_ZOOM_MIN, value));
-
-const getStoredZoom = (storageKey) => {
-  if (typeof window === "undefined") return APP_ZOOM_DEFAULT;
-
-  const storedValue = window.localStorage.getItem(storageKey);
-  if (storedValue !== null) {
-    const savedZoom = Number.parseFloat(storedValue);
-    if (Number.isFinite(savedZoom)) {
-      return clampZoom(savedZoom);
-    }
-  }
-
-  const legacyValue = window.localStorage.getItem(LEGACY_APP_ZOOM_STORAGE_KEY);
-  if (legacyValue !== null) {
-    const legacyZoom = Number.parseFloat(legacyValue);
-    if (Number.isFinite(legacyZoom)) {
-      return clampZoom(legacyZoom);
-    }
-  }
-
-  return APP_ZOOM_DEFAULT;
-};
 
 const App = (props) => {
   const [state, setState] = useState({
@@ -131,10 +104,10 @@ const App = (props) => {
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [uiZoom, setUiZoom] = useState(() =>
-    getStoredZoom(APP_UI_ZOOM_STORAGE_KEY),
+    getStoredZoom(APP_ZOOM_STORAGE_KEYS.ui),
   );
   const [editorZoom, setEditorZoom] = useState(() =>
-    getStoredZoom(APP_EDITOR_ZOOM_STORAGE_KEY),
+    getStoredZoom(APP_ZOOM_STORAGE_KEYS.editor),
   );
   const terminalRef = useRef(null);
 
@@ -157,6 +130,7 @@ const App = (props) => {
   const focusedPaneRef = useRef("left");
   const rightPaneTabsRef = useRef([]);
   const splitContainerRef = useRef(null);
+  const splitDragBoundsRef = useRef(null);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState({});
@@ -188,7 +162,7 @@ const App = (props) => {
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(APP_UI_ZOOM_STORAGE_KEY, String(uiZoom));
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
     // Keep workbench/UI sizing separate from editor font sizing so the editor
     // can scale through font metrics instead of DOM zoom, matching VS Code's
     // approach more closely and avoiding caret hit-testing issues.
@@ -200,7 +174,7 @@ const App = (props) => {
 
   useEffect(() => {
     window.localStorage.setItem(
-      APP_EDITOR_ZOOM_STORAGE_KEY,
+      APP_ZOOM_STORAGE_KEYS.editor,
       String(editorZoom),
     );
     document.documentElement.style.setProperty(
@@ -1065,8 +1039,9 @@ const App = (props) => {
   }, []);
 
   const updateSplitRatioFromClientX = useCallback(
-    (clientX) => {
-      const bounds = getSplitRatioBounds();
+    (clientX, boundsOverride = null) => {
+      const bounds =
+        boundsOverride ?? splitDragBoundsRef.current ?? getSplitRatioBounds();
       if (!bounds) {
         return;
       }
@@ -1131,7 +1106,13 @@ const App = (props) => {
       divider.focus();
     }
 
-    updateSplitRatioFromClientX(e.clientX);
+    const dragBounds = getSplitRatioBounds();
+    if (!dragBounds) {
+      return;
+    }
+
+    splitDragBoundsRef.current = dragBounds;
+    updateSplitRatioFromClientX(e.clientX, dragBounds);
 
     if (typeof divider.setPointerCapture === "function") {
       divider.setPointerCapture(pointerId);
@@ -1163,6 +1144,8 @@ const App = (props) => {
         activeSplitDragCleanupRef.current = null;
       }
 
+      splitDragBoundsRef.current = null;
+
       document.body.style.cursor = previousBodyCursor;
       document.body.style.userSelect = previousBodyUserSelect;
     };
@@ -1193,6 +1176,10 @@ const App = (props) => {
         maxRatio: bounds.maxRatio,
       };
 
+      if (activeSplitDragCleanupRef.current) {
+        splitDragBoundsRef.current = bounds;
+      }
+
       setSplitRatioAccessibilityBounds((prev) => {
         if (
           prev.minRatio === nextBounds.minRatio &&
@@ -1216,6 +1203,7 @@ const App = (props) => {
       window.addEventListener("resize", updateSplitBounds);
 
       return () => {
+        splitDragBoundsRef.current = null;
         window.removeEventListener("resize", updateSplitBounds);
       };
     }
@@ -1228,6 +1216,7 @@ const App = (props) => {
     window.addEventListener("resize", updateSplitBounds);
 
     return () => {
+      splitDragBoundsRef.current = null;
       resizeObserver.disconnect();
       window.removeEventListener("resize", updateSplitBounds);
     };
@@ -2933,16 +2922,10 @@ const App = (props) => {
         if (isZoomInShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom((prev) =>
-              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
-            );
+            setEditorZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
           } else {
-            setUiZoom((prev) =>
-              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
-            );
-            setEditorZoom((prev) =>
-              clampZoom(Number((prev + APP_ZOOM_STEP).toFixed(2))),
-            );
+            setUiZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
+            setEditorZoom((prev) => stepZoom(prev, APP_ZOOM_CONFIG.step));
           }
           return;
         }
@@ -2950,16 +2933,10 @@ const App = (props) => {
         if (isZoomOutShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom((prev) =>
-              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
-            );
+            setEditorZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
           } else {
-            setUiZoom((prev) =>
-              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
-            );
-            setEditorZoom((prev) =>
-              clampZoom(Number((prev - APP_ZOOM_STEP).toFixed(2))),
-            );
+            setUiZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
+            setEditorZoom((prev) => stepZoom(prev, -APP_ZOOM_CONFIG.step));
           }
           return;
         }
@@ -2967,10 +2944,10 @@ const App = (props) => {
         if (isZoomResetShortcut) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
-            setEditorZoom(APP_ZOOM_DEFAULT);
+            setEditorZoom(APP_ZOOM_CONFIG.defaultValue);
           } else {
-            setUiZoom(APP_ZOOM_DEFAULT);
-            setEditorZoom(APP_ZOOM_DEFAULT);
+            setUiZoom(APP_ZOOM_CONFIG.defaultValue);
+            setEditorZoom(APP_ZOOM_CONFIG.defaultValue);
           }
           return;
         }
