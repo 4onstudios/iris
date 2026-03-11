@@ -11,7 +11,7 @@ import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent } from "../components/icons";
+import { Send, AiAgent, Settings } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
@@ -82,6 +82,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
   const [currentFileChanges, setCurrentFileChanges] = useState([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const abortControllerRef = useRef(null);
@@ -2109,6 +2110,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
   }, []);
 
+  const handleQuickAddContext = useCallback(() => {
+    if (!currentFile?.path) {
+      setIsContextPanelOpen((prev) => !prev);
+      return;
+    }
+
+    setFilesInContext((prev) => {
+      const alreadyExists = prev.some((file) => file.path === currentFile.path);
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, currentFile];
+    });
+
+    setIsContextPanelOpen(true);
+  }, [currentFile]);
+
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
@@ -2118,7 +2137,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       <div className="chatbot-header">
         <AiAgent className="chatbot-ai-icon" width={28} height={28} />
         <div className="chatbot-header-text">
-          <h3>Chat</h3>
+          <div>
+            <h3>Agent Chat</h3>
+            <p>Focused edits and codebase work from the chat pane.</p>
+          </div>
           {messages.length > 0 && (
             <button
               className="clear-chat-button"
@@ -2165,24 +2187,86 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           </div>
         )}
 
-        <div className="chatbot-model-selector-container">
-          <ModelSelector
-            selectedModel={selectedModel}
-            onModelChange={setSelectedModel}
-          />
-        </div>
-
-        <ContextPanel
-          filesInContext={filesInContext}
-          onRemoveFile={handleRemoveFile}
-          onAddFile={handleAddFile}
-        />
+        {(isContextPanelOpen || filesInContext.length > 0) && (
+          <div className="chatbot-context-panel-container">
+            <ContextPanel
+              filesInContext={filesInContext}
+              onRemoveFile={handleRemoveFile}
+              onAddFile={handleAddFile}
+              isExpanded={true}
+              hideToggle
+              compact
+            />
+          </div>
+        )}
 
         <TextField
           onSubmit={onSendMessage}
           placeholder="Describe what to build next"
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={isGenerating}
+          containerClassName="chatbot-composer"
+          areaClassName="chatbot-composer-area"
+          textareaClassName="chatbot-composer-textarea"
+          footerContent={({ submit, hasValue, disabled }) => (
+            <div className="chatbot-composer-toolbar">
+              <button
+                className="chatbot-toolbar-icon-button"
+                onClick={handleQuickAddContext}
+                type="button"
+                title={
+                  currentFile?.name
+                    ? `Add ${currentFile.name} to context`
+                    : "Open context panel"
+                }
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M8 3V13M3 8H13"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+              <div className="chatbot-toolbar-pill">
+                <AiAgent width={14} height={14} />
+                <span>Agent</span>
+              </div>
+              <ModelSelector
+                selectedModel={selectedModel}
+                onModelChange={setSelectedModel}
+                compact
+              />
+              <button
+                className={`chatbot-toolbar-icon-button ${
+                  isContextPanelOpen ? "active" : ""
+                }`.trim()}
+                onClick={() => setIsContextPanelOpen((prev) => !prev)}
+                type="button"
+                title="Toggle context tools"
+              >
+                <Settings width={15} height={15} />
+              </button>
+              <button
+                className={`chatbot-toolbar-send-button ${
+                  !hasValue || disabled ? "disabled" : ""
+                }`.trim()}
+                onClick={submit}
+                type="button"
+                disabled={!hasValue || disabled}
+                title="Send message"
+              >
+                <Send />
+              </button>
+            </div>
+          )}
         />
       </div>
     </div>

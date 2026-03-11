@@ -1,5 +1,4 @@
-import React, { useState, useCallback } from "react";
-import { motion } from "framer-motion";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 
 import Button from "../components/Button";
 import { Send } from "../components/icons";
@@ -11,21 +10,45 @@ const TextField = ({
   submitLabel,
   onSubmit,
   disabled = false,
+  footerContent,
+  containerClassName = "",
+  areaClassName = "",
+  textareaClassName = "",
+  rows = 3,
 }) => {
   const [value, setValue] = useState("");
+  const textareaRef = useRef(null);
+
+  const resizeTextarea = useCallback(() => {
+    if (!textareaRef.current) {
+      return;
+    }
+
+    textareaRef.current.style.height = "auto";
+    textareaRef.current.style.height = `${Math.min(
+      textareaRef.current.scrollHeight,
+      220,
+    )}px`;
+  }, []);
+
+  useEffect(() => {
+    resizeTextarea();
+  }, [value, resizeTextarea]);
 
   const onChange = useCallback((event) => {
     setValue(event.target.value);
   }, []);
 
+  const hasValue = value.trim() !== "";
+
   const onSubmitInput = useCallback(() => {
-    if (value === "" || disabled) {
+    if (!hasValue || disabled) {
       return;
     }
 
-    onSubmit(value);
+    onSubmit(value.trimEnd());
     setValue("");
-  }, [value, onSubmit, disabled]);
+  }, [hasValue, value, onSubmit, disabled]);
 
   const onKeyDown = useCallback(
     (event) => {
@@ -39,30 +62,47 @@ const TextField = ({
         setValue(`${value}\n`);
       }
     },
-    [onSubmitInput]
+    [onSubmitInput],
   );
 
+  const resolvedFooterContent =
+    typeof footerContent === "function"
+      ? footerContent({
+          submit: onSubmitInput,
+          value,
+          hasValue,
+          disabled,
+        })
+      : footerContent;
+
   return (
-    <div id="inputField">
-      <div id="inputFieldArea">
+    <div id="inputField" className={containerClassName}>
+      <div id="inputFieldArea" className={areaClassName}>
         <textarea
           id="inputFieldValue"
+          className={textareaClassName}
           tabIndex={0}
-          rows={1}
+          ref={textareaRef}
+          rows={rows}
           placeholder={placeholder}
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
           disabled={disabled}
         />
-        <Button
-          id="sendInputButton"
-          isPrimary
-          onClick={onSubmitInput}
-          disabled={disabled}
-        >
-          {submitLabel}
-        </Button>
+
+        {resolvedFooterContent ? (
+          <div className="inputFieldFooter">{resolvedFooterContent}</div>
+        ) : (
+          <Button
+            id="sendInputButton"
+            isPrimary
+            onClick={onSubmitInput}
+            disabled={disabled}
+          >
+            {submitLabel}
+          </Button>
+        )}
       </div>
     </div>
   );

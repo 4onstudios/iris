@@ -169,7 +169,12 @@ const AVAILABLE_MODELS = [
   },
 ];
 
-const ModelSelector = ({ selectedModel, onModelChange }) => {
+const ModelSelector = ({
+  selectedModel,
+  onModelChange,
+  compact = false,
+  className = "",
+}) => {
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef(null);
 
@@ -193,13 +198,22 @@ const ModelSelector = ({ selectedModel, onModelChange }) => {
   };
 
   return (
-    <div className="model-selector" ref={dropdownRef}>
+    <div
+      className={`model-selector ${
+        compact ? "compact" : ""
+      } ${className}`.trim()}
+      ref={dropdownRef}
+    >
       <button
-        className="model-selector-button"
+        className={`model-selector-button ${compact ? "compact" : ""}`.trim()}
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
       >
-        <div className="model-selector-current">
+        <div
+          className={`model-selector-current ${
+            compact ? "compact" : ""
+          }`.trim()}
+        >
           <span className="model-selector-name">{currentModel.name}</span>
           <svg
             className={`model-selector-chevron ${isOpen ? "open" : ""}`}

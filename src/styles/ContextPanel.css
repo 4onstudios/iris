@@ -4,6 +4,11 @@
   transition: all 0.2s ease;
 }
 
+.context-panel.compact {
+  border-top: none;
+  background-color: transparent;
+}
+
 .context-panel.dragging-active {
   border-top: 2px solid var(--color-accent);
   background-color: rgba(14, 165, 233, 0.05);
@@ -83,6 +88,20 @@
   position: relative;
   transition: all 0.2s ease;
   min-height: 100px;
+}
+
+.context-panel.compact .context-panel-content {
+  padding: 0;
+  min-height: auto;
+}
+
+.context-panel.compact .context-files-list {
+  max-height: 160px;
+  margin-bottom: 12px;
+}
+
+.context-panel.compact .context-file-item {
+  border-radius: 8px;
 }
 
 .context-panel-content.drag-over {
@@ -317,6 +336,12 @@
 
 .add-context-btn svg {
   flex-shrink: 0;
+}
+
+.context-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 /* Scrollbar styling */

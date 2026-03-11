@@ -3,12 +3,20 @@ import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CheckMark } from "./icons";
 import "../styles/ContextPanel.css";
 
-const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
+const ContextPanel = ({
+  filesInContext = [],
+  onRemoveFile,
+  onAddFile,
+  isExpanded: controlledExpanded,
+  hideToggle = false,
+  compact = false,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const dropZoneRef = useRef(null);
   const { currentFile } = useWorkspace();
+  const resolvedExpanded = controlledExpanded ?? isExpanded;
 
   // Track global drag events
   useEffect(() => {
@@ -150,78 +158,84 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
 
   useEffect(() => {
     // Add paste event listener to document when panel is expanded
-    if (isExpanded) {
+    if (resolvedExpanded) {
       document.addEventListener("paste", handlePaste);
       return () => document.removeEventListener("paste", handlePaste);
     }
-  }, [isExpanded]);
+  }, [resolvedExpanded]);
 
   return (
     <div
-      className={`context-panel ${isGlobalDragging ? "dragging-active" : ""}`}
+      className={`context-panel ${compact ? "compact" : ""} ${
+        isGlobalDragging ? "dragging-active" : ""
+      }`.trim()}
     >
-      <button
-        className="context-panel-toggle"
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
-        <div className="context-panel-header">
-          {isGlobalDragging && !isExpanded && (
-            <div className="drag-indicator">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 16 16"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <circle cx="8" cy="8" r="6" fill="currentColor" />
-              </svg>
-            </div>
-          )}
-          <svg
-            className="context-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M2 4.5C2 4.22386 2.22386 4 2.5 4H13.5C13.7761 4 14 4.22386 14 4.5C14 4.77614 13.7761 5 13.5 5H2.5C2.22386 5 2 4.77614 2 4.5Z"
-              fill="currentColor"
-            />
-            <path
-              d="M2 8C2 7.72386 2.22386 7.5 2.5 7.5H13.5C13.7761 7.5 14 7.72386 14 8C14 8.27614 13.7761 8.5 13.5 8.5H2.5C2.22386 8.5 2 8.27614 2 8Z"
-              fill="currentColor"
-            />
-            <path
-              d="M2.5 11C2.22386 11 2 11.2239 2 11.5C2 11.7761 2.22386 12 2.5 12H13.5C13.7761 12 14 11.7761 14 11.5C14 11.2239 13.7761 11 13.5 11H2.5Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span className="context-panel-title">
-            Context ({filesInContext.length})
-          </span>
-          <svg
-            className={`context-chevron ${isExpanded ? "expanded" : ""}`}
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M4 6L8 10L12 6"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-      </button>
+      {!hideToggle && (
+        <button
+          className="context-panel-toggle"
+          onClick={() => setIsExpanded(!resolvedExpanded)}
+        >
+          <div className="context-panel-header">
+            {isGlobalDragging && !resolvedExpanded && (
+              <div className="drag-indicator">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <circle cx="8" cy="8" r="6" fill="currentColor" />
+                </svg>
+              </div>
+            )}
+            <svg
+              className="context-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M2 4.5C2 4.22386 2.22386 4 2.5 4H13.5C13.7761 4 14 4.22386 14 4.5C14 4.77614 13.7761 5 13.5 5H2.5C2.22386 5 2 4.77614 2 4.5Z"
+                fill="currentColor"
+              />
+              <path
+                d="M2 8C2 7.72386 2.22386 7.5 2.5 7.5H13.5C13.7761 7.5 14 7.72386 14 8C14 8.27614 13.7761 8.5 13.5 8.5H2.5C2.22386 8.5 2 8.27614 2 8Z"
+                fill="currentColor"
+              />
+              <path
+                d="M2.5 11C2.22386 11 2 11.2239 2 11.5C2 11.7761 2.22386 12 2.5 12H13.5C13.7761 12 14 11.7761 14 11.5C14 11.2239 13.7761 11 13.5 11H2.5Z"
+                fill="currentColor"
+              />
+            </svg>
+            <span className="context-panel-title">
+              Context ({filesInContext.length})
+            </span>
+            <svg
+              className={`context-chevron ${
+                resolvedExpanded ? "expanded" : ""
+              }`}
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M4 6L8 10L12 6"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        </button>
+      )}
 
-      {isExpanded && (
+      {resolvedExpanded && (
         <div
           ref={dropZoneRef}
           className={`context-panel-content ${
