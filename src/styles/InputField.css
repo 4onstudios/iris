@@ -45,6 +45,13 @@
     background: none;
 }
 
+.inputFieldTopContent {
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    width: 100%;
+}
+
 .inputFieldFooter {
     display: flex;
     align-items: center;

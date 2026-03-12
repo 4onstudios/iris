@@ -11,7 +11,7 @@ import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings } from "../components/icons";
+import { Send, AiAgent, Settings, CheckMark } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
@@ -2187,7 +2187,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           </div>
         )}
 
-        {(isContextPanelOpen || filesInContext.length > 0) && (
+        {isContextPanelOpen && (
           <div className="chatbot-context-panel-container">
             <ContextPanel
               filesInContext={filesInContext}
@@ -2208,63 +2208,119 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           containerClassName="chatbot-composer"
           areaClassName="chatbot-composer-area"
           textareaClassName="chatbot-composer-textarea"
+          topContent={
+            filesInContext.length > 0 ? (
+              <div className="chatbot-inline-context-list">
+                {filesInContext.map((file, index) => {
+                  const isCurrentFile =
+                    currentFile && file.path === currentFile.path;
+
+                  return (
+                    <div
+                      key={`${file.path}-${index}`}
+                      className={`chatbot-inline-context-chip ${
+                        isCurrentFile ? "current" : ""
+                      }`.trim()}
+                      title={file.path}
+                    >
+                      {isCurrentFile && (
+                        <CheckMark
+                          width={10}
+                          height={10}
+                          color="var(--color-accent, #007acc)"
+                        />
+                      )}
+                      <span className="chatbot-inline-context-name">
+                        {file.name}
+                      </span>
+                      <button
+                        className="chatbot-inline-context-remove"
+                        onClick={() => handleRemoveFile(index)}
+                        type="button"
+                        title="Remove from context"
+                      >
+                        <svg
+                          width="10"
+                          height="10"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                        >
+                          <path
+                            d="M12 4L4 12M4 4L12 12"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null
+          }
           footerContent={({ submit, hasValue, disabled }) => (
             <div className="chatbot-composer-toolbar">
-              <button
-                className="chatbot-toolbar-icon-button"
-                onClick={handleQuickAddContext}
-                type="button"
-                title={
-                  currentFile?.name
-                    ? `Add ${currentFile.name} to context`
-                    : "Open context panel"
-                }
-              >
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
+              <div className="chatbot-composer-toolbar-left">
+                <button
+                  className="chatbot-toolbar-icon-button"
+                  onClick={handleQuickAddContext}
+                  type="button"
+                  title={
+                    currentFile?.name
+                      ? `Add ${currentFile.name} to context`
+                      : "Open context panel"
+                  }
                 >
-                  <path
-                    d="M8 3V13M3 8H13"
-                    stroke="currentColor"
-                    strokeWidth="1.5"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </button>
-              <div className="chatbot-toolbar-pill">
-                <AiAgent width={14} height={14} />
-                <span>Agent</span>
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M8 3V13M3 8H13"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+                <div className="chatbot-toolbar-pill">
+                  <AiAgent width={14} height={14} />
+                  <span>Agent</span>
+                </div>
+                <ModelSelector
+                  selectedModel={selectedModel}
+                  onModelChange={setSelectedModel}
+                  compact
+                />
               </div>
-              <ModelSelector
-                selectedModel={selectedModel}
-                onModelChange={setSelectedModel}
-                compact
-              />
-              <button
-                className={`chatbot-toolbar-icon-button ${
-                  isContextPanelOpen ? "active" : ""
-                }`.trim()}
-                onClick={() => setIsContextPanelOpen((prev) => !prev)}
-                type="button"
-                title="Toggle context tools"
-              >
-                <Settings width={15} height={15} />
-              </button>
-              <button
-                className={`chatbot-toolbar-send-button ${
-                  !hasValue || disabled ? "disabled" : ""
-                }`.trim()}
-                onClick={submit}
-                type="button"
-                disabled={!hasValue || disabled}
-                title="Send message"
-              >
-                <Send />
-              </button>
+              <div className="chatbot-composer-toolbar-right">
+                <button
+                  className={`chatbot-toolbar-icon-button chatbot-toolbar-pinned-button ${
+                    isContextPanelOpen ? "active" : ""
+                  }`.trim()}
+                  onClick={() => setIsContextPanelOpen((prev) => !prev)}
+                  type="button"
+                  title="Toggle context tools"
+                >
+                  <Settings width={15} height={15} />
+                </button>
+                <button
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
+                    !hasValue || disabled ? "disabled" : ""
+                  }`.trim()}
+                  onClick={submit}
+                  type="button"
+                  disabled={!hasValue || disabled}
+                  title="Send message"
+                >
+                  <Send />
+                </button>
+              </div>
             </div>
           )}
         />

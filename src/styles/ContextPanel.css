@@ -7,6 +7,7 @@
 .context-panel.compact {
   border-top: none;
   background-color: transparent;
+  overflow: visible;
 }
 
 .context-panel.dragging-active {
@@ -96,12 +97,30 @@
 }
 
 .context-panel.compact .context-files-list {
-  max-height: 160px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: none;
   margin-bottom: 12px;
+  overflow: visible;
 }
 
 .context-panel.compact .context-file-item {
-  border-radius: 8px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.context-panel.compact .file-name {
+  max-width: 180px;
+}
+
+.context-panel.compact .context-actions {
+  margin-top: 2px;
 }
 
 .context-panel-content.drag-over {

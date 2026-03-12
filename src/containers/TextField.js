@@ -10,6 +10,7 @@ const TextField = ({
   submitLabel,
   onSubmit,
   disabled = false,
+  topContent,
   footerContent,
   containerClassName = "",
   areaClassName = "",
@@ -75,9 +76,23 @@ const TextField = ({
         })
       : footerContent;
 
+  const resolvedTopContent =
+    typeof topContent === "function"
+      ? topContent({
+          submit: onSubmitInput,
+          value,
+          hasValue,
+          disabled,
+        })
+      : topContent;
+
   return (
     <div id="inputField" className={containerClassName}>
       <div id="inputFieldArea" className={areaClassName}>
+        {resolvedTopContent ? (
+          <div className="inputFieldTopContent">{resolvedTopContent}</div>
+        ) : null}
+
         <textarea
           id="inputFieldValue"
           className={textareaClassName}
