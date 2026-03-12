@@ -11,7 +11,7 @@ import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, CheckMark } from "../components/icons";
+import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
@@ -43,6 +43,28 @@ const waitForCondition = (condition, timeout, interval = 100) => {
     };
     check();
   });
+};
+
+const resolveAgentApiUrl = (path) => {
+  if (typeof window === "undefined") {
+    return path;
+  }
+
+  const protocol = window.location.protocol;
+  const isHttpOrigin = protocol === "http:" || protocol === "https:";
+
+  // In browser/dev-server contexts, always prefer same-origin relative routes
+  // so webpack proxy or the production server can handle /api requests.
+  if (isHttpOrigin) {
+    return path;
+  }
+
+  // Only fall back to localhost when running in a non-HTTP desktop context.
+  if (isTauri()) {
+    return `http://127.0.0.1:8080${path}`;
+  }
+
+  return path;
 };
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
@@ -762,9 +784,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         // In Tauri mode, use full URL because there's no proxy
-        const apiUrl = isTauri()
-          ? "http://localhost:8080/api/agent/chat"
-          : "/api/agent/chat";
+        const apiUrl = resolveAgentApiUrl("/api/agent/chat");
 
         // Streaming disabled for now - use standard axios request
         // Get maxSteps from settings
@@ -932,9 +952,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                     } else {
                       // Not in Tauri mode - use backend
                       const execResponse = await axios.post(
-                        isTauri()
-                          ? "http://localhost:8080/api/agent/command-confirmation"
-                          : "/api/agent/command-confirmation",
+                        resolveAgentApiUrl("/api/agent/command-confirmation"),
                         {
                           confirmationId: confirmation.confirmationId,
                           approved: true,
@@ -2163,14 +2181,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       )}
 
       <div className="chatbot-sticky-footer">
-        {isGenerating && (
-          <div className="chatbot-stop-container">
-            <Button onClick={onStopGeneration} className="chatbot-stop-button">
-              Stop Generating
-            </Button>
-          </div>
-        )}
-
         {currentFileChanges.length > 0 && !areChangesAccepted && (
           <div className="chatbot-file-changes-container">
             <FileChangesSummary
@@ -2202,7 +2212,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         <TextField
           onSubmit={onSendMessage}
-          placeholder="Describe what to build next"
+          placeholder={
+            isGenerating
+              ? "Generating response..."
+              : "Describe what to build next"
+          }
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={isGenerating}
           containerClassName="chatbot-composer"
@@ -2288,9 +2302,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                     />
                   </svg>
                 </button>
-                <div className="chatbot-toolbar-pill">
+                <div
+                  className={`chatbot-toolbar-pill ${
+                    isGenerating ? "generating" : ""
+                  }`.trim()}
+                >
                   <AiAgent width={14} height={14} />
-                  <span>Agent</span>
+                  <span>{isGenerating ? "Generating" : "Agent"}</span>
                 </div>
                 <ModelSelector
                   selectedModel={selectedModel}
@@ -2311,14 +2329,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
-                    !hasValue || disabled ? "disabled" : ""
+                    isGenerating
+                      ? "generating"
+                      : !hasValue || disabled
+                      ? "disabled"
+                      : ""
                   }`.trim()}
-                  onClick={submit}
+                  onClick={isGenerating ? onStopGeneration : submit}
                   type="button"
-                  disabled={!hasValue || disabled}
-                  title="Send message"
+                  disabled={!isGenerating && (!hasValue || disabled)}
+                  title={isGenerating ? "Stop generating" : "Send message"}
                 >
-                  <Send />
+                  {isGenerating ? <Close width={16} height={16} /> : <Send />}
                 </button>
               </div>
             </div>

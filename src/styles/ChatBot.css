@@ -122,27 +122,6 @@
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.015));
 }
 
-/* Stop Button Container */
-.chatbot-stop-container {
-    padding: 12px 0;
-    padding-top: 16px;
-    display: flex;
-    justify-content: center;
-}
-
-.chatbot-stop-button {
-    background-color: var(--color-error, #e74c3c) !important;
-    border-color: var(--color-error, #e74c3c) !important;
-    padding: 8px 16px;
-    font-size: 13px;
-    font-weight: 500;
-}
-
-.chatbot-stop-button:hover {
-    background-color: #c0392b !important;
-    border-color: #c0392b !important;
-}
-
 #messages {
     margin-top: 0;
     display: flex;
@@ -179,6 +158,11 @@
 
 .chatbot-composer {
     margin-top: 0 !important;
+    width: calc(100% + 24px);
+    margin-left: -12px;
+    margin-right: -12px;
+    align-self: stretch;
+    max-width: none;
 }
 
 .chatbot-composer-area {
@@ -335,6 +319,17 @@
     color: #9db6ff;
 }
 
+.chatbot-toolbar-pill.generating {
+    background: rgba(109, 149, 255, 0.12);
+    color: #d6e1ff;
+    box-shadow: inset 0 0 0 1px rgba(109, 149, 255, 0.16);
+}
+
+.chatbot-toolbar-pill.generating svg {
+    color: #bfd0ff;
+    animation: chatbot-agent-pulse 1.25s ease-in-out infinite;
+}
+
 .chatbot-toolbar-pinned-button {
     flex: 0 0 auto;
 }
@@ -355,8 +350,44 @@
     cursor: default;
 }
 
+.chatbot-toolbar-send-button.generating {
+    background: rgba(231, 76, 60, 0.18);
+    color: #ffb3ad;
+    box-shadow: 0 0 0 1px rgba(231, 76, 60, 0.24);
+    animation: chatbot-stop-blink 1s ease-in-out infinite;
+}
+
+.chatbot-toolbar-send-button.generating:hover {
+    background: rgba(231, 76, 60, 0.26);
+    color: #ffd3cf;
+}
+
 .chatbot-toolbar-send-button svg {
     width: 18px;
     height: 18px;
     stroke: currentColor;
+}
+
+@keyframes chatbot-stop-blink {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+        box-shadow: 0 0 0 1px rgba(231, 76, 60, 0.2), 0 0 0 0 rgba(231, 76, 60, 0.0);
+    }
+    50% {
+        opacity: 0.88;
+        transform: scale(1.04);
+        box-shadow: 0 0 0 1px rgba(231, 76, 60, 0.34), 0 0 18px 0 rgba(231, 76, 60, 0.22);
+    }
+}
+
+@keyframes chatbot-agent-pulse {
+    0%, 100% {
+        opacity: 0.82;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 1;
+        transform: scale(1.06);
+    }
 }

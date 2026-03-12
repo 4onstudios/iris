@@ -65,6 +65,8 @@ export default {
       "/api": {
         target: "http://localhost:8080",
         changeOrigin: true,
+        proxyTimeout: 5 * 60 * 1000,
+        timeout: 5 * 60 * 1000,
       },
     },
   },
