@@ -6,8 +6,6 @@ import ChatMessage from "./ChatMessage";
 import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
-import Button from "../components/Button";
-import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
@@ -107,6 +105,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
   const [currentFileChanges, setCurrentFileChanges] = useState([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
+  const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
+    useState(true);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
   // Collect file changes from the latest assistant message for footer panel
@@ -119,6 +119,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       // Reset on new user message
       setCurrentFileChanges([]);
       setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
       return;
     }
 
@@ -149,6 +150,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       if (changes.length > 0) {
         setCurrentFileChanges(changes);
         setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
+        setIsComposerEditListExpanded(true);
       }
     }
   }, [messages]);
@@ -2146,9 +2148,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     setIsContextPanelOpen(true);
   }, [currentFile]);
 
+  const handleComposerChangeClick = useCallback((file) => {
+    eventBus.emit(Events.OPEN_DIFF_TAB, {
+      filePath: file.filePath,
+      diffContent: file.diff,
+      linesAdded: file.linesAdded,
+      linesRemoved: file.linesRemoved,
+      originalContent: file.oldContent || "",
+      modifiedContent: file.newContent || "",
+    });
+  }, []);
+
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  const hasPendingComposerEdits =
+    currentFileChanges.length > 0 && !areChangesAccepted;
+  const totalComposerLinesAdded = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesAdded || 0),
+    0,
+  );
+  const totalComposerLinesRemoved = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesRemoved || 0),
+    0,
+  );
 
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
@@ -2181,22 +2205,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       )}
 
       <div className="chatbot-sticky-footer">
-        {currentFileChanges.length > 0 && !areChangesAccepted && (
-          <div className="chatbot-file-changes-container">
-            <FileChangesSummary
-              fileChanges={currentFileChanges}
-              onKeepAll={() => {
-                setAreChangesAccepted(true);
-                eventBus.emit(Events.CHANGES_ACCEPTED);
-              }}
-              onUndoAll={() => {
-                setAreChangesAccepted(true);
-                eventBus.emit(Events.CHANGES_UNDONE);
-              }}
-            />
-          </div>
-        )}
-
         {isContextPanelOpen && (
           <div className="chatbot-context-panel-container">
             <ContextPanel
@@ -2224,6 +2232,108 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           textareaClassName="chatbot-composer-textarea"
           topContent={
             <div className="chatbot-composer-top">
+              {hasPendingComposerEdits ? (
+                <div className="chatbot-composer-edit-session">
+                  <div className="chatbot-composer-session-row">
+                    <button
+                      className="chatbot-edit-session-summary"
+                      onClick={() =>
+                        setIsComposerEditListExpanded((prev) => !prev)
+                      }
+                      type="button"
+                      title="Toggle changed files"
+                    >
+                      <span className="chatbot-edit-session-chevron">
+                        {isComposerEditListExpanded ? "▾" : "▸"}
+                      </span>
+                      <span className="chatbot-edit-session-label">
+                        {currentFileChanges.length} file
+                        {currentFileChanges.length !== 1 ? "s" : ""} changed
+                      </span>
+                      {(totalComposerLinesAdded > 0 ||
+                        totalComposerLinesRemoved > 0) && (
+                        <span className="chatbot-edit-session-stats">
+                          {totalComposerLinesAdded > 0 ? (
+                            <span className="chatbot-edit-session-stat added">
+                              +{totalComposerLinesAdded}
+                            </span>
+                          ) : null}
+                          {totalComposerLinesRemoved > 0 ? (
+                            <span className="chatbot-edit-session-stat removed">
+                              -{totalComposerLinesRemoved}
+                            </span>
+                          ) : null}
+                        </span>
+                      )}
+                    </button>
+                    <div className="chatbot-edit-session-actions">
+                      <button
+                        className="chatbot-edit-session-button keep"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_ACCEPTED);
+                        }}
+                        type="button"
+                        title="Keep all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ✓
+                        </span>
+                        Keep
+                      </button>
+                      <button
+                        className="chatbot-edit-session-button undo"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_UNDONE);
+                        }}
+                        type="button"
+                        title="Undo all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ↩
+                        </span>
+                        Undo
+                      </button>
+                    </div>
+                  </div>
+
+                  {isComposerEditListExpanded ? (
+                    <div className="chatbot-edit-session-file-list">
+                      {currentFileChanges.map((file, index) => {
+                        const fileName = file.filePath.split("/").pop();
+
+                        return (
+                          <button
+                            key={`${file.filePath}-${index}`}
+                            className="chatbot-edit-session-file-item"
+                            onClick={() => handleComposerChangeClick(file)}
+                            type="button"
+                            title={`Open diff for ${file.filePath}`}
+                          >
+                            <span className="chatbot-edit-session-file-name">
+                              {fileName}
+                            </span>
+                            <span className="chatbot-edit-session-file-stats">
+                              {file.linesAdded > 0 ? (
+                                <span className="chatbot-edit-session-stat added">
+                                  +{file.linesAdded}
+                                </span>
+                              ) : null}
+                              {file.linesRemoved > 0 ? (
+                                <span className="chatbot-edit-session-stat removed">
+                                  -{file.linesRemoved}
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               {filesInContext.length > 0 ? (
                 <div className="chatbot-inline-context-list">
                   {filesInContext.map((file, index) => {
