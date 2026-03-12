@@ -1,4 +1,10 @@
-import React, { useEffect, useRef, useMemo } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+  useCallback,
+} from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
@@ -6,12 +12,12 @@ import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
-import { Files } from "../components/icons";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import { eventBus, Events } from "../library/eventBus";
+import { clipboard } from "../library/tauri";
 
-import { Refresh } from "../components/icons";
+import { Refresh, Files } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
@@ -52,6 +58,7 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
+  const [isCopied, setIsCopied] = useState(false);
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
 
@@ -310,14 +317,49 @@ const ChatMessage = ({
     );
   };
 
-  const renderRegenerateButton = () => {
+  const handleCopyResponse = useCallback(async () => {
+    if (!children || typeof children !== "string") {
+      return;
+    }
+
+    try {
+      await clipboard.writeText(children);
+      setIsCopied(true);
+      window.setTimeout(() => setIsCopied(false), 1200);
+    } catch (error) {
+      console.error("Failed to copy response:", error);
+    }
+  }, [children]);
+
+  const renderMessageActions = () => {
     if (!isUserSubmitted && isComplete && isLastMessage) {
       return (
-        <div id="regenerateResponse" onClick={onRegenerateResponse}>
-          <Refresh className="svg-color-fill-primary" />
+        <div className="chat-message-actions">
+          <button
+            className="chat-message-action-button"
+            type="button"
+            onClick={onRegenerateResponse}
+            title="Retry"
+            aria-label="Retry"
+          >
+            <Refresh width={14} height={14} />
+          </button>
+          <button
+            className={`chat-message-action-button ${
+              isCopied ? "active" : ""
+            }`.trim()}
+            type="button"
+            onClick={handleCopyResponse}
+            title={isCopied ? "Copied" : "Copy"}
+            aria-label={isCopied ? "Copied" : "Copy"}
+          >
+            <Files width={14} height={14} />
+          </button>
         </div>
       );
     }
+
+    return null;
   };
 
   const renderToolStatus = () => {
@@ -584,7 +626,7 @@ const ChatMessage = ({
         {renderCodeReferences()}
         {renderToolStatus()}
         {renderToolResults()}
-        {renderRegenerateButton()}
+        {renderMessageActions()}
       </div>
     </div>
   );

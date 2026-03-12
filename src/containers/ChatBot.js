@@ -2223,56 +2223,58 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           areaClassName="chatbot-composer-area"
           textareaClassName="chatbot-composer-textarea"
           topContent={
-            filesInContext.length > 0 ? (
-              <div className="chatbot-inline-context-list">
-                {filesInContext.map((file, index) => {
-                  const isCurrentFile =
-                    currentFile && file.path === currentFile.path;
+            <div className="chatbot-composer-top">
+              {filesInContext.length > 0 ? (
+                <div className="chatbot-inline-context-list">
+                  {filesInContext.map((file, index) => {
+                    const isCurrentFile =
+                      currentFile && file.path === currentFile.path;
 
-                  return (
-                    <div
-                      key={`${file.path}-${index}`}
-                      className={`chatbot-inline-context-chip ${
-                        isCurrentFile ? "current" : ""
-                      }`.trim()}
-                      title={file.path}
-                    >
-                      {isCurrentFile && (
-                        <CheckMark
-                          width={10}
-                          height={10}
-                          color="var(--color-accent, #007acc)"
-                        />
-                      )}
-                      <span className="chatbot-inline-context-name">
-                        {file.name}
-                      </span>
-                      <button
-                        className="chatbot-inline-context-remove"
-                        onClick={() => handleRemoveFile(index)}
-                        type="button"
-                        title="Remove from context"
+                    return (
+                      <div
+                        key={`${file.path}-${index}`}
+                        className={`chatbot-inline-context-chip ${
+                          isCurrentFile ? "current" : ""
+                        }`.trim()}
+                        title={file.path}
                       >
-                        <svg
-                          width="10"
-                          height="10"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path
-                            d="M12 4L4 12M4 4L12 12"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            strokeLinecap="round"
+                        {isCurrentFile && (
+                          <CheckMark
+                            width={10}
+                            height={10}
+                            color="var(--color-accent, #007acc)"
                           />
-                        </svg>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null
+                        )}
+                        <span className="chatbot-inline-context-name">
+                          {file.name}
+                        </span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M12 4L4 12M4 4L12 12"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
           }
           footerContent={({ submit, hasValue, disabled }) => (
             <div className="chatbot-composer-toolbar">
