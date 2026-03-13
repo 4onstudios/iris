@@ -2165,6 +2165,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
+  const composerAreaClassName = hasPendingComposerEdits
+    ? "chatbot-composer-area chatbot-composer-area--has-edit-session"
+    : "chatbot-composer-area";
+  const quickAddContextLabel = currentFile?.name
+    ? `Add ${currentFile.name} to context`
+    : isContextPanelOpen
+    ? "Close context panel"
+    : "Open context panel";
+  const contextToolsToggleLabel = isContextPanelOpen
+    ? "Hide context tools"
+    : "Show context tools";
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
@@ -2228,7 +2239,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={isGenerating}
           containerClassName="chatbot-composer"
-          areaClassName="chatbot-composer-area"
+          areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
           topContent={
             <div className="chatbot-composer-top">
@@ -2363,6 +2374,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                           onClick={() => handleRemoveFile(index)}
                           type="button"
                           title="Remove from context"
+                          aria-label="Remove from context"
                         >
                           <svg
                             width="10"
@@ -2393,11 +2405,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   className="chatbot-toolbar-icon-button"
                   onClick={handleQuickAddContext}
                   type="button"
-                  title={
-                    currentFile?.name
-                      ? `Add ${currentFile.name} to context`
-                      : "Open context panel"
-                  }
+                  title={quickAddContextLabel}
+                  aria-label={quickAddContextLabel}
                 >
                   <svg
                     width="16"
@@ -2435,7 +2444,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   }`.trim()}
                   onClick={() => setIsContextPanelOpen((prev) => !prev)}
                   type="button"
-                  title="Toggle context tools"
+                  title={contextToolsToggleLabel}
+                  aria-label={contextToolsToggleLabel}
+                  aria-pressed={isContextPanelOpen}
                 >
                   <Settings width={15} height={15} />
                 </button>

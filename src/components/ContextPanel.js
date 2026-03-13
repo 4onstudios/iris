@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CheckMark } from "./icons";
 import "../styles/ContextPanel.css";
@@ -83,21 +83,24 @@ const ContextPanel = ({
     }
   };
 
-  const handlePaste = (e) => {
-    const items = e.clipboardData.items;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf("image") !== -1) {
-        const blob = items[i].getAsFile();
-        const imageFile = {
-          name: `pasted-image-${Date.now()}.png`,
-          path: URL.createObjectURL(blob),
-          type: "image",
-          size: blob.size,
-        };
-        onAddFile(imageFile);
+  const handlePaste = useCallback(
+    (e) => {
+      const items = e.clipboardData.items;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") !== -1) {
+          const blob = items[i].getAsFile();
+          const imageFile = {
+            name: `pasted-image-${Date.now()}.png`,
+            path: URL.createObjectURL(blob),
+            type: "image",
+            size: blob.size,
+          };
+          onAddFile(imageFile);
+        }
       }
-    }
-  };
+    },
+    [onAddFile],
+  );
 
   const handleAddAllMainFiles = async () => {
     // Get workspace structure from FileExplorer
@@ -162,7 +165,7 @@ const ContextPanel = ({
       document.addEventListener("paste", handlePaste);
       return () => document.removeEventListener("paste", handlePaste);
     }
-  }, [resolvedExpanded]);
+  }, [resolvedExpanded, handlePaste]);
 
   return (
     <div
@@ -363,6 +366,7 @@ const ContextPanel = ({
                       className="remove-file-btn"
                       onClick={() => onRemoveFile(index)}
                       title="Remove from context"
+                      aria-label="Remove from context"
                     >
                       <svg
                         width="12"

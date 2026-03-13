@@ -164,18 +164,18 @@
     overflow: visible !important;
 }
 
-.chatbot-composer-area:has(.chatbot-composer-edit-session) {
+.chatbot-composer-area--has-edit-session {
     gap: 0 !important;
     overflow: hidden !important;
     padding-top: 0 !important;
 }
 
-.chatbot-composer-area:has(.chatbot-composer-edit-session) .inputFieldTopContent {
+.chatbot-composer-area--has-edit-session .inputFieldTopContent {
     margin: 0 -16px 0;
     width: calc(100% + 32px);
 }
 
-.chatbot-composer-area:has(.chatbot-composer-edit-session) .chatbot-composer-textarea {
+.chatbot-composer-area--has-edit-session .chatbot-composer-textarea {
     padding-top: 10px !important;
 }
 
