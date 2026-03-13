@@ -60,7 +60,7 @@ const TextField = ({
         onSubmitInput();
       } else if (code === 13 && event.shiftKey) {
         event.preventDefault();
-        setValue(`${value}\n`);
+        setValue((previousValue) => `${previousValue}\n`);
       }
     },
     [onSubmitInput],

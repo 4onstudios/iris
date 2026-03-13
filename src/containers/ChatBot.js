@@ -1951,15 +1951,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   }, []);
 
   const handleAddFile = useCallback((file) => {
-    if (file) {
-      setFilesInContext((prev) => [...prev, file]);
-    } else {
-      const newFile = {
-        name: "example.js",
-        path: "/path/to/example.js",
-      };
-      setFilesInContext((prev) => [...prev, newFile]);
+    if (!file) {
+      return;
     }
+
+    setFilesInContext((prev) => [...prev, file]);
   }, []);
 
   const handleQuickAddContext = useCallback(() => {
