@@ -9,7 +9,7 @@ import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
+import { AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
@@ -958,7 +958,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           );
         }
 
-        // If max steps reached and there are tool calls pending, prompt user to continue
+        // If max steps reached and there are more tool calls to consider,
+        // prompt for a follow-up turn instead of implying automatic resume.
         if (maxStepsReached && toolCalls.length > 0) {
           console.log("⚠️ Max steps reached with pending tool calls");
 
@@ -977,9 +978,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             });
           }
 
-          // Prompt user to continue
+          // Prompt user to start a new turn from the current context.
           const continueMessage =
-            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
+            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
           setMessages((prev) => [
             ...prev,
@@ -1951,11 +1952,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   }, []);
 
   const handleAddFile = useCallback((file) => {
-    if (!file) {
+    if (!file?.path || !file?.name) {
       return;
     }
 
-    setFilesInContext((prev) => [...prev, file]);
+    setFilesInContext((prev) => {
+      const alreadyExists = prev.some(
+        (existingFile) => existingFile.path === file.path,
+      );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, file];
+    });
   }, []);
 
   const handleQuickAddContext = useCallback(() => {
@@ -2290,6 +2300,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   type="button"
                   disabled={!isGenerating && (!hasValue || disabled)}
                   title={isGenerating ? "Stop generating" : "Send message"}
+                  aria-label={isGenerating ? "Stop generating" : "Send message"}
+                  aria-pressed={isGenerating}
                 >
                   {isGenerating ? <Close width={16} height={16} /> : <Send />}
                 </button>
