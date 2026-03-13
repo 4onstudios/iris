@@ -8,6 +8,7 @@ const ContextPanel = ({
   onRemoveFile,
   onAddFile,
   isExpanded: controlledExpanded,
+  onExpandedChange,
   hideToggle = false,
   compact = false,
 }) => {
@@ -16,6 +17,7 @@ const ContextPanel = ({
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const dropZoneRef = useRef(null);
   const { currentFile } = useWorkspace();
+  const isControlled = controlledExpanded != null;
   const resolvedExpanded = controlledExpanded ?? isExpanded;
 
   // Track global drag events
@@ -167,6 +169,17 @@ const ContextPanel = ({
     }
   }, [resolvedExpanded, handlePaste]);
 
+  const handleToggleExpanded = useCallback(() => {
+    const nextExpanded = !resolvedExpanded;
+
+    if (isControlled) {
+      onExpandedChange?.(nextExpanded);
+      return;
+    }
+
+    setIsExpanded(nextExpanded);
+  }, [isControlled, onExpandedChange, resolvedExpanded]);
+
   return (
     <div
       className={`context-panel ${compact ? "compact" : ""} ${
@@ -174,10 +187,7 @@ const ContextPanel = ({
       }`.trim()}
     >
       {!hideToggle && (
-        <button
-          className="context-panel-toggle"
-          onClick={() => setIsExpanded(!resolvedExpanded)}
-        >
+        <button className="context-panel-toggle" onClick={handleToggleExpanded}>
           <div className="context-panel-header">
             {isGlobalDragging && !resolvedExpanded && (
               <div className="drag-indicator">

@@ -459,8 +459,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     });
 
     // Continue the conversation with maxSteps reset to 25
+    const apiUrl = resolveAgentApiUrl("/api/agent/chat");
     const response = await axios.post(
-      "/api/agent/chat",
+      apiUrl,
       {
         message: conversationMessages[conversationMessages.length - 1].content,
         conversationHistory: conversationMessages,

@@ -171,6 +171,20 @@ const ChatMessage = ({
     return null;
   };
 
+  const handleCopyCodeBlock = useCallback(async (event, text) => {
+    try {
+      await clipboard.writeText(text);
+      const btn = event.currentTarget;
+      const originalText = btn.textContent;
+      btn.textContent = "Copied!";
+      window.setTimeout(() => {
+        btn.textContent = originalText;
+      }, 1000);
+    } catch (error) {
+      console.error("Failed to copy code block:", error);
+    }
+  }, []);
+
   const renderMessage = () => {
     // Handle command confirmation messages
     if (
@@ -250,17 +264,9 @@ const ChatMessage = ({
                       )}
                       <button
                         className="copy-code-btn"
-                        onClick={(event) => {
-                          navigator.clipboard.writeText(
-                            cleanCode || codeString,
-                          );
-                          const btn = event.currentTarget;
-                          const originalText = btn.textContent;
-                          btn.textContent = "Copied!";
-                          setTimeout(() => {
-                            btn.textContent = originalText;
-                          }, 1000);
-                        }}
+                        onClick={(event) =>
+                          handleCopyCodeBlock(event, cleanCode || codeString)
+                        }
                         title="Copy code"
                       >
                         Copy
