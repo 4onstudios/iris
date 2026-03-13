@@ -357,174 +357,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     ]);
   };
 
-  // Execute pending tool calls and continue conversation with reset maxSteps
-  const executeToolCallsAndContinue = async (
-    toolCalls,
-    conversationHistory,
-    abortSignal,
-  ) => {
-    console.log("🔄 Executing pending tool calls and continuing...");
-
-    // Execute the pending tool calls using the same logic as handleAIConversationWithTools
-    let toolResults = [];
-    for (const toolCall of toolCalls) {
-      const { name, args } = toolCall;
-
-      try {
-        console.log(`🛠️ Executing: ${name}`);
-
-        let result;
-        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
-
-        if (shouldExecuteLocally && tauriTools[name]) {
-          const isWebMode =
-            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
-            (typeof window !== "undefined" && window.directoryHandle);
-
-          const enhancedArgs = {
-            ...(args || {}),
-            isWebMode,
-          };
-
-          // For getWorkspaceInfo, use workspaceRoot if needed
-          if (
-            name === "getWorkspaceInfo" &&
-            workspaceRoot &&
-            !enhancedArgs.workspacePath
-          ) {
-            enhancedArgs.workspacePath = workspaceRoot;
-          }
-
-          result = await tauriTools[name](enhancedArgs);
-        } else {
-          result = {
-            success: false,
-            error: `Tool ${name} is not available for execution`,
-          };
-        }
-
-        toolResults.push({
-          tool: name,
-          name: name,
-          args,
-          result,
-        });
-      } catch (error) {
-        console.error(`❌ Error executing ${name}:`, error);
-        toolResults.push({
-          tool: name,
-          name: name,
-          args,
-          result: `Error: ${error.message}`,
-        });
-      }
-    }
-
-    // Format tool results for the conversation
-    const toolResultsText = toolResults
-      .map((tr) => {
-        const resultStr =
-          typeof tr.result === "object"
-            ? JSON.stringify(tr.result, null, 2)
-            : String(tr.result);
-        return `**Tool:** ${tr.name}\n**Args:** ${JSON.stringify(
-          tr.args,
-          null,
-          2,
-        )}\n**Result:**\n\`\`\`\n${resultStr}\n\`\`\``;
-      })
-      .join("\n\n");
-
-    // Build conversation with tool results
-    const conversationMessages = conversationHistory
-      .filter((msg) => !msg.isMaxStepsPrompt && !msg.isLoading) // Exclude the max steps prompt and loading messages
-      .map((msg) => {
-        if (msg.isUserSubmitted) {
-          return { role: "user", content: msg.message };
-        } else if (msg.message) {
-          return {
-            role: "assistant",
-            content: msg.message,
-            toolCalls: msg.toolCalls || [],
-          };
-        }
-        return null;
-      })
-      .filter(Boolean);
-
-    // Add tool results to conversation
-    conversationMessages.push({
-      role: "user",
-      content: `Tool execution results:\n\n${toolResultsText}\n\nPlease analyze these results and continue with your task.`,
-    });
-
-    // Continue the conversation with maxSteps reset to 25
-    const apiUrl = resolveAgentApiUrl("/api/agent/chat");
-    const response = await axios.post(
-      apiUrl,
-      {
-        message: conversationMessages[conversationMessages.length - 1].content,
-        conversationHistory: conversationMessages,
-        modelId: selectedModel,
-        filesInContext,
-        workspaceRoot,
-        workspaceStructure: window.workspaceStructure,
-        isTauri: isTauri(),
-        maxSteps: 25, // Reset to 25
-      },
-      {
-        signal: abortSignal,
-        timeout: 5 * 60 * 1000,
-      },
-    );
-
-    if (!response.data.success) {
-      throw new Error(response.data.error || "Unknown error");
-    }
-
-    const aiResponse = response.data.response;
-    const newToolCalls = response.data.toolCalls || [];
-    const maxStepsReached = response.data.maxStepsReached || false;
-
-    // Update messages with AI response
-    setMessages((prev) => {
-      const updated = [...prev];
-      updated[updated.length - 1] = {
-        message: aiResponse,
-        isUserSubmitted: false,
-        isComplete: !maxStepsReached,
-        isLoading: false,
-        toolCalls: newToolCalls,
-      };
-      return updated;
-    });
-
-    // If there are new tool calls, check if max steps reached again
-    if (newToolCalls.length > 0 && maxStepsReached) {
-      // Max steps reached again, prompt user again
-      const continueMessage =
-        "🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*";
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          message: continueMessage,
-          isUserSubmitted: false,
-          isComplete: false,
-          timestamp: new Date().toISOString(),
-          isMaxStepsPrompt: true,
-          pendingToolCalls: newToolCalls,
-        },
-      ]);
-    } else if (newToolCalls.length > 0) {
-      // Continue executing tools through the normal flow
-      // This will be handled by the next iteration of handleAIConversationWithTools
-      console.log("🔄 More tool calls to execute, continuing...");
-    }
-
-    return { success: true };
-  };
-
   // Add this function to handle iterative AI conversations with tool execution
   const handleAIConversationWithTools = async (
     initialMessage,
@@ -1157,12 +989,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               isComplete: false,
               timestamp: new Date().toISOString(),
               isMaxStepsPrompt: true, // Mark this as a special prompt
-              pendingToolCalls: toolCalls, // Store tool calls to execute if user says yes
             },
           ]);
 
           setIsGenerating(false);
-          return { success: true, needsContinuation: true };
+          return { success: true };
         }
 
         // Check if previous message contained tool results
