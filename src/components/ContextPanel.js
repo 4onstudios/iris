@@ -20,6 +20,19 @@ const ContextPanel = ({
   const isControlled = controlledExpanded != null;
   const resolvedExpanded = controlledExpanded ?? isExpanded;
 
+  const trackBlobUrl = useCallback((url) => {
+    if (!url || typeof window === "undefined") {
+      return url;
+    }
+
+    if (!window.blobUrls) {
+      window.blobUrls = new Set();
+    }
+
+    window.blobUrls.add(url);
+    return url;
+  }, []);
+
   // Track global drag events
   useEffect(() => {
     const handleGlobalDragStart = () => setIsGlobalDragging(true);
@@ -75,7 +88,7 @@ const ContextPanel = ({
         if (file.type.startsWith("image/")) {
           const imageFile = {
             name: file.name,
-            path: URL.createObjectURL(file),
+            path: trackBlobUrl(URL.createObjectURL(file)),
             type: "image",
             size: file.size,
           };
@@ -93,7 +106,7 @@ const ContextPanel = ({
           const blob = items[i].getAsFile();
           const imageFile = {
             name: `pasted-image-${Date.now()}.png`,
-            path: URL.createObjectURL(blob),
+            path: trackBlobUrl(URL.createObjectURL(blob)),
             type: "image",
             size: blob.size,
           };
@@ -101,7 +114,7 @@ const ContextPanel = ({
         }
       }
     },
-    [onAddFile],
+    [onAddFile, trackBlobUrl],
   );
 
   const handleAddAllMainFiles = async () => {

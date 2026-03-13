@@ -172,9 +172,10 @@ const ChatMessage = ({
   };
 
   const handleCopyCodeBlock = useCallback(async (event, text) => {
+    const btn = event.currentTarget;
+
     try {
       await clipboard.writeText(text);
-      const btn = event.currentTarget;
       const originalText = btn.textContent;
       btn.textContent = "Copied!";
       window.setTimeout(() => {

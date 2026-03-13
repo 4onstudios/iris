@@ -9,7 +9,7 @@ import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { AiAgent, Settings, CheckMark, Close } from "../components/icons";
+import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
@@ -1948,7 +1948,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
   const handleRemoveFile = useCallback((index) => {
-    setFilesInContext((prev) => prev.filter((_, i) => i !== index));
+    setFilesInContext((prev) => {
+      const fileToRemove = prev[index];
+
+      if (
+        fileToRemove?.type === "image" &&
+        typeof fileToRemove.path === "string" &&
+        fileToRemove.path.startsWith("blob:")
+      ) {
+        URL.revokeObjectURL(fileToRemove.path);
+
+        if (typeof window !== "undefined" && window.blobUrls) {
+          window.blobUrls.delete(fileToRemove.path);
+        }
+      }
+
+      return prev.filter((_, i) => i !== index);
+    });
   }, []);
 
   const handleAddFile = useCallback((file) => {
