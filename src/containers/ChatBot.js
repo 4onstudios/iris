@@ -13,7 +13,7 @@ import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
-import { isTauri } from "../library/tauri";
+import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
@@ -1984,6 +1984,79 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     });
   }, []);
 
+  const handlePickFiles = useCallback(async () => {
+    try {
+      let filesToAdd = [];
+
+      if (isTauri()) {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedPaths = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = selectedPaths
+          .filter((filePath) => typeof filePath === "string")
+          .map((filePath) => ({
+            name: filePath.split(/[\\/]/).pop(),
+            path: filePath,
+          }));
+      } else if (
+        typeof window !== "undefined" &&
+        typeof window.showOpenFilePicker === "function"
+      ) {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+        });
+
+        filesToAdd = await Promise.all(
+          handles.map(async (handle) => {
+            const selectedFile = await handle.getFile();
+            return {
+              name: selectedFile.name,
+              path: handle.name || selectedFile.name,
+              handle,
+              size: selectedFile.size,
+            };
+          }),
+        );
+      } else {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedFiles = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = await Promise.all(
+          selectedFiles.map(async (selectedFile) => ({
+            name: selectedFile.name,
+            path: selectedFile.webkitRelativePath || selectedFile.name,
+            content: await selectedFile.text(),
+            size: selectedFile.size,
+          })),
+        );
+      }
+
+      filesToAdd.forEach(handleAddFile);
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        return;
+      }
+
+      console.error("Failed to pick files for context:", error);
+    }
+  }, [handleAddFile]);
+
   const handleQuickAddContext = useCallback(() => {
     if (!currentFile?.path) {
       setIsContextPanelOpen((prev) => !prev);
@@ -2076,6 +2149,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               filesInContext={filesInContext}
               onRemoveFile={handleRemoveFile}
               onAddFile={handleAddFile}
+              onPickFiles={handlePickFiles}
               isExpanded={true}
               hideToggle
               compact

@@ -30,13 +30,11 @@ const InputField = ({
 
   const onKeyDown = useCallback(
     (event) => {
-      const code = event.keyCode || event.which;
-
-      if (code === 13) {
+      if (event.key === "Enter" && !event.shiftKey) {
         onSubmitInput();
       }
     },
-    [onSubmitInput]
+    [onSubmitInput],
   );
 
   return (

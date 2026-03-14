@@ -7,6 +7,7 @@ const ContextPanel = ({
   filesInContext = [],
   onRemoveFile,
   onAddFile,
+  onPickFiles,
   isExpanded: controlledExpanded,
   onExpandedChange,
   hideToggle = false,
@@ -431,7 +432,7 @@ const ContextPanel = ({
               Add Main Files
             </button>
 
-            <button className="add-context-btn" onClick={onAddFile}>
+            <button className="add-context-btn" onClick={onPickFiles}>
               <svg
                 width="14"
                 height="14"

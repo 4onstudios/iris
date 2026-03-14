@@ -1,7 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 
 import Button from "../components/Button";
-import { Send } from "../components/icons";
 
 import "../styles/InputField.css";
 
@@ -25,10 +24,14 @@ const TextField = ({
       return;
     }
 
-    textareaRef.current.style.height = "auto";
-    textareaRef.current.style.height = `${Math.min(
-      textareaRef.current.scrollHeight,
-      220,
+    const textarea = textareaRef.current;
+    const computedMaxHeight = window.getComputedStyle(textarea).maxHeight;
+    const maxHeight = Number.parseFloat(computedMaxHeight);
+
+    textarea.style.height = "auto";
+    textarea.style.height = `${Math.min(
+      textarea.scrollHeight,
+      Number.isFinite(maxHeight) ? maxHeight : textarea.scrollHeight,
     )}px`;
   }, []);
 
@@ -53,12 +56,10 @@ const TextField = ({
 
   const onKeyDown = useCallback(
     (event) => {
-      const code = event.keyCode || event.which;
-
-      if (code === 13 && !event.shiftKey) {
+      if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         onSubmitInput();
-      } else if (code === 13 && event.shiftKey) {
+      } else if (event.key === "Enter" && event.shiftKey) {
         event.preventDefault();
         setValue((previousValue) => `${previousValue}\n`);
       }
