@@ -162,11 +162,9 @@ const ContextPanel = ({
     // Add to context
     let addedCount = 0;
     foundFiles.forEach((file) => {
-      if (!filesInContext.find((f) => f.path === file.path)) {
-        onAddFile(file);
-        console.log("➕ Added:", file.name);
-        addedCount++;
-      }
+      onAddFile(file);
+      console.log("➕ Added:", file.name);
+      addedCount++;
     });
 
     alert(`Added ${addedCount} main files to context`);
@@ -317,10 +315,13 @@ const ContextPanel = ({
             <div className="context-files-list">
               {filesInContext.map((file, index) => {
                 const isCurrentFile =
-                  currentFile && file.path === currentFile.path;
+                  currentFile &&
+                  (file.id
+                    ? file.id === (currentFile.id || currentFile.path)
+                    : file.path === currentFile.path);
                 return (
                   <div
-                    key={index}
+                    key={file.id || `ctx-${index}`}
                     className={`context-file-item ${
                       isCurrentFile ? "current-file" : ""
                     }`}

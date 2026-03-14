@@ -123,63 +123,47 @@ const canInlineContextFile = (fileObject) => {
   return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
 };
 
-const hasUniqueContextFilePath = (path) => {
-  if (typeof path !== "string" || path.length === 0) {
-    return false;
+/**
+ * Derive a stable identity string for a context-file entry.
+ *
+ * Mirrors VS Code's approach where every attachment carries a unique `id`
+ * (typically `uri.toString()`).  When the entry already has an explicit `id`
+ * we use it directly; otherwise we derive one from the best information
+ * available:
+ *   1. A full / absolute path (contains separators or a drive letter).
+ *   2. A blob: URL (unique per object-URL allocation).
+ *   3. A composite of {name, size, lastModified, type} as a last resort.
+ */
+const getContextFileId = (file) => {
+  if (!file) {
+    return "";
   }
 
-  if (path.startsWith("blob:")) {
-    return true;
+  if (typeof file.id === "string" && file.id.length > 0) {
+    return file.id;
   }
 
-  return /[\\/]/.test(path) || /^[A-Za-z]:/.test(path);
-};
-
-const areSameContextFile = (existingFile, nextFile) => {
-  if (!existingFile || !nextFile) {
-    return false;
+  const p = file.path;
+  if (typeof p === "string" && p.length > 0) {
+    // blob: URLs and absolute / relative-with-separator paths are unique
+    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
+      return p;
+    }
   }
 
+  // Basename-only path from browser picker — build a composite key
   if (
-    hasUniqueContextFilePath(existingFile.path) &&
-    hasUniqueContextFilePath(nextFile.path)
+    file.name &&
+    typeof file.size === "number" &&
+    typeof file.lastModified === "number"
   ) {
-    return existingFile.path === nextFile.path;
+    return `${file.name}::${file.size}::${file.lastModified}::${
+      file.type || ""
+    }`;
   }
 
-  if (
-    existingFile.handle &&
-    nextFile.handle &&
-    existingFile.handle === nextFile.handle
-  ) {
-    return true;
-  }
-
-  if (
-    existingFile.fileObject &&
-    nextFile.fileObject &&
-    existingFile.fileObject === nextFile.fileObject
-  ) {
-    return true;
-  }
-
-  if (
-    existingFile.name &&
-    nextFile.name &&
-    typeof existingFile.size === "number" &&
-    typeof nextFile.size === "number" &&
-    typeof existingFile.lastModified === "number" &&
-    typeof nextFile.lastModified === "number"
-  ) {
-    return (
-      existingFile.name === nextFile.name &&
-      existingFile.size === nextFile.size &&
-      existingFile.lastModified === nextFile.lastModified &&
-      (existingFile.type || "") === (nextFile.type || "")
-    );
-  }
-
-  return false;
+  // Fallback: use whatever path we have (may still collide on basenames)
+  return p || file.name || "";
 };
 
 const buildContextFilePayload = async (fileObject, baseFile) => {
@@ -400,16 +384,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     if (currentFile && currentFile.path) {
+      const currentId = getContextFileId(currentFile);
       setFilesInContext((prev) => {
         const existingIndex = prev.findIndex(
-          (f) => f.path === currentFile.path,
+          (f) => getContextFileId(f) === currentId,
         );
 
         let newFiles = [...prev];
 
         // Remove other auto-added files
         newFiles = newFiles.filter(
-          (f) => !f.isAuto || f.path === currentFile.path,
+          (f) => !f.isAuto || getContextFileId(f) === currentId,
         );
 
         if (existingIndex !== -1) {
@@ -428,7 +413,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             }
             // We need to find the index in the filtered list (newFiles)
             const newIndex = newFiles.findIndex(
-              (f) => f.path === currentFile.path,
+              (f) => getContextFileId(f) === currentId,
             );
             if (newIndex !== -1) {
               newFiles[newIndex] = {
@@ -446,7 +431,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               currentFile.path,
             );
           }
-          return [{ ...currentFile, isAuto: true }, ...newFiles];
+          return [{ ...currentFile, id: currentId, isAuto: true }, ...newFiles];
         }
       });
     }
@@ -2175,14 +2160,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     setFilesInContext((prev) => {
-      const alreadyExists = prev.some((existingFile) =>
-        areSameContextFile(existingFile, file),
+      const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
+      const incomingId = incoming.id;
+      const alreadyExists = prev.some(
+        (f) => getContextFileId(f) === incomingId,
       );
       if (alreadyExists) {
         return prev;
       }
 
-      return [...prev, file];
+      return [...prev, incoming];
     });
   }, []);
 
@@ -2205,6 +2192,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         filesToAdd = selectedPaths
           .filter((filePath) => typeof filePath === "string")
           .map((filePath) => ({
+            id: filePath,
             name: filePath.split(/[\\/]/).pop(),
             path: filePath,
           }));
@@ -2219,7 +2207,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         filesToAdd = await Promise.all(
           handles.map(async (handle) => {
             const selectedFile = await handle.getFile();
-            return {
+            const entry = {
               name: selectedFile.name,
               path: handle.name || selectedFile.name,
               handle,
@@ -2227,6 +2215,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               lastModified: selectedFile.lastModified,
               type: selectedFile.type,
             };
+            entry.id = getContextFileId(entry);
+            return entry;
           }),
         );
       } else {
@@ -2242,14 +2232,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           : [];
 
         filesToAdd = await Promise.all(
-          selectedFiles.map(async (selectedFile) => ({
-            name: selectedFile.name,
-            path: selectedFile.webkitRelativePath || selectedFile.name,
-            fileObject: selectedFile,
-            size: selectedFile.size,
-            lastModified: selectedFile.lastModified,
-            type: selectedFile.type,
-          })),
+          selectedFiles.map(async (selectedFile) => {
+            const entry = {
+              name: selectedFile.name,
+              path: selectedFile.webkitRelativePath || selectedFile.name,
+              fileObject: selectedFile,
+              size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
+            };
+            entry.id = getContextFileId(entry);
+            return entry;
+          }),
         );
       }
 
@@ -2270,12 +2264,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     setFilesInContext((prev) => {
-      const alreadyExists = prev.some((file) => file.path === currentFile.path);
+      const targetId = getContextFileId(currentFile);
+      const alreadyExists = prev.some(
+        (file) => getContextFileId(file) === targetId,
+      );
       if (alreadyExists) {
         return prev;
       }
 
-      return [...prev, currentFile];
+      return [...prev, { ...currentFile, id: targetId }];
     });
 
     setIsContextPanelOpen(true);
@@ -2483,11 +2480,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 <div className="chatbot-inline-context-list">
                   {filesInContext.map((file, index) => {
                     const isCurrentFile =
-                      currentFile && file.path === currentFile.path;
+                      currentFile &&
+                      getContextFileId(file) === getContextFileId(currentFile);
 
                     return (
                       <div
-                        key={`${file.path}-${index}`}
+                        key={
+                          file.id || getContextFileId(file) || `ctx-${index}`
+                        }
                         className={`chatbot-inline-context-chip ${
                           isCurrentFile ? "current" : ""
                         }`.trim()}
