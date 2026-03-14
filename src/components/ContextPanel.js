@@ -20,6 +20,7 @@ const ContextPanel = ({
   const { currentFile } = useWorkspace();
   const isControlled = controlledExpanded != null;
   const resolvedExpanded = controlledExpanded ?? isExpanded;
+  const canPickFiles = typeof onPickFiles === "function";
 
   const trackBlobUrl = useCallback((url) => {
     if (!url || typeof window === "undefined") {
@@ -432,7 +433,16 @@ const ContextPanel = ({
               Add Main Files
             </button>
 
-            <button className="add-context-btn" onClick={onPickFiles}>
+            <button
+              className="add-context-btn"
+              onClick={onPickFiles}
+              type="button"
+              disabled={!canPickFiles}
+              title={
+                canPickFiles ? "Add file to context" : "File picker unavailable"
+              }
+              aria-disabled={!canPickFiles}
+            >
               <svg
                 width="14"
                 height="14"

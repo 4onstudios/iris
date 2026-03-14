@@ -65,6 +65,94 @@ const resolveAgentApiUrl = (path) => {
   return path;
 };
 
+const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
+const INLINE_TEXT_FILE_EXTENSIONS = new Set([
+  "c",
+  "cc",
+  "cpp",
+  "cs",
+  "css",
+  "csv",
+  "go",
+  "h",
+  "hpp",
+  "html",
+  "java",
+  "js",
+  "json",
+  "jsx",
+  "md",
+  "php",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "sql",
+  "svg",
+  "ts",
+  "tsx",
+  "txt",
+  "xml",
+  "yaml",
+  "yml",
+]);
+
+const canInlineContextFile = (fileObject) => {
+  if (!fileObject) {
+    return false;
+  }
+
+  if (
+    typeof fileObject.size === "number" &&
+    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+  ) {
+    return false;
+  }
+
+  const mimeType = (fileObject.type || "").toLowerCase();
+  if (
+    mimeType.startsWith("text/") ||
+    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
+      mimeType,
+    )
+  ) {
+    return true;
+  }
+
+  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
+  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
+};
+
+const buildContextFilePayload = async (fileObject, baseFile) => {
+  const contextFile = {
+    name: baseFile.name,
+    path: baseFile.path,
+    size: fileObject?.size ?? baseFile.size,
+    type: fileObject?.type || baseFile.type,
+  };
+
+  if (!fileObject) {
+    return contextFile;
+  }
+
+  if (!canInlineContextFile(fileObject)) {
+    return {
+      ...contextFile,
+      content: null,
+      skippedReason:
+        typeof fileObject.size === "number" &&
+        fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+          ? "File exceeds inline context size limit"
+          : "File type is not supported for inline context",
+    };
+  }
+
+  return {
+    ...contextFile,
+    content: await fileObject.text(),
+  };
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
@@ -1635,19 +1723,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 const fileObj = await file.handle.getFile();
                 console.log("📥 File object retrieved, size:", fileObj.size);
 
-                const content = await fileObj.text();
+                const contextFile = await buildContextFilePayload(
+                  fileObj,
+                  file,
+                );
                 console.log(
-                  "✅ Content read successfully, length:",
-                  content.length,
-                  "chars",
+                  contextFile.content != null
+                    ? "✅ Content read successfully"
+                    : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
                 );
 
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: content,
-                  size: content.length,
-                });
+                filesWithContent.push(contextFile);
               } catch (err) {
                 console.error("❌ Failed to read file:", err);
                 filesWithContent.push({
@@ -1657,9 +1743,29 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   error: err.message,
                 });
               }
+            } else if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to read selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
             } else {
               console.warn("⚠️ No valid handle for file");
-              filesWithContent.push(file);
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                size: file.size,
+                type: file.type,
+                content: file.content ?? null,
+              });
             }
             console.groupEnd();
           }
@@ -1673,7 +1779,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           console.log(
             "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
           );
-          filesWithContent.push(...filesInContext);
+
+          for (const file of filesInContext) {
+            if (file.content) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.size ?? file.content.length,
+                type: file.type,
+              });
+              continue;
+            }
+
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to process selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              continue;
+            }
+
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: null,
+            });
+          }
         }
 
         // Get workspace structure if available (for web workspaces)
@@ -2041,8 +2184,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           selectedFiles.map(async (selectedFile) => ({
             name: selectedFile.name,
             path: selectedFile.webkitRelativePath || selectedFile.name,
-            content: await selectedFile.text(),
+            fileObject: selectedFile,
             size: selectedFile.size,
+            type: selectedFile.type,
           })),
         );
       }
