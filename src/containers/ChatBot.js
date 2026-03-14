@@ -123,6 +123,65 @@ const canInlineContextFile = (fileObject) => {
   return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
 };
 
+const hasUniqueContextFilePath = (path) => {
+  if (typeof path !== "string" || path.length === 0) {
+    return false;
+  }
+
+  if (path.startsWith("blob:")) {
+    return true;
+  }
+
+  return /[\\/]/.test(path) || /^[A-Za-z]:/.test(path);
+};
+
+const areSameContextFile = (existingFile, nextFile) => {
+  if (!existingFile || !nextFile) {
+    return false;
+  }
+
+  if (
+    hasUniqueContextFilePath(existingFile.path) &&
+    hasUniqueContextFilePath(nextFile.path)
+  ) {
+    return existingFile.path === nextFile.path;
+  }
+
+  if (
+    existingFile.handle &&
+    nextFile.handle &&
+    existingFile.handle === nextFile.handle
+  ) {
+    return true;
+  }
+
+  if (
+    existingFile.fileObject &&
+    nextFile.fileObject &&
+    existingFile.fileObject === nextFile.fileObject
+  ) {
+    return true;
+  }
+
+  if (
+    existingFile.name &&
+    nextFile.name &&
+    typeof existingFile.size === "number" &&
+    typeof nextFile.size === "number" &&
+    typeof existingFile.lastModified === "number" &&
+    typeof nextFile.lastModified === "number"
+  ) {
+    return (
+      existingFile.name === nextFile.name &&
+      existingFile.size === nextFile.size &&
+      existingFile.lastModified === nextFile.lastModified &&
+      (existingFile.type || "") === (nextFile.type || "")
+    );
+  }
+
+  return false;
+};
+
 const buildContextFilePayload = async (fileObject, baseFile) => {
   const contextFile = {
     name: baseFile.name,
@@ -2116,8 +2175,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     setFilesInContext((prev) => {
-      const alreadyExists = prev.some(
-        (existingFile) => existingFile.path === file.path,
+      const alreadyExists = prev.some((existingFile) =>
+        areSameContextFile(existingFile, file),
       );
       if (alreadyExists) {
         return prev;
@@ -2165,6 +2224,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               path: handle.name || selectedFile.name,
               handle,
               size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
             };
           }),
         );
@@ -2186,6 +2247,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             path: selectedFile.webkitRelativePath || selectedFile.name,
             fileObject: selectedFile,
             size: selectedFile.size,
+            lastModified: selectedFile.lastModified,
             type: selectedFile.type,
           })),
         );

@@ -59,9 +59,6 @@ const TextField = ({
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         onSubmitInput();
-      } else if (event.key === "Enter" && event.shiftKey) {
-        event.preventDefault();
-        setValue((previousValue) => `${previousValue}\n`);
       }
     },
     [onSubmitInput],

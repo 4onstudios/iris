@@ -73,11 +73,7 @@ const ContextPanel = ({
     if (fileData) {
       try {
         const file = JSON.parse(fileData);
-        // Check if file is already in context
-        const alreadyExists = filesInContext.some((f) => f.path === file.path);
-        if (!alreadyExists) {
-          onAddFile(file);
-        }
+        onAddFile(file);
       } catch (error) {
         console.error("Error parsing dropped file:", error);
       }
