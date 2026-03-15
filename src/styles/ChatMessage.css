@@ -158,24 +158,24 @@
     height: 30px;
     width: 30px;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--color-border);
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.04);
+    background: var(--color-overlay-subtle);
     color: var(--color-text-secondary);
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 
 .chat-message-action-button:hover {
-    background: rgba(255, 255, 255, 0.07);
+    background: var(--color-overlay-muted);
     color: var(--color-text-primary);
-    border-color: rgba(255, 255, 255, 0.12);
+    border-color: var(--color-border-light);
 }
 
 .chat-message-action-button.active {
-    color: #d6e1ff;
-    border-color: rgba(109, 149, 255, 0.28);
-    background: rgba(109, 149, 255, 0.12);
+    color: var(--color-primary);
+    border-color: var(--color-primary);
+    background: var(--color-bg-selected);
 }
 
 .chat-message-action-button svg {
@@ -227,8 +227,8 @@
     margin: 0;
     font-size: 0.846em;
     color: var(--color-text-primary);
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background-color: var(--color-overlay-muted);
+    border: 1px solid var(--color-border);
     border-radius: 4px;
     font-family: ui-monospace, SFMono-Regular, SF Mono, Menlo, Consolas, Liberation Mono, monospace;
     white-space: pre-wrap;
@@ -242,7 +242,7 @@
     line-height: 1.45;
     background-color: var(--color-bg-input);
     border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--color-border);
     margin-top: 0;
     margin-bottom: 16px;
     overflow-x: auto;
@@ -268,7 +268,7 @@
     color: var(--color-text-secondary);
     border-left: 5px solid var(--color-border);
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--color-overlay-subtle);
 }
 
 .markdown-body blockquote > :last-child {
@@ -335,7 +335,7 @@
     white-space: normal;
     overflow-wrap: break-word;
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--color-overlay-subtle);
 }
 
 .markdown-body table td:last-child,
@@ -385,7 +385,7 @@
     height: 1px;
     padding: 0;
     margin: 24px 0;
-    background-color: rgba(255, 255, 255, 0.18);
+    background-color: var(--color-border-light);
     border: 0;
 }
 
@@ -399,10 +399,10 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background-color: rgba(255, 255, 255, 0.03);
+    background-color: var(--color-overlay-subtle);
     padding: 8px 12px;
     border-radius: 6px 6px 0 0;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--color-border);
     border-bottom: none;
 }
 
@@ -428,13 +428,13 @@
 }
 
 .code-file-path:hover {
-    background-color: rgba(255, 255, 255, 0.1);
+    background-color: var(--color-overlay-hover);
     text-decoration: underline;
 }
 
 .copy-code-btn {
     background: none;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--color-border);
     color: var(--color-text-secondary);
     padding: 4px 8px;
     border-radius: 4px;
@@ -444,7 +444,7 @@
 }
 
 .copy-code-btn:hover {
-    background-color: rgba(255, 255, 255, 0.06);
+    background-color: var(--color-overlay-muted);
     color: var(--color-text-primary);
 }
 

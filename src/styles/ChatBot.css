@@ -97,7 +97,7 @@
     padding-top: 8px;
     padding-bottom: 18px;
     z-index: 100;
-    box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.16);
+    box-shadow: 0 -8px 24px var(--color-shadow);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
 }
@@ -106,9 +106,9 @@
 .chatbot-context-panel-container {
     margin-bottom: 12px;
     padding: 14px 16px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--color-border);
     border-radius: 14px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.015));
+    background: linear-gradient(180deg, var(--color-bg-secondary), var(--color-bg-primary));
 }
 
 #messages {
@@ -573,12 +573,12 @@
     0%, 100% {
         opacity: 1;
         transform: scale(1);
-        box-shadow: 0 0 0 1px rgba(231, 76, 60, 0.2), 0 0 0 0 rgba(231, 76, 60, 0.0);
+        box-shadow: 0 0 0 1px var(--color-diff-removed-border-muted), 0 0 0 0 transparent;
     }
     50% {
         opacity: 0.88;
         transform: scale(1.04);
-        box-shadow: 0 0 0 1px rgba(231, 76, 60, 0.34), 0 0 18px 0 rgba(231, 76, 60, 0.22);
+        box-shadow: 0 0 0 1px var(--color-diff-removed-border-strong), 0 0 18px 0 var(--color-diff-removed-glow);
     }
 }
 

@@ -67,6 +67,7 @@ const ChatMessage = ({
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
   const copyButtonTimeoutsRef = useRef(new Map());
+  const copyResponseTimeoutRef = useRef(null);
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -76,6 +77,11 @@ const ChatMessage = ({
         window.clearTimeout(timeoutId);
       });
       copyButtonTimeouts.clear();
+
+      if (copyResponseTimeoutRef.current) {
+        window.clearTimeout(copyResponseTimeoutRef.current);
+        copyResponseTimeoutRef.current = null;
+      }
     };
   }, []);
 
@@ -386,8 +392,16 @@ const ChatMessage = ({
 
     try {
       await clipboard.writeText(children);
+
+      if (copyResponseTimeoutRef.current) {
+        window.clearTimeout(copyResponseTimeoutRef.current);
+      }
+
       setIsCopied(true);
-      window.setTimeout(() => setIsCopied(false), 1200);
+      copyResponseTimeoutRef.current = window.setTimeout(() => {
+        setIsCopied(false);
+        copyResponseTimeoutRef.current = null;
+      }, 1200);
     } catch (error) {
       console.error("Failed to copy response:", error);
     }

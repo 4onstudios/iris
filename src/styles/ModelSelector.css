@@ -112,7 +112,7 @@
   left: 50%;
   right: auto;
   transform: translateX(-50%);
-  width: min(360px, calc(100vw - 64px));
+  width: clamp(0px, calc(100vw - 64px), 360px);
   animation: slideUpCompact 0.15s ease;
 }
 
