@@ -159,12 +159,17 @@ const ContextPanel = ({
     const foundFiles = findFiles(structure);
     console.log("📁 Found files:", foundFiles.length);
 
-    // Add to context
+    // Add to context — only count files not already present
     let addedCount = 0;
     foundFiles.forEach((file) => {
-      onAddFile(file);
-      console.log("➕ Added:", file.name);
-      addedCount++;
+      const alreadyExists = filesInContext.some(
+        (f) => (f.id || f.path) === (file.id || file.path),
+      );
+      if (!alreadyExists) {
+        onAddFile(file);
+        console.log("➕ Added:", file.name);
+        addedCount++;
+      }
     });
 
     alert(`Added ${addedCount} main files to context`);

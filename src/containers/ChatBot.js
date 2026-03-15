@@ -777,6 +777,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             workspaceStructure,
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
+            maxSteps,
           },
           {
             signal: abortSignal,
