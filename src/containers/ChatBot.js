@@ -166,6 +166,45 @@ const getContextFileId = (file) => {
   return p || file.name || "";
 };
 
+const getContextFilePathFromHandle = async (handle, selectedFile) => {
+  const fallbackPath = handle?.name || selectedFile?.name || "";
+
+  if (
+    typeof window === "undefined" ||
+    !window.directoryHandle ||
+    !handle ||
+    typeof window.directoryHandle.resolve !== "function"
+  ) {
+    return {
+      path: fallbackPath,
+      isWorkspaceRelative: false,
+    };
+  }
+
+  try {
+    const relativePathParts = await window.directoryHandle.resolve(handle);
+
+    if (Array.isArray(relativePathParts) && relativePathParts.length > 0) {
+      return {
+        path: relativePathParts.join("/"),
+        isWorkspaceRelative: true,
+      };
+    }
+  } catch (error) {
+    if (isDevelopment) {
+      console.debug(
+        "Unable to resolve picked file against workspace root:",
+        error,
+      );
+    }
+  }
+
+  return {
+    path: fallbackPath,
+    isWorkspaceRelative: false,
+  };
+};
+
 const buildContextFilePayload = async (fileObject, baseFile) => {
   const contextFile = {
     name: baseFile.name,
@@ -2208,15 +2247,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         filesToAdd = await Promise.all(
           handles.map(async (handle) => {
             const selectedFile = await handle.getFile();
+            const { path: resolvedPath, isWorkspaceRelative } =
+              await getContextFilePathFromHandle(handle, selectedFile);
             const entry = {
               name: selectedFile.name,
-              path: handle.name || selectedFile.name,
+              path: resolvedPath,
               handle,
               size: selectedFile.size,
               lastModified: selectedFile.lastModified,
               type: selectedFile.type,
             };
-            entry.id = getContextFileId(entry);
+            entry.id = isWorkspaceRelative
+              ? resolvedPath
+              : getContextFileId(entry);
             return entry;
           }),
         );
