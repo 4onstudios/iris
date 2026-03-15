@@ -63,6 +63,7 @@ const ChatMessage = ({
   onFileClick,
 }) => {
   const [isCopied, setIsCopied] = useState(false);
+  const [copiedCodeBlocks, setCopiedCodeBlocks] = useState({});
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
   const copyButtonTimeoutsRef = useRef(new Map());
@@ -186,25 +187,35 @@ const ChatMessage = ({
     return null;
   };
 
-  const handleCopyCodeBlock = useCallback(async (event, text) => {
-    const btn = event.currentTarget;
+  const handleCopyCodeBlock = useCallback(async (blockId, text) => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
 
     try {
       await clipboard.writeText(text);
-      const existingTimeoutId = copyButtonTimeouts.get(btn);
+      const existingTimeoutId = copyButtonTimeouts.get(blockId);
       if (existingTimeoutId) {
         window.clearTimeout(existingTimeoutId);
       }
 
-      btn.textContent = COPY_BUTTON_SUCCESS_LABEL;
+      setCopiedCodeBlocks((prev) => ({
+        ...prev,
+        [blockId]: true,
+      }));
 
       const timeoutId = window.setTimeout(() => {
-        btn.textContent = COPY_BUTTON_LABEL;
-        copyButtonTimeouts.delete(btn);
+        setCopiedCodeBlocks((prev) => {
+          if (!prev[blockId]) {
+            return prev;
+          }
+
+          const next = { ...prev };
+          delete next[blockId];
+          return next;
+        });
+        copyButtonTimeouts.delete(blockId);
       }, 1000);
 
-      copyButtonTimeouts.set(btn, timeoutId);
+      copyButtonTimeouts.set(blockId, timeoutId);
     } catch (error) {
       console.error("Failed to copy code block:", error);
     }
@@ -258,6 +269,12 @@ const ChatMessage = ({
                   typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
                 const startLine =
                   typeof fileInfo === "object" ? fileInfo?.startLine : null;
+                const blockId = [
+                  match[1],
+                  filePath || "inline",
+                  startLine || 0,
+                  hashString(codeString),
+                ].join(":");
 
                 // Clean code (remove file path comment if present)
                 const cleanCode = codeString.replace(
@@ -288,13 +305,26 @@ const ChatMessage = ({
                         <span className="code-language">{match[1]}</span>
                       )}
                       <button
-                        className="copy-code-btn"
-                        onClick={(event) =>
-                          handleCopyCodeBlock(event, cleanCode || codeString)
+                        className={`copy-code-btn ${
+                          copiedCodeBlocks[blockId] ? "active" : ""
+                        }`.trim()}
+                        onClick={() =>
+                          handleCopyCodeBlock(blockId, cleanCode || codeString)
                         }
-                        title="Copy code"
+                        title={
+                          copiedCodeBlocks[blockId]
+                            ? COPY_BUTTON_SUCCESS_LABEL
+                            : "Copy code"
+                        }
+                        aria-label={
+                          copiedCodeBlocks[blockId]
+                            ? COPY_BUTTON_SUCCESS_LABEL
+                            : "Copy code"
+                        }
                       >
-                        {COPY_BUTTON_LABEL}
+                        {copiedCodeBlocks[blockId]
+                          ? COPY_BUTTON_SUCCESS_LABEL
+                          : COPY_BUTTON_LABEL}
                       </button>
                     </div>
                     <SyntaxHighlighter
