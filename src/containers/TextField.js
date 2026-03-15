@@ -56,6 +56,16 @@ const TextField = ({
 
   const onKeyDown = useCallback(
     (event) => {
+      const isComposing =
+        event.isComposing ||
+        event.nativeEvent?.isComposing ||
+        event.keyCode === 229 ||
+        event.nativeEvent?.keyCode === 229;
+
+      if (isComposing) {
+        return;
+      }
+
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         onSubmitInput();

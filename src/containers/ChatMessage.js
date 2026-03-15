@@ -47,6 +47,9 @@ const getGlobalOpenedDiffs = () => {
 // Export for use in App.js
 export const globalOpenedDiffs = getGlobalOpenedDiffs();
 
+const COPY_BUTTON_LABEL = "Copy";
+const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
+
 const ChatMessage = ({
   isLoading,
   children,
@@ -62,6 +65,18 @@ const ChatMessage = ({
   const [isCopied, setIsCopied] = useState(false);
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
+  const copyButtonTimeoutsRef = useRef(new Map());
+
+  useEffect(() => {
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+
+    return () => {
+      copyButtonTimeouts.forEach((timeoutId) => {
+        window.clearTimeout(timeoutId);
+      });
+      copyButtonTimeouts.clear();
+    };
+  }, []);
 
   // Stabilize toolResults reference - only changes if actual content changes
   const stableToolResults = useMemo(() => {
@@ -173,14 +188,23 @@ const ChatMessage = ({
 
   const handleCopyCodeBlock = useCallback(async (event, text) => {
     const btn = event.currentTarget;
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
 
     try {
       await clipboard.writeText(text);
-      const originalText = btn.textContent;
-      btn.textContent = "Copied!";
-      window.setTimeout(() => {
-        btn.textContent = originalText;
+      const existingTimeoutId = copyButtonTimeouts.get(btn);
+      if (existingTimeoutId) {
+        window.clearTimeout(existingTimeoutId);
+      }
+
+      btn.textContent = COPY_BUTTON_SUCCESS_LABEL;
+
+      const timeoutId = window.setTimeout(() => {
+        btn.textContent = COPY_BUTTON_LABEL;
+        copyButtonTimeouts.delete(btn);
       }, 1000);
+
+      copyButtonTimeouts.set(btn, timeoutId);
     } catch (error) {
       console.error("Failed to copy code block:", error);
     }
@@ -270,7 +294,7 @@ const ChatMessage = ({
                         }
                         title="Copy code"
                       >
-                        Copy
+                        {COPY_BUTTON_LABEL}
                       </button>
                     </div>
                     <SyntaxHighlighter
