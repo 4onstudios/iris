@@ -1,8 +1,5 @@
 import { python } from "@codemirror/lang-python";
 
-export const OLD_CODE_LABEL = ">>>>>>> OLD CODE";
-export const CODE_SEPARATOR = "=======";
-export const NEW_CODE_LABEL = ">>>>>>> NEW CODE";
 export const DEFAULT_LANGUAGE = {
   label: "Python",
   value: "python",

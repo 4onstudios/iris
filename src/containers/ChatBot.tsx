@@ -2454,39 +2454,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           topContent={
             <div className="chatbot-composer-top">
               {hasPendingComposerEdits ? (
-                <div className="chatbot-composer-edit-session">
-                  <div className="chatbot-composer-session-row">
-                    <button
-                      className="chatbot-edit-session-summary"
-                      onClick={() =>
-                        setIsComposerEditListExpanded((prev) => !prev)
-                      }
-                      type="button"
-                      title="Toggle changed files"
-                    >
-                      <span className="chatbot-edit-session-chevron">
-                        {isComposerEditListExpanded ? "▾" : "▸"}
-                      </span>
-                      <span className="chatbot-edit-session-label">
-                        {currentFileChanges.length} file
-                        {currentFileChanges.length !== 1 ? "s" : ""} changed
-                      </span>
-                      {(totalComposerLinesAdded > 0 ||
-                        totalComposerLinesRemoved > 0) && (
-                        <span className="chatbot-edit-session-stats">
-                          {totalComposerLinesAdded > 0 ? (
-                            <span className="chatbot-edit-session-stat added">
-                              +{totalComposerLinesAdded}
-                            </span>
-                          ) : null}
-                          {totalComposerLinesRemoved > 0 ? (
-                            <span className="chatbot-edit-session-stat removed">
-                              -{totalComposerLinesRemoved}
-                            </span>
-                          ) : null}
-                        </span>
-                      )}
-                    </button>
+                <>
+                  <div className="chatbot-composer-edit-session-actions">
                     <div className="chatbot-edit-session-actions">
                       <button
                         className="chatbot-edit-session-button keep"
@@ -2518,41 +2487,76 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                       </button>
                     </div>
                   </div>
-
-                  {isComposerEditListExpanded ? (
-                    <div className="chatbot-edit-session-file-list">
-                      {currentFileChanges.map((file, index) => {
-                        const fileName = file.filePath.split(/[\\/]/).pop();
-
-                        return (
-                          <button
-                            key={`${file.filePath}-${index}`}
-                            className="chatbot-edit-session-file-item"
-                            onClick={() => handleComposerChangeClick(file)}
-                            type="button"
-                            title={`Open diff for ${file.filePath}`}
-                          >
-                            <span className="chatbot-edit-session-file-name">
-                              {fileName}
-                            </span>
-                            <span className="chatbot-edit-session-file-stats">
-                              {file.linesAdded > 0 ? (
-                                <span className="chatbot-edit-session-stat added">
-                                  +{file.linesAdded}
-                                </span>
-                              ) : null}
-                              {file.linesRemoved > 0 ? (
-                                <span className="chatbot-edit-session-stat removed">
-                                  -{file.linesRemoved}
-                                </span>
-                              ) : null}
-                            </span>
-                          </button>
-                        );
-                      })}
+                  <div className="chatbot-composer-edit-session">
+                    <div className="chatbot-composer-session-row">
+                      <button
+                        className="chatbot-edit-session-summary"
+                        onClick={() =>
+                          setIsComposerEditListExpanded((prev) => !prev)
+                        }
+                        type="button"
+                        title="Toggle changed files"
+                      >
+                        <span className="chatbot-edit-session-chevron">
+                          {isComposerEditListExpanded ? "▾" : "▸"}
+                        </span>
+                        <span className="chatbot-edit-session-label">
+                          {currentFileChanges.length} file
+                          {currentFileChanges.length !== 1 ? "s" : ""} changed
+                        </span>
+                        {(totalComposerLinesAdded > 0 ||
+                          totalComposerLinesRemoved > 0) && (
+                          <span className="chatbot-edit-session-stats">
+                            {totalComposerLinesAdded > 0 ? (
+                              <span className="chatbot-edit-session-stat added">
+                                +{totalComposerLinesAdded}
+                              </span>
+                            ) : null}
+                            {totalComposerLinesRemoved > 0 ? (
+                              <span className="chatbot-edit-session-stat removed">
+                                -{totalComposerLinesRemoved}
+                              </span>
+                            ) : null}
+                          </span>
+                        )}
+                      </button>
                     </div>
-                  ) : null}
-                </div>
+
+                    {isComposerEditListExpanded ? (
+                      <div className="chatbot-edit-session-file-list">
+                        {currentFileChanges.map((file, index) => {
+                          const fileName = file.filePath.split(/[\\/]/).pop();
+
+                          return (
+                            <button
+                              key={`${file.filePath}-${index}`}
+                              className="chatbot-edit-session-file-item"
+                              onClick={() => handleComposerChangeClick(file)}
+                              type="button"
+                              title={`Open diff for ${file.filePath}`}
+                            >
+                              <span className="chatbot-edit-session-file-name">
+                                {fileName}
+                              </span>
+                              <span className="chatbot-edit-session-file-stats">
+                                {file.linesAdded > 0 ? (
+                                  <span className="chatbot-edit-session-stat added">
+                                    +{file.linesAdded}
+                                  </span>
+                                ) : null}
+                                {file.linesRemoved > 0 ? (
+                                  <span className="chatbot-edit-session-stat removed">
+                                    -{file.linesRemoved}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
               ) : null}
 
               {filesInContext.length > 0 ? (

@@ -11,6 +11,8 @@ import {
 } from "@codemirror/state";
 import {
   EditorView,
+  ViewPlugin,
+  ViewUpdate,
   keymap,
   lineNumbers,
   highlightActiveLine,
@@ -51,6 +53,7 @@ import {
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { lintKeymap } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
+import type { DiffSessionHunk } from "../library/diffSession";
 
 // Language modes
 import { python } from "@codemirror/lang-python";
@@ -67,12 +70,11 @@ import { markdown } from "@codemirror/lang-markdown";
 import { json } from "@codemirror/lang-json";
 import { indentationMarkers } from "@replit/codemirror-indentation-markers";
 
-import Button, { IconButton } from "../components/Button";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
 
-import { PullRequest, CheckMark, BarChart } from "../components/icons";
+import { CheckMark } from "../components/icons";
 
 import "../styles/CodeEditor.css";
 
@@ -322,6 +324,385 @@ const getAutocompletionExtension = (languageValue) => {
 // Line highlight effect for search navigation
 const addLineHighlight = StateEffect.define<number>();
 const removeLineHighlight = StateEffect.define<null>();
+const INLINE_PREVIEW_COLLAPSE_MIN_LINES = 7;
+const INLINE_PREVIEW_VISIBLE_EDGE_LINES = 2;
+const INLINE_PREVIEW_REVEAL_STEP = 6;
+const setInlineDiffHunks = StateEffect.define<{
+  hunks: DiffSessionHunk[];
+  onAccept: (hunk: DiffSessionHunk) => void;
+  onReject: (hunk: DiffSessionHunk) => void;
+  onOpenDiff?: () => void;
+  previewRevealState: Record<string, { top: number; bottom: number }>;
+  onRevealContext: (blockId: string, direction: "top" | "bottom") => void;
+  activeHunkId?: string;
+}>();
+
+type InlineDiffOverlayState = {
+  hunks: DiffSessionHunk[];
+  onAccept: (hunk: DiffSessionHunk) => void;
+  onReject: (hunk: DiffSessionHunk) => void;
+  onOpenDiff?: () => void;
+  previewRevealState: Record<string, { top: number; bottom: number }>;
+  onRevealContext: (blockId: string, direction: "top" | "bottom") => void;
+  activeHunkId?: string;
+};
+
+const EMPTY_INLINE_DIFF_STATE: InlineDiffOverlayState = {
+  hunks: [],
+  onAccept: () => {},
+  onReject: () => {},
+  onOpenDiff: undefined,
+  previewRevealState: {},
+  onRevealContext: () => {},
+  activeHunkId: undefined,
+};
+
+function createInlineDiffWidgetDOM(
+  hunk: DiffSessionHunk,
+  onAccept: (hunk: DiffSessionHunk) => void,
+  onReject: (hunk: DiffSessionHunk) => void,
+  onOpenDiff: (() => void) | undefined,
+  previewRevealState: Record<string, { top: number; bottom: number }>,
+  onRevealContext: (blockId: string, direction: "top" | "bottom") => void,
+  isActive: boolean,
+) {
+  const container = document.createElement("div");
+  container.className = ["cm-inline-diff-widget", isActive ? "active" : ""]
+    .filter(Boolean)
+    .join(" ");
+
+  const meta = document.createElement("div");
+  meta.className = "cm-inline-diff-meta";
+
+  const label = document.createElement("span");
+  label.className = "cm-inline-diff-label";
+  label.textContent = "Pending change";
+
+  const range = document.createElement("span");
+  range.className = "cm-inline-diff-range";
+  range.textContent = hunk.header;
+
+  meta.append(label, range);
+
+  const summary = document.createElement("div");
+  summary.className = "cm-inline-diff-summary";
+  summary.textContent = summarizeInlineDiffHunk(hunk);
+
+  const preview = document.createElement("div");
+  preview.className = "cm-inline-diff-preview";
+  mountInlineDiffPreview(preview, hunk, previewRevealState, onRevealContext);
+
+  const actions = document.createElement("div");
+  actions.className = "cm-inline-diff-actions";
+
+  const keepButton = document.createElement("button");
+  keepButton.type = "button";
+  keepButton.className = "cm-inline-diff-button keep";
+  keepButton.textContent = "Keep";
+  keepButton.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onAccept(hunk);
+  };
+
+  const undoButton = document.createElement("button");
+  undoButton.type = "button";
+  undoButton.className = "cm-inline-diff-button undo";
+  undoButton.textContent = "Undo";
+  undoButton.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onReject(hunk);
+  };
+
+  actions.append(keepButton, undoButton);
+
+  if (onOpenDiff) {
+    const openDiffButton = document.createElement("button");
+    openDiffButton.type = "button";
+    openDiffButton.className = "cm-inline-diff-button icon";
+    openDiffButton.title = "Open full diff";
+    openDiffButton.setAttribute("aria-label", "Open full diff");
+    openDiffButton.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M7 2.25V11.75M2.25 7H11.75" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><rect x="1.75" y="1.75" width="10.5" height="10.5" rx="2" stroke="currentColor" stroke-width="1.1" opacity="0.8"/></svg>';
+    openDiffButton.onclick = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      onOpenDiff();
+    };
+    actions.append(openDiffButton);
+  }
+
+  container.append(meta, summary, preview, actions);
+  return container;
+}
+
+function mountInlineDiffPreview(
+  container: HTMLElement,
+  hunk: DiffSessionHunk,
+  revealState: Record<string, { top: number; bottom: number }>,
+  onRevealContext: (blockId: string, direction: "top" | "bottom") => void,
+) {
+  const render = () => {
+    container.replaceChildren();
+    const lines = collapseInlinePreviewLines(hunk.id, hunk.lines, revealState);
+
+    lines.forEach((line) => {
+      if (line.type === "collapsed") {
+        container.appendChild(
+          createCollapsedPreviewControl(line, (direction) => {
+            onRevealContext(line.id, direction);
+          }),
+        );
+        return;
+      }
+
+      container.appendChild(createInlinePreviewLine(line));
+    });
+  };
+
+  render();
+}
+
+function summarizeInlineDiffHunk(hunk: DiffSessionHunk) {
+  if (hunk.linesAdded > 0 && hunk.linesRemoved > 0) {
+    return `Modified ${hunk.linesAdded + hunk.linesRemoved} lines around ${hunk.preview}`;
+  }
+
+  if (hunk.linesAdded > 0) {
+    return `Added ${hunk.linesAdded} ${hunk.linesAdded === 1 ? "line" : "lines"}: ${hunk.preview}`;
+  }
+
+  if (hunk.linesRemoved > 0) {
+    return `Removed ${hunk.linesRemoved} ${hunk.linesRemoved === 1 ? "line" : "lines"}: ${hunk.preview}`;
+  }
+
+  return hunk.preview || "Pending change";
+}
+
+function createInlinePreviewLine(line: DiffSessionHunk["lines"][number]) {
+  const row = document.createElement("div");
+  row.className = ["cm-inline-diff-preview-line", `type-${line.type}`]
+    .filter(Boolean)
+    .join(" ");
+
+  const indicator = document.createElement("span");
+  indicator.className = "cm-inline-diff-preview-indicator";
+  indicator.textContent =
+    line.type === "added" ? "+" : line.type === "removed" ? "-" : " ";
+
+  const content = document.createElement("code");
+  content.className = "cm-inline-diff-preview-content";
+
+  const segments = line.segments?.length
+    ? line.segments
+    : [{ text: line.content, changed: false }];
+
+  segments.forEach((segment) => {
+    const span = document.createElement("span");
+    if (segment.changed) {
+      span.className = "cm-inline-diff-segment";
+    }
+    span.textContent = segment.text;
+    content.appendChild(span);
+  });
+
+  row.append(indicator, content);
+  return row;
+}
+
+function createCollapsedPreviewControl(
+  line: {
+    id: string;
+    hiddenLineCount: number;
+  },
+  onReveal: (direction: "top" | "bottom") => void,
+) {
+  const row = document.createElement("div");
+  row.className = "cm-inline-diff-collapsed";
+
+  const topButton = document.createElement("button");
+  topButton.type = "button";
+  topButton.className = "cm-inline-diff-collapsed-button";
+  topButton.textContent = "Show more above";
+  topButton.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onReveal("top");
+  };
+
+  const label = document.createElement("span");
+  label.className = "cm-inline-diff-collapsed-label";
+  label.textContent = `${line.hiddenLineCount} unchanged ${line.hiddenLineCount === 1 ? "line" : "lines"} hidden`;
+
+  const bottomButton = document.createElement("button");
+  bottomButton.type = "button";
+  bottomButton.className = "cm-inline-diff-collapsed-button";
+  bottomButton.textContent = "Show more below";
+  bottomButton.onclick = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onReveal("bottom");
+  };
+
+  row.append(topButton, label, bottomButton);
+  return row;
+}
+
+function collapseInlinePreviewLines(
+  hunkId: string,
+  lines: DiffSessionHunk["lines"],
+  revealState: Record<string, { top: number; bottom: number }>,
+) {
+  const collapsed: Array<
+    | DiffSessionHunk["lines"][number]
+    | { type: "collapsed"; id: string; hiddenLineCount: number }
+  > = [];
+  let contextRun: DiffSessionHunk["lines"] = [];
+  let blockCounter = 0;
+
+  const flushContextRun = () => {
+    if (!contextRun.length) {
+      return;
+    }
+
+    if (contextRun.length < INLINE_PREVIEW_COLLAPSE_MIN_LINES) {
+      collapsed.push(...contextRun);
+      contextRun = [];
+      return;
+    }
+
+    const blockId = `${hunkId}:context:${blockCounter}`;
+    blockCounter += 1;
+    const head = contextRun.slice(0, INLINE_PREVIEW_VISIBLE_EDGE_LINES);
+    const tail = contextRun.slice(-INLINE_PREVIEW_VISIBLE_EDGE_LINES);
+    const hidden = contextRun.slice(
+      INLINE_PREVIEW_VISIBLE_EDGE_LINES,
+      contextRun.length - INLINE_PREVIEW_VISIBLE_EDGE_LINES,
+    );
+    const expanded = revealState[blockId] || { top: 0, bottom: 0 };
+    const revealedTopCount = Math.min(
+      (expanded.top || 0) * INLINE_PREVIEW_REVEAL_STEP,
+      hidden.length,
+    );
+    const revealedBottomCount = Math.min(
+      (expanded.bottom || 0) * INLINE_PREVIEW_REVEAL_STEP,
+      Math.max(0, hidden.length - revealedTopCount),
+    );
+
+    collapsed.push(...head);
+    collapsed.push(...hidden.slice(0, revealedTopCount));
+    if (hidden.length - revealedTopCount - revealedBottomCount > 0) {
+      collapsed.push({
+        type: "collapsed",
+        id: blockId,
+        hiddenLineCount: hidden.length - revealedTopCount - revealedBottomCount,
+      });
+    }
+    collapsed.push(...hidden.slice(hidden.length - revealedBottomCount));
+    collapsed.push(...tail);
+    contextRun = [];
+  };
+
+  lines.forEach((line) => {
+    if (line.type === "context") {
+      contextRun.push(line);
+      return;
+    }
+
+    flushContextRun();
+    if (line.type !== "meta") {
+      collapsed.push(line);
+    }
+  });
+
+  flushContextRun();
+  return collapsed;
+}
+
+function clampLineNumber(state: EditorState, lineNumber: number) {
+  return Math.min(Math.max(1, lineNumber || 1), state.doc.lines || 1);
+}
+
+function buildInlineDiffDecorations(
+  state: EditorState,
+  hunks: DiffSessionHunk[],
+  activeHunkId?: string,
+) {
+  if (!hunks.length) {
+    return Decoration.none;
+  }
+
+  const decorations = [];
+
+  hunks.forEach((hunk, index) => {
+    const isActive = hunk.id === activeHunkId;
+    const anchorLineNumber = clampLineNumber(
+      state,
+      hunk.modifiedRangeStart || hunk.newStart || 1,
+    );
+
+    const highlightLineCount = Math.max(1, hunk.modifiedRangeLines || 0);
+    for (let offset = 0; offset < highlightLineCount; offset += 1) {
+      const lineNumber = clampLineNumber(state, anchorLineNumber + offset);
+      const line = state.doc.line(lineNumber);
+      decorations.push(
+        Decoration.line({
+          attributes: {
+            class: [
+              "cm-inline-diff-line",
+              hunk.linesRemoved > 0 ? "cm-inline-diff-line-mixed" : "cm-inline-diff-line-added",
+              isActive ? "cm-inline-diff-line-active" : "",
+              offset === 0 ? "cm-inline-diff-line-start" : "",
+              index === hunks.length - 1 && offset === highlightLineCount - 1
+                ? "cm-inline-diff-line-end"
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+          },
+        }).range(line.from),
+      );
+    }
+
+    let modifiedLineNumber = hunk.newStart;
+    hunk.lines.forEach((line) => {
+      if (line.type === "removed" || line.type === "meta") {
+        return;
+      }
+
+      const lineNumber = clampLineNumber(state, modifiedLineNumber || 1);
+      if (line.type === "added" && line.segments?.length) {
+        const docLine = state.doc.line(lineNumber);
+        let segmentOffset = 0;
+
+        line.segments.forEach((segment) => {
+          const nextOffset = segmentOffset + segment.text.length;
+          if (segment.changed && nextOffset > segmentOffset) {
+            decorations.push(
+              Decoration.mark({
+                class: [
+                  "cm-inline-diff-text-change",
+                  isActive ? "cm-inline-diff-text-change-active" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" "),
+              }).range(
+                Math.min(docLine.from + segmentOffset, docLine.to),
+                Math.min(docLine.from + nextOffset, docLine.to),
+              ),
+            );
+          }
+          segmentOffset = nextOffset;
+        });
+      }
+
+      modifiedLineNumber += 1;
+    });
+  });
+
+  return Decoration.set(decorations, true);
+}
 
 const lineHighlightField = StateField.define({
   create() {
@@ -346,6 +727,184 @@ const lineHighlightField = StateField.define({
   },
   provide: (f) => EditorView.decorations.from(f),
 });
+
+const inlineDiffField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decorations, transaction) {
+    decorations = decorations.map(transaction.changes);
+
+    for (const effect of transaction.effects) {
+      if (effect.is(setInlineDiffHunks)) {
+        const {
+          hunks,
+          activeHunkId,
+        } = effect.value;
+        decorations = buildInlineDiffDecorations(
+          transaction.state,
+          hunks,
+          activeHunkId,
+        );
+      }
+    }
+
+    return decorations;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const inlineDiffOverlayState = StateField.define<InlineDiffOverlayState>({
+  create() {
+    return EMPTY_INLINE_DIFF_STATE;
+  },
+  update(value, transaction) {
+    for (const effect of transaction.effects) {
+      if (effect.is(setInlineDiffHunks)) {
+        return effect.value;
+      }
+    }
+
+    return value;
+  },
+});
+
+class InlineDiffOverlayLayer {
+  private readonly dom: HTMLElement;
+  private readonly widgetNodes = new Map<string, HTMLElement>();
+  private readonly resizeObserver: ResizeObserver;
+  private readonly handleScroll = () => {
+    this.scheduleLayout();
+  };
+  private measureScheduled = false;
+
+  constructor(private readonly view: EditorView) {
+    this.dom = document.createElement("div");
+    this.dom.className = "cm-inline-diff-overlay-layer";
+    this.view.scrollDOM.appendChild(this.dom);
+    this.view.scrollDOM.addEventListener("scroll", this.handleScroll, {
+      passive: true,
+    });
+    this.resizeObserver = new ResizeObserver(() => {
+      this.scheduleLayout();
+    });
+    this.resizeObserver.observe(this.view.scrollDOM);
+    this.syncWidgets();
+    this.scheduleLayout();
+  }
+
+  update(update: ViewUpdate) {
+    if (
+      update.docChanged ||
+      update.viewportChanged ||
+      update.geometryChanged ||
+      update.selectionSet ||
+      update.transactions.some((transaction) =>
+        transaction.effects.some((effect) => effect.is(setInlineDiffHunks)),
+      )
+    ) {
+      this.syncWidgets();
+      this.scheduleLayout();
+    }
+  }
+
+  destroy() {
+    this.resizeObserver.disconnect();
+    this.view.scrollDOM.removeEventListener("scroll", this.handleScroll);
+    this.dom.remove();
+  }
+
+  private get overlayState() {
+    return this.view.state.field(inlineDiffOverlayState, false) || EMPTY_INLINE_DIFF_STATE;
+  }
+
+  private syncWidgets() {
+    const { hunks, onAccept, onReject, onOpenDiff, previewRevealState, onRevealContext, activeHunkId } =
+      this.overlayState;
+    const nextIds = new Set(hunks.map((hunk) => hunk.id));
+
+    this.widgetNodes.forEach((node, id) => {
+      if (!nextIds.has(id)) {
+        node.remove();
+        this.widgetNodes.delete(id);
+      }
+    });
+
+    hunks.forEach((hunk) => {
+      const node = createInlineDiffWidgetDOM(
+        hunk,
+        onAccept,
+        onReject,
+        onOpenDiff,
+        previewRevealState,
+        onRevealContext,
+        hunk.id === activeHunkId,
+      );
+      node.dataset.hunkId = hunk.id;
+
+      const currentNode = this.widgetNodes.get(hunk.id);
+      if (currentNode) {
+        currentNode.replaceWith(node);
+      } else {
+        this.dom.appendChild(node);
+      }
+
+      this.widgetNodes.set(hunk.id, node);
+    });
+  }
+
+  private scheduleLayout() {
+    if (this.measureScheduled) {
+      return;
+    }
+
+    this.measureScheduled = true;
+    this.view.requestMeasure({
+      read: (view) => {
+        const scrollRect = view.scrollDOM.getBoundingClientRect();
+        const scrollTop = view.scrollDOM.scrollTop;
+
+        return this.overlayState.hunks.map((hunk) => {
+          const anchorLineNumber = clampLineNumber(
+            view.state,
+            hunk.modifiedRangeStart || hunk.newStart || 1,
+          );
+          const anchorLine = view.state.doc.line(anchorLineNumber);
+          const coords = view.coordsAtPos(anchorLine.from);
+
+          if (!coords) {
+            return { id: hunk.id, top: null };
+          }
+
+          return {
+            id: hunk.id,
+            top: coords.top - scrollRect.top + scrollTop + 2,
+          };
+        });
+      },
+      write: (positions) => {
+        this.measureScheduled = false;
+
+        positions.forEach(({ id, top }) => {
+          const node = this.widgetNodes.get(id);
+          if (!node) {
+            return;
+          }
+
+          if (top === null) {
+            node.style.display = "none";
+            return;
+          }
+
+          node.style.display = "";
+          node.style.top = `${Math.max(0, top)}px`;
+        });
+      },
+    });
+  }
+}
+
+const inlineDiffOverlayPlugin = ViewPlugin.fromClass(InlineDiffOverlayLayer);
 
 const LANGUAGES = [
   { label: "Python", value: "python", compilerId: 116, mode: () => python() },
@@ -497,6 +1056,7 @@ const CodeEditor = ({
   waitingForDiffResolution,
   onCloseDiffAlert,
   onResolveDiff,
+  onRejectDiff,
   onSuggestChanges,
   currentFile,
   onSaveFile,
@@ -504,6 +1064,10 @@ const CodeEditor = ({
   isSidebarVisible,
   currentDiffData,
   onViewDiff,
+  activeHunkId,
+  onActiveDiffChange = (_hunkId) => {},
+  previewRevealState = {},
+  onRevealPreviewContext = (_blockId, _direction) => {},
 }) => {
   const [alertMessage, setAlertMessage] = useState("");
   const editorRef = useRef(null);
@@ -519,8 +1083,119 @@ const CodeEditor = ({
   const [showRuler, setShowRuler] = useState(false);
   const [isModified, setIsModified] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [currentDiffIndex, setCurrentDiffIndex] = useState(-1);
   const languageDropdownRef = useRef(null);
   const initialContentRef = useRef(null);
+  const diffsRef = useRef(diffs || []);
+  const onResolveDiffRef = useRef(onResolveDiff);
+  const onRejectDiffRef = useRef(onRejectDiff);
+  const currentDiffIndexRef = useRef(-1);
+
+  const clampDiffIndex = (index, nextDiffs = diffsRef.current || []) => {
+    if (!nextDiffs.length) {
+      return -1;
+    }
+
+    return Math.min(Math.max(index, 0), nextDiffs.length - 1);
+  };
+
+  const getDiffAnchorLine = (hunk) => {
+    return Math.max(1, hunk?.modifiedRangeStart || hunk?.newStart || 1);
+  };
+
+  const revealDiffAtIndex = (index) => {
+    const targetDiffs = diffsRef.current || [];
+    const targetIndex = clampDiffIndex(index, targetDiffs);
+
+    if (targetIndex < 0 || !editorViewRef.current) {
+      setCurrentDiffIndex(-1);
+      currentDiffIndexRef.current = -1;
+      return false;
+    }
+
+    const hunk = targetDiffs[targetIndex];
+    const lineNumber = clampLineNumber(
+      editorViewRef.current.state,
+      getDiffAnchorLine(hunk),
+    );
+    const line = editorViewRef.current.state.doc.line(lineNumber);
+
+    setCurrentDiffIndex(targetIndex);
+    currentDiffIndexRef.current = targetIndex;
+    editorViewRef.current.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+    editorViewRef.current.focus();
+    return true;
+  };
+
+  const getNearestDiffIndex = () => {
+    const targetDiffs = diffsRef.current || [];
+    if (!targetDiffs.length || !editorViewRef.current) {
+      return -1;
+    }
+
+    const head = editorViewRef.current.state.selection.main.head;
+    const lineNumber = editorViewRef.current.state.doc.lineAt(head).number;
+
+    const containingIndex = targetDiffs.findIndex((hunk) => {
+      const start = getDiffAnchorLine(hunk);
+      const end = start + Math.max(1, hunk.modifiedRangeLines || 1) - 1;
+      return lineNumber >= start && lineNumber <= end;
+    });
+
+    if (containingIndex >= 0) {
+      return containingIndex;
+    }
+
+    const nextIndex = targetDiffs.findIndex(
+      (hunk) => lineNumber <= getDiffAnchorLine(hunk),
+    );
+    if (nextIndex >= 0) {
+      return nextIndex;
+    }
+
+    return currentDiffIndexRef.current >= 0
+      ? clampDiffIndex(currentDiffIndexRef.current, targetDiffs)
+      : targetDiffs.length - 1;
+  };
+
+  const resolveNearestDiff = (action) => {
+    const targetDiffs = diffsRef.current || [];
+    const nearestIndex = getNearestDiffIndex();
+    const hunk = nearestIndex >= 0 ? targetDiffs[nearestIndex] : undefined;
+
+    if (!hunk) {
+      return false;
+    }
+
+    if (action === "accept") {
+      onResolveDiffRef.current?.(hunk);
+    } else {
+      onRejectDiffRef.current?.(hunk);
+    }
+
+    return true;
+  };
+
+  const navigateDiff = (direction) => {
+    const targetDiffs = diffsRef.current || [];
+    if (!targetDiffs.length) {
+      return false;
+    }
+
+    const baseIndex =
+      currentDiffIndexRef.current >= 0
+        ? currentDiffIndexRef.current
+        : getNearestDiffIndex();
+    const nextIndex =
+      direction > 0
+        ? (baseIndex + 1 + targetDiffs.length) % targetDiffs.length
+        : (baseIndex - 1 + targetDiffs.length) % targetDiffs.length;
+
+    return revealDiffAtIndex(nextIndex);
+  };
 
   // Handle language selection from status bar
   const handleLanguageSelect = (lang) => {
@@ -552,6 +1227,48 @@ const CodeEditor = ({
   useEffect(() => {
     currentFileRef.current = currentFile;
   }, [currentFile]);
+
+  useEffect(() => {
+    diffsRef.current = diffs || [];
+    onResolveDiffRef.current = onResolveDiff;
+    onRejectDiffRef.current = onRejectDiff;
+  }, [diffs, onResolveDiff, onRejectDiff]);
+
+  useEffect(() => {
+    if (!diffs?.length) {
+      setCurrentDiffIndex(-1);
+      currentDiffIndexRef.current = -1;
+      return;
+    }
+
+    const nextIndex = clampDiffIndex(currentDiffIndexRef.current, diffs);
+    setCurrentDiffIndex(nextIndex);
+    currentDiffIndexRef.current = nextIndex;
+  }, [diffs, currentFile?.path]);
+
+  useEffect(() => {
+    const nextHunkId =
+      currentDiffIndex >= 0 && diffs?.[currentDiffIndex]
+        ? diffs[currentDiffIndex].id
+        : undefined;
+
+    if (nextHunkId !== activeHunkId) {
+      onActiveDiffChange(nextHunkId);
+    }
+  }, [activeHunkId, currentDiffIndex, diffs, onActiveDiffChange]);
+
+  useEffect(() => {
+    if (!activeHunkId || !diffs?.length) {
+      return;
+    }
+
+    const targetIndex = diffs.findIndex((diff) => diff.id === activeHunkId);
+    if (targetIndex < 0 || targetIndex === currentDiffIndexRef.current) {
+      return;
+    }
+
+    revealDiffAtIndex(targetIndex);
+  }, [activeHunkId, diffs]);
 
   // Initialize CodeMirror 6
   useEffect(() => {
@@ -674,6 +1391,22 @@ const CodeEditor = ({
         crosshairCursor(),
         highlightSelectionMatches(),
         keymap.of([
+          {
+            key: "Mod-y",
+            run: () => resolveNearestDiff("accept"),
+          },
+          {
+            key: "Mod-n",
+            run: () => resolveNearestDiff("reject"),
+          },
+          {
+            key: "F7",
+            run: () => navigateDiff(1),
+          },
+          {
+            key: "Shift-F7",
+            run: () => navigateDiff(-1),
+          },
           ...closeBracketsKeymap,
           ...defaultKeymap,
           ...searchKeymap,
@@ -688,6 +1421,9 @@ const CodeEditor = ({
         updateListener,
         EditorView.lineWrapping,
         lineHighlightField,
+        inlineDiffOverlayState,
+        inlineDiffField,
+        inlineDiffOverlayPlugin,
       ],
     });
 
@@ -744,6 +1480,37 @@ const CodeEditor = ({
       ],
     });
   }, [language]);
+
+  useEffect(() => {
+    if (!editorViewRef.current) {
+      return;
+    }
+
+    editorViewRef.current.dispatch({
+      effects: setInlineDiffHunks.of({
+        hunks: diffs || [],
+        onAccept: (hunk) => onResolveDiff?.(hunk),
+        onReject: (hunk) => onRejectDiff?.(hunk),
+        onOpenDiff: onViewDiff,
+        previewRevealState,
+        onRevealContext: (blockId, direction) =>
+          onRevealPreviewContext(blockId, direction),
+        activeHunkId:
+          currentDiffIndex >= 0 && diffs?.[currentDiffIndex]
+            ? diffs[currentDiffIndex].id
+            : undefined,
+      }),
+    });
+  }, [
+    diffs,
+    onResolveDiff,
+    onRejectDiff,
+    currentFile?.path,
+    currentDiffIndex,
+    onViewDiff,
+    onRevealPreviewContext,
+    previewRevealState,
+  ]);
 
   // Scroll to line when requested (e.g., from search results)
   useEffect(() => {
@@ -886,96 +1653,36 @@ const CodeEditor = ({
       <div id="codeEditorContainerWithAlert">
         <div id="codeEditorSubContainer">
           <div className="codeEditorHeader">
-            {currentFile && (
-              <div className="current-file-info">
-                <span className="file-path">
-                  {currentFile.path}
-                  {isModified && <span className="modified-indicator"> ●</span>}
-                </span>
-                {currentDiffData && (
-                  <button
-                    className="diff-indicator-btn"
-                    onClick={onViewDiff}
-                    title={`View Changes (${currentDiffData.linesAdded}+ ${currentDiffData.linesRemoved}-) - Ctrl+D`}
-                    style={{
-                      background: "#007acc",
-                      color: "white",
-                      border: "none",
-                      borderRadius: "4px",
-                      padding: "4px 8px",
-                      fontSize: "11px",
-                      cursor: "pointer",
-                      marginLeft: "8px",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    <BarChart
-                      width={13}
-                      height={13}
-                      style={{ verticalAlign: "middle" }}
-                    />{" "}
-                    {currentDiffData.linesAdded}+/
-                    {currentDiffData.linesRemoved}-
-                  </button>
-                )}
-                <button
-                  className={[
-                    "save-button",
-                    isModified && "modified",
-                    isSaving && "saving",
-                  ]
-                    .filter(Boolean)
-                    .join(" ")}
-                  onClick={async () => {
-                    setIsSaving(true);
-                    try {
-                      await onSaveFile();
-                      setIsModified(false);
-                      initialContentRef.current =
-                        editorViewRef.current.state.doc.toString();
-                    } finally {
-                      setIsSaving(false);
-                    }
-                  }}
-                  title={`Save File (${
-                    navigator.platform.includes("Mac") ? "Cmd" : "Ctrl"
-                  }+S)`}
-                  disabled={!isModified || isSaving}
-                >
-                  {isSaving ? "Saving..." : isModified ? "Save*" : "Saved"}
-                </button>
+            {/* Breadcrumb: folder segments + filename */}
+            <div className="editor-breadcrumb">
+              {currentFile && (() => {
+                const parts = currentFile.path.replace(/\\/g, "/").split("/").filter(Boolean);
+                return parts.map((part, i) => (
+                  <span key={i} className="breadcrumb-segment">
+                    {i < parts.length - 1 ? (
+                      <span className="breadcrumb-dir">{part}</span>
+                    ) : (
+                      <span className={["breadcrumb-file", isModified && "unsaved"].filter(Boolean).join(" ")}>
+                        {part}
+                        {isModified && <span className="breadcrumb-dot" title={isSaving ? "Saving…" : "Unsaved changes"}>{isSaving ? "○" : "●"}</span>}
+                      </span>
+                    )}
+                    {i < parts.length - 1 && <span className="breadcrumb-sep">›</span>}
+                  </span>
+                ));
+              })()}
+            </div>
+
+            {/* Right side: diff controls when diffs are present */}
+            {diffs.length !== 0 && (
+              <div id="diffOptions">
+                <button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)">↑</button>
+                <span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span>
+                <button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)">↓</button>
+                <button className="diff-nav-btn accept" onClick={onResolveAllDiffs} title="Accept All Changes">Keep All</button>
+                <button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs(false)} title="Reject All Changes">Undo All</button>
               </div>
             )}
-            {diffs.length != 0 ? (
-              <div id="diffOptions">
-                <Button
-                  isPrimary
-                  id="acceptAllButton"
-                  onClick={onResolveAllDiffs}
-                >
-                  Accept All
-                </Button>
-                <Button
-                  isPrimary
-                  id="rejectAllButton"
-                  onClick={() => onResolveAllDiffs(false)}
-                >
-                  Reject All
-                </Button>
-              </div>
-            ) : null}
-            <div>
-              <IconButton
-                id="runButton"
-                onClick={() => {
-                  onSuggestChanges("fix bug and optimise the code");
-                }}
-              >
-                <PullRequest className="svg-color-stroke-primary" />
-              </IconButton>
-            </div>
           </div>
           <div
             id={

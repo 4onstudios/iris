@@ -166,7 +166,7 @@
 
 .chatbot-composer-area--has-edit-session {
     gap: 0 !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     padding-top: 0 !important;
 }
 
@@ -198,12 +198,13 @@
     flex-direction: column;
     gap: 12px;
     width: 100%;
+    position: relative;
 }
 
 .chatbot-composer-session-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 6px;
     min-width: 0;
     height: 22px;
@@ -223,12 +224,22 @@
     overflow: hidden;
 }
 
+.chatbot-composer-edit-session-actions {
+    position: absolute;
+    top: 0;
+    right: 12px;
+    transform: translateY(calc(-100% - 8px));
+    z-index: 4;
+    pointer-events: none;
+}
+
 .chatbot-edit-session-summary {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
     flex: 1;
+    max-width: 100%;
     padding: 4px 6px 4px 0;
     border: none;
     background: transparent;
@@ -295,7 +306,12 @@
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
-    padding-right: 8px;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--color-border);
+    background: linear-gradient(180deg, var(--color-bg-primary), var(--color-bg-secondary));
+    box-shadow: 0 8px 20px var(--color-shadow), inset 0 1px 0 var(--color-border-light);
+    pointer-events: auto;
 }
 
 .chatbot-edit-session-button {
@@ -305,7 +321,7 @@
     gap: 4px;
     min-width: auto;
     height: auto;
-    padding: 2px 6px;
+    padding: 4px 8px;
     border-radius: 4px;
     border: none;
     font-size: 11px;
@@ -321,6 +337,16 @@
 .chatbot-edit-session-button:hover {
     background-color: var(--vscode-button-secondaryHoverBackground, var(--color-button-secondary-hover));
     color: var(--vscode-button-secondaryForeground, var(--color-text-primary));
+}
+
+.chatbot-edit-session-button.keep {
+    background-color: var(--vscode-button-background, var(--color-button-primary));
+    color: var(--vscode-button-foreground, #ffffff);
+}
+
+.chatbot-edit-session-button.keep:hover {
+    background-color: var(--vscode-button-hoverBackground, var(--color-button-primary-hover));
+    color: var(--vscode-button-foreground, #ffffff);
 }
 
 .chatbot-edit-session-button .chatbot-edit-session-button-icon {
@@ -522,14 +548,21 @@
 }
 
 @media (max-width: 820px) {
+    .chatbot-composer-edit-session-actions {
+        position: static;
+        transform: none;
+        margin-bottom: 4px;
+        pointer-events: auto;
+    }
+
     .chatbot-composer-session-row {
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
     }
 
     .chatbot-edit-session-actions {
-        width: 100%;
+        width: fit-content;
         justify-content: flex-start;
-        margin-left: 0;
+        margin-left: auto;
     }
 
     .chatbot-edit-session-file-list {

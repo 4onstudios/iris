@@ -1,6 +1,10 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Edit, CheckMark } from "./icons";
 import "../styles/DiffViewer.css";
+
+const COLLAPSE_MIN_UNCHANGED_LINES = 7;
+const COLLAPSE_VISIBLE_EDGE_LINES = 2;
+const COLLAPSE_REVEAL_STEP = 8;
 
 /**
  * VS Code style diff viewer component
@@ -11,22 +15,37 @@ const DiffViewer = ({
   originalContent = "",
   modifiedContent = "",
   diffContent = "",
+  hunks = [],
+  revealState = {},
+  activeHunkId,
+  onRevealContext,
+  onSelectHunk,
   onAccept,
   onReject,
+  onAcceptHunk,
+  onRejectHunk,
   onClose,
   readOnly = true,
   isAccepted = false,
 }) => {
   const [viewMode, setViewMode] = useState("inline"); // "inline" or "split"
+  const activeHunkIndex = useMemo(
+    () => hunks.findIndex((hunk) => hunk.id === activeHunkId),
+    [activeHunkId, hunks],
+  );
 
   // Parse diff content into structured format
   const parsedDiff = useMemo(() => {
+    if (hunks.length > 0) {
+      return buildDisplayLinesFromHunks(hunks);
+    }
+
     if (!diffContent) {
       // If no diff provided, compute it from original and modified
       return computeDiff(originalContent, modifiedContent);
     }
     return parseDiffContent(diffContent);
-  }, [diffContent, originalContent, modifiedContent]);
+  }, [diffContent, hunks, originalContent, modifiedContent]);
 
   // Compute diff stats
   const stats = useMemo(() => {
@@ -39,14 +58,84 @@ const DiffViewer = ({
     return { added, removed };
   }, [parsedDiff]);
 
+  const visibleLines = useMemo(
+    () => collapseDiffLines(parsedDiff, revealState),
+    [parsedDiff, revealState],
+  );
+
+  const selectHunkAtIndex = (index) => {
+    if (!hunks.length) {
+      return;
+    }
+
+    const normalizedIndex = ((index % hunks.length) + hunks.length) % hunks.length;
+    onSelectHunk?.(hunks[normalizedIndex].id);
+  };
+
+  const navigateHunks = (direction) => {
+    if (!hunks.length) {
+      return;
+    }
+
+    const baseIndex = activeHunkIndex >= 0 ? activeHunkIndex : direction > 0 ? -1 : 0;
+    selectHunkAtIndex(baseIndex + direction);
+  };
+
+  const resolveActiveHunk = (action) => {
+    if (readOnly || !hunks.length) {
+      return;
+    }
+
+    const targetHunk =
+      activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
+
+    if (!targetHunk) {
+      return;
+    }
+
+    if (action === "accept") {
+      onAcceptHunk?.(targetHunk.id, targetHunk.sessionVersion);
+      return;
+    }
+
+    onRejectHunk?.(targetHunk.id, targetHunk.sessionVersion);
+  };
+
+  const handleKeyDown = (event) => {
+    if (!hunks.length) {
+      return;
+    }
+
+    if (event.key === "F7") {
+      event.preventDefault();
+      navigateHunks(event.shiftKey ? -1 : 1);
+      return;
+    }
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
+      event.preventDefault();
+      resolveActiveHunk("accept");
+      return;
+    }
+
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
+      event.preventDefault();
+      resolveActiveHunk("reject");
+      return;
+    }
+  };
+
   return (
-    <div className="diff-viewer">
-      {/* Header toolbar */}
+    <div
+      className="diff-viewer"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+    >
+      {/* Minimal tab-bar style header: just file path + stats */}
       <div className="diff-viewer-header">
         <div className="diff-viewer-title">
           <Edit className="diff-icon" width={16} height={16} />
           <span className="diff-file-path">{filePath}</span>
-          <span className="diff-badge">Changes</span>
         </div>
         <div className="diff-viewer-stats">
           {stats.added > 0 && (
@@ -56,17 +145,46 @@ const DiffViewer = ({
             <span className="stat-removed">-{stats.removed}</span>
           )}
         </div>
-        <div className="diff-viewer-controls">
-          <div className="view-mode-toggle">
+      </div>
+
+      {/* Floating badge toolbar — pinned to bottom-right, VS Code style */}
+      <div className="diff-float-toolbar">
+          {hunks.length > 0 && (
+            <span className="diff-float-badge">
+              {hunks.length} pending {hunks.length === 1 ? "change" : "changes"}
+            </span>
+          )}
+          {hunks.length > 0 && (
+            <div className="diff-float-nav">
+              <button
+                className="diff-float-nav-btn"
+                onClick={() => navigateHunks(-1)}
+                title="Previous Change (Shift+F7)"
+              >
+                Prev
+              </button>
+              <span className="diff-float-nav-pos">
+                {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
+              </span>
+              <button
+                className="diff-float-nav-btn"
+                onClick={() => navigateHunks(1)}
+                title="Next Change (F7)"
+              >
+                Next
+              </button>
+            </div>
+          )}
+          <div className="diff-float-view-toggle">
             <button
-              className={`mode-btn ${viewMode === "inline" ? "active" : ""}`}
+              className={`diff-float-mode-btn ${viewMode === "inline" ? "active" : ""}`}
               onClick={() => setViewMode("inline")}
               title="Inline View"
             >
               ≡
             </button>
             <button
-              className={`mode-btn ${viewMode === "split" ? "active" : ""}`}
+              className={`diff-float-mode-btn ${viewMode === "split" ? "active" : ""}`}
               onClick={() => setViewMode("split")}
               title="Split View"
             >
@@ -74,50 +192,49 @@ const DiffViewer = ({
             </button>
           </div>
           {!readOnly && (
-            <div className="diff-actions">
+            <div className="diff-float-actions">
               {isAccepted ? (
-                <span className="changes-accepted-badge">
-                  <CheckMark
-                    width={13}
-                    height={13}
-                    style={{ verticalAlign: "middle", marginRight: 3 }}
-                  />{" "}
-                  Changes Accepted
+                <span className="diff-float-accepted">
+                  <CheckMark width={12} height={12} style={{ verticalAlign: "middle", marginRight: 3 }} />
+                  Accepted
                 </span>
+              ) : hunks.length === 0 ? (
+                <span className="diff-float-accepted">All resolved</span>
               ) : (
                 <>
                   <button
-                    className="action-btn accept"
+                    className="diff-float-btn accept"
                     onClick={onAccept}
-                    title="Accept Changes (⌘↵)"
+                    title="Accept Remaining Changes (⌘↵)"
                   >
-                    <CheckMark
-                      width={13}
-                      height={13}
-                      style={{ verticalAlign: "middle", marginRight: 3 }}
-                    />{" "}
-                    Accept
+                    <CheckMark width={11} height={11} style={{ verticalAlign: "middle", marginRight: 3 }} />
+                    Keep All
                   </button>
                   <button
-                    className="action-btn reject"
+                    className="diff-float-btn reject"
                     onClick={onReject}
-                    title="Discard Changes (⌘⌫)"
+                    title="Discard Remaining Changes (⌘⌫)"
                   >
-                    ✗ Discard
+                    Undo All
                   </button>
                 </>
               )}
             </div>
           )}
-        </div>
       </div>
 
       {/* Diff content */}
       <div className={`diff-viewer-content ${viewMode}`}>
         {viewMode === "inline" ? (
-          <InlineDiffView lines={parsedDiff} />
+          <InlineDiffView
+            lines={visibleLines}
+            onRevealContext={onRevealContext}
+          />
         ) : (
-          <SplitDiffView lines={parsedDiff} />
+          <SplitDiffView
+            lines={visibleLines}
+            onRevealContext={onRevealContext}
+          />
         )}
       </div>
     </div>
@@ -127,17 +244,25 @@ const DiffViewer = ({
 /**
  * Inline diff view - shows additions and deletions in a single pane
  */
-const InlineDiffView = ({ lines }) => {
+const InlineDiffView = ({ lines, onRevealContext }) => {
   return (
     <div className="inline-diff">
       <div className="diff-gutter">
         {lines.map((line, index) => (
           <div key={index} className={`gutter-line ${line.type}`}>
             <span className="line-number old">
-              {line.type !== "added" ? line.oldLineNumber : ""}
+              {line.type === "collapsed"
+                ? formatCollapsedLineRange(line.oldStart, line.oldEnd)
+                : line.type !== "added"
+                ? line.oldLineNumber
+                : ""}
             </span>
             <span className="line-number new">
-              {line.type !== "removed" ? line.newLineNumber : ""}
+              {line.type === "collapsed"
+                ? formatCollapsedLineRange(line.newStart, line.newEnd)
+                : line.type !== "removed"
+                ? line.newLineNumber
+                : ""}
             </span>
           </div>
         ))}
@@ -145,14 +270,23 @@ const InlineDiffView = ({ lines }) => {
       <div className="diff-lines">
         {lines.map((line, index) => (
           <div key={index} className={`diff-line ${line.type}`}>
-            <span className="line-indicator">
-              {line.type === "added"
-                ? "+"
-                : line.type === "removed"
-                ? "-"
-                : " "}
-            </span>
-            <code className="line-content">{line.content}</code>
+            {line.type === "collapsed" ? (
+              <CollapsedContextControls
+                line={line}
+                onRevealContext={onRevealContext}
+              />
+            ) : (
+              <>
+                <span className="line-indicator">
+                  {line.type === "added"
+                    ? "+"
+                    : line.type === "removed"
+                    ? "-"
+                    : " "}
+                </span>
+                <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -163,7 +297,7 @@ const InlineDiffView = ({ lines }) => {
 /**
  * Split diff view - shows old and new side by side
  */
-const SplitDiffView = ({ lines }) => {
+const SplitDiffView = ({ lines, onRevealContext }) => {
   // Separate lines into old and new columns
   const { oldLines, newLines } = useMemo(() => {
     const old = [];
@@ -172,6 +306,12 @@ const SplitDiffView = ({ lines }) => {
     let newIdx = 0;
 
     lines.forEach((line) => {
+      if (line.type === "collapsed") {
+        old.push({ ...line, displayLine: null });
+        newL.push({ ...line, displayLine: null });
+        return;
+      }
+
       if (line.type === "removed") {
         old.push({ ...line, displayLine: ++oldIdx });
         newL.push({ type: "empty", content: "", displayLine: null });
@@ -194,8 +334,18 @@ const SplitDiffView = ({ lines }) => {
         <div className="pane-content">
           {oldLines.map((line, index) => (
             <div key={index} className={`split-line ${line.type}`}>
-              <span className="line-number">{line.displayLine || ""}</span>
-              <code className="line-content">{line.content}</code>
+              {line.type === "collapsed" ? (
+                <CollapsedContextControls
+                  line={line}
+                  onRevealContext={onRevealContext}
+                  split
+                />
+              ) : (
+                <>
+                  <span className="line-number">{line.displayLine || ""}</span>
+                  <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
+                </>
+              )}
             </div>
           ))}
         </div>
@@ -205,12 +355,46 @@ const SplitDiffView = ({ lines }) => {
         <div className="pane-content">
           {newLines.map((line, index) => (
             <div key={index} className={`split-line ${line.type}`}>
-              <span className="line-number">{line.displayLine || ""}</span>
-              <code className="line-content">{line.content}</code>
+              {line.type === "collapsed" ? (
+                <CollapsedContextControls
+                  line={line}
+                  onRevealContext={onRevealContext}
+                  split
+                />
+              ) : (
+                <>
+                  <span className="line-number">{line.displayLine || ""}</span>
+                  <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
+                </>
+              )}
             </div>
           ))}
         </div>
       </div>
+    </div>
+  );
+};
+
+const CollapsedContextControls = ({ line, onRevealContext, split = false }) => {
+  const label = `${line.hiddenLineCount} unchanged ${line.hiddenLineCount === 1 ? "line" : "lines"} hidden`;
+
+  return (
+    <div className={`collapsed-context-controls ${split ? "split" : ""}`.trim()}>
+      <button
+        type="button"
+        className={`collapsed-context-button ${split ? "split" : ""}`.trim()}
+        onClick={() => onRevealContext(line.id, "top")}
+      >
+        Show more above
+      </button>
+      <span className="collapsed-context-label">{label}</span>
+      <button
+        type="button"
+        className={`collapsed-context-button ${split ? "split" : ""}`.trim()}
+        onClick={() => onRevealContext(line.id, "bottom")}
+      >
+        Show more below
+      </button>
     </div>
   );
 };
@@ -275,6 +459,200 @@ function parseDiffContent(diffContent) {
   }
 
   return result;
+}
+
+function formatCollapsedLineRange(start, end) {
+  if (!start && !end) {
+    return "";
+  }
+
+  if (start === end || !end) {
+    return start;
+  }
+
+  return `${start}-${end}`;
+}
+
+function collapseDiffLines(lines, expandedContextBlocks) {
+  const collapsed = [];
+  let unchangedRun = [];
+  const blockCounters = {};
+
+  const flushUnchangedRun = () => {
+    if (!unchangedRun.length) {
+      return;
+    }
+
+    if (unchangedRun.length < COLLAPSE_MIN_UNCHANGED_LINES) {
+      collapsed.push(...unchangedRun);
+      unchangedRun = [];
+      return;
+    }
+
+    const sourceId = unchangedRun[0]?.hunkId || "diff";
+    const blockIndex = blockCounters[sourceId] || 0;
+    blockCounters[sourceId] = blockIndex + 1;
+    const blockId = `${sourceId}:context:${blockIndex}`;
+    const head = unchangedRun.slice(0, COLLAPSE_VISIBLE_EDGE_LINES);
+    const tail = unchangedRun.slice(-COLLAPSE_VISIBLE_EDGE_LINES);
+    const hidden = unchangedRun.slice(
+      COLLAPSE_VISIBLE_EDGE_LINES,
+      unchangedRun.length - COLLAPSE_VISIBLE_EDGE_LINES,
+    );
+    const revealState = expandedContextBlocks[blockId] || { top: 0, bottom: 0 };
+    const revealTopCount = Math.min(
+      (revealState.top || 0) * COLLAPSE_REVEAL_STEP,
+      hidden.length,
+    );
+    const revealBottomCount = Math.min(
+      (revealState.bottom || 0) * COLLAPSE_REVEAL_STEP,
+      Math.max(0, hidden.length - revealTopCount),
+    );
+    const revealedTop = hidden.slice(0, revealTopCount);
+    const revealedBottom = hidden.slice(hidden.length - revealBottomCount);
+    const remainingHidden = hidden.slice(
+      revealTopCount,
+      hidden.length - revealBottomCount,
+    );
+
+    collapsed.push(...head);
+    collapsed.push(...revealedTop);
+    if (remainingHidden.length > 0) {
+      collapsed.push({
+        type: "collapsed",
+        id: blockId,
+        hiddenLineCount: remainingHidden.length,
+        oldStart:
+          remainingHidden[0]?.oldLineNumber ?? head[head.length - 1]?.oldLineNumber,
+        oldEnd:
+          remainingHidden[remainingHidden.length - 1]?.oldLineNumber ??
+          tail[0]?.oldLineNumber,
+        newStart:
+          remainingHidden[0]?.newLineNumber ?? head[head.length - 1]?.newLineNumber,
+        newEnd:
+          remainingHidden[remainingHidden.length - 1]?.newLineNumber ??
+          tail[0]?.newLineNumber,
+        content: "",
+        segments: [],
+      });
+    }
+    collapsed.push(...revealedBottom);
+    collapsed.push(...tail);
+    unchangedRun = [];
+  };
+
+  lines.forEach((line) => {
+    if (line.type === "unchanged") {
+      unchangedRun.push(line);
+      return;
+    }
+
+    flushUnchangedRun();
+    collapsed.push(line);
+  });
+
+  flushUnchangedRun();
+  return collapsed;
+}
+
+function renderLineSegments(segments, fallbackContent = "") {
+  const safeSegments = segments?.length
+    ? segments
+    : [{ text: fallbackContent, changed: false }];
+
+  return safeSegments.map((segment, index) => (
+    <span
+      key={`${segment.text}-${index}`}
+      className={segment.changed ? "inner-change-segment" : undefined}
+    >
+      {segment.text}
+    </span>
+  ));
+}
+
+function hunkPreviewSegments(hunk) {
+  const changedLine = hunk.lines.find(
+    (line) => line.type === "added" || line.type === "removed",
+  );
+
+  if (!changedLine) {
+    return [{ text: hunk.preview || "", changed: false }];
+  }
+
+  return changedLine.segments?.length
+    ? changedLine.segments
+    : [{ text: changedLine.content, changed: changedLine.type !== "context" }];
+}
+
+function buildDisplayLinesFromHunks(hunks) {
+  const lines = [];
+
+  hunks.forEach((hunk) => {
+    let oldLineNum = hunk.oldStart;
+    let newLineNum = hunk.newStart;
+
+    lines.push({
+      type: "header",
+      content: hunk.header,
+      hunkId: hunk.id,
+      segments: [{ text: hunk.header, changed: false }],
+      oldLineNumber: null,
+      newLineNumber: null,
+    });
+
+    hunk.lines.forEach((line) => {
+      if (line.type === "added") {
+        lines.push({
+          type: "added",
+          content: line.content,
+          hunkId: hunk.id,
+          segments: line.segments,
+          oldLineNumber: null,
+          newLineNumber: newLineNum,
+        });
+        newLineNum += 1;
+        return;
+      }
+
+      if (line.type === "removed") {
+        lines.push({
+          type: "removed",
+          content: line.content,
+          hunkId: hunk.id,
+          segments: line.segments,
+          oldLineNumber: oldLineNum,
+          newLineNumber: null,
+        });
+        oldLineNum += 1;
+        return;
+      }
+
+      if (line.type === "meta") {
+        lines.push({
+          type: "meta",
+          content: line.content,
+          hunkId: hunk.id,
+          segments: line.segments,
+          oldLineNumber: null,
+          newLineNumber: null,
+        });
+        return;
+      }
+
+      lines.push({
+        type: "unchanged",
+        content: line.content,
+        hunkId: hunk.id,
+        segments: line.segments,
+        oldLineNumber: oldLineNum,
+        newLineNumber: newLineNum,
+      });
+      oldLineNum += 1;
+      newLineNum += 1;
+    });
+  });
+
+  return lines;
 }
 
 /**
