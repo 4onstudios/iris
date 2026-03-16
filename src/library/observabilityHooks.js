@@ -14,7 +14,7 @@ export const useFileTracking = () => {
     });
 
     // Index file in knowledge graph
-    if (file.content) {
+    if (file.content != null) {
       knowledgeGraph.indexFile({
         path: file.path,
         name: file.name,

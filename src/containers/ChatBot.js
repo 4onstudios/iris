@@ -1760,7 +1760,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             console.group(`📄 Processing: ${file.name}`);
 
             // If file already has content, use it
-            if (file.content) {
+            if (file.content != null) {
               console.log("✅ Already has content");
               filesWithContent.push({
                 name: file.name,
@@ -1873,7 +1873,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           );
 
           for (const file of filesInContext) {
-            if (file.content) {
+            if (file.content != null) {
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
