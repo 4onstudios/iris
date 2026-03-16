@@ -228,7 +228,6 @@ const buildContextFilePayload = async (fileObject, baseFile) => {
       ...contextFile,
       content: null,
       skippedReason,
-      error: skippedReason,
     };
   }
 
