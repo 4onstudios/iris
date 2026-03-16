@@ -433,34 +433,45 @@ const ChatMessage = ({
         : responseCopyStatus === "error"
         ? COPY_BUTTON_ERROR_LABEL
         : "Copy";
+    const canRetry = typeof onRegenerateResponse === "function";
+    const canCopyResponse = typeof children === "string" && children.length > 0;
 
-    if (!isUserSubmitted && isComplete && isLastMessage) {
+    if (
+      !isUserSubmitted &&
+      isComplete &&
+      isLastMessage &&
+      (canRetry || canCopyResponse)
+    ) {
       return (
         <div className="chat-message-actions">
-          <button
-            className="chat-message-action-button"
-            type="button"
-            onClick={onRegenerateResponse}
-            title="Retry"
-            aria-label="Retry"
-          >
-            <Refresh width={14} height={14} />
-          </button>
-          <button
-            className={`chat-message-action-button ${
-              responseCopyStatus === "success"
-                ? "active"
-                : responseCopyStatus === "error"
-                ? "error"
-                : ""
-            }`.trim()}
-            type="button"
-            onClick={handleCopyResponse}
-            title={copyButtonLabel}
-            aria-label={copyButtonLabel}
-          >
-            <Files width={14} height={14} />
-          </button>
+          {canRetry ? (
+            <button
+              className="chat-message-action-button"
+              type="button"
+              onClick={onRegenerateResponse}
+              title="Retry"
+              aria-label="Retry"
+            >
+              <Refresh width={14} height={14} />
+            </button>
+          ) : null}
+          {canCopyResponse ? (
+            <button
+              className={`chat-message-action-button ${
+                responseCopyStatus === "success"
+                  ? "active"
+                  : responseCopyStatus === "error"
+                  ? "error"
+                  : ""
+              }`.trim()}
+              type="button"
+              onClick={handleCopyResponse}
+              title={copyButtonLabel}
+              aria-label={copyButtonLabel}
+            >
+              <Files width={14} height={14} />
+            </button>
+          ) : null}
         </div>
       );
     }
