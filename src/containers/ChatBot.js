@@ -2300,7 +2300,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         );
       }
 
-      filesToAdd.forEach(handleAddFile);
+      setFilesInContext((prev) => {
+        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
+        const nextFiles = [...prev];
+
+        filesToAdd.forEach((file) => {
+          if (!file?.path || !file?.name) {
+            return;
+          }
+
+          const incoming = file.id
+            ? file
+            : { ...file, id: getContextFileId(file) };
+          const incomingId = incoming.id;
+
+          if (existingIds.has(incomingId)) {
+            return;
+          }
+
+          existingIds.add(incomingId);
+          nextFiles.push(incoming);
+        });
+
+        return nextFiles.length === prev.length ? prev : nextFiles;
+      });
     } catch (error) {
       if (error?.name === "AbortError") {
         return;
@@ -2308,7 +2331,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
       console.error("Failed to pick files for context:", error);
     }
-  }, [handleAddFile]);
+  }, []);
 
   const handleQuickAddContext = useCallback(() => {
     if (!currentFile?.path) {

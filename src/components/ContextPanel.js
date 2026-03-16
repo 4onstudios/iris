@@ -102,6 +102,10 @@ const ContextPanel = ({
       for (let i = 0; i < items.length; i++) {
         if (items[i].type.indexOf("image") !== -1) {
           const blob = items[i].getAsFile();
+          if (!blob) {
+            continue;
+          }
+
           const imageFile = {
             name: `pasted-image-${Date.now()}.png`,
             path: trackBlobUrl(URL.createObjectURL(blob)),

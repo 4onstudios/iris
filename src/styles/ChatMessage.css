@@ -43,6 +43,9 @@
     font-weight: 400;
     font-size: var(--app-chat-font-size);
     line-height: 1.5;
+}
+
+.aiResponse .messageContent {
     color: var(--color-text-primary);
 }
 
