@@ -188,7 +188,7 @@
   filter: blur(2px);
 }
 
-/* Status Bar */
+/* ── VS Code-style status bar ── */
 .editor-status-bar {
   position: absolute;
   bottom: 0;
@@ -196,82 +196,87 @@
   right: 0;
   display: flex;
   justify-content: space-between;
-  align-items: center;
-  padding: 4px 12px;
+  align-items: stretch;
+  height: 22px;
   background-color: var(--color-bg-tertiary);
   border-top: 1px solid var(--color-border);
-  font-size: var(--app-ui-small-font-size);
+  font-size: 12px;
   color: var(--color-text-secondary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  min-height: 26px;
   z-index: 10;
+  overflow: hidden;
 }
 
 .status-bar-left,
 .status-bar-right {
   display: flex;
-  gap: 12px;
-  align-items: center;
-
+  align-items: stretch;
 }
 
 .status-item {
-  padding: 2px 6px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
   cursor: default;
+  white-space: nowrap;
+  line-height: 22px;
+}
+
+.status-item + .status-item {
+  border-left: 1px solid var(--color-border);
 }
 
 .language-selector,
 .ruler-toggle {
   cursor: pointer;
-  padding: 4px 10px;
-  border-radius: 4px;
-  transition: all 0.15s ease;
-  font-weight: 500;
+  transition: background 0.1s, color 0.1s;
 }
 
 .language-selector:hover,
 .ruler-toggle:hover {
-  background-color: var(--color-bg-hover);
+  background-color: rgba(255, 255, 255, 0.08);
   color: var(--color-text-primary);
-  transform: translateY(-1px);
 }
 
 .language-dropdown-menu {
   position: absolute;
-  bottom: 32px;
-  right: 120px;
+  bottom: 22px;
+  right: 0;
   background-color: var(--color-bg-secondary);
   border: 1px solid var(--color-border);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  border-radius: 4px;
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.35);
   z-index: 1000;
-  min-width: 250px;
-  max-height: 400px;
+  min-width: 220px;
+  max-height: 320px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
 .language-dropdown-header {
-  padding: 12px 16px;
+  padding: 6px 12px;
+  font-size: 11px;
   font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-primary);
-  font-size: var(--app-ui-body-font-size);
+  color: var(--color-text-tertiary);
 }
 
 .language-dropdown-list {
   overflow-y: auto;
-  max-height: 360px;
+  max-height: 280px;
 }
 
 .language-dropdown-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 16px;
+  padding: 5px 12px;
   cursor: pointer;
-  transition: background-color 0.15s;
+  font-size: 12px;
+  transition: background-color 0.1s;
   color: var(--color-text-primary);
 }
 
@@ -280,18 +285,15 @@
 }
 
 .language-dropdown-item.active {
-  background-color: var(--color-primary-alpha);
   color: var(--color-primary);
 }
 
 .language-name {
-  font-size: var(--app-ui-body-font-size);
+  font-size: 12px;
 }
 
 .language-checkmark {
-  font-size: var(--app-ui-medium-font-size);
   color: var(--color-primary);
-  font-weight: bold;
 }
 
 /* File Viewer (Images, Videos, PDFs) */

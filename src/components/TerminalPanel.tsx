@@ -13,6 +13,7 @@ import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
+import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem } from "../library/tauri";
 import { Folder, Warning, Zap, Edit } from "./icons";
 import "xterm/css/xterm.css";
@@ -23,8 +24,57 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
+// Read theme synchronously from the DOM so it can be applied before first paint.
+const getXtermTheme = () => {
+  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  return isDark ? {
+    background: "#1e1e1e",
+    foreground: "#d4d4d4",
+    cursor: "#ffffff",
+    selectionBackground: "#264f78",
+    black: "#000000",
+    red: "#cd3131",
+    green: "#0dbc79",
+    yellow: "#e5e510",
+    blue: "#2472c8",
+    magenta: "#bc3fbc",
+    cyan: "#11a8cd",
+    white: "#e5e5e5",
+    brightBlack: "#666666",
+    brightRed: "#f14c4c",
+    brightGreen: "#23d18b",
+    brightYellow: "#f5f543",
+    brightBlue: "#3b8eea",
+    brightMagenta: "#d670d6",
+    brightCyan: "#29b8db",
+    brightWhite: "#e5e5e5",
+  } : {
+    background: "#f3f3f3",
+    foreground: "#1e1e1e",
+    cursor: "#1e1e1e",
+    selectionBackground: "rgba(173, 214, 255, 0.5)",
+    black: "#000000",
+    red: "#cd3131",
+    green: "#16825d",
+    yellow: "#795e26",
+    blue: "#0451a5",
+    magenta: "#af00db",
+    cyan: "#0070c1",
+    white: "#555555",
+    brightBlack: "#666666",
+    brightRed: "#cd3131",
+    brightGreen: "#16825d",
+    brightYellow: "#795e26",
+    brightBlue: "#0451a5",
+    brightMagenta: "#af00db",
+    brightCyan: "#0070c1",
+    brightWhite: "#000000",
+  };
+};
+
 const TerminalPanel = forwardRef<any, any>(
   ({ isOpen = false, onClose = undefined, onToggle = undefined }, ref) => {
+  const { mode: themeMode } = useTheme();
   const [history, setHistory] = useState([]);
   const [currentInput, setCurrentInput] = useState("");
   const [commandHistory, setCommandHistory] = useState([]);
@@ -577,33 +627,12 @@ const TerminalPanel = forwardRef<any, any>(
     }
     terminalCreationLocks.set(sessionKey, true);
 
-    // Initialize xterm.js
+    // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
       fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
-      theme: {
-        background: "#1e1e1e",
-        foreground: "#d4d4d4",
-        cursor: "#ffffff",
-        selectionBackground: "#264f78",
-        black: "#000000",
-        red: "#cd3131",
-        green: "#0dbc79",
-        yellow: "#e5e510",
-        blue: "#2472c8",
-        magenta: "#bc3fbc",
-        cyan: "#11a8cd",
-        white: "#e5e5e5",
-        brightBlack: "#666666",
-        brightRed: "#f14c4c",
-        brightGreen: "#23d18b",
-        brightYellow: "#f5f543",
-        brightBlue: "#3b8eea",
-        brightMagenta: "#d670d6",
-        brightCyan: "#29b8db",
-        brightWhite: "#e5e5e5",
-      },
+      theme: getXtermTheme(),
       allowProposedApi: true,
     });
 
@@ -790,6 +819,13 @@ const TerminalPanel = forwardRef<any, any>(
       inputRef.current.focus();
     }
   }, [isOpen, useRealTerminal]);
+
+  // Update xterm theme when the user switches themes while the terminal is open.
+  useEffect(() => {
+    if (xtermRef.current) {
+      xtermRef.current.options.theme = getXtermTheme();
+    }
+  }, [themeMode]);
 
   const executeCommand = (command) => {
     if (!command.trim()) return;

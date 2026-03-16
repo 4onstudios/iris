@@ -206,6 +206,13 @@
   padding: 10px;
   overflow: hidden;
   min-height: 0;
+  /* Match xterm canvas background before it paints — VS Code approach */
+  background: var(--terminal-bg);
+}
+
+/* Let the container div hold the background; xterm viewport sits on top */
+.terminal-xterm .xterm-viewport {
+  background-color: transparent !important;
 }
 
 .terminal-cursor {
@@ -216,8 +223,8 @@
   animation: blink 1s step-start infinite;
 }
 
-/* Dark Mode Variables */
-body.dark-mode {
+/* Dark theme variables */
+[data-theme="dark"] {
   --terminal-bg: #1e1e1e;
   --terminal-header-bg: #252526;
   --terminal-text: #cccccc;
@@ -236,20 +243,20 @@ body.dark-mode {
   --terminal-selection: rgba(51, 153, 255, 0.3);
 }
 
-/* Light Mode Variables */
-body.light-mode {
-  --terminal-bg: #ffffff;
-  --terminal-header-bg: #f5f5f5;
-  --terminal-text: #333333;
-  --terminal-tab-text: #666666;
-  --terminal-tab-hover: #e8e8e8;
-  --terminal-border: #e0e0e0;
+/* Light theme variables */
+[data-theme="light"] {
+  --terminal-bg: #f3f3f3;
+  --terminal-header-bg: #ebebeb;
+  --terminal-text: #1e1e1e;
+  --terminal-tab-text: #5a5a5a;
+  --terminal-tab-hover: #e0e0e0;
+  --terminal-border: #d0d0d0;
   --terminal-command: #0070c1;
   --terminal-error: #cd3131;
   --terminal-success: #16825d;
   --terminal-system: #af00db;
   --terminal-prompt: #0451a5;
-  --terminal-cursor: #333333;
+  --terminal-cursor: #1e1e1e;
   --terminal-placeholder: #999999;
   --terminal-scrollbar: #d0d0d0;
   --terminal-scrollbar-hover: #b0b0b0;

@@ -103,6 +103,16 @@
   background: var(--color-primary);
 }
 
+/* VS Code layout: editor + terminal stacked, sidebar and chat are siblings */
+.editor-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .editor-container {
   --split-divider-width: 6px;
   --split-divider-hit-slop: 6px;

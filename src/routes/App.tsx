@@ -3332,6 +3332,7 @@ const App = (props) => {
                   </ResizablePanel>
                 )}
 
+                <div className="editor-column">
                 <div
                   className={`editor-container${
                     isSplitView ? " split-view" : ""
@@ -3579,6 +3580,49 @@ const App = (props) => {
                   )}
                 </div>
 
+                {/* Terminal Panel — scoped under editor only, VS Code style */}
+                {isTerminalOpen && (
+                  <div
+                    className="terminal-container"
+                    style={{ height: `${terminalHeight}px` }}
+                  >
+                    <div
+                      className="terminal-resize-handle"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const startY = e.clientY;
+                        const startHeight = terminalHeight;
+
+                        const handleMouseMove = (e) => {
+                          const deltaY = startY - e.clientY;
+                          const newHeight = Math.min(
+                            Math.max(startHeight + deltaY, 100),
+                            600,
+                          );
+                          setTerminalHeight(newHeight);
+                        };
+
+                        const handleMouseUp = () => {
+                          document.removeEventListener("mousemove", handleMouseMove);
+                          document.removeEventListener("mouseup", handleMouseUp);
+                        };
+
+                        document.addEventListener("mousemove", handleMouseMove);
+                        document.addEventListener("mouseup", handleMouseUp);
+                      }}
+                    />
+                    <Suspense fallback={<div className="terminal-panel-loading" />}>
+                      <LazyTerminalPanel
+                        ref={terminalRef}
+                        isOpen={isTerminalOpen}
+                        onClose={() => setIsTerminalOpen(false)}
+                        onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                      />
+                    </Suspense>
+                  </div>
+                )}
+                </div>{/* end editor-column */}
+
                 {/* Conditionally render ChatBot */}
                 {isChatBotVisible && (
                   <ResizablePanel
@@ -3603,50 +3647,7 @@ const App = (props) => {
                 )}
               </div>
 
-              {/* Terminal Panel at Bottom */}
-              {isTerminalOpen && (
-                <div
-                  className="terminal-container"
-                  style={{ height: `${terminalHeight}px` }}
-                >
-                  <div
-                    className="terminal-resize-handle"
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      const startY = e.clientY;
-                      const startHeight = terminalHeight;
 
-                      const handleMouseMove = (e) => {
-                        const deltaY = startY - e.clientY;
-                        const newHeight = Math.min(
-                          Math.max(startHeight + deltaY, 100),
-                          600,
-                        );
-                        setTerminalHeight(newHeight);
-                      };
-
-                      const handleMouseUp = () => {
-                        document.removeEventListener(
-                          "mousemove",
-                          handleMouseMove,
-                        );
-                        document.removeEventListener("mouseup", handleMouseUp);
-                      };
-
-                      document.addEventListener("mousemove", handleMouseMove);
-                      document.addEventListener("mouseup", handleMouseUp);
-                    }}
-                  />
-                  <Suspense fallback={<div className="terminal-panel-loading" />}>
-                    <LazyTerminalPanel
-                      ref={terminalRef}
-                      isOpen={isTerminalOpen}
-                      onClose={() => setIsTerminalOpen(false)}
-                      onToggle={() => setIsTerminalOpen((prev) => !prev)}
-                    />
-                  </Suspense>
-                </div>
-              )}
             </div>
 
             {/* Observability Dashboard */}
