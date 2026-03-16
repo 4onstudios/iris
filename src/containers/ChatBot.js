@@ -218,14 +218,17 @@ const buildContextFilePayload = async (fileObject, baseFile) => {
   }
 
   if (!canInlineContextFile(fileObject)) {
+    const skippedReason =
+      typeof fileObject.size === "number" &&
+      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+        ? "File exceeds inline context size limit"
+        : "File type is not supported for inline context";
+
     return {
       ...contextFile,
       content: null,
-      skippedReason:
-        typeof fileObject.size === "number" &&
-        fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
-          ? "File exceeds inline context size limit"
-          : "File type is not supported for inline context",
+      skippedReason,
+      error: skippedReason,
     };
   }
 
