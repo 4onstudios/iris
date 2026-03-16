@@ -304,7 +304,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     ) {
       const fileChangesMap = new Map();
       lastMessage.toolResults.forEach(({ name, result }) => {
-        if ((name === "edit_file" || name === "write_file") && result?.diff) {
+        const isFileEditTool =
+          name === "editFile" ||
+          name === "writeFile" ||
+          name === "edit_file" ||
+          name === "write_file";
+
+        if (isFileEditTool && result?.diff) {
           const filePath = result.filePath || result.path;
           if (filePath) {
             fileChangesMap.set(filePath, {

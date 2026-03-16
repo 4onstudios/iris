@@ -178,6 +178,12 @@
     background: var(--color-bg-selected);
 }
 
+.chat-message-action-button.error {
+    color: var(--color-error);
+    border-color: var(--color-error);
+    background: var(--color-bg-selected);
+}
+
 .chat-message-action-button svg {
     width: 14px;
     height: 14px;
@@ -452,6 +458,12 @@
     background-color: var(--color-bg-selected);
     border-color: var(--color-primary);
     color: var(--color-primary);
+}
+
+.copy-code-btn.error {
+    background-color: var(--color-bg-selected);
+    border-color: var(--color-error);
+    color: var(--color-error);
 }
 
 .code-block-container .codeBlock {

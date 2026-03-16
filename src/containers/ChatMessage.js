@@ -49,6 +49,7 @@ export const globalOpenedDiffs = getGlobalOpenedDiffs();
 
 const COPY_BUTTON_LABEL = "Copy";
 const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
+const COPY_BUTTON_ERROR_LABEL = "Copy failed";
 
 const ChatMessage = ({
   isLoading,
@@ -62,8 +63,8 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
-  const [isCopied, setIsCopied] = useState(false);
-  const [copiedCodeBlocks, setCopiedCodeBlocks] = useState({});
+  const [responseCopyStatus, setResponseCopyStatus] = useState("idle");
+  const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState({});
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
   const copyButtonTimeoutsRef = useRef(new Map());
@@ -195,36 +196,46 @@ const ChatMessage = ({
 
   const handleCopyCodeBlock = useCallback(async (blockId, text) => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+    const existingTimeoutId = copyButtonTimeouts.get(blockId);
+
+    if (existingTimeoutId) {
+      window.clearTimeout(existingTimeoutId);
+    }
 
     try {
-      await clipboard.writeText(text);
-      const existingTimeoutId = copyButtonTimeouts.get(blockId);
-      if (existingTimeoutId) {
-        window.clearTimeout(existingTimeoutId);
+      const didCopy = await clipboard.writeText(text);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
       }
 
-      setCopiedCodeBlocks((prev) => ({
+      setCodeBlockCopyStatus((prev) => ({
         ...prev,
-        [blockId]: true,
+        [blockId]: "success",
       }));
-
-      const timeoutId = window.setTimeout(() => {
-        setCopiedCodeBlocks((prev) => {
-          if (!prev[blockId]) {
-            return prev;
-          }
-
-          const next = { ...prev };
-          delete next[blockId];
-          return next;
-        });
-        copyButtonTimeouts.delete(blockId);
-      }, 1000);
-
-      copyButtonTimeouts.set(blockId, timeoutId);
     } catch (error) {
       console.error("Failed to copy code block:", error);
+
+      setCodeBlockCopyStatus((prev) => ({
+        ...prev,
+        [blockId]: "error",
+      }));
     }
+
+    const timeoutId = window.setTimeout(() => {
+      setCodeBlockCopyStatus((prev) => {
+        if (!prev[blockId]) {
+          return prev;
+        }
+
+        const next = { ...prev };
+        delete next[blockId];
+        return next;
+      });
+      copyButtonTimeouts.delete(blockId);
+    }, 1200);
+
+    copyButtonTimeouts.set(blockId, timeoutId);
   }, []);
 
   const renderMessage = () => {
@@ -287,6 +298,13 @@ const ChatMessage = ({
                   /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
                   "",
                 );
+                const copyStatus = codeBlockCopyStatus[blockId];
+                const copyLabel =
+                  copyStatus === "success"
+                    ? COPY_BUTTON_SUCCESS_LABEL
+                    : copyStatus === "error"
+                    ? COPY_BUTTON_ERROR_LABEL
+                    : COPY_BUTTON_LABEL;
 
                 return (
                   <div className="code-block-container">
@@ -312,25 +330,21 @@ const ChatMessage = ({
                       )}
                       <button
                         className={`copy-code-btn ${
-                          copiedCodeBlocks[blockId] ? "active" : ""
+                          copyStatus === "success"
+                            ? "active"
+                            : copyStatus === "error"
+                            ? "error"
+                            : ""
                         }`.trim()}
                         onClick={() =>
                           handleCopyCodeBlock(blockId, cleanCode || codeString)
                         }
-                        title={
-                          copiedCodeBlocks[blockId]
-                            ? COPY_BUTTON_SUCCESS_LABEL
-                            : "Copy code"
-                        }
+                        title={copyStatus === "idle" ? "Copy code" : copyLabel}
                         aria-label={
-                          copiedCodeBlocks[blockId]
-                            ? COPY_BUTTON_SUCCESS_LABEL
-                            : "Copy code"
+                          copyStatus === "idle" ? "Copy code" : copyLabel
                         }
                       >
-                        {copiedCodeBlocks[blockId]
-                          ? COPY_BUTTON_SUCCESS_LABEL
-                          : COPY_BUTTON_LABEL}
+                        {copyLabel}
                       </button>
                     </div>
                     <SyntaxHighlighter
@@ -390,24 +404,37 @@ const ChatMessage = ({
       return;
     }
 
-    try {
-      await clipboard.writeText(children);
+    if (copyResponseTimeoutRef.current) {
+      window.clearTimeout(copyResponseTimeoutRef.current);
+    }
 
-      if (copyResponseTimeoutRef.current) {
-        window.clearTimeout(copyResponseTimeoutRef.current);
+    try {
+      const didCopy = await clipboard.writeText(children);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
       }
 
-      setIsCopied(true);
-      copyResponseTimeoutRef.current = window.setTimeout(() => {
-        setIsCopied(false);
-        copyResponseTimeoutRef.current = null;
-      }, 1200);
+      setResponseCopyStatus("success");
     } catch (error) {
       console.error("Failed to copy response:", error);
+      setResponseCopyStatus("error");
     }
+
+    copyResponseTimeoutRef.current = window.setTimeout(() => {
+      setResponseCopyStatus("idle");
+      copyResponseTimeoutRef.current = null;
+    }, 1200);
   }, [children]);
 
   const renderMessageActions = () => {
+    const copyButtonLabel =
+      responseCopyStatus === "success"
+        ? "Copied"
+        : responseCopyStatus === "error"
+        ? COPY_BUTTON_ERROR_LABEL
+        : "Copy";
+
     if (!isUserSubmitted && isComplete && isLastMessage) {
       return (
         <div className="chat-message-actions">
@@ -422,12 +449,16 @@ const ChatMessage = ({
           </button>
           <button
             className={`chat-message-action-button ${
-              isCopied ? "active" : ""
+              responseCopyStatus === "success"
+                ? "active"
+                : responseCopyStatus === "error"
+                ? "error"
+                : ""
             }`.trim()}
             type="button"
             onClick={handleCopyResponse}
-            title={isCopied ? "Copied" : "Copy"}
-            aria-label={isCopied ? "Copied" : "Copy"}
+            title={copyButtonLabel}
+            aria-label={copyButtonLabel}
           >
             <Files width={14} height={14} />
           </button>

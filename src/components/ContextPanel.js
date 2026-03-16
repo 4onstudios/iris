@@ -201,7 +201,11 @@ const ContextPanel = ({
       }`.trim()}
     >
       {!hideToggle && (
-        <button className="context-panel-toggle" onClick={handleToggleExpanded}>
+        <button
+          className="context-panel-toggle"
+          type="button"
+          onClick={handleToggleExpanded}
+        >
           <div className="context-panel-header">
             {isGlobalDragging && !resolvedExpanded && (
               <div className="drag-indicator">
@@ -297,6 +301,7 @@ const ContextPanel = ({
               {currentFile && (
                 <button
                   className="add-current-file-btn"
+                  type="button"
                   onClick={() => onAddFile(currentFile)}
                   style={{
                     marginTop: "8px",
@@ -391,6 +396,7 @@ const ContextPanel = ({
                     </span>
                     <button
                       className="remove-file-btn"
+                      type="button"
                       onClick={() => onRemoveFile(index)}
                       title="Remove from context"
                       aria-label="Remove from context"
@@ -417,7 +423,11 @@ const ContextPanel = ({
           )}
 
           <div className="context-actions">
-            <button className="add-context-btn" onClick={handleAddAllMainFiles}>
+            <button
+              className="add-context-btn"
+              type="button"
+              onClick={handleAddAllMainFiles}
+            >
               <svg
                 width="14"
                 height="14"
