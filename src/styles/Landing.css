@@ -6,7 +6,7 @@
 #landing {
   position: absolute;
   /* background-color: #373751; */
-  background-image: url("~/public/images/cyberpunk_background.png");
+  background-image: url("~/public/images/cyberpunk_background.jpg");
   background-position-y: center;
   background-size: 100% auto;
   height: 100%;

@@ -1,0 +1,733 @@
+import express from "express";
+import type { Request, Response } from "express";
+import { createCodingAgent } from "../src/agent/index";
+import fs from "fs/promises";
+import path from "path";
+import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils";
+import {
+  getEnvironmentSnapshot,
+  formatSnapshotAsMarkdown,
+} from "../src/agent/utils/environmentSnapshot";
+
+const router = express.Router();
+
+type ChatRole = "user" | "assistant" | "system" | "tool";
+
+type ConversationMessage = {
+  role: ChatRole;
+  content: string;
+};
+
+type ContextSummaryItem = {
+  id: string;
+  preview: string;
+};
+
+type ContextFile = {
+  id?: string;
+  name: string;
+  path: string;
+  content?: string;
+  skippedReason?: string;
+  error?: string;
+};
+
+type WorkspaceTreeNode = {
+  name: string;
+  type: "directory" | "folder" | "file";
+  path?: string;
+  children?: WorkspaceTreeNode[];
+};
+
+type AgentChatRequestBody = {
+  message?: string;
+  conversationHistory?: ConversationMessage[];
+  modelId?: string;
+  filesInContext?: ContextFile[];
+  workspaceRoot?: string;
+  workspaceStructure?: WorkspaceTreeNode;
+  isTauri?: boolean;
+  contextSummary?: ContextSummaryItem[];
+  maxSteps?: number;
+};
+
+type CommandConfirmationRequestBody = {
+  confirmationId?: string;
+  approved?: boolean;
+  toolArgs?: Record<string, unknown>;
+};
+
+type ReadFileRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+};
+
+type AgentStepContentItem = {
+  type?: string;
+  toolName?: string;
+  toolCallId?: string;
+  args?: Record<string, unknown>;
+  input?: Record<string, unknown>;
+  result?: unknown;
+  output?: unknown;
+  content?: unknown;
+  data?: unknown;
+};
+
+type AgentToolCall = {
+  toolName?: string;
+  args?: Record<string, unknown>;
+  result?: unknown;
+};
+
+type AgentStep = {
+  content?: AgentStepContentItem[];
+  toolCalls?: AgentToolCall[];
+};
+
+type AgentGenerateResult = {
+  text?: string;
+  steps?: AgentStep[];
+  toolCalls?: AgentToolCall[];
+};
+
+type GeneratedAgent = {
+  generate: (
+    prompt: string,
+    options?: Record<string, unknown>,
+  ) => Promise<AgentGenerateResult>;
+};
+
+type ExecutedToolResult = {
+  name: string;
+  args: Record<string, unknown>;
+  result: any;
+};
+
+// Cache environment snapshots per workspace to avoid regenerating
+const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmentSnapshot>>>();
+
+// Cache agent instances keyed by "modelId:workspacePath" to avoid repeating
+// filesystem I/O (skills enumeration, workspace.init) on every request.
+const agentCache = new Map<string, GeneratedAgent>();
+
+async function getOrCreateAgent(modelId: string, workspacePath: string) {
+  const key = `${modelId}:${workspacePath}`;
+  if (agentCache.has(key)) {
+    return agentCache.get(key);
+  }
+  const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
+  agentCache.set(key, agent);
+  return agent;
+}
+
+/**
+ * Format directory tree for display
+ */
+function formatDirectoryTree(
+  tree: WorkspaceTreeNode | undefined,
+  prefix = "",
+  isLast = true,
+): string {
+  if (!tree) return "";
+
+  let result = "";
+  const connector = isLast ? "└── " : "├── ";
+  const extension = isLast ? "    " : "│   ";
+
+  result += prefix + connector + tree.name;
+  if (tree.type === "directory") {
+    result += "/";
+  }
+  result += "\n";
+
+  if (tree.children && tree.children.length > 0) {
+    // Sort: directories first, then files
+    const sorted = [...tree.children].sort((a, b) => {
+      if (a.type === b.type) return a.name.localeCompare(b.name);
+      return a.type === "directory" ? -1 : 1;
+    });
+
+    sorted.forEach((child, index) => {
+      const childIsLast = index === sorted.length - 1;
+      result += formatDirectoryTree(child, prefix + extension, childIsLast);
+    });
+  }
+
+  return result;
+}
+
+// POST /api/agent/chat - Send a message to the agent
+router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Response) => {
+  console.log("🔍 === REQUEST RECEIVED ===");
+  console.log("Body keys:", Object.keys(req.body));
+  console.log("Message:", req.body.message?.substring(0, 100));
+  console.log("FilesInContext:", req.body.filesInContext);
+
+  // Set longer timeout for this specific route (5 minutes)
+  req.setTimeout(5 * 60 * 1000);
+  res.setTimeout(5 * 60 * 1000);
+
+  try {
+    const {
+      message,
+      conversationHistory,
+      modelId = "gpt-4o",
+      filesInContext,
+      workspaceRoot,
+      workspaceStructure,
+      isTauri,
+      contextSummary, // Accumulated context from previous interactions
+    } = req.body;
+
+    console.log("📨 Request:", {
+      messageLength: message?.length,
+      hasHistory: !!conversationHistory,
+      historyLength: conversationHistory?.length || 0,
+      isTauri,
+    });
+
+    // Build messages array - use history if available
+    let messages = conversationHistory || [{ role: "user", content: message }];
+
+    // If Tauri mode, add note about tool execution
+    if (isTauri) {
+      console.log("🖥️ Tauri mode - tools will be executed in frontend");
+    }
+
+    if (!message) {
+      return res.status(400).json({ error: "Message is required" });
+    }
+
+    // Use provided workspace root or default to current directory
+    const workspacePath = workspaceRoot || process.cwd();
+
+    // Detect if this is a web-based workspace (virtual path)
+    const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+    // Generate environment snapshot for first message (non-web workspaces only)
+    let envSnapshotMarkdown = "";
+    const isFirstMessage =
+      !conversationHistory || conversationHistory.length <= 1;
+
+    if (!isWebWorkspace && isFirstMessage) {
+      console.log("📸 Generating environment snapshot for first message...");
+      try {
+        // Check cache first
+        const cacheKey = workspacePath;
+        let snapshot = envSnapshotCache.get(cacheKey);
+
+        if (!snapshot) {
+          snapshot = await getEnvironmentSnapshot(workspacePath);
+          // Cache for 5 minutes
+          envSnapshotCache.set(cacheKey, snapshot);
+          setTimeout(() => envSnapshotCache.delete(cacheKey), 5 * 60 * 1000);
+        }
+
+        envSnapshotMarkdown = formatSnapshotAsMarkdown(snapshot);
+        console.log("✅ Environment snapshot generated");
+      } catch (error) {
+        const err = error as Error;
+        console.warn(
+          "⚠️ Failed to generate environment snapshot:",
+          err.message,
+        );
+        // Continue without snapshot
+      }
+    }
+
+    // Get or create agent for this model/workspace combination
+    const agent = await getOrCreateAgent(modelId, workspacePath);
+
+    // Build context from files
+    let contextInfo = `
+
+**WORKSPACE INFORMATION:**`;
+
+    if (isWebWorkspace) {
+      contextInfo += `
+- **Environment:** Web Browser (File System Access API)
+- **Workspace Name:** ${workspacePath.split("/").pop()}`;
+
+      // Include workspace structure if provided
+      if (workspaceStructure) {
+        contextInfo += `
+- **Project Structure:**\n\`\`\`
+${formatDirectoryTree(workspaceStructure)}
+\`\`\``;
+      }
+
+      contextInfo += `
+- **IMPORTANT:** 
+  1. The project structure is shown above - you can see all files and folders
+  2. To read file contents, ask the user or use the context provided
+  3. File paths are relative to the workspace root (e.g., 'src/index.js')
+  4. After analyzing available information, ANSWER the user's question directly
+  5. DO NOT ask "What would you like to do next?" - provide useful information`;
+    } else {
+      contextInfo += `
+- **Root Path:** ${workspacePath}
+- **CRITICAL:** When using getWorkspaceInfo tool, you MUST use workspacePath: "${workspacePath}"
+- **Instructions:**
+  1. When calling getWorkspaceInfo, use: { "workspacePath": "${workspacePath}", "includeTree": true }
+  2. All file paths should be relative to: ${workspacePath}
+  3. Use relative paths (e.g., 'src/index.js') with file tools`;
+
+      // Add environment snapshot if this is the first message
+      if (envSnapshotMarkdown) {
+        contextInfo += `
+
+${envSnapshotMarkdown}`;
+      }
+    }
+
+    // Add accumulated context summary if available
+    if (contextSummary && contextSummary.length > 0) {
+      contextInfo += `
+
+**ACCUMULATED KNOWLEDGE (from previous interactions):**
+_You have discovered the following in earlier interactions. Use this to avoid repeating searches._
+
+`;
+      for (const ctx of contextSummary.slice(-10)) {
+        // Last 10 contexts only
+        contextInfo += `- ${ctx.id}: ${ctx.preview}...\n`;
+      }
+      contextInfo +=
+        "\n_Use this accumulated knowledge to build upon previous work._\n";
+    }
+
+    // Add safety check for filesInContext
+    const safeFilesInContext = filesInContext || [];
+
+    if (safeFilesInContext.length > 0) {
+      contextInfo += "\n\n**Files in Context:**";
+
+      // Check if files already have content (from web workspace)
+      const filesHaveContent = safeFilesInContext.some(
+        (f) => f.content !== undefined,
+      );
+
+      if (filesHaveContent) {
+        // Files from web workspace with content already provided
+        for (const file of safeFilesInContext) {
+          contextInfo += `\n\n### File: ${file.name}`;
+          contextInfo += `\n**Path:** \`${file.path}\`\n`;
+
+          if (file.content) {
+            contextInfo += `\`\`\`\n${file.content}\n\`\`\`\n`;
+          } else if (file.skippedReason) {
+            contextInfo += `*Skipped inline file: ${file.skippedReason}*\n`;
+          } else if (file.error) {
+            contextInfo += `*Error reading file: ${file.error}*\n`;
+          } else {
+            contextInfo += "*Content not available*\n";
+          }
+        }
+      } else if (!isWebWorkspace) {
+        // For non-web workspaces, read actual file contents from filesystem
+        for (const file of safeFilesInContext) {
+          contextInfo += `\n\n### File: ${file.name}`;
+          contextInfo += `\n**Path:** \`${file.path}\`\n`;
+
+          try {
+            // Resolve file path relative to workspace
+            const filePath = path.isAbsolute(file.path)
+              ? file.path
+              : path.join(workspacePath, file.path);
+
+            const content = await fs.readFile(filePath, "utf8");
+            contextInfo += `\`\`\`\n${content}\n\`\`\`\n`;
+          } catch (err) {
+            contextInfo += `*Error reading file: ${err.message}*\n`;
+          }
+        }
+      } else {
+        // For web workspaces without content
+        contextInfo += `\n${safeFilesInContext
+          .map((f) => `- ${f.name}: ${f.path}`)
+          .join("\n")}`;
+        contextInfo +=
+          "\n\n**Note:** File contents should be provided by the user or requested through the interface.";
+      }
+    }
+
+    // Construct prompt from history if available to maintain context
+    let prompt: string;
+    if (conversationHistory && conversationHistory.length > 0) {
+      // Check if the last message contains tool results
+      const lastMessage = conversationHistory[conversationHistory.length - 1];
+      const hasToolResults =
+        lastMessage &&
+        lastMessage.content &&
+        (lastMessage.content.includes("Tool execution results:") ||
+          lastMessage.content.includes("Tool:"));
+
+      // Format history as a transcript
+      prompt = conversationHistory
+        .map((m) => {
+          const roleLabel = m.role === "user" ? "User" : "Assistant";
+          return `**${roleLabel}:** ${m.content}`;
+        })
+        .join("\n\n");
+      prompt += `\n\n${contextInfo}`;
+
+      // If tool results were just provided, explicitly ask for a response
+      if (hasToolResults) {
+        prompt +=
+          "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
+      }
+    } else {
+      prompt = `${message}${contextInfo}`;
+    }
+
+    // Generate response with agent
+    // When tools are executed on frontend (web or Tauri), we need to handle continuation
+    // - If conversation history contains tool results, we want a TEXT RESPONSE, not more tools
+    // - Otherwise, get tool calls and return them to frontend
+
+    // Check if last message contains tool results (indicates continuation after tool execution)
+    const lastMessage = messages[messages.length - 1];
+    const hasToolResults = lastMessage?.content?.includes(
+      "Tool execution results:",
+    );
+
+    // Extract any relevant options from the request body
+    // Note: isWebWorkspace already declared at line 89
+
+    // Get maxSteps from request body or use default
+    let maxSteps = req.body.maxSteps || (isWebWorkspace ? 1 : 25); // Default: 25 for desktop, 1 for web
+
+    // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
+    const generateOptions = {
+      maxSteps: maxSteps,
+    };
+
+    // If we have tool results, we want final text response without more tool calls
+    // Set maxSteps to 1 and disable tool usage to force text response
+    if (hasToolResults) {
+      generateOptions.maxSteps = 1;
+      // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
+      // and tool results in history, it should provide text response
+    }
+
+    const result = await agent.generate(prompt, generateOptions);
+
+    console.log("=== AGENT RESULT ===");
+    console.log("Text:", result.text);
+    console.log("Steps:", result.steps?.length || 0);
+    console.log("Tool calls:", result.toolCalls?.length || 0);
+
+    // Truncate response if it's too long to prevent context overflow
+    let responseText = result.text || "";
+    if (responseText.length > 12000) {
+      console.log(
+        `⚠️ Truncating long response: ${responseText.length} chars -> 12000 chars`,
+      );
+      responseText = truncateEnvironmentResponse(responseText);
+    }
+
+    const toolCalls: Array<Record<string, unknown>> = [];
+    const executedToolResults: ExecutedToolResult[] = []; // Track all tools that were executed
+    const toolCallArgs = new Map<string, Record<string, unknown>>(); // Map to store tool call args by toolCallId
+
+    // Check steps for tool execution details
+    if (result.steps && result.steps.length > 0) {
+      // Log all steps for debugging
+      result.steps.forEach((step, index) => {
+        console.log(`Step ${index}:`, JSON.stringify(step, null, 2));
+
+        // Collect ALL executed tools from all steps (not just last step)
+        if (step.content && Array.isArray(step.content)) {
+          // First pass: collect tool-call args
+          step.content.forEach((item) => {
+            if (item.type === "tool-call" && item.toolName && item.toolCallId) {
+              toolCallArgs.set(item.toolCallId, item.args || item.input || {});
+            }
+          });
+
+          // Second pass: collect tool results with their args
+          step.content.forEach((item) => {
+            // Capture tool results (tools that were already executed)
+            if (item.type === "tool-result" && item.toolName) {
+              // Get args from the corresponding tool-call
+              const args = item.toolCallId
+                ? toolCallArgs.get(item.toolCallId)
+                : item.args || {};
+              // Result can be in different properties depending on AI SDK version
+              // Use 'in' operator to check property existence, not truthiness
+              // Priority: result > output > content > data
+              let toolResult: unknown;
+              if ("result" in item) {
+                toolResult = item.result;
+              } else if ("output" in item) {
+                toolResult = item.output;
+              } else if ("content" in item && item.type === "tool-result") {
+                // Only use content if it's not the type discriminator
+                toolResult = item.content;
+              } else if ("data" in item) {
+                toolResult = item.data;
+              } else {
+                toolResult = undefined;
+              }
+              console.log(`  Tool result name: ${item.toolName}`);
+              console.log(
+                "  Tool result raw item:",
+                JSON.stringify(item, null, 2),
+              );
+              console.log("  Tool result value:", toolResult);
+              console.log("  Tool args:", args);
+              executedToolResults.push({
+                name: item.toolName,
+                args: args,
+                result: toolResult,
+              });
+            }
+          });
+        }
+      });
+
+      // Only collect PENDING tool calls from the LAST step
+      // If the agent executed tools in previous steps, we don't want to send them back to the client
+      const lastStep = result.steps[result.steps.length - 1];
+
+      // Tool calls are in the content array
+      if (lastStep.content && Array.isArray(lastStep.content)) {
+        lastStep.content.forEach((item) => {
+          if (item.type === "tool-call" && item.toolName) {
+            console.log(
+              `  Tool call: ${item.toolName}`,
+              item.input || item.args,
+            );
+
+            // Sanitize args for web workspace to prevent path hallucinations
+            let args: Record<string, unknown> = item.input || item.args || {};
+            if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
+              // Remove workspacePath so client uses its default (root)
+              // The agent often hallucinates paths like "social-bot"
+              const { workspacePath, ...rest } = args;
+              args = rest;
+            }
+
+            toolCalls.push({
+              name: item.toolName,
+              args: args,
+            });
+          }
+        });
+      }
+
+      // Fallback: Check toolCalls property
+      if (lastStep.toolCalls && lastStep.toolCalls.length > 0) {
+        lastStep.toolCalls.forEach((call) => {
+          // Only add if it has a valid toolName
+          if (call && call.toolName) {
+            console.log("  Tool call (fallback):", call.toolName, call.args);
+
+            // Sanitize args for web workspace
+            let args: Record<string, unknown> = call.args || {};
+            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+              const { workspacePath, ...rest } = args;
+              args = rest;
+            }
+
+            toolCalls.push({
+              name: call.toolName,
+              args: args,
+              result: call.result,
+            });
+          }
+        });
+      }
+    }
+
+    // Fallback to top-level toolCalls if no steps
+    if (
+      toolCalls.length === 0 &&
+      result.toolCalls &&
+      result.toolCalls.length > 0
+    ) {
+      result.toolCalls.forEach((call) => {
+        // Only add if it has a valid toolName
+        if (call && call.toolName) {
+          console.log("Direct tool call:", call.toolName, call.args);
+
+          // Sanitize args for web workspace
+          let args: Record<string, unknown> = call.args || {};
+          if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+            const { workspacePath, ...rest } = args;
+            args = rest;
+          }
+
+          toolCalls.push({
+            name: call.toolName,
+            args: args,
+          });
+        }
+      });
+    }
+
+    console.log("Final tool calls count:", toolCalls.length);
+    console.log("Executed tool results count:", executedToolResults.length);
+
+    // Check if any tool results are pending user confirmation
+    const pendingConfirmations = executedToolResults.filter(
+      (toolResult) =>
+        toolResult.result?.status === "pending_confirmation" ||
+        toolResult.result?.value?.status === "pending_confirmation",
+    );
+
+    if (pendingConfirmations.length > 0) {
+      // Return special response for command confirmation
+      return res.json({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: pendingConfirmations.map((tool) => {
+          const result = tool.result?.value || tool.result;
+          return {
+            confirmationId: result.confirmationId,
+            command: result.command,
+            action: result.action,
+            target: result.target,
+            toolName: tool.name,
+            toolArgs: tool.args,
+          };
+        }),
+        response:
+          "The following commands require your approval before execution:",
+      });
+    }
+
+    // Check if max steps was reached
+    const stepsCount = result.steps?.length || 0;
+    const maxStepsReached = stepsCount >= maxSteps && toolCalls.length > 0;
+
+    console.log(
+      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`,
+    );
+
+    // ✅ FIX: Return the correct response object
+    res.json({
+      success: true,
+      response: responseText, // Use result.text, not aiResponse.content
+      toolCalls: toolCalls, // Pending tool calls that need client execution
+      executedToolResults: executedToolResults, // Tools that were already executed with results
+      model: modelId,
+      maxStepsReached: maxStepsReached, // Indicate if max steps was reached
+      stepsUsed: stepsCount,
+      maxSteps: maxSteps,
+    });
+  } catch (error) {
+    const err = error as Error;
+    console.error("❌ === AGENT ERROR ===");
+    console.error("Error name:", err.name);
+    console.error("Error message:", err.message);
+    console.error("Error stack:", err.stack);
+    console.error("Error details:", error);
+
+    res.status(500).json({
+      success: false,
+      error: err.message || "Failed to generate response",
+      errorDetails:
+        process.env.NODE_ENV === "development" ? err.stack : undefined,
+    });
+  }
+});
+
+// POST /api/agent/command-confirmation - Handle user approval/skip for command execution
+router.post(
+  "/command-confirmation",
+  async (req: Request<{}, {}, CommandConfirmationRequestBody>, res: Response) => {
+    try {
+      const { confirmationId, approved, toolArgs } = req.body;
+
+      if (!confirmationId || typeof approved !== "boolean") {
+        return res.status(400).json({
+          error: "confirmationId and approved (boolean) are required",
+        });
+      }
+
+      console.log(
+        `📋 Command confirmation ${confirmationId}: ${
+          approved ? "✅ Approved" : "❌ Skipped"
+        }`,
+      );
+
+      if (!approved) {
+        return res.json({
+          success: true,
+          skipped: true,
+          output: "Command execution skipped by user",
+        });
+      }
+
+      // User approved - execute the command
+      // Import executeCommand function
+      const { executeCommand } = await import(
+        "../src/agent/tools/executeCommand.js"
+      );
+
+      // Execute with approval bypass (since user already approved)
+      const result = await executeCommand({
+        ...toolArgs,
+        skipConfirmation: true, // Flag to bypass confirmation check
+      });
+
+      res.json({
+        success: true,
+        approved: true,
+        result,
+      });
+    } catch (error) {
+      const err = error as Error;
+      console.error("❌ Command execution error:", error);
+      res.status(500).json({
+        success: false,
+        error: err.message || "Failed to execute command",
+      });
+    }
+  },
+);
+
+// POST /api/agent/read-file - Read file content (for web workspace)
+router.post("/read-file", async (req: Request<{}, {}, ReadFileRequestBody>, res: Response) => {
+  try {
+    const { filePath, workspaceRoot } = req.body;
+
+    if (!filePath) {
+      return res.status(400).json({ error: "File path is required" });
+    }
+
+    const workspacePath = workspaceRoot || process.cwd();
+    const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+    if (isWebWorkspace) {
+      return res.status(400).json({
+        error:
+          "Cannot read files from web workspace. File content must be provided by the client.",
+      });
+    }
+
+    // Resolve file path relative to workspace
+    const absolutePath = path.isAbsolute(filePath)
+      ? filePath
+      : path.join(workspacePath, filePath);
+
+    const content = await fs.readFile(absolutePath, "utf8");
+
+    res.json({
+      success: true,
+      content,
+      path: filePath,
+    });
+  } catch (error) {
+    const err = error as Error;
+    console.error("Read file error:", error);
+    res.status(500).json({
+      success: false,
+      error: err.message || "Failed to read file",
+    });
+  }
+});
+
+export default router;

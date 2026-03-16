@@ -1,0 +1,88 @@
+import React from "react";
+import { Exit } from "./icons";
+import "../styles/TabBar.css";
+
+const SplitEditorIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+    <rect x="1" y="1" width="6" height="14" rx="1" opacity="0.7" />
+    <rect x="9" y="1" width="6" height="14" rx="1" />
+  </svg>
+);
+
+const ClosePaneIcon = () => (
+  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+    <path
+      d="M2 2L14 14M14 2L2 14"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+const TabBar = ({
+  openTabs,
+  activeTab,
+  onTabClick,
+  onTabClose,
+  onSplit = undefined,
+  isSplitActive = false,
+  isFocused = false,
+  isRightPane = false,
+  onClosePane = undefined,
+}) => {
+  const showEmptyBar = openTabs.length === 0;
+
+  return (
+    <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
+      <div className={`tab-bar${showEmptyBar ? " empty" : ""}`}>
+        {openTabs.map((tab) => (
+          <div
+            key={tab.path}
+            className={`tab ${activeTab === tab.path ? "active" : ""} ${
+              tab.isDiff ? "diff-tab" : ""
+            }`}
+            onClick={() => onTabClick(tab.path)}
+          >
+            {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
+            <span className="tab-name">{tab.name}</span>
+            {tab.isDiff && <span className="tab-badge">Changes</span>}
+            <button
+              className="tab-close"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTabClose(tab.path);
+              }}
+            >
+              <Exit width={14} height={14} />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="tab-bar-actions">
+        {!isRightPane && onSplit && (
+          <button
+            className={`tab-action-btn split-btn${
+              isSplitActive ? " active" : ""
+            }`}
+            onClick={onSplit}
+            title={isSplitActive ? "Split editor active" : "Split editor (⌘\\)"}
+          >
+            <SplitEditorIcon />
+          </button>
+        )}
+        {isRightPane && onClosePane && (
+          <button
+            className="tab-action-btn close-pane-btn"
+            onClick={onClosePane}
+            title="Close split editor"
+          >
+            <ClosePaneIcon />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default TabBar;
