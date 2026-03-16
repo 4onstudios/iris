@@ -116,7 +116,7 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
       {isExpanded && (
         <div className="file-changes-list">
           {fileChanges.map((file, index) => {
-            const fileName = file.filePath.split("/").pop();
+            const fileName = file.filePath.split(/[\\/]/).pop();
             return (
               <div
                 key={index}

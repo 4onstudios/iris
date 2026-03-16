@@ -1,14 +1,39 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CheckMark } from "./icons";
 import "../styles/ContextPanel.css";
 
-const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
+const ContextPanel = ({
+  filesInContext = [],
+  onRemoveFile,
+  onAddFile,
+  onPickFiles,
+  isExpanded: controlledExpanded,
+  onExpandedChange,
+  hideToggle = false,
+  compact = false,
+}) => {
   const [isExpanded, setIsExpanded] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isGlobalDragging, setIsGlobalDragging] = useState(false);
   const dropZoneRef = useRef(null);
   const { currentFile } = useWorkspace();
+  const isControlled = controlledExpanded != null;
+  const resolvedExpanded = controlledExpanded ?? isExpanded;
+  const canPickFiles = typeof onPickFiles === "function";
+
+  const trackBlobUrl = useCallback((url) => {
+    if (!url || typeof window === "undefined") {
+      return url;
+    }
+
+    if (!window.blobUrls) {
+      window.blobUrls = new Set();
+    }
+
+    window.blobUrls.add(url);
+    return url;
+  }, []);
 
   // Track global drag events
   useEffect(() => {
@@ -48,11 +73,7 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
     if (fileData) {
       try {
         const file = JSON.parse(fileData);
-        // Check if file is already in context
-        const alreadyExists = filesInContext.some((f) => f.path === file.path);
-        if (!alreadyExists) {
-          onAddFile(file);
-        }
+        onAddFile(file);
       } catch (error) {
         console.error("Error parsing dropped file:", error);
       }
@@ -65,7 +86,7 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
         if (file.type.startsWith("image/")) {
           const imageFile = {
             name: file.name,
-            path: URL.createObjectURL(file),
+            path: trackBlobUrl(URL.createObjectURL(file)),
             type: "image",
             size: file.size,
           };
@@ -75,21 +96,28 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
     }
   };
 
-  const handlePaste = (e) => {
-    const items = e.clipboardData.items;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf("image") !== -1) {
-        const blob = items[i].getAsFile();
-        const imageFile = {
-          name: `pasted-image-${Date.now()}.png`,
-          path: URL.createObjectURL(blob),
-          type: "image",
-          size: blob.size,
-        };
-        onAddFile(imageFile);
+  const handlePaste = useCallback(
+    (e) => {
+      const items = e.clipboardData.items;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf("image") !== -1) {
+          const blob = items[i].getAsFile();
+          if (!blob) {
+            continue;
+          }
+
+          const imageFile = {
+            name: `pasted-image-${Date.now()}.png`,
+            path: trackBlobUrl(URL.createObjectURL(blob)),
+            type: "image",
+            size: blob.size,
+          };
+          onAddFile(imageFile);
+        }
       }
-    }
-  };
+    },
+    [onAddFile, trackBlobUrl],
+  );
 
   const handleAddAllMainFiles = async () => {
     // Get workspace structure from FileExplorer
@@ -135,10 +163,13 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
     const foundFiles = findFiles(structure);
     console.log("📁 Found files:", foundFiles.length);
 
-    // Add to context
+    // Add to context — only count files not already present
     let addedCount = 0;
     foundFiles.forEach((file) => {
-      if (!filesInContext.find((f) => f.path === file.path)) {
+      const alreadyExists = filesInContext.some(
+        (f) => (f.id || f.path) === (file.id || file.path),
+      );
+      if (!alreadyExists) {
         onAddFile(file);
         console.log("➕ Added:", file.name);
         addedCount++;
@@ -150,78 +181,96 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
 
   useEffect(() => {
     // Add paste event listener to document when panel is expanded
-    if (isExpanded) {
+    if (resolvedExpanded) {
       document.addEventListener("paste", handlePaste);
       return () => document.removeEventListener("paste", handlePaste);
     }
-  }, [isExpanded]);
+  }, [resolvedExpanded, handlePaste]);
+
+  const handleToggleExpanded = useCallback(() => {
+    const nextExpanded = !resolvedExpanded;
+
+    if (isControlled) {
+      onExpandedChange?.(nextExpanded);
+      return;
+    }
+
+    setIsExpanded(nextExpanded);
+  }, [isControlled, onExpandedChange, resolvedExpanded]);
 
   return (
     <div
-      className={`context-panel ${isGlobalDragging ? "dragging-active" : ""}`}
+      className={`context-panel ${compact ? "compact" : ""} ${
+        isGlobalDragging ? "dragging-active" : ""
+      }`.trim()}
     >
-      <button
-        className="context-panel-toggle"
-        onClick={() => setIsExpanded(!isExpanded)}
-      >
-        <div className="context-panel-header">
-          {isGlobalDragging && !isExpanded && (
-            <div className="drag-indicator">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 16 16"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <circle cx="8" cy="8" r="6" fill="currentColor" />
-              </svg>
-            </div>
-          )}
-          <svg
-            className="context-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M2 4.5C2 4.22386 2.22386 4 2.5 4H13.5C13.7761 4 14 4.22386 14 4.5C14 4.77614 13.7761 5 13.5 5H2.5C2.22386 5 2 4.77614 2 4.5Z"
-              fill="currentColor"
-            />
-            <path
-              d="M2 8C2 7.72386 2.22386 7.5 2.5 7.5H13.5C13.7761 7.5 14 7.72386 14 8C14 8.27614 13.7761 8.5 13.5 8.5H2.5C2.22386 8.5 2 8.27614 2 8Z"
-              fill="currentColor"
-            />
-            <path
-              d="M2.5 11C2.22386 11 2 11.2239 2 11.5C2 11.7761 2.22386 12 2.5 12H13.5C13.7761 12 14 11.7761 14 11.5C14 11.2239 13.7761 11 13.5 11H2.5Z"
-              fill="currentColor"
-            />
-          </svg>
-          <span className="context-panel-title">
-            Context ({filesInContext.length})
-          </span>
-          <svg
-            className={`context-chevron ${isExpanded ? "expanded" : ""}`}
-            width="12"
-            height="12"
-            viewBox="0 0 16 16"
-            fill="none"
-            xmlns="http://www.w3.org/2000/svg"
-          >
-            <path
-              d="M4 6L8 10L12 6"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-      </button>
+      {!hideToggle && (
+        <button
+          className="context-panel-toggle"
+          type="button"
+          onClick={handleToggleExpanded}
+        >
+          <div className="context-panel-header">
+            {isGlobalDragging && !resolvedExpanded && (
+              <div className="drag-indicator">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <circle cx="8" cy="8" r="6" fill="currentColor" />
+                </svg>
+              </div>
+            )}
+            <svg
+              className="context-icon"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M2 4.5C2 4.22386 2.22386 4 2.5 4H13.5C13.7761 4 14 4.22386 14 4.5C14 4.77614 13.7761 5 13.5 5H2.5C2.22386 5 2 4.77614 2 4.5Z"
+                fill="currentColor"
+              />
+              <path
+                d="M2 8C2 7.72386 2.22386 7.5 2.5 7.5H13.5C13.7761 7.5 14 7.72386 14 8C14 8.27614 13.7761 8.5 13.5 8.5H2.5C2.22386 8.5 2 8.27614 2 8Z"
+                fill="currentColor"
+              />
+              <path
+                d="M2.5 11C2.22386 11 2 11.2239 2 11.5C2 11.7761 2.22386 12 2.5 12H13.5C13.7761 12 14 11.7761 14 11.5C14 11.2239 13.7761 11 13.5 11H2.5Z"
+                fill="currentColor"
+              />
+            </svg>
+            <span className="context-panel-title">
+              Context ({filesInContext.length})
+            </span>
+            <svg
+              className={`context-chevron ${
+                resolvedExpanded ? "expanded" : ""
+              }`}
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <path
+                d="M4 6L8 10L12 6"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </div>
+        </button>
+      )}
 
-      {isExpanded && (
+      {resolvedExpanded && (
         <div
           ref={dropZoneRef}
           className={`context-panel-content ${
@@ -256,6 +305,7 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
               {currentFile && (
                 <button
                   className="add-current-file-btn"
+                  type="button"
                   onClick={() => onAddFile(currentFile)}
                   style={{
                     marginTop: "8px",
@@ -279,10 +329,13 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
             <div className="context-files-list">
               {filesInContext.map((file, index) => {
                 const isCurrentFile =
-                  currentFile && file.path === currentFile.path;
+                  currentFile &&
+                  (file.id
+                    ? file.id === (currentFile.id || currentFile.path)
+                    : file.path === currentFile.path);
                 return (
                   <div
-                    key={index}
+                    key={file.id || `ctx-${index}`}
                     className={`context-file-item ${
                       isCurrentFile ? "current-file" : ""
                     }`}
@@ -347,8 +400,10 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
                     </span>
                     <button
                       className="remove-file-btn"
+                      type="button"
                       onClick={() => onRemoveFile(index)}
                       title="Remove from context"
+                      aria-label="Remove from context"
                     >
                       <svg
                         width="12"
@@ -372,7 +427,11 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
           )}
 
           <div className="context-actions">
-            <button className="add-context-btn" onClick={handleAddAllMainFiles}>
+            <button
+              className="add-context-btn"
+              type="button"
+              onClick={handleAddAllMainFiles}
+            >
               <svg
                 width="14"
                 height="14"
@@ -390,7 +449,16 @@ const ContextPanel = ({ filesInContext = [], onRemoveFile, onAddFile }) => {
               Add Main Files
             </button>
 
-            <button className="add-context-btn" onClick={onAddFile}>
+            <button
+              className="add-context-btn"
+              onClick={onPickFiles}
+              type="button"
+              disabled={!canPickFiles}
+              title={
+                canPickFiles ? "Add file to context" : "File picker unavailable"
+              }
+              aria-disabled={!canPickFiles}
+            >
               <svg
                 width="14"
                 height="14"

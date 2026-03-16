@@ -42,6 +42,9 @@ const FileExplorer = () => {
     ".git",
     ".idea",
     ".vscode",
+    ".venv",
+    "venv",
+    "__pycache__",
     "dist",
     "build",
     "out",
@@ -275,7 +278,15 @@ const FileExplorer = () => {
 
           return sorted;
         } catch (err) {
-          console.error("❌ Error reading:", path, err);
+          const errorMessage = err?.message || String(err);
+
+          if (
+            errorMessage.includes("path not allowed on the configured scope")
+          ) {
+            console.warn("⏭️ Skipping out-of-scope path:", path);
+          } else {
+            console.error("❌ Error reading:", path, err);
+          }
 
           return [];
         }

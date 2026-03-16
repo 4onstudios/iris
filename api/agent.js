@@ -217,6 +217,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
           if (file.content) {
             contextInfo += `\`\`\`\n${file.content}\n\`\`\`\n`;
+          } else if (file.skippedReason) {
+            contextInfo += `*Skipped inline file: ${file.skippedReason}*\n`;
           } else if (file.error) {
             contextInfo += `*Error reading file: ${file.error}*\n`;
           } else {

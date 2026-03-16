@@ -50,6 +50,9 @@
   --color-diff-added-bg: rgba(78, 201, 176, 0.15);
   --color-diff-removed: #F14C4C;
   --color-diff-removed-bg: rgba(241, 76, 76, 0.15);
+  --color-diff-removed-border-muted: rgba(241, 76, 76, 0.2);
+  --color-diff-removed-border-strong: rgba(241, 76, 76, 0.34);
+  --color-diff-removed-glow: rgba(241, 76, 76, 0.22);
   --color-diff-modified: #569CD6;
   --color-diff-modified-bg: rgba(86, 156, 214, 0.15);
   
@@ -57,6 +60,9 @@
   --color-border: #3C3C3C;
   --color-border-light: #454545;
   --color-shadow: rgba(0, 0, 0, 0.4);
+  --color-overlay-subtle: rgba(255, 255, 255, 0.03);
+  --color-overlay-muted: rgba(255, 255, 255, 0.06);
+  --color-overlay-hover: rgba(255, 255, 255, 0.1);
   
   /* Button Colors */
   --color-button-primary: #0084FF;
@@ -111,6 +117,9 @@
   --color-diff-added-bg: rgba(16, 124, 16, 0.1);
   --color-diff-removed: #E81123;
   --color-diff-removed-bg: rgba(232, 17, 35, 0.1);
+  --color-diff-removed-border-muted: rgba(232, 17, 35, 0.18);
+  --color-diff-removed-border-strong: rgba(232, 17, 35, 0.3);
+  --color-diff-removed-glow: rgba(232, 17, 35, 0.16);
   --color-diff-modified: #0078D4;
   --color-diff-modified-bg: rgba(0, 120, 212, 0.1);
   
@@ -118,6 +127,9 @@
   --color-border: #D0D0D0;
   --color-border-light: #E8E8E8;
   --color-shadow: rgba(0, 0, 0, 0.1);
+  --color-overlay-subtle: rgba(0, 0, 0, 0.03);
+  --color-overlay-muted: rgba(0, 0, 0, 0.05);
+  --color-overlay-hover: rgba(0, 0, 0, 0.08);
   
   /* Button Colors */
   --color-button-primary: #0066CC;

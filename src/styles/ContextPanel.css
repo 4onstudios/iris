@@ -4,6 +4,12 @@
   transition: all 0.2s ease;
 }
 
+.context-panel.compact {
+  border-top: none;
+  background-color: transparent;
+  overflow: visible;
+}
+
 .context-panel.dragging-active {
   border-top: 2px solid var(--color-accent);
   background-color: rgba(14, 165, 233, 0.05);
@@ -83,6 +89,38 @@
   position: relative;
   transition: all 0.2s ease;
   min-height: 100px;
+}
+
+.context-panel.compact .context-panel-content {
+  padding: 0;
+  min-height: auto;
+}
+
+.context-panel.compact .context-files-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: none;
+  margin-bottom: 12px;
+  overflow: visible;
+}
+
+.context-panel.compact .context-file-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 10px;
+  background: var(--color-overlay-subtle);
+  border-color: var(--color-border);
+  box-shadow: inset 0 1px 0 var(--color-border-light);
+}
+
+.context-panel.compact .file-name {
+  max-width: 180px;
+}
+
+.context-panel.compact .context-actions {
+  margin-top: 2px;
 }
 
 .context-panel-content.drag-over {
@@ -317,6 +355,12 @@
 
 .add-context-btn svg {
   flex-shrink: 0;
+}
+
+.context-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
 }
 
 /* Scrollbar styling */

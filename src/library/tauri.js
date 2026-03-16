@@ -107,7 +107,7 @@ export const dialog = {
       return;
     }
     const { message: showMessage } = await tauriImport(
-      "@tauri-apps/api/dialog"
+      "@tauri-apps/api/dialog",
     );
     return await showMessage(message, options);
   },
@@ -117,7 +117,7 @@ export const dialog = {
       return confirm(message);
     }
     const { confirm: showConfirm } = await tauriImport(
-      "@tauri-apps/api/dialog"
+      "@tauri-apps/api/dialog",
     );
     return await showConfirm(message, options);
   },
@@ -143,13 +143,18 @@ export const shell = {
 export const clipboard = {
   writeText: async (text) => {
     if (!isTauri()) {
-      if (navigator.clipboard) {
-        await navigator.clipboard.writeText(text);
+      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
+        throw new Error(
+          "Clipboard write is unavailable in this browser context",
+        );
       }
-      return;
+
+      await navigator.clipboard.writeText(text);
+      return true;
     }
     const { writeText } = await tauriImport("@tauri-apps/api/clipboard");
-    return await writeText(text);
+    await writeText(text);
+    return true;
   },
 
   readText: async () => {
@@ -176,7 +181,7 @@ export const notifications = {
       return;
     }
     const { sendNotification } = await tauriImport(
-      "@tauri-apps/api/notification"
+      "@tauri-apps/api/notification",
     );
     return await sendNotification({ title, body });
   },
@@ -189,7 +194,7 @@ export const notifications = {
       return "denied";
     }
     const { isPermissionGranted, requestPermission } = await tauriImport(
-      "@tauri-apps/api/notification"
+      "@tauri-apps/api/notification",
     );
     let permission = await isPermissionGranted();
     if (!permission) {

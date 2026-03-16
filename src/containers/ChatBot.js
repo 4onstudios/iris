@@ -6,16 +6,14 @@ import ChatMessage from "./ChatMessage";
 import axios from "axios";
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
-import Button from "../components/Button";
-import FileChangesSummary from "../components/FileChangesSummary";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent } from "../components/icons";
+import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
 import "../styles/ChatBot.css";
-import { isTauri } from "../library/tauri";
+import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
@@ -43,6 +41,200 @@ const waitForCondition = (condition, timeout, interval = 100) => {
     };
     check();
   });
+};
+
+const resolveAgentApiUrl = (path) => {
+  if (typeof window === "undefined") {
+    return path;
+  }
+
+  const protocol = window.location.protocol;
+  const isHttpOrigin = protocol === "http:" || protocol === "https:";
+
+  // In browser/dev-server contexts, always prefer same-origin relative routes
+  // so webpack proxy or the production server can handle /api requests.
+  if (isHttpOrigin) {
+    return path;
+  }
+
+  // Only fall back to localhost when running in a non-HTTP desktop context.
+  if (isTauri()) {
+    return `http://127.0.0.1:8080${path}`;
+  }
+
+  return path;
+};
+
+const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
+const INLINE_TEXT_FILE_EXTENSIONS = new Set([
+  "c",
+  "cc",
+  "cpp",
+  "cs",
+  "css",
+  "csv",
+  "go",
+  "h",
+  "hpp",
+  "html",
+  "java",
+  "js",
+  "json",
+  "jsx",
+  "md",
+  "php",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "sql",
+  "svg",
+  "ts",
+  "tsx",
+  "txt",
+  "xml",
+  "yaml",
+  "yml",
+]);
+
+const canInlineContextFile = (fileObject) => {
+  if (!fileObject) {
+    return false;
+  }
+
+  if (
+    typeof fileObject.size === "number" &&
+    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+  ) {
+    return false;
+  }
+
+  const mimeType = (fileObject.type || "").toLowerCase();
+  if (
+    mimeType.startsWith("text/") ||
+    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
+      mimeType,
+    )
+  ) {
+    return true;
+  }
+
+  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
+  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
+};
+
+/**
+ * Derive a stable identity string for a context-file entry.
+ *
+ * Mirrors VS Code's approach where every attachment carries a unique `id`
+ * (typically `uri.toString()`).  When the entry already has an explicit `id`
+ * we use it directly; otherwise we derive one from the best information
+ * available:
+ *   1. A full / absolute path (contains separators or a drive letter).
+ *   2. A blob: URL (unique per object-URL allocation).
+ *   3. A composite of {name, size, lastModified, type} as a last resort.
+ */
+const getContextFileId = (file) => {
+  if (!file) {
+    return "";
+  }
+
+  if (typeof file.id === "string" && file.id.length > 0) {
+    return file.id;
+  }
+
+  const p = file.path;
+  if (typeof p === "string" && p.length > 0) {
+    // blob: URLs and absolute / relative-with-separator paths are unique
+    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
+      return p;
+    }
+  }
+
+  // Basename-only path from browser picker — build a composite key
+  if (
+    file.name &&
+    typeof file.size === "number" &&
+    typeof file.lastModified === "number"
+  ) {
+    return `${file.name}::${file.size}::${file.lastModified}::${
+      file.type || ""
+    }`;
+  }
+
+  // Fallback: use whatever path we have (may still collide on basenames)
+  return p || file.name || "";
+};
+
+const getContextFilePathFromHandle = async (handle, selectedFile) => {
+  const fallbackPath = handle?.name || selectedFile?.name || "";
+
+  if (
+    typeof window === "undefined" ||
+    !window.directoryHandle ||
+    !handle ||
+    typeof window.directoryHandle.resolve !== "function"
+  ) {
+    return {
+      path: fallbackPath,
+      isWorkspaceRelative: false,
+    };
+  }
+
+  try {
+    const relativePathParts = await window.directoryHandle.resolve(handle);
+
+    if (Array.isArray(relativePathParts) && relativePathParts.length > 0) {
+      return {
+        path: relativePathParts.join("/"),
+        isWorkspaceRelative: true,
+      };
+    }
+  } catch (error) {
+    if (isDevelopment) {
+      console.debug(
+        "Unable to resolve picked file against workspace root:",
+        error,
+      );
+    }
+  }
+
+  return {
+    path: fallbackPath,
+    isWorkspaceRelative: false,
+  };
+};
+
+const buildContextFilePayload = async (fileObject, baseFile) => {
+  const contextFile = {
+    name: baseFile.name,
+    path: baseFile.path,
+    size: fileObject?.size ?? baseFile.size,
+    type: fileObject?.type || baseFile.type,
+  };
+
+  if (!fileObject) {
+    return contextFile;
+  }
+
+  if (!canInlineContextFile(fileObject)) {
+    const skippedReason =
+      typeof fileObject.size === "number" &&
+      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+        ? "File exceeds inline context size limit"
+        : "File type is not supported for inline context";
+
+    return {
+      ...contextFile,
+      content: null,
+      skippedReason,
+    };
+  }
+
+  return {
+    ...contextFile,
+    content: await fileObject.text(),
+  };
 };
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
@@ -82,8 +274,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
   const [currentFileChanges, setCurrentFileChanges] = useState([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
+  const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
+    useState(true);
   const abortControllerRef = useRef(null);
   const messagesEnd = useRef(null);
   // Collect file changes from the latest assistant message for footer panel
@@ -96,6 +291,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       // Reset on new user message
       setCurrentFileChanges([]);
       setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
       return;
     }
 
@@ -107,7 +303,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     ) {
       const fileChangesMap = new Map();
       lastMessage.toolResults.forEach(({ name, result }) => {
-        if ((name === "edit_file" || name === "write_file") && result?.diff) {
+        const isFileEditTool =
+          name === "editFile" ||
+          name === "writeFile" ||
+          name === "edit_file" ||
+          name === "write_file";
+
+        if (isFileEditTool && result?.diff) {
           const filePath = result.filePath || result.path;
           if (filePath) {
             fileChangesMap.set(filePath, {
@@ -126,6 +328,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       if (changes.length > 0) {
         setCurrentFileChanges(changes);
         setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
+        setIsComposerEditListExpanded(true);
       }
     }
   }, [messages]);
@@ -228,16 +431,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     if (currentFile && currentFile.path) {
+      const currentId = getContextFileId(currentFile);
       setFilesInContext((prev) => {
         const existingIndex = prev.findIndex(
-          (f) => f.path === currentFile.path,
+          (f) => getContextFileId(f) === currentId,
         );
 
         let newFiles = [...prev];
 
         // Remove other auto-added files
         newFiles = newFiles.filter(
-          (f) => !f.isAuto || f.path === currentFile.path,
+          (f) => !f.isAuto || getContextFileId(f) === currentId,
         );
 
         if (existingIndex !== -1) {
@@ -256,7 +460,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             }
             // We need to find the index in the filtered list (newFiles)
             const newIndex = newFiles.findIndex(
-              (f) => f.path === currentFile.path,
+              (f) => getContextFileId(f) === currentId,
             );
             if (newIndex !== -1) {
               newFiles[newIndex] = {
@@ -274,7 +478,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               currentFile.path,
             );
           }
-          return [{ ...currentFile, isAuto: true }, ...newFiles];
+          return [{ ...currentFile, id: currentId, isAuto: true }, ...newFiles];
         }
       });
     }
@@ -330,173 +534,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         isStreaming: false,
       },
     ]);
-  };
-
-  // Execute pending tool calls and continue conversation with reset maxSteps
-  const executeToolCallsAndContinue = async (
-    toolCalls,
-    conversationHistory,
-    abortSignal,
-  ) => {
-    console.log("🔄 Executing pending tool calls and continuing...");
-
-    // Execute the pending tool calls using the same logic as handleAIConversationWithTools
-    let toolResults = [];
-    for (const toolCall of toolCalls) {
-      const { name, args } = toolCall;
-
-      try {
-        console.log(`🛠️ Executing: ${name}`);
-
-        let result;
-        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
-
-        if (shouldExecuteLocally && tauriTools[name]) {
-          const isWebMode =
-            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
-            (typeof window !== "undefined" && window.directoryHandle);
-
-          const enhancedArgs = {
-            ...(args || {}),
-            isWebMode,
-          };
-
-          // For getWorkspaceInfo, use workspaceRoot if needed
-          if (
-            name === "getWorkspaceInfo" &&
-            workspaceRoot &&
-            !enhancedArgs.workspacePath
-          ) {
-            enhancedArgs.workspacePath = workspaceRoot;
-          }
-
-          result = await tauriTools[name](enhancedArgs);
-        } else {
-          result = {
-            success: false,
-            error: `Tool ${name} is not available for execution`,
-          };
-        }
-
-        toolResults.push({
-          tool: name,
-          name: name,
-          args,
-          result,
-        });
-      } catch (error) {
-        console.error(`❌ Error executing ${name}:`, error);
-        toolResults.push({
-          tool: name,
-          name: name,
-          args,
-          result: `Error: ${error.message}`,
-        });
-      }
-    }
-
-    // Format tool results for the conversation
-    const toolResultsText = toolResults
-      .map((tr) => {
-        const resultStr =
-          typeof tr.result === "object"
-            ? JSON.stringify(tr.result, null, 2)
-            : String(tr.result);
-        return `**Tool:** ${tr.name}\n**Args:** ${JSON.stringify(
-          tr.args,
-          null,
-          2,
-        )}\n**Result:**\n\`\`\`\n${resultStr}\n\`\`\``;
-      })
-      .join("\n\n");
-
-    // Build conversation with tool results
-    const conversationMessages = conversationHistory
-      .filter((msg) => !msg.isMaxStepsPrompt && !msg.isLoading) // Exclude the max steps prompt and loading messages
-      .map((msg) => {
-        if (msg.isUserSubmitted) {
-          return { role: "user", content: msg.message };
-        } else if (msg.message) {
-          return {
-            role: "assistant",
-            content: msg.message,
-            toolCalls: msg.toolCalls || [],
-          };
-        }
-        return null;
-      })
-      .filter(Boolean);
-
-    // Add tool results to conversation
-    conversationMessages.push({
-      role: "user",
-      content: `Tool execution results:\n\n${toolResultsText}\n\nPlease analyze these results and continue with your task.`,
-    });
-
-    // Continue the conversation with maxSteps reset to 25
-    const response = await axios.post(
-      "/api/agent/chat",
-      {
-        message: conversationMessages[conversationMessages.length - 1].content,
-        conversationHistory: conversationMessages,
-        modelId: selectedModel,
-        filesInContext,
-        workspaceRoot,
-        workspaceStructure: window.workspaceStructure,
-        isTauri: isTauri(),
-        maxSteps: 25, // Reset to 25
-      },
-      {
-        signal: abortSignal,
-        timeout: 5 * 60 * 1000,
-      },
-    );
-
-    if (!response.data.success) {
-      throw new Error(response.data.error || "Unknown error");
-    }
-
-    const aiResponse = response.data.response;
-    const newToolCalls = response.data.toolCalls || [];
-    const maxStepsReached = response.data.maxStepsReached || false;
-
-    // Update messages with AI response
-    setMessages((prev) => {
-      const updated = [...prev];
-      updated[updated.length - 1] = {
-        message: aiResponse,
-        isUserSubmitted: false,
-        isComplete: !maxStepsReached,
-        isLoading: false,
-        toolCalls: newToolCalls,
-      };
-      return updated;
-    });
-
-    // If there are new tool calls, check if max steps reached again
-    if (newToolCalls.length > 0 && maxStepsReached) {
-      // Max steps reached again, prompt user again
-      const continueMessage =
-        "🤖 **Still working on your task**\n\nI'm making progress but need a bit more time. Should I keep going?\n\n*Reply 'yes' to continue, or 'no' to stop here.*";
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          message: continueMessage,
-          isUserSubmitted: false,
-          isComplete: false,
-          timestamp: new Date().toISOString(),
-          isMaxStepsPrompt: true,
-          pendingToolCalls: newToolCalls,
-        },
-      ]);
-    } else if (newToolCalls.length > 0) {
-      // Continue executing tools through the normal flow
-      // This will be handled by the next iteration of handleAIConversationWithTools
-      console.log("🔄 More tool calls to execute, continuing...");
-    }
-
-    return { success: true };
   };
 
   // Add this function to handle iterative AI conversations with tool execution
@@ -761,9 +798,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         // In Tauri mode, use full URL because there's no proxy
-        const apiUrl = isTauri()
-          ? "http://localhost:8080/api/agent/chat"
-          : "/api/agent/chat";
+        const apiUrl = resolveAgentApiUrl("/api/agent/chat");
 
         // Streaming disabled for now - use standard axios request
         // Get maxSteps from settings
@@ -789,6 +824,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             workspaceStructure,
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
+            maxSteps,
           },
           {
             signal: abortSignal,
@@ -931,9 +967,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                     } else {
                       // Not in Tauri mode - use backend
                       const execResponse = await axios.post(
-                        isTauri()
-                          ? "http://localhost:8080/api/agent/command-confirmation"
-                          : "/api/agent/command-confirmation",
+                        resolveAgentApiUrl("/api/agent/command-confirmation"),
                         {
                           confirmationId: confirmation.confirmationId,
                           approved: true,
@@ -1104,7 +1138,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           );
         }
 
-        // If max steps reached and there are tool calls pending, prompt user to continue
+        // If max steps reached and there are more tool calls to consider,
+        // prompt for a follow-up turn instead of implying automatic resume.
         if (maxStepsReached && toolCalls.length > 0) {
           console.log("⚠️ Max steps reached with pending tool calls");
 
@@ -1123,9 +1158,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             });
           }
 
-          // Prompt user to continue
+          // Prompt user to start a new turn from the current context.
           const continueMessage =
-            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress but need more time to complete this task. Would you like me to continue?\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
+            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
           setMessages((prev) => [
             ...prev,
@@ -1135,12 +1170,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               isComplete: false,
               timestamp: new Date().toISOString(),
               isMaxStepsPrompt: true, // Mark this as a special prompt
-              pendingToolCalls: toolCalls, // Store tool calls to execute if user says yes
             },
           ]);
 
           setIsGenerating(false);
-          return { success: true, needsContinuation: true };
+          return { success: true };
         }
 
         // Check if previous message contained tool results
@@ -1726,7 +1760,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             console.group(`📄 Processing: ${file.name}`);
 
             // If file already has content, use it
-            if (file.content) {
+            if (file.content != null) {
               console.log("✅ Already has content");
               filesWithContent.push({
                 name: file.name,
@@ -1781,19 +1815,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 const fileObj = await file.handle.getFile();
                 console.log("📥 File object retrieved, size:", fileObj.size);
 
-                const content = await fileObj.text();
+                const contextFile = await buildContextFilePayload(
+                  fileObj,
+                  file,
+                );
                 console.log(
-                  "✅ Content read successfully, length:",
-                  content.length,
-                  "chars",
+                  contextFile.content != null
+                    ? "✅ Content read successfully"
+                    : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
                 );
 
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: content,
-                  size: content.length,
-                });
+                filesWithContent.push(contextFile);
               } catch (err) {
                 console.error("❌ Failed to read file:", err);
                 filesWithContent.push({
@@ -1803,9 +1835,29 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   error: err.message,
                 });
               }
+            } else if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to read selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
             } else {
               console.warn("⚠️ No valid handle for file");
-              filesWithContent.push(file);
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                size: file.size,
+                type: file.type,
+                content: file.content ?? null,
+              });
             }
             console.groupEnd();
           }
@@ -1819,7 +1871,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           console.log(
             "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
           );
-          filesWithContent.push(...filesInContext);
+
+          for (const file of filesInContext) {
+            if (file.content != null) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.size ?? file.content.length,
+                type: file.type,
+              });
+              continue;
+            }
+
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to process selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              continue;
+            }
+
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: null,
+            });
+          }
         }
 
         // Get workspace structure if available (for web workspaces)
@@ -2094,31 +2183,222 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
   const handleRemoveFile = useCallback((index) => {
-    setFilesInContext((prev) => prev.filter((_, i) => i !== index));
+    setFilesInContext((prev) => {
+      const fileToRemove = prev[index];
+
+      if (
+        fileToRemove?.type === "image" &&
+        typeof fileToRemove.path === "string" &&
+        fileToRemove.path.startsWith("blob:")
+      ) {
+        URL.revokeObjectURL(fileToRemove.path);
+
+        if (typeof window !== "undefined" && window.blobUrls) {
+          window.blobUrls.delete(fileToRemove.path);
+        }
+      }
+
+      return prev.filter((_, i) => i !== index);
+    });
   }, []);
 
   const handleAddFile = useCallback((file) => {
-    if (file) {
-      setFilesInContext((prev) => [...prev, file]);
-    } else {
-      const newFile = {
-        name: "example.js",
-        path: "/path/to/example.js",
-      };
-      setFilesInContext((prev) => [...prev, newFile]);
+    if (!file?.path || !file?.name) {
+      return;
     }
+
+    setFilesInContext((prev) => {
+      const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
+      const incomingId = incoming.id;
+      const alreadyExists = prev.some(
+        (f) => getContextFileId(f) === incomingId,
+      );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, incoming];
+    });
+  }, []);
+
+  const handlePickFiles = useCallback(async () => {
+    try {
+      let filesToAdd = [];
+
+      if (isTauri()) {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedPaths = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = selectedPaths
+          .filter((filePath) => typeof filePath === "string")
+          .map((filePath) => ({
+            id: filePath,
+            name: filePath.split(/[\\/]/).pop(),
+            path: filePath,
+          }));
+      } else if (
+        typeof window !== "undefined" &&
+        typeof window.showOpenFilePicker === "function"
+      ) {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+        });
+
+        filesToAdd = await Promise.all(
+          handles.map(async (handle) => {
+            const selectedFile = await handle.getFile();
+            const { path: resolvedPath, isWorkspaceRelative } =
+              await getContextFilePathFromHandle(handle, selectedFile);
+            const entry = {
+              name: selectedFile.name,
+              path: resolvedPath,
+              handle,
+              size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
+            };
+            entry.id = isWorkspaceRelative
+              ? resolvedPath
+              : getContextFileId(entry);
+            return entry;
+          }),
+        );
+      } else {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedFiles = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = await Promise.all(
+          selectedFiles.map(async (selectedFile) => {
+            const entry = {
+              name: selectedFile.name,
+              path: selectedFile.webkitRelativePath || selectedFile.name,
+              fileObject: selectedFile,
+              size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
+            };
+            entry.id = getContextFileId(entry);
+            return entry;
+          }),
+        );
+      }
+
+      setFilesInContext((prev) => {
+        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
+        const nextFiles = [...prev];
+
+        filesToAdd.forEach((file) => {
+          if (!file?.path || !file?.name) {
+            return;
+          }
+
+          const incoming = file.id
+            ? file
+            : { ...file, id: getContextFileId(file) };
+          const incomingId = incoming.id;
+
+          if (existingIds.has(incomingId)) {
+            return;
+          }
+
+          existingIds.add(incomingId);
+          nextFiles.push(incoming);
+        });
+
+        return nextFiles.length === prev.length ? prev : nextFiles;
+      });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        return;
+      }
+
+      console.error("Failed to pick files for context:", error);
+    }
+  }, []);
+
+  const handleQuickAddContext = useCallback(() => {
+    if (!currentFile?.path) {
+      setIsContextPanelOpen((prev) => !prev);
+      return;
+    }
+
+    setFilesInContext((prev) => {
+      const targetId = getContextFileId(currentFile);
+      const alreadyExists = prev.some(
+        (file) => getContextFileId(file) === targetId,
+      );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, { ...currentFile, id: targetId }];
+    });
+
+    setIsContextPanelOpen(true);
+  }, [currentFile]);
+
+  const handleComposerChangeClick = useCallback((file) => {
+    eventBus.emit(Events.OPEN_DIFF_TAB, {
+      filePath: file.filePath,
+      diffContent: file.diff,
+      linesAdded: file.linesAdded,
+      linesRemoved: file.linesRemoved,
+      originalContent: file.oldContent || "",
+      modifiedContent: file.newContent || "",
+    });
   }, []);
 
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
 
+  const hasPendingComposerEdits =
+    currentFileChanges.length > 0 && !areChangesAccepted;
+  const composerAreaClassName = hasPendingComposerEdits
+    ? "chatbot-composer-area chatbot-composer-area--has-edit-session"
+    : "chatbot-composer-area";
+  const quickAddContextLabel = currentFile?.name
+    ? `Add ${currentFile.name} to context`
+    : isContextPanelOpen
+    ? "Close context panel"
+    : "Open context panel";
+  const contextToolsToggleLabel = isContextPanelOpen
+    ? "Hide context tools"
+    : "Show context tools";
+  const totalComposerLinesAdded = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesAdded || 0),
+    0,
+  );
+  const totalComposerLinesRemoved = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesRemoved || 0),
+    0,
+  );
+
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
         <AiAgent className="chatbot-ai-icon" width={28} height={28} />
         <div className="chatbot-header-text">
-          <h3>Chat</h3>
+          <div>
+            <h3>Agent Chat</h3>
+            <p>Focused edits and codebase work from the chat pane.</p>
+          </div>
           {messages.length > 0 && (
             <button
               className="clear-chat-button"
@@ -2141,48 +2421,264 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       )}
 
       <div className="chatbot-sticky-footer">
-        {isGenerating && (
-          <div className="chatbot-stop-container">
-            <Button onClick={onStopGeneration} className="chatbot-stop-button">
-              Stop Generating
-            </Button>
-          </div>
-        )}
-
-        {currentFileChanges.length > 0 && !areChangesAccepted && (
-          <div className="chatbot-file-changes-container">
-            <FileChangesSummary
-              fileChanges={currentFileChanges}
-              onKeepAll={() => {
-                setAreChangesAccepted(true);
-                eventBus.emit(Events.CHANGES_ACCEPTED);
-              }}
-              onUndoAll={() => {
-                setAreChangesAccepted(true);
-                eventBus.emit(Events.CHANGES_UNDONE);
-              }}
+        {isContextPanelOpen && (
+          <div className="chatbot-context-panel-container">
+            <ContextPanel
+              filesInContext={filesInContext}
+              onRemoveFile={handleRemoveFile}
+              onAddFile={handleAddFile}
+              onPickFiles={handlePickFiles}
+              isExpanded={true}
+              hideToggle
+              compact
             />
           </div>
         )}
 
-        <div className="chatbot-model-selector-container">
-          <ModelSelector
-            selectedModel={selectedModel}
-            onModelChange={setSelectedModel}
-          />
-        </div>
-
-        <ContextPanel
-          filesInContext={filesInContext}
-          onRemoveFile={handleRemoveFile}
-          onAddFile={handleAddFile}
-        />
-
         <TextField
           onSubmit={onSendMessage}
-          placeholder="Describe what to build next"
+          placeholder={
+            isGenerating
+              ? "Generating response..."
+              : "Describe what to build next"
+          }
           submitLabel={<Send className="svg-color-stroke-primary" />}
           disabled={isGenerating}
+          containerClassName="chatbot-composer"
+          areaClassName={composerAreaClassName}
+          textareaClassName="chatbot-composer-textarea"
+          topContent={
+            <div className="chatbot-composer-top">
+              {hasPendingComposerEdits ? (
+                <div className="chatbot-composer-edit-session">
+                  <div className="chatbot-composer-session-row">
+                    <button
+                      className="chatbot-edit-session-summary"
+                      onClick={() =>
+                        setIsComposerEditListExpanded((prev) => !prev)
+                      }
+                      type="button"
+                      title="Toggle changed files"
+                    >
+                      <span className="chatbot-edit-session-chevron">
+                        {isComposerEditListExpanded ? "▾" : "▸"}
+                      </span>
+                      <span className="chatbot-edit-session-label">
+                        {currentFileChanges.length} file
+                        {currentFileChanges.length !== 1 ? "s" : ""} changed
+                      </span>
+                      {(totalComposerLinesAdded > 0 ||
+                        totalComposerLinesRemoved > 0) && (
+                        <span className="chatbot-edit-session-stats">
+                          {totalComposerLinesAdded > 0 ? (
+                            <span className="chatbot-edit-session-stat added">
+                              +{totalComposerLinesAdded}
+                            </span>
+                          ) : null}
+                          {totalComposerLinesRemoved > 0 ? (
+                            <span className="chatbot-edit-session-stat removed">
+                              -{totalComposerLinesRemoved}
+                            </span>
+                          ) : null}
+                        </span>
+                      )}
+                    </button>
+                    <div className="chatbot-edit-session-actions">
+                      <button
+                        className="chatbot-edit-session-button keep"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_ACCEPTED);
+                        }}
+                        type="button"
+                        title="Keep all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ✓
+                        </span>
+                        Keep
+                      </button>
+                      <button
+                        className="chatbot-edit-session-button undo"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_UNDONE);
+                        }}
+                        type="button"
+                        title="Undo all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ↩
+                        </span>
+                        Undo
+                      </button>
+                    </div>
+                  </div>
+
+                  {isComposerEditListExpanded ? (
+                    <div className="chatbot-edit-session-file-list">
+                      {currentFileChanges.map((file, index) => {
+                        const fileName = file.filePath.split(/[\\/]/).pop();
+
+                        return (
+                          <button
+                            key={`${file.filePath}-${index}`}
+                            className="chatbot-edit-session-file-item"
+                            onClick={() => handleComposerChangeClick(file)}
+                            type="button"
+                            title={`Open diff for ${file.filePath}`}
+                          >
+                            <span className="chatbot-edit-session-file-name">
+                              {fileName}
+                            </span>
+                            <span className="chatbot-edit-session-file-stats">
+                              {file.linesAdded > 0 ? (
+                                <span className="chatbot-edit-session-stat added">
+                                  +{file.linesAdded}
+                                </span>
+                              ) : null}
+                              {file.linesRemoved > 0 ? (
+                                <span className="chatbot-edit-session-stat removed">
+                                  -{file.linesRemoved}
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {filesInContext.length > 0 ? (
+                <div className="chatbot-inline-context-list">
+                  {filesInContext.map((file, index) => {
+                    const isCurrentFile =
+                      currentFile &&
+                      getContextFileId(file) === getContextFileId(currentFile);
+
+                    return (
+                      <div
+                        key={
+                          file.id || getContextFileId(file) || `ctx-${index}`
+                        }
+                        className={`chatbot-inline-context-chip ${
+                          isCurrentFile ? "current" : ""
+                        }`.trim()}
+                        title={file.path}
+                      >
+                        {isCurrentFile && (
+                          <CheckMark
+                            width={10}
+                            height={10}
+                            color="var(--color-accent, #007acc)"
+                          />
+                        )}
+                        <span className="chatbot-inline-context-name">
+                          {file.name}
+                        </span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M12 4L4 12M4 4L12 12"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          }
+          footerContent={({ submit, hasValue, disabled }) => (
+            <div className="chatbot-composer-toolbar">
+              <div className="chatbot-composer-toolbar-left">
+                <button
+                  className="chatbot-toolbar-icon-button"
+                  onClick={handleQuickAddContext}
+                  type="button"
+                  title={quickAddContextLabel}
+                  aria-label={quickAddContextLabel}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M8 3V13M3 8H13"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+                <div
+                  className={`chatbot-toolbar-pill ${
+                    isGenerating ? "generating" : ""
+                  }`.trim()}
+                >
+                  <AiAgent width={14} height={14} />
+                  <span>{isGenerating ? "Generating" : "Agent"}</span>
+                </div>
+                <ModelSelector
+                  selectedModel={selectedModel}
+                  onModelChange={setSelectedModel}
+                  compact
+                />
+              </div>
+              <div className="chatbot-composer-toolbar-right">
+                <button
+                  className={`chatbot-toolbar-icon-button chatbot-toolbar-pinned-button ${
+                    isContextPanelOpen ? "active" : ""
+                  }`.trim()}
+                  onClick={() => setIsContextPanelOpen((prev) => !prev)}
+                  type="button"
+                  title={contextToolsToggleLabel}
+                  aria-label={contextToolsToggleLabel}
+                  aria-pressed={isContextPanelOpen}
+                >
+                  <Settings width={15} height={15} />
+                </button>
+                <button
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
+                    isGenerating
+                      ? "generating"
+                      : !hasValue || disabled
+                      ? "disabled"
+                      : ""
+                  }`.trim()}
+                  onClick={isGenerating ? onStopGeneration : submit}
+                  type="button"
+                  disabled={!isGenerating && (!hasValue || disabled)}
+                  title={isGenerating ? "Stop generating" : "Send message"}
+                  aria-label={isGenerating ? "Stop generating" : "Send message"}
+                  aria-pressed={isGenerating}
+                >
+                  {isGenerating ? <Close width={16} height={16} /> : <Send />}
+                </button>
+              </div>
+            </div>
+          )}
         />
       </div>
     </div>

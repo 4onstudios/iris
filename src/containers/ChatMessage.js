@@ -1,17 +1,24 @@
-import React, { useEffect, useRef, useMemo } from "react";
+import React, {
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+  useCallback,
+} from "react";
 import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { dracula } from "react-syntax-highlighter/dist/esm/styles/prism";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
-import { Files } from "../components/icons";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import { eventBus, Events } from "../library/eventBus";
+import { clipboard } from "../library/tauri";
 
-import { Refresh } from "../components/icons";
+import { Refresh, Files } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
@@ -40,6 +47,10 @@ const getGlobalOpenedDiffs = () => {
 // Export for use in App.js
 export const globalOpenedDiffs = getGlobalOpenedDiffs();
 
+const COPY_BUTTON_LABEL = "Copy";
+const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
+const COPY_BUTTON_ERROR_LABEL = "Copy failed";
+
 const ChatMessage = ({
   isLoading,
   children,
@@ -52,8 +63,28 @@ const ChatMessage = ({
   onContinueAction,
   onFileClick,
 }) => {
+  const [responseCopyStatus, setResponseCopyStatus] = useState("idle");
+  const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState({});
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef(null);
+  const copyButtonTimeoutsRef = useRef(new Map());
+  const copyResponseTimeoutRef = useRef(null);
+
+  useEffect(() => {
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+
+    return () => {
+      copyButtonTimeouts.forEach((timeoutId) => {
+        window.clearTimeout(timeoutId);
+      });
+      copyButtonTimeouts.clear();
+
+      if (copyResponseTimeoutRef.current) {
+        window.clearTimeout(copyResponseTimeoutRef.current);
+        copyResponseTimeoutRef.current = null;
+      }
+    };
+  }, []);
 
   // Stabilize toolResults reference - only changes if actual content changes
   const stableToolResults = useMemo(() => {
@@ -163,6 +194,50 @@ const ChatMessage = ({
     return null;
   };
 
+  const handleCopyCodeBlock = useCallback(async (blockId, text) => {
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+    const existingTimeoutId = copyButtonTimeouts.get(blockId);
+
+    if (existingTimeoutId) {
+      window.clearTimeout(existingTimeoutId);
+    }
+
+    try {
+      const didCopy = await clipboard.writeText(text);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
+      }
+
+      setCodeBlockCopyStatus((prev) => ({
+        ...prev,
+        [blockId]: "success",
+      }));
+    } catch (error) {
+      console.error("Failed to copy code block:", error);
+
+      setCodeBlockCopyStatus((prev) => ({
+        ...prev,
+        [blockId]: "error",
+      }));
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setCodeBlockCopyStatus((prev) => {
+        if (!prev[blockId]) {
+          return prev;
+        }
+
+        const next = { ...prev };
+        delete next[blockId];
+        return next;
+      });
+      copyButtonTimeouts.delete(blockId);
+    }, 1200);
+
+    copyButtonTimeouts.set(blockId, timeoutId);
+  }, []);
+
   const renderMessage = () => {
     // Handle command confirmation messages
     if (
@@ -197,7 +272,7 @@ const ChatMessage = ({
     return (
       <div className="messageContent markdown-body">
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, remarkBreaks]}
           components={{
             // Enhanced code block with file path detection
             code({ node, inline, className, children, ...props }) {
@@ -211,12 +286,26 @@ const ChatMessage = ({
                   typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
                 const startLine =
                   typeof fileInfo === "object" ? fileInfo?.startLine : null;
+                const blockId = [
+                  match[1],
+                  filePath || "inline",
+                  startLine || 0,
+                  hashString(codeString),
+                ].join(":");
 
                 // Clean code (remove file path comment if present)
                 const cleanCode = codeString.replace(
                   /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
                   "",
                 );
+                const copyStatus = codeBlockCopyStatus[blockId];
+                const copyLabel =
+                  copyStatus === "success"
+                    ? COPY_BUTTON_SUCCESS_LABEL
+                    : copyStatus === "error"
+                    ? COPY_BUTTON_ERROR_LABEL
+                    : COPY_BUTTON_LABEL;
+                const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
 
                 return (
                   <div className="code-block-container">
@@ -241,21 +330,20 @@ const ChatMessage = ({
                         <span className="code-language">{match[1]}</span>
                       )}
                       <button
-                        className="copy-code-btn"
-                        onClick={(event) => {
-                          navigator.clipboard.writeText(
-                            cleanCode || codeString,
-                          );
-                          const btn = event.currentTarget;
-                          const originalText = btn.textContent;
-                          btn.textContent = "Copied!";
-                          setTimeout(() => {
-                            btn.textContent = originalText;
-                          }, 1000);
-                        }}
-                        title="Copy code"
+                        className={`copy-code-btn ${
+                          copyStatus === "success"
+                            ? "active"
+                            : copyStatus === "error"
+                            ? "error"
+                            : ""
+                        }`.trim()}
+                        onClick={() =>
+                          handleCopyCodeBlock(blockId, cleanCode || codeString)
+                        }
+                        title={copyButtonTooltip}
+                        aria-label={copyButtonTooltip}
                       >
-                        Copy
+                        {copyLabel}
                       </button>
                     </div>
                     <SyntaxHighlighter
@@ -310,14 +398,85 @@ const ChatMessage = ({
     );
   };
 
-  const renderRegenerateButton = () => {
-    if (!isUserSubmitted && isComplete && isLastMessage) {
+  const handleCopyResponse = useCallback(async () => {
+    if (!children || typeof children !== "string") {
+      return;
+    }
+
+    if (copyResponseTimeoutRef.current) {
+      window.clearTimeout(copyResponseTimeoutRef.current);
+    }
+
+    try {
+      const didCopy = await clipboard.writeText(children);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
+      }
+
+      setResponseCopyStatus("success");
+    } catch (error) {
+      console.error("Failed to copy response:", error);
+      setResponseCopyStatus("error");
+    }
+
+    copyResponseTimeoutRef.current = window.setTimeout(() => {
+      setResponseCopyStatus("idle");
+      copyResponseTimeoutRef.current = null;
+    }, 1200);
+  }, [children]);
+
+  const renderMessageActions = () => {
+    const copyButtonLabel =
+      responseCopyStatus === "success"
+        ? "Copied"
+        : responseCopyStatus === "error"
+        ? COPY_BUTTON_ERROR_LABEL
+        : "Copy";
+    const canRetry = typeof onRegenerateResponse === "function";
+    const canCopyResponse = typeof children === "string" && children.length > 0;
+
+    if (
+      !isUserSubmitted &&
+      isComplete &&
+      isLastMessage &&
+      (canRetry || canCopyResponse)
+    ) {
       return (
-        <div id="regenerateResponse" onClick={onRegenerateResponse}>
-          <Refresh className="svg-color-fill-primary" />
+        <div className="chat-message-actions">
+          {canRetry ? (
+            <button
+              className="chat-message-action-button"
+              type="button"
+              onClick={onRegenerateResponse}
+              title="Retry"
+              aria-label="Retry"
+            >
+              <Refresh width={14} height={14} />
+            </button>
+          ) : null}
+          {canCopyResponse ? (
+            <button
+              className={`chat-message-action-button ${
+                responseCopyStatus === "success"
+                  ? "active"
+                  : responseCopyStatus === "error"
+                  ? "error"
+                  : ""
+              }`.trim()}
+              type="button"
+              onClick={handleCopyResponse}
+              title={copyButtonLabel}
+              aria-label={copyButtonLabel}
+            >
+              <Files width={14} height={14} />
+            </button>
+          ) : null}
         </div>
       );
     }
+
+    return null;
   };
 
   const renderToolStatus = () => {
@@ -584,7 +743,7 @@ const ChatMessage = ({
         {renderCodeReferences()}
         {renderToolStatus()}
         {renderToolResults()}
-        {renderRegenerateButton()}
+        {renderMessageActions()}
       </div>
     </div>
   );

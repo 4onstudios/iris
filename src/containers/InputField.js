@@ -30,13 +30,21 @@ const InputField = ({
 
   const onKeyDown = useCallback(
     (event) => {
-      const code = event.keyCode || event.which;
+      const isComposing =
+        event.isComposing ||
+        event.nativeEvent?.isComposing ||
+        event.keyCode === 229 ||
+        event.nativeEvent?.keyCode === 229;
 
-      if (code === 13) {
+      if (isComposing) {
+        return;
+      }
+
+      if (event.key === "Enter" && !event.shiftKey) {
         onSubmitInput();
       }
     },
-    [onSubmitInput]
+    [onSubmitInput],
   );
 
   return (
