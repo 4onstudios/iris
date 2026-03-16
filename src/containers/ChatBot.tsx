@@ -1,0 +1,2692 @@
+import React, { useState, useRef, useEffect, useCallback } from "react";
+
+import withAuth from "../auth/withAuth";
+import TextField from "./TextField";
+import ChatMessage from "./ChatMessage";
+import axios from "axios";
+import ModelSelector from "../components/ModelSelector";
+import ContextPanel from "../components/ContextPanel";
+import { useWorkspace } from "../contexts/WorkspaceContext";
+import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
+
+import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
+import WelcomeBackdrop from "../components/WelcomeBackdrop";
+
+import "../styles/ChatBot.css";
+import { isTauri, dialog } from "../library/tauri";
+import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
+import { tauriImport } from "../library/tauriImport";
+import { eventBus, Events } from "../library/eventBus";
+// Only enable verbose logging in development mode
+const isDevelopment = process.env.NODE_ENV !== "production";
+
+/**
+ * Wait for a condition to be true with timeout
+ * @param {Function} condition - Function that returns true when ready
+ * @param {number} timeout - Maximum time to wait in ms
+ * @param {number} interval - Polling interval in ms
+ * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
+ */
+const waitForCondition = (condition, timeout, interval = 100) => {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const check = () => {
+      if (condition()) {
+        resolve(true);
+      } else if (Date.now() - startTime >= timeout) {
+        resolve(false);
+      } else {
+        setTimeout(check, interval);
+      }
+    };
+    check();
+  });
+};
+
+const resolveAgentApiUrl = (path) => {
+  if (typeof window === "undefined") {
+    return path;
+  }
+
+  const protocol = window.location.protocol;
+  const isHttpOrigin = protocol === "http:" || protocol === "https:";
+
+  // In browser/dev-server contexts, always prefer same-origin relative routes
+  // so webpack proxy or the production server can handle /api requests.
+  if (isHttpOrigin) {
+    return path;
+  }
+
+  // Only fall back to localhost when running in a non-HTTP desktop context.
+  if (isTauri()) {
+    return `http://127.0.0.1:8080${path}`;
+  }
+
+  return path;
+};
+
+const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
+const INLINE_TEXT_FILE_EXTENSIONS = new Set([
+  "c",
+  "cc",
+  "cpp",
+  "cs",
+  "css",
+  "csv",
+  "go",
+  "h",
+  "hpp",
+  "html",
+  "java",
+  "js",
+  "json",
+  "jsx",
+  "md",
+  "php",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "sql",
+  "svg",
+  "ts",
+  "tsx",
+  "txt",
+  "xml",
+  "yaml",
+  "yml",
+]);
+
+const canInlineContextFile = (fileObject) => {
+  if (!fileObject) {
+    return false;
+  }
+
+  if (
+    typeof fileObject.size === "number" &&
+    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+  ) {
+    return false;
+  }
+
+  const mimeType = (fileObject.type || "").toLowerCase();
+  if (
+    mimeType.startsWith("text/") ||
+    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
+      mimeType,
+    )
+  ) {
+    return true;
+  }
+
+  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
+  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
+};
+
+/**
+ * Derive a stable identity string for a context-file entry.
+ *
+ * Mirrors VS Code's approach where every attachment carries a unique `id`
+ * (typically `uri.toString()`).  When the entry already has an explicit `id`
+ * we use it directly; otherwise we derive one from the best information
+ * available:
+ *   1. A full / absolute path (contains separators or a drive letter).
+ *   2. A blob: URL (unique per object-URL allocation).
+ *   3. A composite of {name, size, lastModified, type} as a last resort.
+ */
+const getContextFileId = (file) => {
+  if (!file) {
+    return "";
+  }
+
+  if (typeof file.id === "string" && file.id.length > 0) {
+    return file.id;
+  }
+
+  const p = file.path;
+  if (typeof p === "string" && p.length > 0) {
+    // blob: URLs and absolute / relative-with-separator paths are unique
+    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
+      return p;
+    }
+  }
+
+  // Basename-only path from browser picker — build a composite key
+  if (
+    file.name &&
+    typeof file.size === "number" &&
+    typeof file.lastModified === "number"
+  ) {
+    return `${file.name}::${file.size}::${file.lastModified}::${
+      file.type || ""
+    }`;
+  }
+
+  // Fallback: use whatever path we have (may still collide on basenames)
+  return p || file.name || "";
+};
+
+const getContextFilePathFromHandle = async (handle, selectedFile) => {
+  const fallbackPath = handle?.name || selectedFile?.name || "";
+
+  if (
+    typeof window === "undefined" ||
+    !window.directoryHandle ||
+    !handle ||
+    typeof window.directoryHandle.resolve !== "function"
+  ) {
+    return {
+      path: fallbackPath,
+      isWorkspaceRelative: false,
+    };
+  }
+
+  try {
+    const relativePathParts = await window.directoryHandle.resolve(handle);
+
+    if (Array.isArray(relativePathParts) && relativePathParts.length > 0) {
+      return {
+        path: relativePathParts.join("/"),
+        isWorkspaceRelative: true,
+      };
+    }
+  } catch (error) {
+    if (isDevelopment) {
+      console.debug(
+        "Unable to resolve picked file against workspace root:",
+        error,
+      );
+    }
+  }
+
+  return {
+    path: fallbackPath,
+    isWorkspaceRelative: false,
+  };
+};
+
+const buildContextFilePayload = async (fileObject, baseFile) => {
+  const contextFile = {
+    name: baseFile.name,
+    path: baseFile.path,
+    size: fileObject?.size ?? baseFile.size,
+    type: fileObject?.type || baseFile.type,
+    content: null,
+    skippedReason: undefined,
+  };
+
+  if (!fileObject) {
+    return contextFile;
+  }
+
+  if (!canInlineContextFile(fileObject)) {
+    const skippedReason =
+      typeof fileObject.size === "number" &&
+      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+        ? "File exceeds inline context size limit"
+        : "File type is not supported for inline context";
+
+    return {
+      ...contextFile,
+      content: null,
+      skippedReason,
+    };
+  }
+
+  return {
+    ...contextFile,
+    content: await fileObject.text(),
+  };
+};
+
+const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
+  const { workspaceRoot, currentFile } = useWorkspace();
+
+  // // Debug: Log whenever currentFile changes (dev only)
+  // if (isDevelopment) {
+  //   console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
+  // }
+
+  // Context store instance (persists across renders and accumulates knowledge)
+  const contextStoreRef = useRef(null);
+
+  const [messages, setMessages] = useState(() => {
+    // Load conversation history from localStorage on mount (like VS Code)
+    if (typeof window !== "undefined") {
+      try {
+        const savedMessages = localStorage.getItem("iris_conversation_history");
+        if (savedMessages) {
+          const parsed = JSON.parse(savedMessages);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            console.log(
+              "📂 Restored conversation history:",
+              parsed.length,
+              "messages",
+            );
+            return parsed;
+          }
+        }
+      } catch (error) {
+        console.error("Failed to load conversation history:", error);
+      }
+    }
+    return [];
+  });
+
+  const [selectedModel, setSelectedModel] = useState("gpt-4o");
+  const [filesInContext, setFilesInContext] = useState([]);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
+  const [currentFileChanges, setCurrentFileChanges] = useState([]);
+  const [areChangesAccepted, setAreChangesAccepted] = useState(false);
+  const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
+    useState(true);
+  const abortControllerRef = useRef(null);
+  const messagesEnd = useRef(null);
+  // Collect file changes from the latest assistant message for footer panel
+  useEffect(() => {
+    const lastMessage = messages[messages.length - 1];
+
+    // Reset on new user message - check explicitly for user-submitted messages
+    // User messages have isUserSubmitted: true, assistant messages have isUserSubmitted: false
+    if (lastMessage && lastMessage.isUserSubmitted === true) {
+      // Reset on new user message
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      return;
+    }
+
+    // Only process assistant messages with tool results
+    if (
+      lastMessage &&
+      lastMessage.isUserSubmitted === false &&
+      lastMessage?.toolResults
+    ) {
+      const fileChangesMap = new Map();
+      lastMessage.toolResults.forEach(({ name, result }) => {
+        const isFileEditTool =
+          name === "editFile" ||
+          name === "writeFile" ||
+          name === "edit_file" ||
+          name === "write_file";
+
+        if (isFileEditTool && result?.diff) {
+          const filePath = result.filePath || result.path;
+          if (filePath) {
+            fileChangesMap.set(filePath, {
+              filePath,
+              diff: result.diff,
+              linesAdded: result.linesAdded || 0,
+              linesRemoved: result.linesRemoved || 0,
+              oldContent: result.oldContent || "",
+              newContent: result.newContent || result.content || "",
+            });
+          }
+        }
+      });
+
+      const changes = Array.from(fileChangesMap.values());
+      if (changes.length > 0) {
+        setCurrentFileChanges(changes);
+        setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
+        setIsComposerEditListExpanded(true);
+      }
+    }
+  }, [messages]);
+
+  // Listen for changes accepted/undone events from inline Keep/Undo buttons
+  useEffect(() => {
+    const unsubscribeAccepted = eventBus.subscribe(
+      Events.CHANGES_ACCEPTED,
+      () => {
+        console.log("📢 Changes accepted from inline button");
+        setAreChangesAccepted(true);
+        // CRITICAL: Also clear currentFileChanges so footer disappears
+        setCurrentFileChanges([]);
+      },
+    );
+
+    const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
+      console.log("📢 Changes undone from inline button");
+      setAreChangesAccepted(true);
+      // CRITICAL: Also clear currentFileChanges so footer disappears
+      setCurrentFileChanges([]);
+    });
+
+    return () => {
+      unsubscribeAccepted();
+      unsubscribeUndone();
+    };
+  }, []);
+
+  // Save conversation history to localStorage whenever messages change (like VS Code)
+  useEffect(() => {
+    if (messages.length > 0) {
+      try {
+        // Only save non-loading messages to avoid saving incomplete states
+        // CRITICAL: Remove toolResults to prevent diff tabs from reappearing on reload
+        const messagesToSave = messages
+          .filter((m) => {
+            // Filter out loading messages
+            if (m.isLoading) return false;
+
+            // Filter out temporary messages (tool execution indicators, results)
+            if (m.isTemporary) return false;
+
+            return true;
+          })
+          .map((m) => {
+            const { toolResults, ...rest } = m;
+            return rest; // Save everything except toolResults
+          });
+        localStorage.setItem(
+          "iris_conversation_history",
+          JSON.stringify(messagesToSave),
+        );
+      } catch (error) {
+        console.error("Failed to save conversation history:", error);
+      }
+    }
+  }, [messages]);
+
+  // Initialize context store on mount
+  useEffect(() => {
+    if (!contextStoreRef.current) {
+      contextStoreRef.current = new ContextStore();
+      console.log("📦 ContextStore initialized");
+
+      // Try to restore from localStorage
+      try {
+        const savedContext = localStorage.getItem("iris_context_store");
+        if (savedContext) {
+          const parsed = JSON.parse(savedContext);
+          contextStoreRef.current.import(parsed);
+          console.log(
+            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`,
+          );
+        }
+      } catch (error) {
+        console.error("Failed to restore context store:", error);
+      }
+    }
+  }, []);
+
+  // Save context store to localStorage whenever messages change
+  useEffect(() => {
+    if (contextStoreRef.current && contextStoreRef.current.size() > 0) {
+      try {
+        const exported = contextStoreRef.current.export();
+        localStorage.setItem("iris_context_store", JSON.stringify(exported));
+      } catch (error) {
+        console.error("Failed to save context store:", error);
+      }
+    }
+  }, [messages]);
+
+  // Auto-add current file to context when it changes
+  // Auto-add current file to context when it changes
+  useEffect(() => {
+    if (isDevelopment) {
+      console.log("🤖 ChatBot useEffect triggered");
+      console.log("   - currentFile:", currentFile?.path);
+    }
+
+    if (currentFile && currentFile.path) {
+      const currentId = getContextFileId(currentFile);
+      setFilesInContext((prev) => {
+        const existingIndex = prev.findIndex(
+          (f) => getContextFileId(f) === currentId,
+        );
+
+        let newFiles = [...prev];
+
+        // Remove other auto-added files
+        newFiles = newFiles.filter(
+          (f) => !f.isAuto || getContextFileId(f) === currentId,
+        );
+
+        if (existingIndex !== -1) {
+          const existingFile = prev[existingIndex];
+
+          // Check if we need to update cursor info
+          if (
+            existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
+            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
+            existingFile.cursorInfo?.startLine !==
+              currentFile.cursorInfo?.startLine ||
+            existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
+          ) {
+            if (isDevelopment) {
+              console.log("📝 Updating cursor info for:", currentFile.path);
+            }
+            // We need to find the index in the filtered list (newFiles)
+            const newIndex = newFiles.findIndex(
+              (f) => getContextFileId(f) === currentId,
+            );
+            if (newIndex !== -1) {
+              newFiles[newIndex] = {
+                ...newFiles[newIndex],
+                cursorInfo: currentFile.cursorInfo,
+              };
+            }
+          }
+          return newFiles;
+        } else {
+          // File does not exist - add it as auto
+          if (isDevelopment) {
+            console.log(
+              "📌 Auto-adding current file to context (auto):",
+              currentFile.path,
+            );
+          }
+          return [{ ...currentFile, id: currentId, isAuto: true }, ...newFiles];
+        }
+      });
+    }
+  }, [
+    currentFile?.path,
+    currentFile?.cursorInfo?.line,
+    currentFile?.cursorInfo?.col,
+    currentFile?.cursorInfo?.startLine,
+    currentFile?.cursorInfo?.endLine,
+  ]);
+
+  const scrollToBottom = () => {
+    if (messagesEnd.current) {
+      messagesEnd.current.scrollIntoView({ behavior: "smooth" });
+    }
+  };
+
+  // Simulate streaming by progressively displaying text character by character
+  const simulateStreaming = async (text, newMessages, setMessages) => {
+    const chars = text.split("");
+    const chunkSize = 5; // Display 5 characters at a time for smoother appearance
+    const delayMs = 15; // Shorter delay for more natural feel
+
+    let displayedText = "";
+
+    for (let i = 0; i < chars.length; i += chunkSize) {
+      const chunk = chars.slice(i, i + chunkSize).join("");
+      displayedText += chunk;
+
+      setMessages([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ]);
+
+      // Small delay to create typing effect
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+
+    // Final update without cursor
+    setMessages([
+      ...newMessages.slice(0, newMessages.length - 1),
+      {
+        message: text,
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: false,
+        isStreaming: false,
+      },
+    ]);
+  };
+
+  // Add this function to handle iterative AI conversations with tool execution
+  const handleAIConversationWithTools = async (
+    initialMessage,
+    modelId,
+    filesInContext,
+    workspaceRoot,
+    workspaceStructure,
+    abortSignal,
+    setMessages,
+    newMessages,
+  ) => {
+    console.group("🤖 AI Conversation with Tool Execution");
+
+    // Helper function to extract tool results from conversation history
+    const extractToolResults = (conversationMessages) => {
+      const toolResultsToReturn = [];
+      // Look through conversation history for the last tool execution
+      for (let i = conversationMessages.length - 1; i >= 0; i--) {
+        const msg = conversationMessages[i];
+        if (
+          msg.role === "assistant" &&
+          msg.toolCalls &&
+          msg.toolCalls.length > 0
+        ) {
+          // Found the tool calls - extract results if they exist
+          msg.toolCalls.forEach((tc) => {
+            if (tc && tc.result) {
+              // Tool call structure: {name, args/arguments, result}
+              const toolName = tc.name || tc.function?.name;
+              const toolArgs =
+                tc.args || tc.arguments || tc.function?.arguments;
+
+              if (toolName) {
+                toolResultsToReturn.push({
+                  tool: toolName,
+                  name: toolName,
+                  args:
+                    typeof toolArgs === "string"
+                      ? JSON.parse(toolArgs)
+                      : toolArgs,
+                  result: tc.result,
+                });
+              }
+            }
+          });
+          break;
+        }
+      }
+      return toolResultsToReturn;
+    };
+
+    // Build conversation history from existing messages state
+    // This maintains context across multiple user interactions (like VS Code)
+    let conversationMessages = [];
+
+    // Track if the previous assistant message was waiting for user input
+    // If so, we should NOT trigger clarification detection again for direct responses
+    let previousWasWaitingForInput = false;
+
+    // Extract conversation history from messages state
+    // Skip the last message (current loading placeholder) and the new user message
+    const existingMessages = newMessages.slice(0, -2);
+    for (const msg of existingMessages) {
+      if (msg.isUserSubmitted) {
+        conversationMessages.push({
+          role: "user",
+          content: msg.message,
+        });
+      } else if (!msg.isLoading && msg.message) {
+        // Add assistant responses (skip loading placeholders)
+        conversationMessages.push({
+          role: "assistant",
+          content: msg.message,
+          toolCalls: msg.toolCalls || [],
+        });
+
+        // Check if this message was waiting for user input
+        // If isComplete is false and it's the last assistant message, it was waiting
+        if (
+          msg.isComplete === false &&
+          msg.toolResults &&
+          msg.toolResults.length > 0
+        ) {
+          previousWasWaitingForInput = true;
+        }
+      }
+    }
+
+    // Check if the current user message is a NEW question vs a response to clarification
+    // If it's a new question (contains action verbs, longer message), reset the flag
+    const isNewQuestion =
+      initialMessage.length > 30 ||
+      /\b(add|create|refactor|update|change|fix|build|implement|make|write|generate|show|explain|how|what|why)\b/i.test(
+        initialMessage,
+      );
+
+    if (isNewQuestion) {
+      // User is asking a new question, not just responding to file selection
+      // Reset the flag so clarification detection runs normally
+      previousWasWaitingForInput = false;
+      console.log("🆕 Detected new question - clarification detection enabled");
+    } else if (previousWasWaitingForInput) {
+      console.log(
+        "📝 User responding to previous clarification - skipping clarification detection",
+      );
+    }
+
+    // Add the current user message
+    conversationMessages.push({
+      role: "user",
+      content: initialMessage,
+    });
+
+    if (isDevelopment) {
+      console.log("📜 Conversation history:", {
+        totalMessages: conversationMessages.length,
+        userMessages: conversationMessages.filter((m) => m.role === "user")
+          .length,
+        assistantMessages: conversationMessages.filter(
+          (m) => m.role === "assistant",
+        ).length,
+      });
+    }
+
+    // Initialize completion tracker for this conversation
+    const completionTracker = new CompletionTracker(10); // max 10 iterations
+    console.log("📊 CompletionTracker initialized");
+
+    // Get or initialize context store
+    const contextStore = contextStoreRef.current;
+
+    // Helper function to accumulate important context from tool results
+    const accumulateContext = (toolResults) => {
+      if (!contextStore) return;
+
+      for (const tr of toolResults) {
+        const { tool, result } = tr;
+
+        // Accumulate file discoveries
+        if (tool === "searchFiles" && result?.files?.length > 0) {
+          const fileList = result.files.map((f) => f.path).join(", ");
+          contextStore.add(
+            `discovered_files_${tool}`,
+            `Found ${result.files.length} files: ${fileList}`,
+            { tool, timestamp: Date.now() },
+          );
+        }
+
+        // Accumulate workspace structure
+        if (tool === "getWorkspaceInfo" && result?.tree) {
+          contextStore.add("workspace_structure", JSON.stringify(result.tree), {
+            tool,
+            timestamp: Date.now(),
+          });
+        }
+
+        // Accumulate file contents for important files
+        if (tool === "readFile" && result?.content) {
+          const filePath = tr.args?.filePath || "unknown";
+          // Only store if it's a configuration or important file
+          if (
+            /package\.json|tsconfig|webpack|vite|\.config\./i.test(filePath)
+          ) {
+            contextStore.add(
+              `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+              result.content.substring(0, 5000), // Limit size
+              { tool, filePath, timestamp: Date.now() },
+            );
+          }
+        }
+
+        // Accumulate LSP information (symbols, definitions)
+        if (tool === "getSymbolsLSP" && result?.symbols) {
+          const filePath = tr.args?.filePath || "unknown";
+          contextStore.add(
+            `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
+            JSON.stringify(result.symbols),
+            { tool, filePath, timestamp: Date.now() },
+          );
+        }
+      }
+
+      // Log accumulated contexts
+      if (contextStore.size() > 0) {
+        console.log(`📦 Context store now has ${contextStore.size()} entries`);
+      }
+    };
+
+    let continueLoop = true;
+    let iterationCount = 0;
+    const maxIterations = 10; // Reasonable limit to prevent infinite loops
+    let toolResultIterations = 0; // Track iterations after tool results
+    let lastAIResponse = ""; // Track the last valid AI response
+    let allExecutedToolResults = []; // Track ALL executed tool results across iterations
+
+    while (continueLoop && iterationCount < maxIterations) {
+      iterationCount++;
+      const iterationStatus = completionTracker.incrementIteration();
+      console.log(
+        `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
+      );
+
+      // Check if we should force completion
+      const forceCheck = completionTracker.shouldForceCompletion();
+      if (forceCheck.shouldForce) {
+        console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
+        console.warn(forceCheck.message);
+
+        const report = completionTracker.generateReport();
+        console.groupEnd();
+
+        return {
+          success: true,
+          response:
+            lastAIResponse ||
+            `Task incomplete: ${forceCheck.message}\n\n${report}`,
+          conversationHistory: conversationMessages,
+          forcedCompletion: true,
+          completionReason: forceCheck.reason,
+          completionReport: report,
+        };
+      }
+
+      console.log("📤 Sending request to /api/agent/chat");
+
+      // Only log sensitive payload details in development
+      if (isDevelopment) {
+        console.log("📋 Request payload:", {
+          message:
+            conversationMessages[conversationMessages.length - 1].content,
+          conversationHistory: conversationMessages,
+          modelId,
+          filesInContext: filesInContext?.length || 0,
+          workspaceRoot,
+          isTauri: isTauri(),
+        });
+      } else {
+        // In production, only log non-sensitive metadata
+        console.log("📋 Request metadata:", {
+          messageLength:
+            conversationMessages[conversationMessages.length - 1].content
+              ?.length,
+          historyCount: conversationMessages.length,
+          modelId,
+          filesCount: filesInContext?.length || 0,
+          isTauri: isTauri(),
+        });
+      }
+
+      try {
+        // Prepare context summary from accumulated knowledge
+        let contextSummary = null;
+        if (contextStore && contextStore.size() > 0) {
+          const allContexts = contextStore.getAllContexts();
+          contextSummary = allContexts.map((ctx) => ({
+            id: ctx.id,
+            preview: ctx.content.substring(0, 200), // Send preview only
+            timestamp: ctx.timestamp,
+          }));
+        }
+
+        // In Tauri mode, use full URL because there's no proxy
+        const apiUrl = resolveAgentApiUrl("/api/agent/chat");
+
+        // Streaming disabled for now - use standard axios request
+        // Get maxSteps from settings
+        let maxSteps = 25; // Default
+        try {
+          const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
+          if (savedMaxSteps) {
+            maxSteps = parseInt(savedMaxSteps);
+          }
+        } catch (err) {
+          console.warn("Could not load agentMaxSteps setting:", err);
+        }
+
+        const response = await axios.post(
+          apiUrl,
+          {
+            message:
+              conversationMessages[conversationMessages.length - 1].content,
+            conversationHistory: conversationMessages,
+            modelId,
+            filesInContext,
+            workspaceRoot,
+            workspaceStructure,
+            isTauri: isTauri(),
+            contextSummary, // Include accumulated context
+            maxSteps,
+          },
+          {
+            signal: abortSignal,
+            timeout: 5 * 60 * 1000, // 5 minutes timeout for long-running operations
+          },
+        );
+
+        if (isDevelopment) {
+          console.log("📥 Raw API Response:", {
+            status: response.status,
+            success: response.data.success,
+            hasResponse: !!response.data.response,
+            hasToolCalls: !!response.data.toolCalls,
+            toolCallsLength: response.data.toolCalls?.length || 0,
+            fullData: response.data,
+          });
+        } else {
+          console.log("📥 API Response:", {
+            status: response.status,
+            success: response.data.success,
+            hasToolCalls: !!response.data.toolCalls,
+            toolCallsLength: response.data.toolCalls?.length || 0,
+          });
+        }
+
+        if (!response.data.success) {
+          console.error("❌ API call failed:", response.data.error);
+          completionTracker.recordError();
+
+          return {
+            success: false,
+            error: response.data.error || "Unknown error",
+          };
+        }
+
+        // Check if response requires user confirmation for commands
+        if (response.data.requiresConfirmation) {
+          // Add confirmation messages to chat - batch all at once
+          const confirmations = response.data.pendingConfirmations || [];
+
+          // Create all confirmation messages
+          const confirmationMessages = confirmations.map(
+            (confirmation, index) => {
+              // Use crypto.randomUUID() if available, fallback to Date.now() + random + index
+              const confirmationId =
+                typeof crypto !== "undefined" && crypto.randomUUID
+                  ? `confirm-${crypto.randomUUID()}`
+                  : `confirm-${Date.now()}-${index}-${Math.random()
+                      .toString(36)
+                      .slice(2, 11)}`;
+
+              return {
+                id: confirmationId,
+                type: "command_confirmation",
+                sender: "system",
+                command: confirmation.command,
+                action: confirmation.action,
+                target: confirmation.target,
+                confirmationData: confirmation,
+                onApprove: async () => {
+                  // Remove the confirmation message first
+                  setMessages((prev) =>
+                    prev.filter((msg) => msg.id !== confirmationId),
+                  );
+
+                  // Check if we're in Tauri mode
+                  const isTauriMode = isTauri();
+
+                  // Terminal readiness timeout constants
+                  const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
+                  const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
+                  const POLL_INTERVAL = 100; // Check every 100ms
+
+                  try {
+                    if (isTauriMode) {
+                      // First, check if terminal ref exists. If not, open terminal first
+                      if (!terminalRef?.current && onOpenTerminal) {
+                        onOpenTerminal();
+
+                        // Wait for terminal ref to become available
+                        const refAvailable = await waitForCondition(
+                          () => !!terminalRef?.current,
+                          TERMINAL_REF_TIMEOUT,
+                        );
+
+                        if (!refAvailable) {
+                          throw new Error(
+                            "Terminal ref not available after timeout",
+                          );
+                        }
+                      }
+
+                      // Now check if we have the ref
+                      if (terminalRef?.current) {
+                        // Wait for terminal to be ready if not already
+                        if (!terminalRef.current?.isTerminalReady()) {
+                          const terminalReady = await waitForCondition(
+                            () => terminalRef.current?.isTerminalReady(),
+                            TERMINAL_READY_TIMEOUT,
+                          );
+
+                          if (!terminalReady) {
+                            throw new Error("Terminal not ready after timeout");
+                          }
+                        }
+
+                        // Execute in terminal panel (Tauri mode)
+                        const result =
+                          await terminalRef.current?.executeInTerminal(
+                            confirmation.command,
+                          );
+
+                        if (result.success) {
+                          setMessages((prev) => [
+                            ...prev,
+                            {
+                              id: `result-${Date.now()}`,
+                              sender: "assistant",
+                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                              isComplete: true,
+                              toolResults: [
+                                {
+                                  name: confirmation.toolName,
+                                  args: confirmation.toolArgs,
+                                  result: {
+                                    output: "Command sent to terminal",
+                                  },
+                                },
+                              ],
+                            },
+                          ]);
+                        } else {
+                          throw new Error(
+                            result.error || "Failed to execute in terminal",
+                          );
+                        }
+                      } else {
+                        throw new Error("Terminal ref not available");
+                      }
+                    } else {
+                      // Not in Tauri mode - use backend
+                      const execResponse = await axios.post(
+                        resolveAgentApiUrl("/api/agent/command-confirmation"),
+                        {
+                          confirmationId: confirmation.confirmationId,
+                          approved: true,
+                          toolArgs: confirmation.toolArgs,
+                        },
+                      );
+
+                      // Add result to chat
+                      const output =
+                        execResponse.data.result?.output ||
+                        "Command executed successfully";
+                      const exitCode = execResponse.data.result?.exitCode;
+
+                      setMessages((prev) => [
+                        ...prev,
+                        {
+                          id: `result-${Date.now()}`,
+                          sender: "assistant",
+                          message: `**Command:** \`${
+                            confirmation.command
+                          }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                            exitCode !== undefined
+                              ? `\n\n**Exit code:** ${exitCode}`
+                              : ""
+                          }`,
+                          isComplete: true,
+                          toolResults: [
+                            {
+                              name: confirmation.toolName,
+                              args: confirmation.toolArgs,
+                              result: execResponse.data.result,
+                            },
+                          ],
+                        },
+                      ]);
+                    }
+                  } catch (error) {
+                    console.error("❌ Command execution failed:", error);
+                    setMessages((prev) => [
+                      ...prev,
+                      {
+                        id: `error-${Date.now()}`,
+                        sender: "assistant",
+                        message: `Command execution failed: ${error.message}`,
+                        isComplete: true,
+                      },
+                    ]);
+                  }
+                },
+                onSkip: () => {
+                  // Remove the confirmation message
+                  setMessages((prev) =>
+                    prev.filter((msg) => msg.id !== confirmationId),
+                  );
+
+                  // Add skip message
+                  setMessages((prev) => [
+                    ...prev,
+                    {
+                      id: `skip-${Date.now()}`,
+                      sender: "assistant",
+                      message: "Command execution skipped",
+                      isComplete: true,
+                    },
+                  ]);
+                },
+                isUserSubmitted: false,
+                isComplete: true,
+              };
+            },
+          );
+
+          // Add all confirmation messages at once, removing the loading placeholder
+          setMessages((prev) => {
+            // Remove the last loading message (empty message with isLoading: true)
+            const withoutLoading = prev.filter(
+              (msg, index) =>
+                !(
+                  index === prev.length - 1 &&
+                  msg.isLoading &&
+                  msg.message === ""
+                ),
+            );
+            return [...withoutLoading, ...confirmationMessages];
+          });
+
+          // Stop here - don't continue processing
+          return { success: true, requiresConfirmation: true };
+        }
+
+        let aiResponse = response.data.response;
+        const toolCalls = response.data.toolCalls || [];
+        const executedToolResults = response.data.executedToolResults || [];
+        const maxStepsReached = response.data.maxStepsReached || false;
+        const stepsUsed = response.data.stepsUsed || 0;
+        const maxStepsLimit = response.data.maxSteps || maxSteps;
+
+        // Track successful action
+        if (aiResponse && aiResponse.trim().length > 0) {
+          completionTracker.recordAction("response");
+        }
+        if (toolCalls && toolCalls.length > 0) {
+          completionTracker.recordAction(`tools:${toolCalls.length}`);
+        }
+
+        // Always track the latest AI response
+        if (aiResponse && aiResponse.trim().length > 0) {
+          lastAIResponse = aiResponse;
+        }
+
+        console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
+        console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
+        console.log("🔧 Tool Calls Details:", toolCalls);
+        console.log(
+          "🔧 Executed Tool Results:",
+          executedToolResults?.length || 0,
+        );
+        console.log(
+          `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`,
+        );
+
+        // Process executed tool results (tools that already ran on server)
+        // Update message with executed tool results for UI to process (e.g., diff tabs)
+        if (executedToolResults && executedToolResults.length > 0) {
+          console.log("📊 Processing executed tool results for UI updates");
+          console.log(
+            "📊 Executed tool results data:",
+            JSON.stringify(executedToolResults, null, 2),
+          );
+
+          // Add to cumulative array for return value
+          allExecutedToolResults.push(
+            ...executedToolResults.map((tr) => ({
+              name: tr.name,
+              args: tr.args,
+              result: tr.result,
+            })),
+          );
+
+          setMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+              const newToolResults = [
+                ...(updated[lastIdx].toolResults || []),
+                ...executedToolResults.map((tr) => ({
+                  name: tr.name,
+                  args: tr.args,
+                  result: tr.result,
+                })),
+              ];
+              console.log("📊 Setting toolResults on message:", newToolResults);
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                toolResults: newToolResults,
+              };
+            }
+            return updated;
+          });
+        }
+
+        // Warn if too many tool calls in single response
+        if (toolCalls && toolCalls.length > 8) {
+          console.warn(
+            "⚠️ AI requested",
+            toolCalls.length,
+            "tools - this may indicate looping",
+          );
+        }
+
+        // If max steps reached and there are more tool calls to consider,
+        // prompt for a follow-up turn instead of implying automatic resume.
+        if (maxStepsReached && toolCalls.length > 0) {
+          console.log("⚠️ Max steps reached with pending tool calls");
+
+          // Add AI response if available
+          if (aiResponse && aiResponse.trim().length > 0) {
+            // Update last message with AI response
+            setMessages((prev) => {
+              const updated = [...prev];
+              updated[updated.length - 1] = {
+                message: aiResponse,
+                isUserSubmitted: false,
+                isComplete: false,
+                timestamp: new Date().toISOString(),
+              };
+              return updated;
+            });
+          }
+
+          // Prompt user to start a new turn from the current context.
+          const continueMessage =
+            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
+
+          setMessages((prev) => [
+            ...prev,
+            {
+              message: continueMessage,
+              isUserSubmitted: false,
+              isComplete: false,
+              timestamp: new Date().toISOString(),
+              isMaxStepsPrompt: true, // Mark this as a special prompt
+            },
+          ]);
+
+          setIsGenerating(false);
+          return { success: true };
+        }
+
+        // Check if previous message contained tool results
+        const previousMessage =
+          conversationMessages[conversationMessages.length - 1];
+        const previousHadToolResults =
+          previousMessage &&
+          previousMessage.role === "user" &&
+          previousMessage.content.includes("Tool execution results:");
+
+        // Track if we're overriding to ask for clarification
+        let needsUserClarification = false;
+
+        // Check if the original user question implies they want to DO something (not just ask about files)
+        const userWantsToAct =
+          /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
+            initialMessage,
+          );
+
+        console.log(
+          "🎯 userWantsToAct:",
+          userWantsToAct,
+          "for message:",
+          initialMessage,
+        );
+
+        // If agent returns empty/minimal response with tool calls after seeing tool results,
+        // treat it as asking for clarification (Mastra behavior issue)
+        // BUT: Skip this if:
+        // 1. User just responded to a previous clarification request, OR
+        // 2. User's question is just asking ABOUT files (what/show/find/list), not asking to work on them
+        if (
+          !previousWasWaitingForInput && // Don't ask again if user just responded
+          userWantsToAct && // Only ask for clarification if user wants to DO something
+          previousHadToolResults &&
+          toolCalls &&
+          toolCalls.length > 0 &&
+          (!aiResponse || aiResponse.trim().length < 10)
+        ) {
+          console.warn(
+            "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed",
+          );
+          // Override response to be helpful
+          aiResponse =
+            "I found the files. Please let me know which one you'd like me to focus on, or provide more details about what you'd like to do.";
+          lastAIResponse = aiResponse;
+
+          // Clear tool calls so we wait for user input instead of executing them
+          toolCalls.length = 0;
+          console.log("🔧 Cleared tool calls - waiting for user clarification");
+
+          // Add assistant response to history (no tool calls)
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+
+          // STOP immediately and wait for user input
+          // Don't update UI here - let the calling code handle it with waitingForUserInput flag
+          console.log("🛑 STOPPED - Waiting for user input");
+          continueLoop = false;
+          console.groupEnd();
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: true, // Keep interactive - waiting for user to choose
+            toolResults: extractToolResults(conversationMessages),
+          };
+        }
+
+        // ✨ Simulate streaming by displaying text progressively
+        await simulateStreaming(aiResponse, newMessages, setMessages);
+
+        // Check if agent is asking the user to choose or providing options
+        // Keywords that indicate user input is needed
+        // BUT: Only stop if the user actually wants to DO something (not just asking about files)
+        const isAskingForChoice =
+          needsUserClarification || // We overrode the response to ask for clarification
+          (userWantsToAct && // Only treat as question if user wants to act
+            aiResponse &&
+            (/which (one|file|option|index)/i.test(aiResponse) ||
+              /please (choose|select|specify|clarify|tell me)/i.test(
+                aiResponse,
+              ) ||
+              /would you like (me )?to/i.test(aiResponse) ||
+              /do you want/i.test(aiResponse) ||
+              /can you (clarify|specify|tell me)/i.test(aiResponse) ||
+              /\?\s*$/m.test(aiResponse))); // Ends with a question mark
+
+        console.log(
+          "❓ isAskingForChoice:",
+          isAskingForChoice,
+          "needsUserClarification:",
+          needsUserClarification,
+          "userWantsToAct:",
+          userWantsToAct,
+        );
+
+        // If no tool calls, we're done
+        if (!toolCalls || toolCalls.length === 0) {
+          console.log("✅ No tool calls - conversation complete");
+          completionTracker.completeTask("Conversation completed successfully");
+
+          // Add assistant response to history
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+
+          continueLoop = false;
+          const finalReport = completionTracker.generateReport();
+          console.log("📊 Completion Report:\n", finalReport);
+          console.log(
+            "📊 All executed tool results:",
+            allExecutedToolResults.length,
+          );
+          console.groupEnd();
+
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: needsUserClarification,
+            completionReport: finalReport,
+            toolResults: allExecutedToolResults, // Include all executed tool results
+          };
+        }
+
+        // If agent is asking for user choice/input, STOP and wait for user response
+        if (isAskingForChoice && aiResponse && aiResponse.trim().length > 0) {
+          console.log(
+            "❓ Agent is asking for user input - stopping auto-execution",
+          );
+          console.log("🔧 Tool calls will be held until user responds");
+
+          // Add assistant response to history (with tool calls, but won't execute)
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [], // Don't include tool calls - wait for user to respond
+          });
+
+          continueLoop = false;
+          console.groupEnd();
+          return {
+            success: true,
+            response: aiResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: true, // Flag to indicate we're waiting for user
+            toolResults: extractToolResults(conversationMessages),
+          };
+        }
+
+        // Check if we just processed tool results in previous iteration
+        // If the last message was tool results and AI responds with more tools, FORCE STOP
+        // (reusing previousMessage from above)
+        if (previousHadToolResults) {
+          toolResultIterations++;
+          console.warn(
+            `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
+          );
+
+          // For informational questions, allow agent to continue reading files (e.g., readFile after searchFiles)
+          // For action requests, be more strict about stopping
+          const maxIterationsAfterResults = userWantsToAct ? 1 : 2;
+
+          // STRICT: Only allow limited iterations after tool results, then FORCE STOP
+          if (toolResultIterations >= maxIterationsAfterResults) {
+            console.warn(
+              "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
+            );
+
+            // Add the assistant response even though it has tool calls
+            conversationMessages.push({
+              role: "assistant",
+              content: aiResponse,
+              toolCalls: [],
+            });
+
+            continueLoop = false;
+            console.groupEnd();
+
+            // For informational questions, don't wait for user input
+            // Just return the response (the tool results are already shown)
+            const shouldWaitForInput = userWantsToAct; // Only wait if user wants to DO something
+
+            // If AI didn't provide a response, construct one from the tool results for informational questions
+            let finalResponse = aiResponse;
+            if (!finalResponse || finalResponse.trim().length < 10) {
+              if (!userWantsToAct) {
+                // For informational questions, construct a helpful response from the tool results
+                const toolResults = extractToolResults(conversationMessages);
+                if (toolResults.length > 0 && toolResults[0].result?.files) {
+                  const files = toolResults[0].result.files;
+                  const fileList = files.map((f) => `- ${f.path}`).join("\n");
+                  finalResponse = `I found ${files.length} index file${
+                    files.length > 1 ? "s" : ""
+                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
+                } else {
+                  finalResponse =
+                    "Based on the search results above, those are the files found. Let me know if you need more information!";
+                }
+              } else {
+                // For action requests, ask for clarification
+                finalResponse = "Please clarify what you'd like me to do.";
+              }
+            }
+
+            return {
+              success: true,
+              response: finalResponse,
+              conversationHistory: conversationMessages,
+              waitingForUserInput: shouldWaitForInput, // Only wait if user wants to act
+              toolResults: shouldWaitForInput
+                ? extractToolResults(conversationMessages)
+                : [], // Only preserve if waiting
+            };
+          }
+        } else {
+          // Reset counter if we're not in tool result loop
+          toolResultIterations = 0;
+        }
+
+        // Add assistant response with tool calls to history (before execution)
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: toolCalls,
+        });
+
+        // Execute tool calls
+        const toolResults = [];
+
+        for (const toolCall of toolCalls) {
+          // ✅ Validate tool call structure
+          if (
+            !toolCall ||
+            !toolCall.name ||
+            typeof toolCall.name !== "string"
+          ) {
+            if (isDevelopment) {
+              console.error("❌ Invalid tool call structure:", toolCall);
+            }
+            continue; // Skip invalid tool calls
+          }
+
+          const { name, args } = toolCall;
+          console.group(`🔧 Executing Tool: ${name}`);
+
+          // Only log sensitive args in development
+          if (isDevelopment) {
+            console.log("📥 Args:", args);
+          } else {
+            console.log("📥 Args keys:", Object.keys(args || {}));
+          }
+
+          // Show tool execution status in real-time
+          const currentToolStatus = {
+            tool: name,
+            name: name,
+            args,
+            result: null, // Not completed yet
+          };
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: aiResponse,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+              toolResults: [...toolResults, currentToolStatus],
+            },
+          ]);
+
+          let result;
+
+          // Check if this is a tool that should be executed locally
+          // In web mode OR Tauri mode, certain tools must run on the frontend
+          const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
+
+          if (shouldExecuteLocally && tauriTools[name]) {
+            console.log("🖥️ Executing tool locally on frontend...");
+
+            // Determine if we're in web mode (File System Access API)
+            // Web mode is when workspace uses /workspace/ path OR has directoryHandle
+            const isWebMode =
+              (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
+              (typeof window !== "undefined" && window.directoryHandle);
+
+            // Add isWebMode flag and workspaceRoot for tools that need it
+            const enhancedArgs = {
+              ...(args || {}),
+              isWebMode,
+            };
+
+            // For getWorkspaceInfo, override workspacePath if not absolute
+            if (name === "getWorkspaceInfo") {
+              if (isDevelopment) {
+                console.log("🔧 getWorkspaceInfo - checking workspacePath");
+                console.log("  args:", args);
+                console.log("  workspaceRoot:", workspaceRoot);
+              }
+
+              if (args.workspacePath) {
+                const isAbsolutePath =
+                  args.workspacePath.startsWith("/") ||
+                  args.workspacePath.match(/^[A-Za-z]:[/\\]/);
+                if (isDevelopment) {
+                  console.log("  isAbsolutePath:", isAbsolutePath);
+                }
+
+                if (!isAbsolutePath && workspaceRoot) {
+                  if (isDevelopment) {
+                    console.log(
+                      `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`,
+                    );
+                  }
+                  enhancedArgs.workspacePath = workspaceRoot;
+                } else if (!isAbsolutePath && !workspaceRoot) {
+                  console.warn(
+                    "⚠️ Relative path provided but no workspaceRoot available",
+                  );
+                }
+              } else if (workspaceRoot) {
+                // If no workspacePath provided at all, use workspaceRoot
+                if (isDevelopment) {
+                  console.log(
+                    "🔧 No workspacePath provided, using workspaceRoot:",
+                    workspaceRoot,
+                  );
+                }
+                enhancedArgs.workspacePath = workspaceRoot;
+              }
+            }
+
+            console.log("🌐 isWebMode:", isWebMode);
+            console.log("🚀 Executing:", name);
+
+            result = await tauriTools[name](enhancedArgs);
+            console.log("✅ Tool executed");
+            console.log("📤 Result:", result);
+          } else {
+            console.log("⚠️ Tool not available for local execution:", name);
+            result = {
+              success: false,
+              error: `Tool ${name} is not available for execution in this environment`,
+            };
+          }
+
+          toolResults.push({
+            tool: name,
+            name: name,
+            args,
+            result,
+          });
+
+          console.groupEnd();
+        }
+
+        // Update UI to show tool execution
+        setMessages([
+          ...newMessages.slice(0, newMessages.length - 1),
+          {
+            message: `${aiResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+            isTemporary: true, // Don't persist loading indicators
+            toolResults,
+          },
+        ]);
+
+        // Accumulate important context from tool results
+        accumulateContext(toolResults);
+
+        // Add tool results to conversation
+        const toolResultsMessage = toolResults
+          .map(
+            (tr) =>
+              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`,
+          )
+          .join("\n\n");
+
+        conversationMessages.push({
+          role: "user",
+          content: `Tool execution results:\n\n${toolResultsMessage}`,
+        });
+
+        // Update the assistant message with tool results (for UI display)
+        const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
+        if (conversationMessages[lastAssistantIndex]?.role === "assistant") {
+          conversationMessages[lastAssistantIndex].toolCalls = toolCalls.map(
+            (tc, index) => ({
+              ...tc,
+              result: toolResults[index]?.result || null,
+            }),
+          );
+        }
+
+        // Check if we should continue based on tool results
+        const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
+        if (allToolsFailed) {
+          console.warn(
+            "⚠️ All tools failed - letting agent respond to failures",
+          );
+          // Don't break - let the agent see the failures and respond appropriately
+        }
+
+        console.log("🔄 Continuing conversation with tool results...");
+        console.log(
+          "📊 Current conversation length:",
+          conversationMessages.length,
+        );
+        console.log(
+          "🎯 Next iteration will send tool results to agent for final response",
+        );
+
+        // Loop will continue to next iteration
+        // DON'T set continueLoop = false here - let it continue
+      } catch (error) {
+        console.error("❌ Error in conversation loop:", error);
+        console.error("🔍 Error details:");
+        console.error("  - error.message:", error.message);
+        console.error("  - error.stack:", error.stack);
+        console.error("  - error.response:", error.response?.data);
+        console.groupEnd();
+        return {
+          success: false,
+          error: error.message,
+        };
+      }
+    }
+
+    if (iterationCount >= maxIterations) {
+      console.warn("⚠️ Max iterations reached - stopping conversation");
+    }
+
+    console.groupEnd();
+
+    // Use the last AI response we received (agent always provides a response)
+    return {
+      success: true,
+      response: lastAIResponse,
+      conversationHistory: conversationMessages,
+    };
+  };
+
+  const onSendMessage = useCallback(
+    async (message, isRegeneration = false) => {
+      console.group("🚀 onSendMessage Called");
+      console.log("📝 Message:", message);
+      console.log("🔄 Is Regeneration:", isRegeneration);
+      console.log("👤 Auth Status:", auth.isAuthenticated);
+
+      // Clear previous diffs when sending a new message
+      // Only keep the latest output's diffs
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+
+      const { isAuthenticated } = auth;
+
+      if (!isAuthenticated) {
+        console.warn("⚠️ User not authenticated - showing login message");
+        setMessages([
+          ...messages,
+          { message, isUserSubmitted: true, isComplete: true },
+          {
+            message: "You must be logged in to use the chatbot.",
+            isUserSubmitted: false,
+            isComplete: false,
+          },
+        ]);
+        console.groupEnd();
+        return;
+      }
+
+      console.log("✅ User authenticated - proceeding...");
+
+      const newMessages = isRegeneration
+        ? [
+            ...messages.slice(0, messages.length - 1),
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ]
+        : [
+            ...messages,
+            { message, isUserSubmitted: true, isComplete: false },
+            {
+              message: "",
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ];
+
+      console.log("📨 New messages array length:", newMessages.length);
+
+      setMessages(newMessages);
+      setIsGenerating(true);
+
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+
+      try {
+        // Use workspaceRoot from context if available, otherwise fallback to window.workspaceStructure.name
+        // If neither is available, use null to let the backend decide
+        let workspaceRootPath =
+          workspaceRoot || window.workspaceStructure?.name || null;
+
+        // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
+        // we should probably treat it as a web workspace path
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
+          // It's likely just a name, not a path.
+          // If we are in web mode, we might want to prefix it or leave it null if the backend handles it.
+          // But the issue is the backend tries to use it as a path.
+
+          // If we are in a real environment (not web), we should probably use null if it's just a name
+          // so the backend uses process.cwd()
+          if (!window.location.pathname.includes("/workspace/")) {
+            workspaceRootPath = null;
+          }
+        }
+
+        // If workspaceRootPath is still "social-bot" (or any single name) and we are in a local dev environment,
+        // it's likely incorrect. Let's force it to null to let the backend use process.cwd()
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
+          workspaceRootPath = null;
+        }
+
+        console.log("Workspacerootpath", workspaceRootPath);
+
+        if (isTauri()) {
+          const savedPath = localStorage.getItem("tauriDirectoryPath");
+          if (savedPath) {
+            workspaceRootPath = savedPath;
+            console.log(
+              "🖥️ Using Tauri workspace path from localStorage:",
+              savedPath,
+            );
+          }
+        }
+
+        if (!workspaceRootPath) {
+          workspaceRootPath = "/Users/uka.osim/iris";
+        }
+
+        if (isDevelopment) {
+          console.group("📂 Workspace & Files Context");
+          console.log("📁 Workspace Root:", workspaceRootPath);
+          console.log("🖥️ Is Tauri:", isTauri());
+          console.log(
+            "📋 User-selected files:",
+            filesInContext.length,
+            "files",
+          );
+        }
+
+        // ✅ Process user-selected files from context panel
+        const filesWithContent = [];
+
+        if (
+          workspaceRoot &&
+          (workspaceRoot.startsWith("/workspace/") || isTauri())
+        ) {
+          console.group("🔍 Reading user-selected files...");
+
+          for (const file of filesInContext) {
+            console.group(`📄 Processing: ${file.name}`);
+
+            // If file already has content, use it
+            if (file.content != null) {
+              console.log("✅ Already has content");
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.content.length,
+              });
+              console.groupEnd();
+              continue;
+            }
+
+            // Tauri mode: read file using Tauri API
+            if (isTauri()) {
+              try {
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs",
+                );
+                const content = await readTextFile(file.path);
+                if (isDevelopment) {
+                  console.log(
+                    "✅ Tauri file read successfully:",
+                    content.length,
+                    "chars",
+                  );
+                }
+
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: content,
+                  size: content.length,
+                });
+              } catch (err) {
+                console.error("❌ Failed to read Tauri file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              console.groupEnd();
+              continue;
+            }
+
+            // Web mode: read from file handle
+            console.log("Path:", file.path);
+            console.log("Has handle:", !!file.handle);
+
+            if (file.handle && typeof file.handle.getFile === "function") {
+              try {
+                const fileObj = await file.handle.getFile();
+                console.log("📥 File object retrieved, size:", fileObj.size);
+
+                const contextFile = await buildContextFilePayload(
+                  fileObj,
+                  file,
+                );
+                console.log(
+                  contextFile.content != null
+                    ? "✅ Content read successfully"
+                    : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
+                );
+
+                filesWithContent.push(contextFile);
+              } catch (err) {
+                console.error("❌ Failed to read file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+            } else if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to read selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+            } else {
+              console.warn("⚠️ No valid handle for file");
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                size: file.size,
+                type: file.type,
+                content: file.content ?? null,
+              });
+            }
+            console.groupEnd();
+          }
+
+          console.log(
+            "✅ User-selected files with content:",
+            filesWithContent.length,
+          );
+          console.groupEnd();
+        } else {
+          console.log(
+            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
+          );
+
+          for (const file of filesInContext) {
+            if (file.content != null) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.size ?? file.content.length,
+                type: file.type,
+              });
+              continue;
+            }
+
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err) {
+                console.error("❌ Failed to process selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              continue;
+            }
+
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: null,
+            });
+          }
+        }
+
+        // Get workspace structure if available (for web workspaces)
+        // For filesystem-based workspaces, AI will discover it using tools
+        let workspaceStructureInfo = null;
+        if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
+          // Web workspace - use structure from window if available
+          workspaceStructureInfo = window.workspaceStructure || null;
+          if (workspaceStructureInfo) {
+            console.log(
+              "📊 Using workspace structure from window.workspaceStructure",
+            );
+          } else {
+            console.log("⚠️ Web workspace but no structure available");
+          }
+        } else if (isTauri()) {
+          // Tauri workspace - check for structure
+          workspaceStructureInfo = window.tauriWorkspaceStructure || null;
+          if (workspaceStructureInfo) {
+            console.log(
+              "📊 Using workspace structure from window.tauriWorkspaceStructure",
+            );
+          } else {
+            console.log("⚠️ Tauri workspace but no structure available");
+          }
+        } else {
+          console.log(
+            "📊 Filesystem workspace: AI will discover structure using tools",
+          );
+        }
+        console.groupEnd();
+
+        console.log("🚀 Starting AI conversation with tool execution...");
+
+        // ✅ Call the conversation handler
+        const result = await handleAIConversationWithTools(
+          message,
+          selectedModel,
+          filesWithContent,
+          workspaceRootPath,
+          workspaceStructureInfo,
+          abortController.signal,
+          setMessages,
+          newMessages,
+        );
+
+        // If commands require confirmation, stop here and don't update messages
+        // The confirmation handler already added the confirmation messages
+        if (result.requiresConfirmation) {
+          return;
+        }
+
+        if (result.success) {
+          let responseText = result.response;
+
+          // Don't show tool execution details - keep it clean and human-friendly
+          // The AI response already incorporates the tool results naturally
+
+          // If waiting for user input, keep message interactive (not complete)
+          const isWaitingForInput = result.waitingForUserInput === true;
+
+          // Get tool results from the function return value
+          const existingToolResults = result.toolResults || [];
+
+          console.log("✅ AI conversation complete...............");
+          console.log("🎯 isWaitingForInput:", isWaitingForInput);
+          console.log(
+            "📦 Tool results to preserve:",
+            existingToolResults.length,
+          );
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: responseText,
+              isUserSubmitted: false,
+              isComplete: !isWaitingForInput, // Keep interactive if waiting for input
+              isLoading: false,
+              toolResults: existingToolResults, // Preserve tool results from return value
+            },
+          ]);
+        } else {
+          throw new Error(result.error);
+        }
+      } catch (error) {
+        console.group("❌ Error Caught");
+        console.error("Error type:", error.name);
+        console.error("Error message:", error.message);
+
+        if (axios.isCancel(error) || error.name === "CanceledError") {
+          console.warn("🛑 Request was cancelled by user");
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: "_Response cancelled by user._",
+              isUserSubmitted: false,
+              isComplete: true,
+              isLoading: false,
+            },
+          ]);
+        } else {
+          console.error("💥 Unexpected error:", error);
+          console.error("Response data:", error.response?.data);
+          console.error("Status code:", error.response?.status);
+
+          let errorMessage = `Error: ${
+            error.response?.data?.error ||
+            error.message ||
+            "Failed to generate response"
+          }`;
+
+          if (error.response?.status === 413) {
+            errorMessage +=
+              "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
+          }
+
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: errorMessage,
+              isUserSubmitted: false,
+              isComplete: true,
+              isLoading: false,
+            },
+          ]);
+        }
+        console.groupEnd();
+      } finally {
+        console.log("🏁 Cleaning up...");
+        setIsGenerating(false);
+        abortControllerRef.current = null;
+        console.log("✅ Cleanup complete");
+        console.groupEnd();
+      }
+    },
+    [
+      messages,
+      auth,
+      workspaceRoot,
+      filesInContext,
+      selectedModel,
+      handleAIConversationWithTools,
+    ],
+  );
+
+  const onStopGeneration = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
+  const onRegenerateResponse = useCallback(() => {
+    const lastQuery = messages[messages.length - 2].message;
+    onSendMessage(lastQuery, true);
+  }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
+
+  const onClearChat = useCallback(async () => {
+    setMessages([]);
+    localStorage.removeItem("iris_conversation_history");
+    console.log("🗑️ Conversation history cleared");
+
+    // Also clear the context store
+    if (contextStoreRef.current) {
+      contextStoreRef.current.clear();
+      localStorage.removeItem("iris_context_store");
+      console.log("📦 Context store cleared");
+    }
+
+    // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
+    eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    console.log("🗑️ All diff tabs cleared (VS Code style)");
+  }, []);
+
+  const onContinueAction = useCallback(
+    (action, data) => {
+      console.log("Continue action:", action, data);
+      // Send the action as a new message to the AI
+      onSendMessage(action, false);
+    },
+    [onSendMessage],
+  );
+
+  // Handle clicking on file references in chat messages
+  const handleFileClick = useCallback((filePath, lineInfo) => {
+    console.log("📂 File clicked:", filePath, "line:", lineInfo);
+
+    // If we're in a workspace context, emit an event to open the file
+    if (typeof window !== "undefined" && window.eventBus) {
+      window.eventBus.emit("openFile", {
+        path: filePath,
+        line:
+          typeof lineInfo === "string"
+            ? parseInt(lineInfo.replace(/^L?/, ""), 10)
+            : lineInfo,
+      });
+    }
+
+    // Also update current file in context if possible
+    if (filePath) {
+      // This would typically be handled by the workspace context
+      console.log("🎯 Requesting to open:", filePath);
+    }
+  }, []);
+
+  const renderChatMessages = useCallback(() => {
+    console.log("🎬 renderChatMessages - Total messages:", messages.length);
+    console.log(
+      "📋 Message types:",
+      messages.map(
+        (m, i) =>
+          `${i}: type=${m.type}, isLoading=${
+            m.isLoading
+          }, hasCommand=${!!m.command}`,
+      ),
+    );
+
+    return messages.map((messagePayload, index) => {
+      const {
+        id,
+        isUserSubmitted,
+        message,
+        isComplete,
+        isLoading,
+        toolResults,
+        codeReferences,
+        type,
+        command,
+        onApprove,
+        onSkip,
+      } = messagePayload;
+
+      // Handle command confirmation messages
+      if (type === "command_confirmation") {
+        const confirmationData = {
+          type: "command_confirmation",
+          command,
+          onApprove,
+          onSkip,
+        };
+
+        return (
+          <ChatMessage
+            key={id || `msg-${index}`}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={index === messages.length - 1}
+            onFileClick={handleFileClick}
+          >
+            {confirmationData}
+          </ChatMessage>
+        );
+      }
+
+      return (
+        <ChatMessage
+          key={id || `msg-${index}`}
+          isUserSubmitted={isUserSubmitted}
+          onRegenerateResponse={onRegenerateResponse}
+          isComplete={isComplete}
+          isLastMessage={index === messages.length - 1}
+          isLoading={isLoading}
+          toolResults={toolResults}
+          codeReferences={codeReferences}
+          onContinueAction={onContinueAction}
+          onFileClick={handleFileClick}
+        >
+          {message}
+        </ChatMessage>
+      );
+    });
+  }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
+
+  const handleRemoveFile = useCallback((index) => {
+    setFilesInContext((prev) => {
+      const fileToRemove = prev[index];
+
+      if (
+        fileToRemove?.type === "image" &&
+        typeof fileToRemove.path === "string" &&
+        fileToRemove.path.startsWith("blob:")
+      ) {
+        URL.revokeObjectURL(fileToRemove.path);
+
+        if (typeof window !== "undefined" && window.blobUrls) {
+          window.blobUrls.delete(fileToRemove.path);
+        }
+      }
+
+      return prev.filter((_, i) => i !== index);
+    });
+  }, []);
+
+  const handleAddFile = useCallback((file) => {
+    if (!file?.path || !file?.name) {
+      return;
+    }
+
+    setFilesInContext((prev) => {
+      const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
+      const incomingId = incoming.id;
+      const alreadyExists = prev.some(
+        (f) => getContextFileId(f) === incomingId,
+      );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, incoming];
+    });
+  }, []);
+
+  const handlePickFiles = useCallback(async () => {
+    try {
+      let filesToAdd = [];
+
+      if (isTauri()) {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedPaths = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = selectedPaths
+          .filter((filePath) => typeof filePath === "string")
+          .map((filePath) => ({
+            id: filePath,
+            name: filePath.split(/[\\/]/).pop(),
+            path: filePath,
+          }));
+      } else if (
+        typeof window !== "undefined" &&
+        typeof window.showOpenFilePicker === "function"
+      ) {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+        });
+
+        filesToAdd = await Promise.all(
+          handles.map(async (handle) => {
+            const selectedFile = await handle.getFile();
+            const { path: resolvedPath, isWorkspaceRelative } =
+              await getContextFilePathFromHandle(handle, selectedFile);
+            const entry = {
+              id: null,
+              name: selectedFile.name,
+              path: resolvedPath,
+              handle,
+              size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
+            };
+            entry.id = isWorkspaceRelative
+              ? resolvedPath
+              : getContextFileId(entry);
+            return entry;
+          }),
+        );
+      } else {
+        const selected = await dialog.open({
+          multiple: true,
+          directory: false,
+          title: "Add Files to Context",
+        });
+        const selectedFiles = Array.isArray(selected)
+          ? selected
+          : selected
+          ? [selected]
+          : [];
+
+        filesToAdd = await Promise.all(
+          selectedFiles.map(async (selectedFile) => {
+            const entry = {
+              id: null,
+              name: selectedFile.name,
+              path: selectedFile.webkitRelativePath || selectedFile.name,
+              fileObject: selectedFile,
+              size: selectedFile.size,
+              lastModified: selectedFile.lastModified,
+              type: selectedFile.type,
+            };
+            entry.id = getContextFileId(entry);
+            return entry;
+          }),
+        );
+      }
+
+      setFilesInContext((prev) => {
+        const existingIds = new Set(prev.map((file) => getContextFileId(file)));
+        const nextFiles = [...prev];
+
+        filesToAdd.forEach((file) => {
+          if (!file?.path || !file?.name) {
+            return;
+          }
+
+          const incoming = file.id
+            ? file
+            : { ...file, id: getContextFileId(file) };
+          const incomingId = incoming.id;
+
+          if (existingIds.has(incomingId)) {
+            return;
+          }
+
+          existingIds.add(incomingId);
+          nextFiles.push(incoming);
+        });
+
+        return nextFiles.length === prev.length ? prev : nextFiles;
+      });
+    } catch (error) {
+      if (error?.name === "AbortError") {
+        return;
+      }
+
+      console.error("Failed to pick files for context:", error);
+    }
+  }, []);
+
+  const handleQuickAddContext = useCallback(() => {
+    if (!currentFile?.path) {
+      setIsContextPanelOpen((prev) => !prev);
+      return;
+    }
+
+    setFilesInContext((prev) => {
+      const targetId = getContextFileId(currentFile);
+      const alreadyExists = prev.some(
+        (file) => getContextFileId(file) === targetId,
+      );
+      if (alreadyExists) {
+        return prev;
+      }
+
+      return [...prev, { ...currentFile, id: targetId }];
+    });
+
+    setIsContextPanelOpen(true);
+  }, [currentFile]);
+
+  const handleComposerChangeClick = useCallback((file) => {
+    eventBus.emit(Events.OPEN_DIFF_TAB, {
+      filePath: file.filePath,
+      diffContent: file.diff,
+      linesAdded: file.linesAdded,
+      linesRemoved: file.linesRemoved,
+      originalContent: file.oldContent || "",
+      modifiedContent: file.newContent || "",
+    });
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages]);
+
+  const hasPendingComposerEdits =
+    currentFileChanges.length > 0 && !areChangesAccepted;
+  const composerAreaClassName = hasPendingComposerEdits
+    ? "chatbot-composer-area chatbot-composer-area--has-edit-session"
+    : "chatbot-composer-area";
+  const quickAddContextLabel = currentFile?.name
+    ? `Add ${currentFile.name} to context`
+    : isContextPanelOpen
+    ? "Close context panel"
+    : "Open context panel";
+  const contextToolsToggleLabel = isContextPanelOpen
+    ? "Hide context tools"
+    : "Show context tools";
+  const totalComposerLinesAdded = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesAdded || 0),
+    0,
+  );
+  const totalComposerLinesRemoved = currentFileChanges.reduce(
+    (sum, file) => sum + (file.linesRemoved || 0),
+    0,
+  );
+
+  return (
+    <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
+      <div className="chatbot-header">
+        <AiAgent className="chatbot-ai-icon" width={28} height={28} />
+        <div className="chatbot-header-text">
+          <div>
+            <h3>Agent Chat</h3>
+            <p>Focused edits and codebase work from the chat pane.</p>
+          </div>
+          {messages.length > 0 && (
+            <button
+              className="clear-chat-button"
+              onClick={onClearChat}
+              title="Clear conversation history"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {messages.length === 0 ? (
+        <WelcomeBackdrop />
+      ) : (
+        <div id="messages">
+          {renderChatMessages()}
+          <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+        </div>
+      )}
+
+      <div className="chatbot-sticky-footer">
+        {isContextPanelOpen && (
+          <div className="chatbot-context-panel-container">
+            <ContextPanel
+              filesInContext={filesInContext}
+              onRemoveFile={handleRemoveFile}
+              onAddFile={handleAddFile}
+              onPickFiles={handlePickFiles}
+              isExpanded={true}
+              hideToggle
+              compact
+            />
+          </div>
+        )}
+
+        <TextField
+          onSubmit={onSendMessage}
+          placeholder={
+            isGenerating
+              ? "Generating response..."
+              : "Describe what to build next"
+          }
+          submitLabel={<Send className="svg-color-stroke-primary" />}
+          disabled={isGenerating}
+          containerClassName="chatbot-composer"
+          areaClassName={composerAreaClassName}
+          textareaClassName="chatbot-composer-textarea"
+          topContent={
+            <div className="chatbot-composer-top">
+              {hasPendingComposerEdits ? (
+                <div className="chatbot-composer-edit-session">
+                  <div className="chatbot-composer-session-row">
+                    <button
+                      className="chatbot-edit-session-summary"
+                      onClick={() =>
+                        setIsComposerEditListExpanded((prev) => !prev)
+                      }
+                      type="button"
+                      title="Toggle changed files"
+                    >
+                      <span className="chatbot-edit-session-chevron">
+                        {isComposerEditListExpanded ? "▾" : "▸"}
+                      </span>
+                      <span className="chatbot-edit-session-label">
+                        {currentFileChanges.length} file
+                        {currentFileChanges.length !== 1 ? "s" : ""} changed
+                      </span>
+                      {(totalComposerLinesAdded > 0 ||
+                        totalComposerLinesRemoved > 0) && (
+                        <span className="chatbot-edit-session-stats">
+                          {totalComposerLinesAdded > 0 ? (
+                            <span className="chatbot-edit-session-stat added">
+                              +{totalComposerLinesAdded}
+                            </span>
+                          ) : null}
+                          {totalComposerLinesRemoved > 0 ? (
+                            <span className="chatbot-edit-session-stat removed">
+                              -{totalComposerLinesRemoved}
+                            </span>
+                          ) : null}
+                        </span>
+                      )}
+                    </button>
+                    <div className="chatbot-edit-session-actions">
+                      <button
+                        className="chatbot-edit-session-button keep"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_ACCEPTED);
+                        }}
+                        type="button"
+                        title="Keep all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ✓
+                        </span>
+                        Keep
+                      </button>
+                      <button
+                        className="chatbot-edit-session-button undo"
+                        onClick={() => {
+                          setAreChangesAccepted(true);
+                          eventBus.emit(Events.CHANGES_UNDONE);
+                        }}
+                        type="button"
+                        title="Undo all pending chat edits"
+                      >
+                        <span className="chatbot-edit-session-button-icon">
+                          ↩
+                        </span>
+                        Undo
+                      </button>
+                    </div>
+                  </div>
+
+                  {isComposerEditListExpanded ? (
+                    <div className="chatbot-edit-session-file-list">
+                      {currentFileChanges.map((file, index) => {
+                        const fileName = file.filePath.split(/[\\/]/).pop();
+
+                        return (
+                          <button
+                            key={`${file.filePath}-${index}`}
+                            className="chatbot-edit-session-file-item"
+                            onClick={() => handleComposerChangeClick(file)}
+                            type="button"
+                            title={`Open diff for ${file.filePath}`}
+                          >
+                            <span className="chatbot-edit-session-file-name">
+                              {fileName}
+                            </span>
+                            <span className="chatbot-edit-session-file-stats">
+                              {file.linesAdded > 0 ? (
+                                <span className="chatbot-edit-session-stat added">
+                                  +{file.linesAdded}
+                                </span>
+                              ) : null}
+                              {file.linesRemoved > 0 ? (
+                                <span className="chatbot-edit-session-stat removed">
+                                  -{file.linesRemoved}
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {filesInContext.length > 0 ? (
+                <div className="chatbot-inline-context-list">
+                  {filesInContext.map((file, index) => {
+                    const isCurrentFile =
+                      currentFile &&
+                      getContextFileId(file) === getContextFileId(currentFile);
+
+                    return (
+                      <div
+                        key={
+                          file.id || getContextFileId(file) || `ctx-${index}`
+                        }
+                        className={`chatbot-inline-context-chip ${
+                          isCurrentFile ? "current" : ""
+                        }`.trim()}
+                        title={file.path}
+                      >
+                        {isCurrentFile && (
+                          <CheckMark
+                            width={10}
+                            height={10}
+                            color="var(--color-accent, #007acc)"
+                          />
+                        )}
+                        <span className="chatbot-inline-context-name">
+                          {file.name}
+                        </span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M12 4L4 12M4 4L12 12"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          }
+          footerContent={({ submit, hasValue, disabled }) => (
+            <div className="chatbot-composer-toolbar">
+              <div className="chatbot-composer-toolbar-left">
+                <button
+                  className="chatbot-toolbar-icon-button"
+                  onClick={handleQuickAddContext}
+                  type="button"
+                  title={quickAddContextLabel}
+                  aria-label={quickAddContextLabel}
+                >
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M8 3V13M3 8H13"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+                <div
+                  className={`chatbot-toolbar-pill ${
+                    isGenerating ? "generating" : ""
+                  }`.trim()}
+                >
+                  <AiAgent width={14} height={14} />
+                  <span>{isGenerating ? "Generating" : "Agent"}</span>
+                </div>
+                <ModelSelector
+                  selectedModel={selectedModel}
+                  onModelChange={setSelectedModel}
+                  compact
+                />
+              </div>
+              <div className="chatbot-composer-toolbar-right">
+                <button
+                  className={`chatbot-toolbar-icon-button chatbot-toolbar-pinned-button ${
+                    isContextPanelOpen ? "active" : ""
+                  }`.trim()}
+                  onClick={() => setIsContextPanelOpen((prev) => !prev)}
+                  type="button"
+                  title={contextToolsToggleLabel}
+                  aria-label={contextToolsToggleLabel}
+                  aria-pressed={isContextPanelOpen}
+                >
+                  <Settings width={15} height={15} />
+                </button>
+                <button
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
+                    isGenerating
+                      ? "generating"
+                      : !hasValue || disabled
+                      ? "disabled"
+                      : ""
+                  }`.trim()}
+                  onClick={isGenerating ? onStopGeneration : submit}
+                  type="button"
+                  disabled={!isGenerating && (!hasValue || disabled)}
+                  title={isGenerating ? "Stop generating" : "Send message"}
+                  aria-label={isGenerating ? "Stop generating" : "Send message"}
+                  aria-pressed={isGenerating}
+                >
+                  {isGenerating ? <Close width={16} height={16} /> : <Send />}
+                </button>
+              </div>
+            </div>
+          )}
+        />
+      </div>
+    </div>
+  );
+};
+
+export default withAuth(ChatBot);

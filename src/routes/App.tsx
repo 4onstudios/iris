@@ -1,0 +1,3426 @@
+import React, {
+  useState,
+  createContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  lazy,
+  Suspense,
+} from "react";
+
+import withAuth from "../auth/withAuth";
+import Header from "../containers/Header";
+import CodeEditor, {
+  detectLanguageFromFilename,
+} from "../containers/CodeEditor";
+import ChatBot from "../containers/ChatBot";
+import TabBar from "../components/TabBar";
+import ResizablePanel from "../components/ResizablePanel";
+import DiffViewer from "../components/DiffViewer";
+import {
+  saveOpenTabs,
+  loadOpenTabs,
+  loadAllFileHandles,
+  saveFileHandle,
+  loadDirectoryHandle,
+} from "../library/fileSystemDB";
+import {
+  saveFileWithFeedback,
+  isFileWritable,
+} from "../library/fileOperations";
+
+import {
+  OLD_CODE_LABEL,
+  NEW_CODE_LABEL,
+  DEFAULT_LANGUAGE,
+} from "../library/constants";
+import { withRouter, updateDiffIndexing, diffCode } from "../library/utilities";
+import { diffLines } from "diff";
+
+import { codeEditOpenAI } from "../api/chatgpt";
+import { codeEditClaude } from "../api/anthropic";
+
+import { ObservabilityProvider } from "../contexts/ObservabilityContext";
+import { AgentProvider } from "../contexts/AgentContext";
+import { useWorkspace, WorkspaceProvider } from "../contexts/WorkspaceContext";
+import {
+  useFileTracking,
+  useSmartContext,
+} from "../library/observabilityHooks";
+import { tauriImport } from "../library/tauriImport";
+import { eventBus, Events } from "../library/eventBus";
+import { isTauri } from "../library/tauri";
+import { isImageFile } from "../library/fileTypes";
+import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
+import { globalOpenedDiffs } from "../containers/ChatMessage";
+import {
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
+  APP_UI_ZOOM_CONFIG,
+  editorZoomLevelToScale,
+  getStoredEditorZoomLevel,
+  getStoredUiZoom,
+  stepEditorZoomLevel,
+  stepUiZoomLevel,
+  uiZoomLevelToScale,
+} from "../library/appZoom";
+
+import "../styles/App.css";
+import "../styles/ImagePreview.css";
+import Sidebar from "../containers/SideBar";
+
+// Create context for file operations
+export const FileContext = createContext<any>(null);
+
+const LazyObservabilityDashboard = lazy(
+  () => import("../components/ObservabilityDashboard"),
+);
+const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
+const LazySettings = lazy(() => import("../components/Settings"));
+
+const App = (props) => {
+  const [state, setState] = useState({
+    language: DEFAULT_LANGUAGE,
+    code: ["# Paste your code here"],
+    errorMessage: "",
+    diffs: [],
+    selectedModel: "gpt-3.5-turbo",
+    waitingForDebug: false,
+    waitingForSuggestedChanges: false,
+    suggestedMessages: [],
+    waitingForDiffResolution: false,
+    isRateLimited: false,
+  });
+
+  const [persistedData] = useState(() => loadOpenTabs());
+  const [openTabs, setOpenTabs] = useState([]);
+  const [activeTab, setActiveTab] = useState(null);
+  const [fileContents, setFileContents] = useState({});
+  const [fileHandles, setFileHandles] = useState({});
+  const activeSplitDragCleanupRef = useRef(null);
+  const [isSidebarVisible, setIsSidebarVisible] = useState(true);
+  const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
+  const [isChatBotVisible, setIsChatBotVisible] = useState(true);
+  const [currentFile, setCurrentFile] = useState(null);
+  const [cursorInfo, setCursorInfo] = useState(null);
+  // Only consider regular tabs (not diff tabs) for restoration
+  const [isRestoringFiles, setIsRestoringFiles] = useState(
+    persistedData.openTabs &&
+      persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
+        .length > 0,
+  );
+  const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
+  const [isTerminalOpen, setIsTerminalOpen] = useState(false);
+  const [terminalHeight, setTerminalHeight] = useState(250);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
+  const [editorZoom, setEditorZoom] = useState(() =>
+    getStoredEditorZoomLevel(),
+  );
+  const terminalRef = useRef(null);
+
+  // Split editor state
+  const [isSplitView, setIsSplitView] = useState(false);
+  const [rightPaneTabs, setRightPaneTabs] = useState([]);
+  const [rightPaneActiveTab, setRightPaneActiveTab] = useState(null);
+  const [rightPaneState, setRightPaneState] = useState({
+    language: DEFAULT_LANGUAGE,
+    code: [""],
+    diffs: [],
+  });
+  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
+  const [focusedPane, setFocusedPane] = useState("left");
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [splitRatioAccessibilityBounds, setSplitRatioAccessibilityBounds] =
+    useState({ minRatio: 0.2, maxRatio: 0.8 });
+  const rightPaneIsSwitchingRef = useRef(false);
+  const isSplitViewRef = useRef(false);
+  const focusedPaneRef = useRef("left");
+  const rightPaneTabsRef = useRef([]);
+  const splitContainerRef = useRef(null);
+  const splitDragBoundsRef = useRef(null);
+
+  // Diff tabs state - stores diff data for each diff tab
+  const [diffTabs, setDiffTabs] = useState({});
+  const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
+
+  // Track original file contents
+  const [originalContents, setOriginalContents] = useState({});
+
+  // Track when to emit FILE_LOADED after content is rendered (avoids race conditions)
+  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState(null);
+
+  // Track current diff data for active file
+  const [currentDiffData, setCurrentDiffData] = useState(null);
+
+  // VS Code style: Diffs are session-only, no persistence
+  // Clear diff state on app load for clean slate
+  useEffect(() => {
+    console.log(
+      "🧹 App loaded - starting with clean diff state (VS Code style)",
+    );
+    setDiffTabs({});
+    setCurrentDiffData(null);
+    setDiffStatus({});
+
+    // CRITICAL: Also clear any diff tabs that might have been persisted
+    setOpenTabs((prev) =>
+      prev.filter((tab) => !tab.path?.startsWith("diff://")),
+    );
+  }, []);
+
+  useEffect(() => {
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
+    // Keep workbench/UI sizing separate from editor font sizing so the editor
+    // can scale through font metrics instead of DOM zoom, avoiding caret
+    // hit-testing issues.
+    document.documentElement.style.setProperty(
+      "--app-ui-zoom",
+      String(uiZoomLevelToScale(uiZoom)),
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--app-ui-zoom");
+    };
+  }, [uiZoom]);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      APP_ZOOM_STORAGE_KEYS.editor,
+      String(editorZoom),
+    );
+    document.documentElement.style.setProperty(
+      "--app-editor-zoom",
+      String(editorZoomLevelToScale(editorZoom)),
+    );
+    return () => {
+      document.documentElement.style.removeProperty("--app-editor-zoom");
+    };
+  }, [editorZoom]);
+
+  // originalContents is session-only (not persisted to localStorage)
+  // This prevents false diffs when reloading the app
+
+  // Observability hooks
+  const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
+  const { queryContext } = useSmartContext();
+  const { updateCurrentFile } = useWorkspace();
+
+  // Knowledge graph integration
+  const { parseFile, getCodeSummary } = useKnowledgeGraph();
+
+  // Ref to track current file content without triggering re-renders
+  const fileContentsRef = useRef(fileContents);
+  const originalContentsRef = useRef(originalContents);
+  const saveTimeoutRef = useRef(null);
+  const currentFileRef = useRef(currentFile);
+  const activeTabRef = useRef(activeTab);
+  const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
+  const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
+  const savingInProgressRef = useRef({}); // Track files currently being saved
+  const fileWatcherIntervalRef = useRef(null); // File system watcher interval
+
+  // Keep refs in sync with state
+  useEffect(() => {
+    fileContentsRef.current = fileContents;
+  }, [fileContents]);
+
+  useEffect(() => {
+    originalContentsRef.current = originalContents;
+  }, [originalContents]);
+
+  // Keep split view refs in sync
+  useEffect(() => {
+    isSplitViewRef.current = isSplitView;
+  }, [isSplitView]);
+
+  useEffect(() => {
+    focusedPaneRef.current = focusedPane;
+  }, [focusedPane]);
+
+  useEffect(() => {
+    rightPaneTabsRef.current = rightPaneTabs;
+  }, [rightPaneTabs]);
+
+  // Listen for file contents requests from SearchPanel (uses ref to avoid recreating subscription)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.REQUEST_FILE_CONTENTS,
+      ({ requestId }) => {
+        // Include request ID in response to match with the requesting search
+        // Use ref to access current fileContents without recreating subscription
+        eventBus.emit(Events.FILE_CONTENTS_RESPONSE, {
+          id: requestId,
+          contents: fileContentsRef.current,
+        });
+      },
+    );
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, []); // Empty dependency array - subscription created once
+
+  useEffect(() => {
+    currentFileRef.current = currentFile;
+
+    // Emit FILE_LOADED for tab switches (when file is already loaded)
+    // Skip if there's a pending deferred emission (new file being opened)
+    if (currentFile?.path && !pendingFileLoadedPath) {
+      eventBus.emit(Events.FILE_LOADED, { filePath: currentFile.path });
+    }
+  }, [currentFile, pendingFileLoadedPath]);
+
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
+
+  useEffect(() => {
+    const selectedPath =
+      isSplitView && focusedPane === "right" ? rightPaneActiveTab : activeTab;
+
+    if (!selectedPath || selectedPath.startsWith("diff://")) {
+      return;
+    }
+
+    eventBus.emit(Events.FILE_SELECT, selectedPath);
+  }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
+
+  /* Sync current file and cursor info with workspace context */
+  useEffect(() => {
+    if (currentFile) {
+      const fileWithCursor = cursorInfo
+        ? { ...currentFile, cursorInfo }
+        : currentFile;
+      updateCurrentFile(fileWithCursor);
+    }
+  }, [currentFile, cursorInfo, updateCurrentFile]);
+
+  /* Emit FILE_LOADED event after content is rendered */
+  useEffect(() => {
+    if (
+      pendingFileLoadedPath &&
+      currentFileRef.current?.path === pendingFileLoadedPath
+    ) {
+      // Content is now rendered, emit the FILE_LOADED event
+      eventBus.emit(Events.FILE_LOADED, { filePath: pendingFileLoadedPath });
+      setPendingFileLoadedPath(null);
+    }
+  }, [pendingFileLoadedPath, currentFile]);
+
+  /* Listen for close specific diff tab event */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.CLOSE_DIFF_TAB,
+      async ({ filePath, revert, oldContent }) => {
+        console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
+        const diffPath = `diff://${filePath}`;
+
+        // If revert flag is set, revert the file to old content before closing
+        if (revert && oldContent !== undefined) {
+          console.log(`♻️ Reverting ${filePath} to original content`);
+
+          // Update file content in memory
+          setFileContents((prev) => ({
+            ...prev,
+            [filePath]: oldContent,
+          }));
+
+          // Update ref immediately
+          fileContentsRef.current = {
+            ...fileContentsRef.current,
+            [filePath]: oldContent,
+          };
+
+          // If the file is active, update the editor
+          if (activeTabRef.current === filePath) {
+            setState((prevState) => ({
+              ...prevState,
+              code: oldContent.split("\n"),
+            }));
+          }
+
+          // Save reverted content to disk
+          const fileHandle = fileHandles[filePath];
+          if (fileHandle) {
+            try {
+              const result = await saveFileWithFeedback(
+                fileHandle,
+                oldContent,
+                filePath,
+              );
+
+              if (result.success) {
+                // Update original content after successful save
+                const newOriginal = {
+                  content: oldContent,
+                  timestamp: Date.now(),
+                  saved: true,
+                };
+                setOriginalContents((prev) => ({
+                  ...prev,
+                  [filePath]: newOriginal,
+                }));
+                originalContentsRef.current = {
+                  ...originalContentsRef.current,
+                  [filePath]: newOriginal,
+                };
+                console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+              } else {
+                console.error(
+                  `❌ Failed to save reverted changes: ${result.message}`,
+                );
+              }
+            } catch (err) {
+              console.error("❌ Error saving reverted changes:", err);
+            }
+          } else {
+            console.warn(
+              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`,
+            );
+          }
+        }
+
+        // Close the specific diff tab
+        setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+
+        // Clear diff data for this tab
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
+
+        // Clear acceptance status
+        setDiffStatus((prev) => {
+          const newStatus = { ...prev };
+          delete newStatus[filePath];
+          return newStatus;
+        });
+
+        // If this was the active tab, switch to the original file
+        if (activeTab === diffPath) {
+          setActiveTab(filePath);
+        }
+
+        console.log("✅ Diff tab closed for:", filePath);
+      },
+    );
+
+    return () => unsubscribe();
+  }, [
+    activeTab,
+    fileHandles,
+    activeTabRef,
+    fileContentsRef,
+    originalContentsRef,
+  ]);
+
+  /* Listen for clear all diffs event from chat - VS Code style */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_DIFFS, () => {
+      console.log(
+        "📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs (VS Code style)",
+      );
+
+      // Close all diff tabs
+      setOpenTabs((prev) =>
+        prev.filter((tab) => !tab.path.startsWith("diff://")),
+      );
+
+      // Clear all diff data
+      setDiffTabs({});
+      setCurrentDiffData(null);
+      setDiffStatus({});
+
+      console.log("✅ All diff tabs cleared (session-only)");
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  /* File system watcher - poll for external file changes */
+  useEffect(() => {
+    if (!isTauri()) {
+      console.log("⏭️ File watcher disabled - not in Tauri mode");
+      return;
+    }
+
+    if (openTabs.length === 0) {
+      console.log("⏭️ No open tabs to watch");
+      return;
+    }
+
+    console.log(`🔍 Starting file watcher for ${openTabs.length} open files`);
+
+    const checkFileChanges = async () => {
+      for (const tab of openTabs) {
+        // Skip diff tabs and non-file tabs
+        if (tab.path.startsWith("diff://") || !tab.handle?.isTauri) {
+          continue;
+        }
+
+        // Skip if currently saving this file
+        if (savingInProgressRef.current[tab.path]) {
+          console.log(`⏳ Skipping ${tab.path} - save in progress`);
+          continue;
+        }
+
+        // CRITICAL: Skip if user has recently edited this file (within last 5 seconds)
+        // This prevents overwriting user's in-progress edits with external file changes
+        const lastChangeTime = window.lastEditorChange || 0;
+        const timeSinceLastEdit = Date.now() - lastChangeTime;
+        if (activeTabRef.current === tab.path && timeSinceLastEdit < 5000) {
+          console.log(
+            `⏭️ Skipping ${tab.path} - user actively editing (${Math.round(
+              timeSinceLastEdit / 1000,
+            )}s ago)`,
+          );
+          continue;
+        }
+
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+
+          // Read the current file content from disk
+          const diskContent = await readTextFile(tab.path);
+
+          // Check if content differs from what we have in memory
+          const currentContent = fileContentsRef.current[tab.path];
+          const originalContent =
+            originalContentsRef.current[tab.path]?.content;
+
+          // To be considered an external change, the disk content must be different from
+          // BOTH the current in-memory content AND the last saved original content.
+          // This prevents the watcher from overwriting unsaved user edits.
+          if (
+            diskContent !== currentContent &&
+            diskContent !== originalContent
+          ) {
+            console.log(`📝 File changed externally: ${tab.path}`);
+            console.log(
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
+                diskContent.length
+              } chars`,
+            );
+            console.log(
+              `   First 100 chars of disk: ${diskContent.substring(0, 100)}`,
+            );
+            console.log(
+              `   First 100 chars of memory: ${
+                currentContent?.substring(0, 100) || "undefined"
+              }`,
+            );
+
+            // Update file contents cache
+            setFileContents((prev) => ({
+              ...prev,
+              [tab.path]: diskContent,
+            }));
+
+            // Update ref immediately to prevent false change detection in next poll
+            fileContentsRef.current = {
+              ...fileContentsRef.current,
+              [tab.path]: diskContent,
+            };
+
+            // Update original content for diff tracking
+            const newOriginal = {
+              content: diskContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
+            setOriginalContents((prev) => ({
+              ...prev,
+              [tab.path]: newOriginal,
+            }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [tab.path]: newOriginal,
+            };
+
+            // If this is the active tab, update the editor
+            if (activeTabRef.current === tab.path) {
+              console.log(`✅ Updating editor for active tab: ${tab.path}`);
+              setState((prevState) => ({
+                ...prevState,
+                code: diskContent.split("\n"),
+              }));
+            }
+          }
+        } catch (err) {
+          // Silently skip errors - file might be deleted or temporarily inaccessible
+          // Only log if it's not a "file not found" error
+          if (!err.message?.includes("No such file")) {
+            console.error(`Error checking file ${tab.path}:`, err);
+          }
+        }
+      }
+    };
+
+    // Check every 1 second for more responsive updates
+    const intervalId = setInterval(checkFileChanges, 1000);
+    fileWatcherIntervalRef.current = intervalId;
+
+    // Initial check
+    checkFileChanges();
+
+    return () => {
+      console.log("🛑 Stopping file watcher");
+      clearInterval(intervalId);
+      fileWatcherIntervalRef.current = null;
+    };
+  }, [openTabs]);
+
+  /* Save tabs when they change */
+  useEffect(() => {
+    if (openTabs.length > 0) {
+      // Only save regular tabs, not diff tabs (diff tabs are session-only)
+      // Use path prefix as the canonical check - diff:// paths are always diff tabs
+      const regularTabs = openTabs.filter((t) => !t.path.startsWith("diff://"));
+
+      // If no regular tabs to save, skip persistence entirely
+      if (regularTabs.length === 0) {
+        return;
+      }
+
+      // Don't save a diff tab as active - find the last regular tab instead
+      const activeToSave = activeTab?.startsWith("diff://")
+        ? regularTabs[regularTabs.length - 1].path
+        : activeTab;
+      saveOpenTabs(regularTabs, activeToSave);
+    }
+  }, [openTabs, activeTab]);
+
+  /* Restore file handles and contents on mount */
+  useEffect(() => {
+    const restoreSession = async () => {
+      // Filter out diff tabs - they are session-only and shouldn't be restored
+      const regularTabs = persistedData.openTabs.filter(
+        (tab) => !tab.path?.startsWith("diff://"),
+      );
+
+      if (regularTabs.length === 0) {
+        setIsRestoringFiles(false);
+        return;
+      }
+
+      console.log(
+        "🔄 Restoring",
+        regularTabs.length,
+        "tabs (filtered out diff tabs)...",
+      );
+
+      try {
+        // Handle Tauri vs Web differently
+        if (isTauri()) {
+          console.log("🖥️ Tauri mode - restoring files from paths");
+
+          const restoredContents = {};
+          const restoredHandles = {};
+          const restoredOriginals = {}; // Track original contents for diff detection
+          const updatedTabs = [];
+          const failedTabs = [];
+
+          for (const tab of regularTabs) {
+            try {
+              // For Tauri, the handle is just the file path
+              const handle = { path: tab.path, isTauri: true };
+
+              let content;
+              if (isImageFile(tab.name)) {
+                content = null;
+              } else {
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs",
+                );
+                content = await readTextFile(tab.path);
+              }
+
+              restoredContents[tab.path] = content;
+              restoredHandles[tab.path] = handle;
+
+              // Store original content for diff detection (VS Code style) - including empty files
+              if (content !== null && content !== undefined) {
+                restoredOriginals[tab.path] = {
+                  content: content,
+                  timestamp: Date.now(),
+                  saved: true,
+                };
+                console.log(
+                  "[DIFF-DEBUG] 🔵 Stored original for restored file:",
+                  tab.path,
+                );
+              }
+
+              updatedTabs.push({ ...tab, handle });
+
+              console.log("✅ Restored Tauri file:", tab.path);
+
+              // If this is the active tab, set it in the editor
+              if (tab.path === persistedData.activeTab) {
+                if (content !== null && content !== undefined) {
+                  setState((prev) => ({
+                    ...prev,
+                    code: content.split("\n"),
+                  }));
+                }
+                setCurrentFile({ ...tab, handle });
+                setActiveTab(tab.path);
+              }
+            } catch (err) {
+              console.error("❌ Error restoring Tauri file:", tab.path, err);
+              failedTabs.push(tab);
+            }
+          }
+
+          setFileContents(restoredContents);
+          setFileHandles(restoredHandles);
+          setOriginalContents(restoredOriginals); // Set original contents for diff detection
+          originalContentsRef.current = restoredOriginals; // Sync ref immediately
+          console.log(
+            "[DIFF-DEBUG] ✅ Set originalContents for",
+            Object.keys(restoredOriginals).length,
+            "restored files",
+          );
+
+          // Show only successfully restored tabs
+          const allTabs = [...updatedTabs];
+          if (allTabs.length > 0) {
+            setOpenTabs(allTabs);
+            console.log(
+              `✅ Restored ${updatedTabs.length}/${allTabs.length} Tauri files`,
+            );
+          }
+
+          setIsRestoringFiles(false);
+          return;
+        }
+
+        // Web mode - existing logic
+        let directoryHandle = await loadDirectoryHandle();
+
+        // If no directory, wait a bit and retry (FileExplorer might be loading it)
+        if (!directoryHandle) {
+          console.log("⏳ Waiting for directory handle...");
+          await new Promise((resolve) => setTimeout(resolve, 1000));
+          directoryHandle = await loadDirectoryHandle();
+        }
+
+        if (!directoryHandle) {
+          console.warn("No directory handle - can't restore files");
+          // Show tabs anyway so user can see them (but only regular tabs, not diffs)
+          setOpenTabs(regularTabs);
+          setActiveTab(persistedData.activeTab);
+          setIsRestoringFiles(false);
+          return;
+        }
+
+        console.log(
+          "🌐 Web mode - directory handle loaded:",
+          directoryHandle.name,
+        );
+
+        // Verify permission
+        let permission = await directoryHandle.queryPermission({
+          mode: "readwrite",
+        });
+        if (permission !== "granted") {
+          permission = await directoryHandle.requestPermission({
+            mode: "readwrite",
+          });
+          if (permission !== "granted") {
+            console.warn("Permission denied for directory");
+            setOpenTabs(regularTabs);
+            setActiveTab(persistedData.activeTab);
+            setIsRestoringFiles(false);
+            return;
+          }
+        }
+
+        // Load saved file handles (only for open tabs)
+        const savedHandles = await loadAllFileHandles();
+        console.log(
+          "📂 Found",
+          Object.keys(savedHandles).length,
+          "saved handles",
+        );
+
+        const restoredContents = {};
+        const restoredHandles = {};
+        const restoredOriginals = {}; // Track original contents for diff detection
+        const updatedTabs = [];
+        const failedTabs = [];
+
+        // Helper function to get file handle from directory
+        const getFileHandleFromPath = async (rootHandle, filePath) => {
+          const parts = filePath.split("/");
+          let currentHandle = rootHandle;
+
+          try {
+            // Navigate through folders
+            for (let i = 0; i < parts.length - 1; i++) {
+              currentHandle = await currentHandle.getDirectoryHandle(parts[i]);
+            }
+
+            // Get the file handle
+            const fileName = parts[parts.length - 1];
+            return await currentHandle.getFileHandle(fileName);
+          } catch (err) {
+            console.error("Failed to get handle for:", filePath, err);
+            throw err;
+          }
+        };
+
+        for (const tab of regularTabs) {
+          try {
+            let handle = savedHandles[tab.path];
+
+            // If no saved handle, get it from directory (fallback)
+            if (!handle) {
+              console.log(
+                "⚠️ No saved handle for",
+                tab.path,
+                "- getting from directory",
+              );
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              // Save it for next time
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Verify handle is still valid
+            try {
+              await handle.getFile();
+            } catch (err) {
+              console.log("⚠️ Handle invalid, re-fetching:", tab.path);
+              handle = await getFileHandleFromPath(directoryHandle, tab.path);
+              await saveFileHandle(tab.path, handle);
+            }
+
+            // Request permission
+            const permission = await handle.queryPermission({ mode: "read" });
+            if (permission !== "granted") {
+              const newPermission = await handle.requestPermission({
+                mode: "read",
+              });
+              if (newPermission !== "granted") {
+                console.warn("Permission denied for:", tab.path);
+                failedTabs.push(tab);
+                continue;
+              }
+            }
+
+            // Read file content (skip for images)
+            const fileData = await handle.getFile();
+            let content;
+
+            if (isImageFile(tab.name)) {
+              content = null; // Don't read images as text
+            } else {
+              content = await fileData.text();
+            }
+
+            restoredContents[tab.path] = content;
+            restoredHandles[tab.path] = handle;
+
+            // Store original content for diff detection (VS Code style) - including empty files
+            if (content !== null && content !== undefined) {
+              restoredOriginals[tab.path] = {
+                content: content,
+                timestamp: Date.now(),
+                saved: true,
+              };
+              console.log(
+                "[DIFF-DEBUG] 🔵 Stored original for restored file:",
+                tab.path,
+              );
+            }
+
+            updatedTabs.push({ ...tab, handle });
+
+            console.log("Restored file:", tab.path);
+
+            // If this is the active tab, set it in the editor
+            if (tab.path === persistedData.activeTab) {
+              if (content !== null && content !== undefined) {
+                setState((prev) => ({
+                  ...prev,
+                  code: content.split("\n"),
+                }));
+              }
+              setCurrentFile({ ...tab, handle });
+              setActiveTab(tab.path);
+            }
+          } catch (err) {
+            console.error("Error restoring file:", tab.path, err);
+            failedTabs.push(tab);
+          }
+        }
+
+        setFileContents(restoredContents);
+        setFileHandles(restoredHandles);
+        setOriginalContents(restoredOriginals); // Set original contents for diff detection
+        originalContentsRef.current = restoredOriginals; // Sync ref immediately
+        console.log(
+          "[DIFF-DEBUG] ✅ Set originalContents for",
+          Object.keys(restoredOriginals).length,
+          "restored files (Web mode)",
+        );
+
+        // Show all tabs (including failed ones - they can be re-opened)
+        const allTabs = [...updatedTabs, ...failedTabs];
+        if (allTabs.length > 0) {
+          setOpenTabs(allTabs);
+          console.log(`Restored ${updatedTabs.length}/${allTabs.length} files`);
+
+          if (persistedData.activeTab && !activeTab) {
+            setActiveTab(persistedData.activeTab);
+          }
+        }
+      } catch (err) {
+        console.error("Error restoring session:", err);
+        console.error("Error stack:", err.stack);
+        // Still show tabs so user can manually reopen them (but only regular tabs, not diffs)
+        setOpenTabs(regularTabs);
+        setActiveTab(persistedData.activeTab);
+      } finally {
+        console.log(
+          "✅ Restoration complete, setting isRestoringFiles to false",
+        );
+        setIsRestoringFiles(false);
+      }
+    };
+
+    // Small delay to let FileExplorer restore the folder first
+    const timer = setTimeout(restoreSession, 500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  // NOTE: Diff restoration on app load has been disabled.
+  // Diffs are now cleared on app load and only kept for the current session's latest output.
+
+  const onSelectLanguage = (language) => {
+    setState((prevState) => ({ ...prevState, language: language }));
+  };
+
+  // ─── Split editor ─────────────────────────────────────────────────────────
+
+  const switchRightPaneTab = (path) => {
+    const tab = rightPaneTabsRef.current.find((t) => t.path === path);
+    if (!tab) return;
+    rightPaneIsSwitchingRef.current = true;
+    setRightPaneActiveTab(path);
+    setRightPaneCurrentFile(tab);
+    const content = fileContentsRef.current[path] || "";
+    const lang = detectLanguageFromFilename(tab.name);
+    setRightPaneState({ code: content.split("\n"), language: lang, diffs: [] });
+  };
+
+  const closeSplitView = () => {
+    setIsSplitView(false);
+    setRightPaneTabs([]);
+    setRightPaneActiveTab(null);
+    setRightPaneCurrentFile(null);
+    setFocusedPane("left");
+  };
+
+  const closeRightPaneTab = (path) => {
+    const newTabs = rightPaneTabsRef.current.filter((t) => t.path !== path);
+    setRightPaneTabs(newTabs);
+    rightPaneTabsRef.current = newTabs;
+    if (rightPaneActiveTab === path) {
+      if (newTabs.length > 0) {
+        switchRightPaneTab(newTabs[newTabs.length - 1].path);
+      } else {
+        closeSplitView();
+      }
+    }
+  };
+
+  const openSplitView = () => {
+    if (isSplitView) return;
+    if (!currentFile || !activeTab || activeTab.startsWith("diff://")) return;
+    rightPaneIsSwitchingRef.current = true;
+    const content = fileContentsRef.current[activeTab] || "";
+    const initialTabs = [currentFile];
+    setRightPaneTabs(initialTabs);
+    rightPaneTabsRef.current = initialTabs;
+    setRightPaneActiveTab(activeTab);
+    setRightPaneCurrentFile(currentFile);
+    setRightPaneState({
+      code: content.split("\n"),
+      language: state.language,
+      diffs: [],
+    });
+    setIsSplitView(true);
+    setFocusedPane("right");
+  };
+
+  const openFileInRightPane = async (file) => {
+    const { name, path, content, handle } = file;
+
+    // Load content if not already cached
+    let fileContent = fileContentsRef.current[path];
+    if (fileContent === undefined) {
+      if (handle?.isTauri) {
+        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+        fileContent = await readTextFile(handle.path);
+      } else if (content !== undefined) {
+        fileContent = content;
+      } else {
+        fileContent = "";
+      }
+      const newContents = { ...fileContentsRef.current, [path]: fileContent };
+      fileContentsRef.current = newContents;
+      setFileContents(newContents);
+      if (handle && !handle.isTauri) {
+        setFileHandles((prev) => ({ ...prev, [path]: handle }));
+      }
+    }
+
+    const tab = { name, path, handle };
+    const existing = rightPaneTabsRef.current.find((t) => t.path === path);
+    if (!existing) {
+      const newTabs = [...rightPaneTabsRef.current, tab];
+      setRightPaneTabs(newTabs);
+      rightPaneTabsRef.current = newTabs;
+    }
+    rightPaneIsSwitchingRef.current = true;
+    setRightPaneActiveTab(path);
+    setRightPaneCurrentFile(tab);
+    const lang = detectLanguageFromFilename(name);
+    setRightPaneState({
+      code: (fileContent || "").split("\n"),
+      language: lang,
+      diffs: [],
+    });
+  };
+
+  const onRightPaneCodeChange = (_editor, data, newCode) => {
+    const isUserEdit =
+      data?.isUserInput !== false && !rightPaneIsSwitchingRef.current;
+    if (!isUserEdit) {
+      if (rightPaneIsSwitchingRef.current) {
+        rightPaneIsSwitchingRef.current = false;
+      }
+      setRightPaneState((prev) => ({ ...prev, code: newCode.split("\n") }));
+      return;
+    }
+    const newCodeLines = newCode.split("\n");
+    setRightPaneState((prev) => ({ ...prev, code: newCodeLines }));
+    if (rightPaneActiveTab) {
+      const newContents = {
+        ...fileContentsRef.current,
+        [rightPaneActiveTab]: newCode,
+      };
+      fileContentsRef.current = newContents;
+      setFileContents(newContents);
+      // Sync to left pane editor if it shows the same file
+      if (activeTabRef.current === rightPaneActiveTab) {
+        setState((prev) => ({ ...prev, code: newCodeLines }));
+      }
+    }
+  };
+
+  const getSplitRatioBounds = useCallback(() => {
+    const container = splitContainerRef.current;
+    if (!container) {
+      return null;
+    }
+
+    const rect = container.getBoundingClientRect();
+    const dividerWidth =
+      Number.parseFloat(
+        window
+          .getComputedStyle(container)
+          .getPropertyValue("--split-divider-width"),
+      ) || 6;
+    const availableWidth = rect.width - dividerWidth;
+
+    if (availableWidth <= 0) {
+      return null;
+    }
+
+    // Keep panes usable, but do not block dragging entirely on narrower
+    // layouts where sidebar/chat reduce the available editor width.
+    const minPaneWidth = Math.max(120, Math.min(220, availableWidth * 0.2));
+
+    const minRatio = minPaneWidth / availableWidth;
+    const maxRatio = 1 - minRatio;
+    return { rect, dividerWidth, availableWidth, minRatio, maxRatio };
+  }, []);
+
+  const updateSplitRatioFromClientX = useCallback(
+    (clientX, boundsOverride = null) => {
+      const bounds =
+        boundsOverride ?? splitDragBoundsRef.current ?? getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { rect, dividerWidth, availableWidth, minRatio, maxRatio } = bounds;
+      const nextRatio =
+        (clientX - rect.left - dividerWidth / 2) / availableWidth;
+
+      setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+    },
+    [getSplitRatioBounds],
+  );
+
+  const handleSplitDividerKeyDown = useCallback(
+    (e) => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const { minRatio, maxRatio } = bounds;
+      const keyboardStep = e.shiftKey ? 0.1 : 0.02;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.max(minRatio, prev - keyboardStep));
+        return;
+      }
+
+      if (e.key === "ArrowRight") {
+        e.preventDefault();
+        setSplitRatio((prev) => Math.min(maxRatio, prev + keyboardStep));
+        return;
+      }
+
+      if (e.key === "Home") {
+        e.preventDefault();
+        setSplitRatio(minRatio);
+        return;
+      }
+
+      if (e.key === "End") {
+        e.preventDefault();
+        setSplitRatio(maxRatio);
+      }
+    },
+    [getSplitRatioBounds],
+  );
+
+  const handleSplitDividerPointerDown = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const divider = e.currentTarget;
+    const { pointerId } = e;
+    const previousBodyCursor = document.body.style.cursor;
+    const previousBodyUserSelect = document.body.style.userSelect;
+
+    activeSplitDragCleanupRef.current?.();
+
+    if (typeof divider.focus === "function") {
+      divider.focus();
+    }
+
+    const dragBounds = getSplitRatioBounds();
+    if (!dragBounds) {
+      return;
+    }
+
+    splitDragBoundsRef.current = dragBounds;
+    updateSplitRatioFromClientX(e.clientX, dragBounds);
+
+    if (typeof divider.setPointerCapture === "function") {
+      divider.setPointerCapture(pointerId);
+    }
+
+    const handlePointerMove = (moveEvent) => {
+      if (moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      moveEvent.preventDefault();
+      updateSplitRatioFromClientX(moveEvent.clientX);
+    };
+
+    const cleanupPointerDrag = (moveEvent) => {
+      if (moveEvent && moveEvent.pointerId !== pointerId) {
+        return;
+      }
+
+      divider.removeEventListener("pointermove", handlePointerMove);
+      divider.removeEventListener("pointerup", cleanupPointerDrag);
+      divider.removeEventListener("pointercancel", cleanupPointerDrag);
+
+      if (typeof divider.releasePointerCapture === "function") {
+        divider.releasePointerCapture(pointerId);
+      }
+
+      if (activeSplitDragCleanupRef.current === cleanupPointerDrag) {
+        activeSplitDragCleanupRef.current = null;
+      }
+
+      splitDragBoundsRef.current = null;
+
+      document.body.style.cursor = previousBodyCursor;
+      document.body.style.userSelect = previousBodyUserSelect;
+    };
+
+    divider.addEventListener("pointermove", handlePointerMove);
+    divider.addEventListener("pointerup", cleanupPointerDrag);
+    divider.addEventListener("pointercancel", cleanupPointerDrag);
+    activeSplitDragCleanupRef.current = cleanupPointerDrag;
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  };
+
+  useEffect(() => () => activeSplitDragCleanupRef.current?.(), []);
+
+  useLayoutEffect(() => {
+    if (!isSplitView) {
+      return undefined;
+    }
+
+    const updateSplitBounds = () => {
+      const bounds = getSplitRatioBounds();
+      if (!bounds) {
+        return;
+      }
+
+      const nextBounds = {
+        minRatio: bounds.minRatio,
+        maxRatio: bounds.maxRatio,
+      };
+
+      if (activeSplitDragCleanupRef.current) {
+        splitDragBoundsRef.current = bounds;
+      }
+
+      setSplitRatioAccessibilityBounds((prev) => {
+        if (
+          prev.minRatio === nextBounds.minRatio &&
+          prev.maxRatio === nextBounds.maxRatio
+        ) {
+          return prev;
+        }
+
+        return nextBounds;
+      });
+
+      setSplitRatio((prev) =>
+        Math.max(nextBounds.minRatio, Math.min(nextBounds.maxRatio, prev)),
+      );
+    };
+
+    updateSplitBounds();
+
+    const container = splitContainerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", updateSplitBounds);
+
+      return () => {
+        splitDragBoundsRef.current = null;
+        window.removeEventListener("resize", updateSplitBounds);
+      };
+    }
+
+    const resizeObserver = new ResizeObserver(() => {
+      updateSplitBounds();
+    });
+
+    resizeObserver.observe(container);
+    window.addEventListener("resize", updateSplitBounds);
+
+    return () => {
+      splitDragBoundsRef.current = null;
+      resizeObserver.disconnect();
+      window.removeEventListener("resize", updateSplitBounds);
+    };
+  }, [getSplitRatioBounds, isSplitView]);
+
+  // ─── End split editor ─────────────────────────────────────────────────────
+
+  const openFile = async (file) => {
+    const { name, path, content, handle } = file;
+
+    // Route to right pane when it is the focused pane
+    if (isSplitViewRef.current && focusedPaneRef.current === "right") {
+      await openFileInRightPane(file);
+      return;
+    }
+
+    if (!path) {
+      console.error("❌ CRITICAL: File path is undefined!");
+      alert("Error: File path is undefined. Cannot open file.");
+      return;
+    }
+
+    // Check if tab is already open
+    const existingTab = openTabs.find((tab) => tab.path === path);
+
+    // If file is already open, switch to it
+    if (existingTab) {
+      // If tab exists but has no content (undefined/null, not empty string), reload it
+      if (fileContents[path] === undefined && handle) {
+        try {
+          let fileContent;
+
+          // Tauri mode
+          if (handle.isTauri) {
+            if (isImageFile(name)) {
+              fileContent = null; // Don't read images as text
+            } else {
+              const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+              fileContent = await readTextFile(handle.path);
+            }
+          } else {
+            // Web mode
+            const permission = await handle.queryPermission({ mode: "read" });
+
+            if (permission !== "granted") {
+              const newPermission = await handle.requestPermission({
+                mode: "read",
+              });
+
+              if (newPermission !== "granted") {
+                alert("Permission denied to read file");
+                return;
+              }
+            }
+
+            const fileData = await handle.getFile();
+
+            if (isImageFile(name)) {
+              fileContent = null; // Don't read images as text
+            } else {
+              fileContent = await fileData.text();
+            }
+
+            // Save handle
+            await saveFileHandle(path, handle);
+          }
+
+          // Update the tab with the handle
+          const updatedTabs = openTabs.map((tab) =>
+            tab.path === path ? { ...tab, handle } : tab,
+          );
+          setOpenTabs(updatedTabs);
+
+          setFileHandles((prev) => ({ ...prev, [path]: handle }));
+
+          setFileContents((prev) => {
+            console.log(`🔄 Reloading tab content for ${path}`);
+            return { ...prev, [path]: fileContent };
+          });
+
+          // Store original content (including empty files)
+          if (fileContent !== null && fileContent !== undefined) {
+            const newOriginal = {
+              content: fileContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
+            setOriginalContents((prev) => ({
+              ...prev,
+              [path]: newOriginal,
+            }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [path]: newOriginal,
+            };
+          }
+
+          const fileType = getFileType(name);
+          const updatedTab = { ...existingTab, handle, type: fileType };
+
+          setCurrentFile(updatedTab);
+          setActiveTab(path);
+
+          // Auto-detect language from filename
+          const detectedLanguage = detectLanguageFromFilename(name);
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
+
+          if (fileContent !== null && fileContent !== undefined) {
+            setState((prevState) => ({
+              ...prevState,
+              code: fileContent.split("\n"),
+            }));
+          }
+
+          return;
+        } catch (err) {
+          console.error("❌ Error reloading file:", err);
+          alert(
+            `Error loading file: ${
+              err?.message || String(err) || "Unknown error"
+            }`,
+          );
+          return;
+        }
+      }
+
+      // Tab exists with content - just switch to it
+      console.log(`🔄 Switching to existing tab: ${path}`);
+      console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
+
+      // CRITICAL DEBUG: Show what content is actually stored for this path
+      if (fileContents[path]) {
+        const storedContent = fileContents[path];
+        console.log(`🔍 CONTENT CHECK for ${path}:`);
+        console.log(`   Length: ${storedContent.length} chars`);
+        console.log(`   First 100 chars: ${storedContent.substring(0, 100)}`);
+        console.log(
+          `   Last 100 chars: ${storedContent.substring(
+            storedContent.length - 100,
+          )}`,
+        );
+        console.log(
+          `   Content hash: ${storedContent.length}-${storedContent.charCodeAt(
+            0,
+          )}-${storedContent.charCodeAt(storedContent.length - 1)}`,
+        );
+      }
+
+      setCurrentFile(existingTab);
+      setActiveTab(path);
+
+      // Auto-detect language from filename
+      const detectedLanguage = detectLanguageFromFilename(name);
+
+      if (fileContents[path] !== undefined) {
+        const fileType = getFileType(name);
+        if (fileType === "code") {
+          console.log(
+            `✅ Loading content for ${path}, length: ${fileContents[path].length}`,
+          );
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+            code: fileContents[path].split("\n"),
+          }));
+        } else {
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
+        }
+      } else {
+        console.warn(`⚠️ No content found for ${path}`);
+        setState((prevState) => ({ ...prevState, language: detectedLanguage }));
+      }
+      return;
+    }
+
+    // Creating new tab
+    const fileType = getFileType(name);
+
+    // Use provided content or fetch it
+    let fileContent = content;
+
+    if (!fileContent) {
+      if (handle && handle.isTauri) {
+        if (isImageFile(name)) {
+          fileContent = null; // Don't read images as text
+        } else {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          fileContent = await readTextFile(handle.path);
+        }
+      } else {
+        if (isImageFile(name)) {
+          fileContent = null; // Don't read images as text
+        } else {
+          fileContent = await fetchFileContent(path);
+        }
+      }
+    }
+
+    // Save file handle to IndexedDB for web persistence
+    if (handle && !handle.isTauri) {
+      await saveFileHandle(path, handle);
+      setFileHandles((prev) => ({ ...prev, [path]: handle }));
+    }
+
+    // Track file open event
+    trackFileOpen({ name, path, content: fileContent });
+
+    // Store original content with timestamp (including empty files)
+    if (fileContent !== null && fileContent !== undefined) {
+      // Session-only diffs: Always use the current file content as the original baseline
+      const newOriginal = {
+        content: fileContent,
+        timestamp: Date.now(),
+        saved: true,
+      };
+      setOriginalContents((prev) => ({
+        ...prev,
+        [path]: newOriginal,
+      }));
+      originalContentsRef.current = {
+        ...originalContentsRef.current,
+        [path]: newOriginal,
+      };
+    }
+
+    // Parse file with knowledge graph (async, don't block) - only for non-empty string files
+    if (
+      typeof fileContent === "string" &&
+      fileContent.length > 0 &&
+      fileType === "code"
+    ) {
+      parseFile(path, fileContent)
+        .then((result) => {
+          if (result?.success) {
+            console.log("📊 Knowledge graph parsed:", path);
+          }
+        })
+        .catch((err) => {
+          console.error("Knowledge graph parse error:", err);
+        });
+    }
+
+    // Add to open tabs
+    const newTab = { name, path, type: fileType, handle };
+
+    setOpenTabs([...openTabs, newTab]);
+    setActiveTab(path);
+
+    console.log(`📂 Opening new file: ${path}`);
+    console.log(`   Content length: ${fileContent?.length || 0} chars`);
+    console.log(
+      `   First 50 chars: ${fileContent?.substring(0, 50) || "null"}...`,
+    );
+
+    setFileContents((prev) => {
+      console.log(
+        `   Previous fileContents keys: ${Object.keys(prev).join(", ")}`,
+      );
+
+      const newContents = { ...prev, [path]: fileContent };
+      console.log(
+        `   Updated fileContents keys: ${Object.keys(newContents).join(", ")}`,
+      );
+      return newContents;
+    });
+
+    if (fileContent !== null && fileContent !== undefined) {
+      setState((prevState) => ({
+        ...prevState,
+        code: fileContent.split("\n"),
+      }));
+    }
+
+    // Auto-detect language from filename
+    const detectedLanguage = detectLanguageFromFilename(name);
+    setState((prevState) => ({ ...prevState, language: detectedLanguage }));
+
+    setCurrentFile(newTab);
+  };
+
+  // Open a diff tab to show file changes (read-only)
+  const openDiffTab = useCallback((diffData) => {
+    const {
+      filePath,
+      diffContent,
+      linesAdded,
+      linesRemoved,
+      originalContent,
+      modifiedContent,
+      onAccept,
+      onReject,
+    } = diffData;
+
+    const diffPath = `diff://${filePath}`;
+    const fileName = filePath.split("/").pop().split("\\").pop();
+    const diffTabName = `${fileName} (Working Tree)`;
+
+    // Store diff data (always update, even if tab exists)
+    setDiffTabs((prev) => ({
+      ...prev,
+      [diffPath]: {
+        filePath,
+        diffContent,
+        linesAdded,
+        linesRemoved,
+        originalContent,
+        modifiedContent,
+        onAccept,
+        onReject,
+        resolved: false, // Track if diff has been accepted/discarded
+      },
+    }));
+
+    // Use functional update to avoid stale closure issues with openTabs
+    setOpenTabs((prev) => {
+      // Check if diff tab already exists
+      const existingTab = prev.find((tab) => tab.path === diffPath);
+
+      if (existingTab) {
+        return prev; // Return unchanged array - no duplicate
+      }
+
+      // Create new diff tab
+      const newTab = {
+        name: diffTabName,
+        path: diffPath,
+        isDiff: true,
+      };
+
+      return [...prev, newTab];
+    });
+
+    // Switch to the diff tab to show the changes
+    setActiveTab(diffPath);
+    setCurrentFile({
+      name: diffTabName,
+      path: diffPath,
+      isDiff: true,
+    });
+  }, []);
+
+  /* Listen for diff tab open events */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
+      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
+
+      const {
+        filePath,
+        originalContent,
+        modifiedContent,
+        diffKey,
+      } = (diffData || {}) as {
+        filePath?: string;
+        originalContent?: string;
+        modifiedContent?: string;
+        diffKey?: string;
+      };
+
+      if (!filePath || !diffKey) {
+        return;
+      }
+
+      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
+      const normalize = (str?: string | null) =>
+        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
+
+      // If original and modified are identical, no changes to show
+      if (normalize(originalContent) === normalize(modifiedContent)) {
+        console.log("⏭️ No changes detected - skipping diff tab");
+        return;
+      }
+
+      // Only mark as opened if we actually show the diff
+      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
+        globalOpenedDiffs.add(diffKey);
+      }
+
+      openDiffTab(diffData);
+    });
+
+    return () => unsubscribe();
+  }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
+
+  const handleAcceptChanges = async (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Get the modified content from the diff
+    const modifiedContent = diffData.modifiedContent;
+
+    // Update file content in memory
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: modifiedContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: modifiedContent,
+    };
+
+    // If the original file is the active tab, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: modifiedContent.split("\n"),
+      }));
+    }
+
+    // Mark as accepted
+    setDiffStatus((prev) => ({
+      ...prev,
+      [filePath]: "accepted",
+    }));
+
+    console.log(`✅ Changes for ${filePath} accepted.`);
+
+    // CRITICAL: Save changes to disk immediately to prevent data loss
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          modifiedContent,
+          filePath,
+        );
+
+        if (result.success) {
+          // Update original content after successful save
+          const newOriginal = {
+            content: modifiedContent,
+            timestamp: Date.now(),
+            saved: true,
+          };
+          setOriginalContents((prev) => ({
+            ...prev,
+            [filePath]: newOriginal,
+          }));
+          originalContentsRef.current = {
+            ...originalContentsRef.current,
+            [filePath]: newOriginal,
+          };
+          console.log(`💾 Accepted changes saved to disk: ${filePath}`);
+
+          // CRITICAL: Close the diff tab after accepting to prevent it from reappearing
+          handleCloseDiffTab(filePath);
+        } else {
+          console.error(
+            `❌ Failed to save accepted changes: ${result.message}`,
+          );
+          alert(
+            `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`,
+          );
+        }
+      } catch (err) {
+        console.error("❌ Error saving accepted changes:", err);
+        alert(
+          `Warning: Changes accepted but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nPlease save manually with Cmd+S`,
+        );
+      }
+    } else {
+      console.warn(
+        `⚠️ No file handle found for ${filePath}, changes not saved to disk`,
+      );
+      alert(
+        "Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.",
+      );
+    }
+  };
+
+  const handleRejectChanges = async (filePath) => {
+    const diffPath = `diff://${filePath}`;
+    const diffData = diffTabs[diffPath];
+
+    if (!diffData) {
+      console.error("No diff data found for:", filePath);
+      return;
+    }
+
+    // Revert to original content
+    const originalContent = originalContentsRef.current[filePath]?.content;
+
+    if (originalContent === undefined) {
+      console.error(`❌ Cannot revert ${filePath} - no original content found`);
+      alert(
+        "Cannot discard changes: Original content not found.\nThe file may have been opened without content tracking.",
+      );
+      // Still close the diff tab even if we can't revert
+      handleCloseDiffTab(filePath);
+      return;
+    }
+
+    // Revert to original content
+    setFileContents((prev) => ({
+      ...prev,
+      [filePath]: originalContent,
+    }));
+
+    // Update ref immediately
+    fileContentsRef.current = {
+      ...fileContentsRef.current,
+      [filePath]: originalContent,
+    };
+
+    // If the original file is active, update the editor
+    if (activeTab === filePath) {
+      setState((prevState) => ({
+        ...prevState,
+        code: originalContent.split("\n"),
+      }));
+    }
+
+    // CRITICAL: Save reverted content to disk to ensure file matches original state
+    const fileHandle = fileHandles[filePath];
+    if (fileHandle) {
+      try {
+        const result = await saveFileWithFeedback(
+          fileHandle,
+          originalContent,
+          filePath,
+        );
+
+        if (result.success) {
+          console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+        } else {
+          console.error(
+            `❌ Failed to save reverted changes: ${result.message}`,
+          );
+          alert(
+            `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`,
+          );
+        }
+      } catch (err) {
+        console.error("❌ Error saving reverted changes:", err);
+        alert(
+          `Warning: Changes discarded in memory but save failed: ${
+            err?.message || String(err) || "Unknown error"
+          }\nFile may be out of sync with disk.`,
+        );
+      }
+    }
+
+    // Close the diff tab
+    handleCloseDiffTab(filePath);
+
+    console.log(`❌ Changes for ${filePath} discarded.`);
+  };
+
+  const handleCloseDiffTab = (filePath) => {
+    const diffPath = `diff://${filePath}`;
+
+    // Close the specific diff tab
+    setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+
+    // Clear diff data for this tab
+    setDiffTabs((prev) => {
+      const newDiffTabs = { ...prev };
+      delete newDiffTabs[diffPath];
+      return newDiffTabs;
+    });
+
+    // Clear acceptance status
+    setDiffStatus((prev) => {
+      const newStatus = { ...prev };
+      delete newStatus[filePath];
+      return newStatus;
+    });
+
+    // If this was the active tab, switch to the original file
+    if (activeTab === diffPath) {
+      setActiveTab(filePath);
+    }
+
+    console.log("✅ Diff tab closed for:", filePath);
+  };
+
+  const getFileType = (filename) => {
+    if (!filename) return "code";
+
+    const extension = filename.split(".").pop().toLowerCase();
+
+    const imageExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"];
+    const videoExtensions = ["mp4", "webm", "ogg", "mov"];
+    const audioExtensions = ["mp3", "wav", "ogg", "aac"];
+    const pdfExtensions = ["pdf"];
+
+    if (imageExtensions.includes(extension)) return "image";
+    if (videoExtensions.includes(extension)) return "video";
+    if (audioExtensions.includes(extension)) return "audio";
+    if (pdfExtensions.includes(extension)) return "pdf";
+
+    return "code";
+  };
+
+  // Render image preview for image files
+  const renderImagePreview = (file) => {
+    if (!file.isImage || !file.imageUrl) return null;
+
+    return (
+      <div className="image-preview-container">
+        <div className="image-preview-header">
+          <h3>{file.name}</h3>
+          <p>Image • {file.path}</p>
+        </div>
+        <div className="image-preview">
+          <img
+            src={file.imageUrl}
+            alt={file.name}
+            style={{
+              maxWidth: "100%",
+              maxHeight: "80vh",
+              objectFit: "contain",
+            }}
+            onError={(e) => {
+              const image = e.target as HTMLImageElement;
+              image.style.display = "none";
+              (image.nextSibling as HTMLElement | null)?.style.setProperty(
+                "display",
+                "block",
+              );
+            }}
+          />
+          <div
+            style={{ display: "none", padding: "20px", textAlign: "center" }}
+          >
+            <p>Unable to display image</p>
+            <p>{file.name}</p>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const closeTab = (path) => {
+    // Find the tab being closed
+    const closingTab = openTabs.find((tab) => tab.path === path);
+
+    // Revoke blob URL if it exists to prevent memory leaks
+    if (closingTab?.blobUrl) {
+      console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
+      URL.revokeObjectURL(closingTab.blobUrl);
+
+      // Remove from tracking set
+      if (window.blobUrls) {
+        window.blobUrls.delete(closingTab.blobUrl);
+      }
+    }
+
+    // Clean up diff tabs data
+    if (path.startsWith("diff://")) {
+      setDiffTabs((prev) => {
+        const newDiffTabs = { ...prev };
+        delete newDiffTabs[path];
+        return newDiffTabs;
+      });
+      // Clear currentDiffData so closed diff tabs don't leave behind stale diff state
+      // This ensures future diff operations start from a clean state and don't reference this closed tab
+      setCurrentDiffData(null);
+    }
+
+    // Get the actual file path if this is a diff tab
+    const actualFilePath = path.startsWith("diff://")
+      ? path.replace("diff://", "")
+      : path;
+
+    // Don't delete diff from database - keep it for later
+    // removing the paired diff tab for this file if closing a normal file
+    if (!path.startsWith("diff://")) {
+      const pairedDiffPath = `diff://${actualFilePath}`;
+      setDiffTabs((prev) => {
+        const newDiffTabs = { ...prev };
+        delete newDiffTabs[pairedDiffPath];
+        return newDiffTabs;
+      });
+      // Remove the paired diff tab from openTabs if it exists
+      setOpenTabs((prev) => prev.filter((t) => t.path !== pairedDiffPath));
+    }
+    const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
+    setOpenTabs(newOpenTabs);
+
+    // Track file close event
+    trackFileClose(path);
+
+    // If closing active tab, switch to another tab
+    if (activeTab === path) {
+      if (newOpenTabs.length > 0) {
+        const newActiveTab = newOpenTabs[newOpenTabs.length - 1].path;
+        setActiveTab(newActiveTab);
+        const newActiveFile = newOpenTabs[newOpenTabs.length - 1];
+
+        if (fileContents[newActiveTab]) {
+          setState((prevState) => ({
+            ...prevState,
+            code: fileContents[newActiveTab].split("\n"),
+          }));
+        }
+        setCurrentFile(newActiveFile);
+      } else {
+        setActiveTab(null);
+        setCurrentFile(null);
+        setState((prevState) => ({
+          ...prevState,
+          code: ["# Paste your code here"],
+        }));
+      }
+    }
+
+    // Also remove from right pane if present
+    if (isSplitViewRef.current) {
+      const rightTabIndex = rightPaneTabsRef.current.findIndex(
+        (t) => t.path === path,
+      );
+      if (rightTabIndex !== -1) {
+        closeRightPaneTab(path);
+      }
+    }
+
+    // Clean up file contents
+    const newFileContents = { ...fileContents };
+    delete newFileContents[path];
+    setFileContents(newFileContents);
+  };
+
+  const switchTab = useCallback(
+    async (path) => {
+      console.log(`🔄 switchTab called with path: "${path}"`);
+      const tab = openTabs.find((t) => t.path === path);
+      if (!tab) {
+        console.log(
+          `⚠️ Tab not found for path: "${path}", attempting to open file...`,
+        );
+
+        // Try to open the file (for search results from unopened files in Tauri mode)
+        if (isTauri()) {
+          try {
+            const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+            const fileName = path.split(/[/\\]/).pop();
+            const fileContent = await readTextFile(path);
+
+            // Create a new tab for this file
+            const newTab = {
+              name: fileName,
+              path: path,
+              handle: { isTauri: true, path: path },
+            };
+
+            // Add to open tabs
+            setOpenTabs((prev) => [...prev, newTab]);
+
+            // Set file contents
+            setFileContents((prev) => ({
+              ...prev,
+              [path]: fileContent,
+            }));
+
+            // Set as current file
+            setActiveTab(path);
+            setCurrentFile(newTab);
+            activeTabRef.current = path;
+            currentFileRef.current = newTab;
+
+            // Detect language and update editor
+            const detectedLanguage = detectLanguageFromFilename(fileName);
+
+            // Set flag to prevent onCodeChange from auto-saving during file open
+            isSwitchingTabRef.current = true;
+
+            setState((prevState) => ({
+              ...prevState,
+              language: detectedLanguage,
+              code: fileContent.split("\n"),
+            }));
+
+            // Defer FILE_LOADED event until after React renders the content
+            // This prevents SearchPanel from scrolling before CodeMirror has content loaded
+            setPendingFileLoadedPath(path);
+
+            console.log(`✅ Successfully opened file: ${path}`);
+            return;
+          } catch (err) {
+            console.error(`❌ Failed to open file: ${path}`, err);
+            alert(
+              `Failed to open file: ${path}. ${
+                err?.message || String(err) || "Unknown error"
+              }`,
+            );
+            return;
+          }
+        } else {
+          console.error(`❌ Tab not found and not in Tauri mode: "${path}"`);
+          console.log(
+            "Available tabs:",
+            openTabs.map((t) => t.path),
+          );
+          return;
+        }
+      }
+
+      console.log(`✅ Found tab: ${tab.name}`);
+
+      // CRITICAL: Set active tab and current file immediately AND SYNCHRONOUSLY
+      // This prevents race conditions where activeTabRef and currentFileRef get out of sync
+      // during rapid tab switches, which was causing File A content to overwrite File C
+      setActiveTab(path);
+      setCurrentFile(tab);
+
+      // Force synchronize the refs immediately (don't wait for useEffect)
+      activeTabRef.current = path;
+      currentFileRef.current = tab;
+
+      // CRITICAL: Set switching flag IMMEDIATELY to prevent onCodeChange from updating fileContents
+      // This must happen BEFORE any content loading that might trigger CodeMirror updates
+      isSwitchingTabRef.current = true;
+
+      // Explorer selection is synchronized by the centralized effect that
+      // tracks active/focused panes, avoiding duplicate FILE_SELECT events.
+
+      // Auto-detect language from filename
+      const detectedLanguage = detectLanguageFromFilename(tab.name);
+      console.log(`🔤 Detected language: ${detectedLanguage}`);
+
+      // If we already have content, use it
+      if (fileContentsRef.current[path]) {
+        console.log(`✅ Using cached content for: ${path}`);
+        console.log(
+          `📊 Content length: ${fileContentsRef.current[path].length} chars`,
+        );
+        console.log(
+          `📊 First 50 chars: ${fileContentsRef.current[path].substring(
+            0,
+            50,
+          )}...`,
+        );
+        console.log(
+          `📊 All fileContents keys: ${Object.keys(
+            fileContentsRef.current,
+          ).join(", ")}`,
+        );
+
+        // Ensure we're loading the correct file's content
+        const contentToLoad = fileContentsRef.current[path];
+        const lines = contentToLoad.split("\n");
+        console.log(`📊 Content lines: ${lines.length}`);
+        console.log(`📊 Verifying: Loading ${path} with ${lines.length} lines`);
+
+        // CRITICAL: Verify the content we're about to load actually belongs to this file
+        console.log("🔍 Pre-load verification:");
+        console.log(`   - Requested path: ${path}`);
+        console.log(`   - activeTabRef.current: ${activeTabRef.current}`);
+        console.log(
+          `   - currentFileRef.current?.path: ${currentFileRef.current?.path}`,
+        );
+        console.log(
+          `   - Content preview: ${contentToLoad.substring(0, 100)}...`,
+        );
+        console.log(`   - isSwitchingTabRef: ${isSwitchingTabRef.current}`);
+
+        // Flag already set earlier - just verify it's true
+        if (!isSwitchingTabRef.current) {
+          console.warn("⚠️ isSwitchingTabRef should be true but is false!");
+          isSwitchingTabRef.current = true;
+        }
+
+        setState((prevState) => ({
+          ...prevState,
+          language: detectedLanguage,
+          code: lines,
+        }));
+        return;
+      }
+
+      console.log(`⚠️ No cached content for ${path}, attempting to load...`);
+
+      // If we don't have content but have a handle, try to load it
+      if (tab.handle) {
+        try {
+          console.log("Loading content for tab:", path);
+
+          let content;
+
+          // Handle Tauri files
+          if (tab.handle.isTauri) {
+            if (isImageFile(tab.name)) {
+              content = null;
+            } else {
+              const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+              content = await readTextFile(tab.handle.path);
+            }
+          } else {
+            // Handle web files
+            const permission = await tab.handle.queryPermission({
+              mode: "read",
+            });
+            if (permission !== "granted") {
+              await tab.handle.requestPermission({ mode: "read" });
+            }
+
+            const fileData = await tab.handle.getFile();
+
+            if (isImageFile(tab.name)) {
+              content = null; // Don't read images as text
+            } else {
+              content = await fileData.text();
+            }
+          }
+
+          // Update file contents
+          setFileContents((prev) => ({
+            ...prev,
+            [path]: content,
+          }));
+
+          if (content !== null && content !== undefined) {
+            // Only update editor if this path is still the current tab
+            // Use activeTabRef to check the most current value
+            if (activeTabRef.current === path) {
+              // Set flag to prevent auto-save trigger from tab switch
+              isSwitchingTabRef.current = true;
+
+              setState((prevState) => ({
+                ...prevState,
+                language: detectedLanguage,
+                code: content.split("\n"),
+              }));
+            } else {
+              console.log(
+                `⚠️ Skipping editor update - tab changed from ${path} to ${activeTabRef.current}`,
+              );
+            }
+          }
+
+          console.log("Successfully loaded content for:", path);
+        } catch (err) {
+          console.error("Error loading file content:", err);
+
+          // TRY TO RE-GET HANDLE
+          if (isTauri()) {
+            // For Tauri, just try to read the file directly
+            try {
+              console.log("🔄 Attempting to re-read Tauri file...");
+
+              let content;
+              if (isImageFile(tab.name)) {
+                content = null;
+              } else {
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs",
+                );
+                content = await readTextFile(path);
+              }
+
+              const handle = { path, isTauri: true };
+
+              // Update tab with handle
+              const updatedTabs = openTabs.map((t) =>
+                t.path === path ? { ...t, handle } : t,
+              );
+              setOpenTabs(updatedTabs);
+              setFileHandles((prev) => ({ ...prev, [path]: handle }));
+              setFileContents((prev) => ({ ...prev, [path]: content }));
+
+              if (content && activeTabRef.current === path) {
+                // Set flag to prevent auto-save trigger from tab switch
+                isSwitchingTabRef.current = true;
+
+                setState((prevState) => ({
+                  ...prevState,
+                  language: detectedLanguage,
+                  code: content.split("\n"),
+                }));
+              }
+
+              console.log("✅ Successfully re-read Tauri file!");
+              return;
+            } catch (tauriErr) {
+              console.error("Failed to re-read Tauri file:", tauriErr);
+            }
+          } else {
+            // Web mode - existing logic
+            try {
+              console.log(
+                "🔄 Attempting to re-fetch file handle from directory...",
+              );
+              const directoryHandle = await loadDirectoryHandle();
+
+              if (directoryHandle) {
+                // Get handle from directory structure
+                const parts = path.split("/");
+                let currentHandle = directoryHandle;
+
+                for (let i = 0; i < parts.length - 1; i++) {
+                  currentHandle = await currentHandle.getDirectoryHandle(
+                    parts[i],
+                  );
+                }
+
+                const fileName = parts[parts.length - 1];
+                const fileHandle = await currentHandle.getFileHandle(fileName);
+
+                // Read file (skip for images)
+                const fileData = await fileHandle.getFile();
+                let content;
+
+                if (isImageFile(tab.name)) {
+                  content = null; // Don't read images as text
+                } else {
+                  content = await fileData.text();
+                }
+
+                // Update tab with new handle
+                const updatedTabs = openTabs.map((t) =>
+                  t.path === path ? { ...t, handle: fileHandle } : t,
+                );
+                setOpenTabs(updatedTabs);
+
+                // Save handle
+                await saveFileHandle(path, fileHandle);
+                setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
+
+                // Set content
+                setFileContents((prev) => ({ ...prev, [path]: content }));
+
+                if (content && activeTabRef.current === path) {
+                  // Set flag to prevent auto-save trigger from tab switch
+                  isSwitchingTabRef.current = true;
+
+                  setState((prevState) => ({
+                    ...prevState,
+                    language: detectedLanguage,
+                    code: content.split("\n"),
+                  }));
+                }
+
+                console.log("✅ Successfully re-fetched and loaded file!");
+                return;
+              }
+            } catch (refetchErr) {
+              console.error("Failed to re-fetch file:", refetchErr);
+            }
+          }
+
+          alert(
+            `Could not load file: ${
+              err?.message || String(err) || "Unknown error"
+            }. Try clicking it from the sidebar.`,
+          );
+        }
+      } else {
+        // No handle available - user needs to click from sidebar
+        console.warn("No handle for tab:", path);
+        setState((prevState) => ({
+          ...prevState,
+          code: [
+            `// File not loaded. Click "${tab.name}" from the sidebar to reload it.`,
+          ],
+        }));
+      }
+    },
+    [
+      openTabs,
+      fileHandles,
+      activeTab,
+      setOpenTabs,
+      setFileContents,
+      setActiveTab,
+      setCurrentFile,
+      setState,
+      setFileHandles,
+    ],
+  );
+
+  // Listen for tab switch requests (e.g., from SearchPanel)
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
+      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
+      switchTab(filePath).catch((err) => {
+        console.error(`❌ Error switching to tab ${filePath}:`, err);
+      });
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, [switchTab]); // Only switchTab - it already includes openTabs in its useCallback dependencies
+
+  // Mock function to fetch file content
+  const fetchFileContent = async (path) => {
+    if (path instanceof File) {
+      return await path.text();
+    }
+
+    const mockContents = {
+      "/src/components/Alert.js":
+        "import React from 'react';\n\nconst Alert = () => {\n  return <div>Alert Component</div>;\n};\n\nexport default Alert;",
+      "/src/components/Button.js":
+        "import React from 'react';\n\nconst Button = ({ children }) => {\n  return <button>{children}</button>;\n};\n\nexport default Button;",
+      "/package.json":
+        '{\n  "name": "iris",\n  "version": "1.0.0",\n  "description": "AI Code Assistant"\n}',
+    };
+
+    return (
+      mockContents[path] ||
+      `// Content of ${path}\n// File content will be loaded here`
+    );
+  };
+
+  const onResolveAllDiffs = (accept = true) => {
+    const { diffs, code } = state;
+
+    let linesToDelete = [];
+    diffs.forEach((diff) => {
+      const { oldLines, newLines, mergeLine } = diff;
+
+      let indicatorLineNum;
+      if (accept) {
+        linesToDelete.push(...oldLines);
+        indicatorLineNum = newLines.at(-1);
+      } else {
+        linesToDelete.push(...newLines);
+        indicatorLineNum = oldLines.at(0);
+      }
+
+      linesToDelete.push(mergeLine);
+
+      if (indicatorLineNum !== undefined) {
+        let line = code[indicatorLineNum];
+
+        if (line === OLD_CODE_LABEL || line === NEW_CODE_LABEL) {
+          linesToDelete.push(indicatorLineNum);
+        }
+      }
+    });
+
+    let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
+    setState((prevState) => ({
+      ...prevState,
+      code: updatedCode,
+      diffs: [],
+    }));
+
+    if (activeTab) {
+      setFileContents({
+        ...fileContents,
+        [activeTab]: updatedCode.join("\n"),
+      });
+    }
+  };
+
+  const onResolveDiff = (diff, linesToDelete, indicatorLineNum) => {
+    const { code, diffs } = state;
+    const { id: diffId, oldCodeWidget, newCodeWidget } = diff;
+
+    if (indicatorLineNum !== undefined) {
+      let line = code[indicatorLineNum];
+
+      if (line === OLD_CODE_LABEL || line === NEW_CODE_LABEL) {
+        linesToDelete.push(indicatorLineNum);
+      }
+    }
+
+    oldCodeWidget.clear();
+    newCodeWidget.clear();
+
+    let numLinesDeleted = linesToDelete.length;
+    let updatedDiffs = diffs
+      .map((otherDiff, index) => {
+        const { id: otherDiffId, oldLines, newLines, mergeLine } = otherDiff;
+
+        if (otherDiffId <= diffId) {
+          return otherDiff;
+        }
+
+        otherDiff.oldLines = oldLines.map((line) => line - numLinesDeleted);
+        otherDiff.newLines = newLines.map((line) => line - numLinesDeleted);
+        otherDiff.mergeLine = mergeLine - numLinesDeleted;
+
+        return otherDiff;
+      })
+      .filter((otherDiff) => otherDiff.id != diffId);
+    let updatedCode = code.filter((_, index) => !linesToDelete.includes(index));
+
+    setState((prevState) => ({
+      ...prevState,
+      code: updatedCode,
+      diffs: updatedDiffs,
+    }));
+  };
+
+  const onSuggestChanges = async (message) => {
+    const { isAuthenticated, loginWithRedirect } = props.auth;
+    const { code, diffs } = state;
+
+    if (diffs.length != 0) {
+      setState((prevState) => ({
+        ...prevState,
+        waitingForDiffResolution: true,
+      }));
+      return;
+    }
+
+    if (!isAuthenticated) {
+      loginWithRedirect({
+        appState: {
+          returnTo: window.location.pathname,
+        },
+      });
+      return;
+    } else {
+      setState((prevState) => ({
+        ...prevState,
+        waitingForDiffResolution: true,
+      }));
+    }
+
+    // Use Claude for claude models, OpenAI for others
+    const selectedModel = state.selectedModel || "gpt-3.5-turbo";
+    const useClaude = selectedModel.startsWith("claude");
+
+    const response = useClaude
+      ? await codeEditClaude(code.join("\n"), message)
+      : await codeEditOpenAI(code.join("\n"), message);
+
+    if (response.status === "success") {
+      const new_code = response.data.message;
+      let newCode = new_code.split("\n");
+      let { mergedCode, diffs } = diffCode(code, newCode);
+      setState((prevState) => ({
+        ...prevState,
+        waitingForSuggestedChanges: false,
+        code: mergedCode,
+        diffs,
+      }));
+    } else {
+      setState((prevState) => ({
+        ...prevState,
+        waitingForSuggestedChanges: false,
+      }));
+    }
+  };
+
+  const onCodeChange = (_editor, data, newCode) => {
+    const { code, diffs } = state;
+    newCode = newCode.split("\n");
+
+    // Check if this is a user edit or programmatic change
+    // If we're switching tabs, isSwitchingTabRef will be true
+    // If isUserInput is explicitly false, it's programmatic
+    // Otherwise, treat as user edit
+    const isUserEdit =
+      data?.isUserInput !== false && !isSwitchingTabRef.current;
+
+    console.log(
+      `📝 onCodeChange: isUserInput=${data?.isUserInput}, isUserEdit=${isUserEdit}, isSwitching=${isSwitchingTabRef.current}, currentFile=${currentFileRef.current?.path}`,
+    );
+
+    if (isUserEdit) {
+      window.lastEditorChange = Date.now();
+    }
+
+    if (code.length !== newCode.length && data && data.from) {
+      updateDiffIndexing(diffs, data);
+    }
+
+    // CRITICAL FIX: Do NOT update fileContents for programmatic changes!
+    // When switching tabs, CodeMirror dispatches a change to load the new file's content
+    // This triggers onCodeChange with isUserInput=false
+    // If we update fileContents here, we might overwrite the wrong file's content
+    // ONLY update fileContents when the user is actually editing (isUserEdit=true)
+    if (!isUserEdit) {
+      console.log(
+        "⏭️ Programmatic change detected - skipping fileContents update",
+      );
+
+      // CRITICAL: Reset the switching flag after the programmatic change completes
+      // This allows subsequent user edits to be properly tracked
+      if (isSwitchingTabRef.current) {
+        console.log(
+          "✅ Tab switch complete - resetting isSwitchingTabRef to false",
+        );
+        isSwitchingTabRef.current = false;
+      }
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // CRITICAL FIX: Use activeTabRef instead of currentFileRef to prevent content mixing
+    // When switching tabs, currentFileRef updates immediately but editor content hasn't changed yet
+    // This was causing File A's content to be saved to File C's path when switching tabs
+    // activeTabRef is more stable and represents which file's content is actually in the editor
+    const currentPath = activeTabRef.current;
+
+    if (!currentPath) {
+      console.warn(
+        "[DIFF-DEBUG] No currentPath available, skipping content update",
+      );
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // Additional safeguard: Ensure this content actually belongs to the current tab
+    // If we're in the middle of a tab switch, activeTabRef and currentFileRef might differ
+    // In that case, skip the update to prevent content mixing
+    if (
+      currentFileRef.current?.path &&
+      currentFileRef.current.path !== currentPath
+    ) {
+      console.warn(
+        `⚠️ Content mismatch detected! Editor shows ${currentPath} but currentFile is ${currentFileRef.current.path}`,
+      );
+      console.warn(
+        "   This usually happens during tab switches - skipping content update to prevent corruption",
+      );
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    const newContent = newCode.join("\n");
+
+    // CRITICAL SAFEGUARD: Verify we're not accidentally updating the wrong file
+    // If the user switched tabs, activeTabRef should match currentFileRef
+    // If they don't match, we're in a race condition and should abort
+    if (currentFileRef.current?.path !== currentPath) {
+      console.error(
+        `🚨 CRITICAL: File path mismatch! activeTab="${currentPath}" but currentFile="${currentFileRef.current?.path}"`,
+      );
+      console.error(
+        "   This is a bug - aborting content update to prevent corruption",
+      );
+      console.error(`   Content length: ${newContent.length} chars`);
+      console.error(`   First 100 chars: ${newContent.substring(0, 100)}...`);
+
+      // Just update the editor state without touching fileContents
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // Debug logging for content tracking
+    console.log(`📝 Updating fileContents for ${currentPath}`);
+    console.log(`   Content length: ${newContent.length} chars`);
+    console.log(`   First 50 chars: ${newContent.substring(0, 50)}...`);
+    console.log(`   activeTab: ${currentPath}`);
+    console.log(`   currentFile: ${currentFileRef.current?.path}`);
+    console.log(
+      `   Match: ${currentPath === currentFileRef.current?.path ? "✅" : "❌"}`,
+    );
+
+    setFileContents((prev) => {
+      console.log(
+        `   Previous keys in fileContents: ${Object.keys(prev).join(", ")}`,
+      );
+
+      // Extra verification before updating
+      if (!currentPath) {
+        console.error("🚨 currentPath is falsy! Aborting update.");
+        return prev;
+      }
+
+      const newContents = {
+        ...prev,
+        [currentPath]: newContent,
+      };
+      console.log(
+        `   Updated keys in fileContents: ${Object.keys(newContents).join(
+          ", ",
+        )}`,
+      );
+
+      return newContents;
+    });
+
+    trackCodeChange(currentPath, newContent);
+
+    // Skip save if we're just switching tabs (not actual editing)
+    if (isSwitchingTabRef.current) {
+      console.log("⏭️ Skipping save: tab switch in progress");
+      isSwitchingTabRef.current = false; // Reset flag
+
+      setState((prevState) => ({
+        ...prevState,
+        code: newCode,
+        diffs,
+      }));
+      return;
+    }
+
+    // Auto-save removed - users must save manually with Cmd+S
+    setState((prevState) => ({
+      ...prevState,
+      code: newCode,
+      diffs,
+    }));
+  };
+
+  const saveCurrentFile = async () => {
+    if (!currentFile || !currentFile.handle) {
+      alert("No file open or file system access not available");
+      return;
+    }
+
+    // CRITICAL: Verify activeTab matches BEFORE reading content
+    // This prevents reading stale content if there's a race condition
+    if (currentFile.path !== activeTabRef.current) {
+      console.error(
+        `🚨 SAVE ABORTED: Trying to save ${currentFile.path} but active tab is ${activeTabRef.current}`,
+      );
+      alert("Error: Cannot save - file mismatch detected. Please try again.");
+      return;
+    }
+
+    try {
+      const content = state.code.join("\n");
+
+      // CRITICAL VERIFICATION: Log save details for debugging
+      console.log("💾 SAVE VERIFICATION:");
+      console.log(`   currentFile.path: ${currentFile.path}`);
+      console.log(`   activeTab: ${activeTab}`);
+      console.log(`   activeTabRef.current: ${activeTabRef.current}`);
+      console.log("   Match: ✅");
+      console.log(`   Content length: ${content.length} chars`);
+      console.log(`   First 100 chars: ${content.substring(0, 100)}`);
+      console.log(
+        `   fileContents[${currentFile.path}] length: ${
+          fileContents[currentFile.path]?.length || "N/A"
+        }`,
+      );
+
+      // Check if file is writable
+      const writable = await isFileWritable(currentFile.handle);
+      if (!writable) {
+        alert(
+          "This file was opened with an old method. Please re-open the folder using 'Open Folder' to enable saving.",
+        );
+        return;
+      }
+
+      // Use unified file operations
+      const result = await saveFileWithFeedback(
+        currentFile.handle,
+        content,
+        currentFile.path,
+      );
+
+      if (result.success) {
+        // Update file contents cache
+        setFileContents((prev) => ({
+          ...prev,
+          [currentFile.path]: content,
+        }));
+
+        // Update the editor state to match saved content
+        setState((prevState) => ({
+          ...prevState,
+          code: content.split("\n"),
+        }));
+
+        console.log("✅ File saved:", result.path);
+        alert("✅ File saved successfully!");
+
+        // Update original content after successful save
+        const newOriginal = {
+          content,
+          timestamp: Date.now(),
+          saved: true,
+        };
+        setOriginalContents((prev) => {
+          return {
+            ...prev,
+            [currentFile.path]: newOriginal,
+          };
+        });
+        originalContentsRef.current = {
+          ...originalContentsRef.current,
+          [currentFile.path]: newOriginal,
+        };
+        console.log("💾 Updated original content for:", currentFile.path);
+        setCurrentDiffData(null); // Clear diff data
+
+        // Return success to CodeEditor so it can reset its state
+        return true;
+      } else {
+        alert("Error saving file: " + result.message);
+        return false;
+      }
+    } catch (err) {
+      console.error("Error saving file:", err);
+      alert(
+        "Error saving file: " +
+          (err?.message || String(err) || "Unknown error"),
+      );
+      return false;
+    }
+  };
+
+  // Test function to show diff viewer - VS Code style
+  const testDiffViewer = () => {
+    if (!activeTab || !currentFile) {
+      alert("Please open a file first");
+      return;
+    }
+
+    // Get current editor content
+    const currentContent = state.code.join("\n");
+
+    // Get original content from when file was opened
+    let originalData = originalContents[activeTab];
+    let originalContent = originalData?.content;
+
+    // If no original content, use current file contents as baseline
+    if (!originalContent) {
+      originalContent = fileContents[activeTab] || currentContent;
+      const newOriginal = {
+        content: originalContent,
+        timestamp: Date.now(),
+        saved: true,
+      };
+      setOriginalContents((prev) => ({
+        ...prev,
+        [activeTab]: newOriginal,
+      }));
+      originalContentsRef.current = {
+        ...originalContentsRef.current,
+        [activeTab]: newOriginal,
+      };
+    }
+
+    // Check for changes
+    if (originalContent === currentContent) {
+      alert("No changes detected in the current file.");
+      return;
+    }
+
+    // Create diff data using diff library
+    const { added, removed, diffContent } = calculateDiffWithLibrary(
+      originalContent,
+      currentContent,
+    );
+    const diffData = {
+      filePath: activeTab,
+      diffContent,
+      linesAdded: added,
+      linesRemoved: removed,
+      originalContent,
+      modifiedContent: currentContent,
+      onAccept: () => {
+        const newOriginal = {
+          content: currentContent,
+          timestamp: Date.now(),
+          saved: false,
+        };
+        setOriginalContents((prev) => ({
+          ...prev,
+          [activeTab]: newOriginal,
+        }));
+        originalContentsRef.current = {
+          ...originalContentsRef.current,
+          [activeTab]: newOriginal,
+        };
+        setCurrentDiffData(null);
+        // Close diff tab and clear state
+        const diffPath = `diff://${activeTab}`;
+
+        setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
+
+        // Focus the original file tab
+        setActiveTab(activeTab);
+        console.log("Changes accepted");
+      },
+      onReject: () => {
+        setState((prev) => ({ ...prev, code: originalContent.split("\n") }));
+        setFileContents((prev) => ({ ...prev, [activeTab]: originalContent }));
+        setCurrentDiffData(null);
+        // Close diff tab and clear state
+        const diffPath = `diff://${activeTab}`;
+
+        setOpenTabs((prev) => prev.filter((t) => t.path !== diffPath));
+        setDiffTabs((prev) => {
+          const newDiffTabs = { ...prev };
+          delete newDiffTabs[diffPath];
+          return newDiffTabs;
+        });
+
+        // Focus the original file tab
+        setActiveTab(activeTab);
+        console.log("Changes rejected");
+      },
+    };
+
+    openDiffTab(diffData);
+  };
+
+  // Use diff library for better diff calculation
+  const calculateDiffWithLibrary = (original, modified) => {
+    const diff = diffLines(original, modified);
+
+    let added = 0;
+    let removed = 0;
+    let diffContent = "";
+
+    diff.forEach((part) => {
+      const lines = part.value.split("\n").filter((line) => line !== "");
+
+      if (part.added) {
+        added += lines.length;
+        lines.forEach((line) => {
+          diffContent += `+${line}\n`;
+        });
+      } else if (part.removed) {
+        removed += lines.length;
+        lines.forEach((line) => {
+          diffContent += `-${line}\n`;
+        });
+      } else {
+        lines.forEach((line) => {
+          diffContent += ` ${line}\n`;
+        });
+      }
+    });
+
+    return { added, removed, diffContent: diffContent.trim() };
+  };
+
+  // Restore diff state when switching tabs (memoized to prevent re-renders)
+  // SKIP during initial file restoration to prevent false diffs on app load
+  useEffect(() => {
+    // Don't detect diffs while files are being restored on app load
+    if (isRestoringFiles) {
+      return;
+    }
+
+    // DISABLED: Automatic diff detection on tab switch
+    // Diffs should only appear for AI-suggested changes, not for normal user edits
+    // The auto-save feature handles saving user changes automatically
+    // AI suggestions trigger diffs via the OPEN_DIFF_TAB event
+  }, [activeTab, fileContents, originalContents, isRestoringFiles]);
+
+  // Auto-open diff tab - DISABLED
+  // Diff tabs are now ONLY opened via OPEN_DIFF_TAB event from AI agent
+  // The event handler at the top of this file already calls openDiffTab directly
+  // This effect was causing unwanted diff tabs to appear
+
+  // Quick diff viewer function
+  const viewCurrentDiff = () => {
+    if (currentDiffData) {
+      openDiffTab(currentDiffData);
+    } else {
+      testDiffViewer();
+    }
+  };
+
+  const {
+    language,
+    code,
+    diffs,
+    waitingForDiffResolution,
+    waitingForSuggestedChanges,
+    suggestedMessages,
+    errorMessage,
+    isRateLimited,
+  } = state;
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      const isModifierPressed = e.metaKey || e.ctrlKey;
+
+      if (isModifierPressed) {
+        // Zoom in:  Cmd/Ctrl + Shift + = (produces "+")
+        const isZoomInShortcut =
+          (e.shiftKey &&
+            (e.key === "+" || e.key === "=" || e.code === "Equal")) ||
+          e.code === "NumpadAdd";
+        // Zoom out: Cmd/Ctrl + Shift + - (produces "_")
+        const isZoomOutShortcut =
+          (e.shiftKey &&
+            (e.key === "_" || e.key === "-" || e.code === "Minus")) ||
+          e.code === "NumpadSubtract";
+        // Reset:    Cmd/Ctrl + 0
+        const isZoomResetShortcut =
+          !e.shiftKey &&
+          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
+
+        const isEditorOnlyZoom = e.altKey;
+
+        if (isZoomInShortcut) {
+          e.preventDefault();
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          } else {
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          }
+          return;
+        }
+
+        if (isZoomOutShortcut) {
+          e.preventDefault();
+          if (isEditorOnlyZoom) {
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          } else {
+            setUiZoom((prev) =>
+              stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
+            );
+            setEditorZoom((prev) =>
+              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
+            );
+          }
+          return;
+        }
+
+        if (isZoomResetShortcut) {
+          e.preventDefault();
+          if (isEditorOnlyZoom) {
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+          } else {
+            setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
+            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+          }
+          return;
+        }
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
+        e.preventDefault();
+        setIsSidebarVisible((prev) => !prev);
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === "j") {
+        e.preventDefault();
+        setIsChatBotVisible((prev) => !prev);
+      }
+      // Cmd+K (Mac) or Ctrl+K (Windows/Linux) - Toggle Observability Dashboard
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault();
+        setIsObservabilityOpen((prev) => !prev);
+      }
+      // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
+      if ((e.metaKey || e.ctrlKey) && e.key === "`") {
+        e.preventDefault();
+        setIsTerminalOpen((prev) => !prev);
+      }
+      // Cmd+, (Mac) or Ctrl+, (Windows/Linux) - Toggle Settings
+      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
+        e.preventDefault();
+        setIsSettingsOpen((prev) => !prev);
+      }
+      // Esc - Close Settings
+      if (e.key === "Escape" && isSettingsOpen) {
+        e.preventDefault();
+        setIsSettingsOpen(false);
+      }
+      // Ctrl+s - To save current file
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+        e.preventDefault();
+        saveCurrentFile();
+      }
+      // Ctrl+d - View diff for current file
+      if ((e.metaKey || e.ctrlKey) && e.key === "d") {
+        e.preventDefault();
+        viewCurrentDiff();
+      }
+      // Cmd+\ (Mac) or Ctrl+\ (Windows/Linux) - Toggle split editor
+      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
+        e.preventDefault();
+        if (isSplitView) {
+          closeSplitView();
+        } else {
+          openSplitView();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [currentFile, state.code, isSplitView, openSplitView, closeSplitView]);
+
+  // Show loading indicator while restoring
+  const regularTabsCount = persistedData.openTabs.filter(
+    (t) => !t.path?.startsWith("diff://"),
+  ).length;
+  if (isRestoringFiles && regularTabsCount > 0) {
+    return (
+      <div
+        className="app"
+        style={{
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          height: "100vh",
+          flexDirection: "column",
+          gap: "10px",
+        }}
+      >
+        <div>Restoring your workspace...</div>
+        <div style={{ fontSize: "12px", opacity: 0.7 }}>
+          Loading {regularTabsCount} file(s)
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <ObservabilityProvider>
+      <AgentProvider>
+        <FileContext.Provider
+          value={{
+            openFile,
+            currentFile,
+            saveCurrentFile,
+            closeAllTabs: () => {
+              // Clean up all blob URLs before clearing tabs
+              openTabs.forEach((tab) => {
+                if (tab.blobUrl) {
+                  console.log(`🧹 Revoking blob URL for ${tab.name}`);
+                  URL.revokeObjectURL(tab.blobUrl);
+
+                  // Remove from tracking set
+                  if (window.blobUrls) {
+                    window.blobUrls.delete(tab.blobUrl);
+                  }
+                }
+              });
+
+              setOpenTabs([]);
+              setActiveTab(null);
+              setCurrentFile(null);
+              setFileContents({});
+              setFileHandles({});
+              setState((prev) => ({
+                ...prev,
+                code: ["# Paste your code here"],
+              }));
+            },
+          }}
+        >
+          <div className="app">
+            <Header
+              onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
+              onToggleSidebar={() => setIsSidebarVisible(!isSidebarVisible)}
+              onToggleObservability={() =>
+                setIsObservabilityOpen(!isObservabilityOpen)
+              }
+              onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
+              onToggleSettings={() => setIsSettingsOpen(!isSettingsOpen)}
+            />
+
+            <div className="body">
+              <div
+                className={`main-content ${
+                  isTerminalOpen ? "with-terminal" : ""
+                }`}
+              >
+                {isSidebarVisible && (
+                  <ResizablePanel
+                    defaultWidth={300}
+                    minWidth={48}
+                    maxWidth={600}
+                    side="left"
+                    storageKey="sidebar"
+                    forceWidth={isSidebarPanelExpanded ? null : 48}
+                    snapThreshold={120}
+                    onSnap={() => {
+                      setIsSidebarPanelExpanded(false);
+                    }}
+                    onExpand={() => {
+                      setIsSidebarPanelExpanded(true);
+                    }}
+                  >
+                    <Sidebar
+                      isExpanded={isSidebarPanelExpanded}
+                      onExpandedChange={(expanded) => {
+                        setIsSidebarPanelExpanded(expanded);
+                      }}
+                    />
+                  </ResizablePanel>
+                )}
+
+                <div
+                  className={`editor-container${
+                    isSplitView ? " split-view" : ""
+                  }`}
+                  ref={splitContainerRef}
+                  onClick={() => {
+                    if (focusedPane !== "left") setFocusedPane("left");
+                  }}
+                >
+                  {/* Left editor pane */}
+                  <div
+                    className={`editor-pane${
+                      isSplitView && focusedPane === "left"
+                        ? " pane-focused"
+                        : ""
+                    }`}
+                    style={
+                      isSplitView
+                        ? {
+                            flexGrow: splitRatio,
+                            flexShrink: 1,
+                            flexBasis: 0,
+                            minWidth: 0,
+                          }
+                        : undefined
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (focusedPane !== "left") setFocusedPane("left");
+                    }}
+                  >
+                    <TabBar
+                      openTabs={openTabs}
+                      activeTab={activeTab}
+                      onTabClick={switchTab}
+                      onTabClose={closeTab}
+                      onSplit={openSplitView}
+                      isSplitActive={isSplitView}
+                      isFocused={isSplitView && focusedPane === "left"}
+                    />
+                    {/* Render DiffViewer for diff tabs */}
+                    {activeTab &&
+                    activeTab.startsWith("diff://") &&
+                    diffTabs[activeTab] ? (
+                      <DiffViewer
+                        filePath={diffTabs[activeTab].filePath}
+                        diffContent={diffTabs[activeTab].diffContent}
+                        onAccept={() =>
+                          handleAcceptChanges(diffTabs[activeTab].filePath)
+                        }
+                        onReject={() =>
+                          handleRejectChanges(diffTabs[activeTab].filePath)
+                        }
+                        onClose={() =>
+                          handleCloseDiffTab(diffTabs[activeTab].filePath)
+                        }
+                        readOnly={false}
+                        isAccepted={
+                          diffStatus[diffTabs[activeTab].filePath] ===
+                          "accepted"
+                        }
+                      />
+                    ) : currentFile && currentFile.isImage ? (
+                      renderImagePreview(currentFile)
+                    ) : (
+                      <CodeEditor
+                        code={code}
+                        diffs={diffs}
+                        onResolveDiff={onResolveDiff}
+                        onResolveAllDiffs={onResolveAllDiffs}
+                        onChange={onCodeChange}
+                        language={language}
+                        onSelectLanguage={onSelectLanguage}
+                        isRateLimited={isRateLimited}
+                        waitingForDiffResolution={waitingForDiffResolution}
+                        onSuggestChanges={onSuggestChanges}
+                        onCloseDiffAlert={() =>
+                          setState((prevState) => ({
+                            ...prevState,
+                            waitingForDiffResolution: false,
+                          }))
+                        }
+                        currentFile={currentFile}
+                        onSaveFile={saveCurrentFile}
+                        onCursorMove={setCursorInfo}
+                        isSidebarVisible={isSidebarVisible}
+                        currentDiffData={currentDiffData}
+                        onViewDiff={viewCurrentDiff}
+                      />
+                    )}
+                  </div>
+
+                  {/* Split divider */}
+                  {isSplitView && (
+                    <div
+                      className="split-divider"
+                      onPointerDown={handleSplitDividerPointerDown}
+                      onKeyDown={handleSplitDividerKeyDown}
+                      tabIndex={0}
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label="Resize split editor panes"
+                      aria-valuemin={Math.round(
+                        splitRatioAccessibilityBounds.minRatio * 100,
+                      )}
+                      aria-valuemax={Math.round(
+                        splitRatioAccessibilityBounds.maxRatio * 100,
+                      )}
+                      aria-valuenow={Math.round(splitRatio * 100)}
+                      aria-valuetext={`${Math.round(
+                        splitRatio * 100,
+                      )} percent width for left editor pane`}
+                    />
+                  )}
+
+                  {/* Right editor pane */}
+                  {isSplitView && (
+                    <div
+                      className={`editor-pane${
+                        focusedPane === "right" ? " pane-focused" : ""
+                      }`}
+                      style={{
+                        flexGrow: 1 - splitRatio,
+                        flexShrink: 1,
+                        flexBasis: 0,
+                        minWidth: 0,
+                      }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (focusedPane !== "right") setFocusedPane("right");
+                      }}
+                    >
+                      <TabBar
+                        openTabs={rightPaneTabs}
+                        activeTab={rightPaneActiveTab}
+                        onTabClick={switchRightPaneTab}
+                        onTabClose={closeRightPaneTab}
+                        isSplitActive={isSplitView}
+                        isFocused={focusedPane === "right"}
+                        isRightPane={true}
+                        onClosePane={closeSplitView}
+                      />
+                      {rightPaneCurrentFile?.isImage ? (
+                        renderImagePreview(rightPaneCurrentFile)
+                      ) : rightPaneCurrentFile ? (
+                        <CodeEditor
+                          code={rightPaneState.code}
+                          diffs={[]}
+                          onResolveDiff={() => {}}
+                          onResolveAllDiffs={() => {}}
+                          onChange={onRightPaneCodeChange}
+                          language={rightPaneState.language}
+                          onSelectLanguage={(lang) =>
+                            setRightPaneState((prev) => ({
+                              ...prev,
+                              language: lang,
+                            }))
+                          }
+                          isRateLimited={false}
+                          waitingForDiffResolution={false}
+                          onSuggestChanges={() => {}}
+                          onCloseDiffAlert={() => {}}
+                          currentFile={rightPaneCurrentFile}
+                          onSaveFile={saveCurrentFile}
+                          onCursorMove={() => {}}
+                          isSidebarVisible={isSidebarVisible}
+                          currentDiffData={null}
+                          onViewDiff={() => {}}
+                        />
+                      ) : (
+                        <div className="editor-pane-empty">
+                          <p>Open a file to edit here</p>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Conditionally render ChatBot */}
+                {isChatBotVisible && (
+                  <ResizablePanel
+                    defaultWidth={400}
+                    minWidth={300}
+                    maxWidth={800}
+                    side="right"
+                    storageKey="chatbot"
+                  >
+                    <ChatBot
+                      isExpanded={isChatBotVisible}
+                      terminalRef={terminalRef}
+                      onOpenTerminal={() => {
+                        console.log(
+                          "🚀 onOpenTerminal callback triggered, setting isTerminalOpen to true",
+                        );
+                        setIsTerminalOpen(true);
+                        console.log("✅ setIsTerminalOpen(true) called");
+                      }}
+                    />
+                  </ResizablePanel>
+                )}
+              </div>
+
+              {/* Terminal Panel at Bottom */}
+              {isTerminalOpen && (
+                <div
+                  className="terminal-container"
+                  style={{ height: `${terminalHeight}px` }}
+                >
+                  <div
+                    className="terminal-resize-handle"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startY = e.clientY;
+                      const startHeight = terminalHeight;
+
+                      const handleMouseMove = (e) => {
+                        const deltaY = startY - e.clientY;
+                        const newHeight = Math.min(
+                          Math.max(startHeight + deltaY, 100),
+                          600,
+                        );
+                        setTerminalHeight(newHeight);
+                      };
+
+                      const handleMouseUp = () => {
+                        document.removeEventListener(
+                          "mousemove",
+                          handleMouseMove,
+                        );
+                        document.removeEventListener("mouseup", handleMouseUp);
+                      };
+
+                      document.addEventListener("mousemove", handleMouseMove);
+                      document.addEventListener("mouseup", handleMouseUp);
+                    }}
+                  />
+                  <Suspense fallback={<div className="terminal-panel-loading" />}>
+                    <LazyTerminalPanel
+                      ref={terminalRef}
+                      isOpen={isTerminalOpen}
+                      onClose={() => setIsTerminalOpen(false)}
+                      onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                    />
+                  </Suspense>
+                </div>
+              )}
+            </div>
+
+            {/* Observability Dashboard */}
+            <Suspense fallback={null}>
+              <LazyObservabilityDashboard
+                isOpen={isObservabilityOpen}
+                onClose={() => setIsObservabilityOpen(false)}
+              />
+            </Suspense>
+
+            {/* Settings Modal */}
+            <Suspense fallback={null}>
+              <LazySettings
+                isOpen={isSettingsOpen}
+                onClose={() => setIsSettingsOpen(false)}
+                uiZoom={uiZoom}
+                editorZoom={editorZoom}
+                onUiZoomChange={setUiZoom}
+                onEditorZoomChange={setEditorZoom}
+              />
+            </Suspense>
+          </div>
+        </FileContext.Provider>
+      </AgentProvider>
+    </ObservabilityProvider>
+  );
+};
+
+export default withRouter(withAuth(App));

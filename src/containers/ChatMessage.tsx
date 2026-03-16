@@ -1,0 +1,750 @@
+import React, {
+  useEffect,
+  useRef,
+  useMemo,
+  useState,
+  useCallback,
+} from "react";
+import ReactMarkdown from "react-markdown";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
+import RegexSearchResults from "../components/RegexSearchResults";
+import { ToolStatusGroup } from "../components/ToolStatus";
+import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
+import FileChangesSummary from "../components/FileChangesSummary";
+import { CommandConfirmationMessage } from "../components/CommandConfirmation";
+import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
+import { eventBus, Events } from "../library/eventBus";
+import { clipboard } from "../library/tauri";
+
+import { Refresh, Files } from "../components/icons";
+
+import "../styles/ChatMessage.css";
+import "../styles/CodeReference.css";
+
+// Hash function to generate stable keys from content
+const hashString = (str) => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0; // Convert to 32-bit integer
+  }
+  return Math.abs(hash).toString(36);
+};
+
+// Global set to track opened diffs across all ChatMessage instances
+// We don't persist across sessions - cleared on app reload
+// diffKeys are content-based hashes, so same diff = same key
+const getGlobalOpenedDiffs = () => {
+  if (!window._globalOpenedDiffs) {
+    window._globalOpenedDiffs = new Set();
+  }
+  return window._globalOpenedDiffs;
+};
+
+// Export for use in App.js
+export const globalOpenedDiffs = getGlobalOpenedDiffs();
+
+const COPY_BUTTON_LABEL = "Copy";
+const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
+const COPY_BUTTON_ERROR_LABEL = "Copy failed";
+
+const ChatMessage = ({
+  isLoading = false,
+  children,
+  isUserSubmitted = false,
+  isComplete = false,
+  isLastMessage = false,
+  onRegenerateResponse = undefined,
+  toolResults = [],
+  codeReferences = [],
+  onContinueAction = undefined,
+  onFileClick = undefined,
+}) => {
+  const [responseCopyStatus, setResponseCopyStatus] = useState("idle");
+  const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState({});
+  // Track processed toolResults to avoid re-processing on re-renders
+  const processedResultsRef = useRef(null);
+  const copyButtonTimeoutsRef = useRef(new Map());
+  const copyResponseTimeoutRef = useRef(null);
+
+  useEffect(() => {
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+
+    return () => {
+      copyButtonTimeouts.forEach((timeoutId) => {
+        window.clearTimeout(timeoutId);
+      });
+      copyButtonTimeouts.clear();
+
+      if (copyResponseTimeoutRef.current) {
+        window.clearTimeout(copyResponseTimeoutRef.current);
+        copyResponseTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  // Stabilize toolResults reference - only changes if actual content changes
+  const stableToolResults = useMemo(() => {
+    return toolResults || [];
+  }, [
+    toolResults?.length,
+    JSON.stringify(toolResults?.map((t) => t.name || t.tool)),
+  ]);
+
+  // Auto-open diff tab for agent file edits
+  useEffect(() => {
+    if (!stableToolResults || stableToolResults.length === 0) return;
+
+    // Create a signature for the current toolResults to detect actual changes
+    const currentSignature = JSON.stringify(
+      stableToolResults.map((t) => ({
+        name: t.name || t.tool,
+        filePath: t.args?.filePath,
+        hasDiff: !!(t.result?.value?.diff || t.result?.diff),
+      })),
+    );
+
+    // Skip if we've already processed these exact results
+    if (processedResultsRef.current === currentSignature) {
+      return;
+    }
+    processedResultsRef.current = currentSignature;
+
+    const globalOpenedDiffs = getGlobalOpenedDiffs();
+
+    stableToolResults.forEach((toolResult) => {
+      const rawResult = toolResult.result;
+      const name = toolResult.name || toolResult.tool;
+
+      // Handle wrapped result format: {type: "json", value: {...}}
+      const result = rawResult?.value || rawResult;
+
+      // Check for editFile or writeFile with diff info
+      if (
+        (name === "editFile" || name === "writeFile") &&
+        result?.success &&
+        result.diff
+      ) {
+        const filePath =
+          toolResult.args?.filePath || result.filePath || "unknown";
+
+        // Generate stable key using content hash - same diff = same key
+        // This prevents reopening the same diff within a session
+        const diffKey = `${filePath}-${hashString(result.diff)}`;
+
+        // Only emit once per unique diff (within current session)
+        if (!globalOpenedDiffs.has(diffKey)) {
+          const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
+          const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
+
+          console.log(
+            "📊 Agent made file changes, opening diff tab for:",
+            filePath,
+          );
+
+          eventBus.emit(Events.OPEN_DIFF_TAB, {
+            filePath,
+            diffContent: result.diff,
+            linesAdded,
+            linesRemoved,
+            originalContent: result.oldContent || "",
+            modifiedContent: result.newContent || result.content || "",
+            diffKey, // Pass key so App.js can add it if diff is actually shown
+            onAccept: () => {
+              console.log("Changes accepted for:", filePath);
+              // Close the diff tab after accepting
+              eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
+            },
+            onReject: () => {
+              console.log("Changes rejected for:", filePath);
+              // Close the diff tab after rejecting
+              eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
+            },
+          });
+        }
+      }
+    });
+  }, [stableToolResults]);
+
+  /* Utilities */
+
+  // Helper to detect and extract file path from code block header comment
+  const extractFilePathFromCode = (code) => {
+    // Match patterns like: // file: path/to/file.js or # file: path/to/file.py
+    const fileMatch = code.match(
+      /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*([^\n*]+)/m,
+    );
+    if (fileMatch) {
+      return fileMatch[1].trim();
+    }
+    // Match patterns like: // path/to/file.js:L10-L20
+    const pathMatch = code.match(
+      /^(?:\/\/|#|--|\/\*)\s*([\w\-./]+\.[a-z]+)(?::L?(\d+)(?:-L?(\d+))?)?/m,
+    );
+    if (pathMatch) {
+      return {
+        path: pathMatch[1],
+        startLine: pathMatch[2] ? parseInt(pathMatch[2]) : null,
+        endLine: pathMatch[3] ? parseInt(pathMatch[3]) : null,
+      };
+    }
+    return null;
+  };
+
+  const handleCopyCodeBlock = useCallback(async (blockId, text) => {
+    const copyButtonTimeouts = copyButtonTimeoutsRef.current;
+    const existingTimeoutId = copyButtonTimeouts.get(blockId);
+
+    if (existingTimeoutId) {
+      window.clearTimeout(existingTimeoutId);
+    }
+
+    try {
+      const didCopy = await clipboard.writeText(text);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
+      }
+
+      setCodeBlockCopyStatus((prev) => ({
+        ...prev,
+        [blockId]: "success",
+      }));
+    } catch (error) {
+      console.error("Failed to copy code block:", error);
+
+      setCodeBlockCopyStatus((prev) => ({
+        ...prev,
+        [blockId]: "error",
+      }));
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      setCodeBlockCopyStatus((prev) => {
+        if (!prev[blockId]) {
+          return prev;
+        }
+
+        const next = { ...prev };
+        delete next[blockId];
+        return next;
+      });
+      copyButtonTimeouts.delete(blockId);
+    }, 1200);
+
+    copyButtonTimeouts.set(blockId, timeoutId);
+  }, []);
+
+  const renderMessage = () => {
+    // Handle command confirmation messages
+    if (
+      typeof children === "object" &&
+      children?.type === "command_confirmation"
+    ) {
+      const { command, onApprove, onSkip } = children;
+      return (
+        <div className="messageContent">
+          <CommandConfirmationMessage
+            command={command}
+            onApprove={onApprove}
+            onSkip={onSkip}
+          />
+        </div>
+      );
+    }
+
+    if (isLoading) {
+      return (
+        <div className="thinking-indicator">
+          <span className="thinking-text">Thinking</span>
+          <span className="thinking-dots">
+            <span className="dot">.</span>
+            <span className="dot">.</span>
+            <span className="dot">.</span>
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div className="messageContent markdown-body">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm, remarkBreaks]}
+          components={{
+            // Enhanced code block with file path detection
+            code({ node, inline, className, children, ...props }) {
+              const match = /language-(\w+)/.exec(className || "");
+              const codeString = String(children).replace(/\n$/, "");
+
+              if (!inline && match) {
+                // Try to extract file path from code
+                const fileInfo = extractFilePathFromCode(codeString);
+                const filePath =
+                  typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
+                const startLine =
+                  typeof fileInfo === "object" ? fileInfo?.startLine : null;
+                const blockId = [
+                  match[1],
+                  filePath || "inline",
+                  startLine || 0,
+                  hashString(codeString),
+                ].join(":");
+
+                // Clean code (remove file path comment if present)
+                const cleanCode = codeString.replace(
+                  /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
+                  "",
+                );
+                const copyStatus = codeBlockCopyStatus[blockId];
+                const copyLabel =
+                  copyStatus === "success"
+                    ? COPY_BUTTON_SUCCESS_LABEL
+                    : copyStatus === "error"
+                    ? COPY_BUTTON_ERROR_LABEL
+                    : COPY_BUTTON_LABEL;
+                const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
+
+                return (
+                  <div className="code-block-container">
+                    <div className="code-block-header">
+                      {filePath ? (
+                        <span
+                          className="code-file-path"
+                          onClick={() =>
+                            onFileClick && onFileClick(filePath, startLine)
+                          }
+                          title={`Open ${filePath}`}
+                        >
+                          <Files
+                            width={14}
+                            height={14}
+                            style={{ verticalAlign: "middle", marginRight: 4 }}
+                          />{" "}
+                          {filePath}
+                          {startLine ? `:${startLine}` : ""}
+                        </span>
+                      ) : (
+                        <span className="code-language">{match[1]}</span>
+                      )}
+                      <button
+                        className={`copy-code-btn ${
+                          copyStatus === "success"
+                            ? "active"
+                            : copyStatus === "error"
+                            ? "error"
+                            : ""
+                        }`.trim()}
+                        onClick={() =>
+                          handleCopyCodeBlock(blockId, cleanCode || codeString)
+                        }
+                        title={copyButtonTooltip}
+                        aria-label={copyButtonTooltip}
+                      >
+                        {copyLabel}
+                      </button>
+                    </div>
+                    <LazySyntaxHighlighter
+                      language={match[1]}
+                      PreTag="div"
+                      className="codeBlock"
+                      showLineNumbers={startLine != null}
+                      startingLineNumber={startLine || 1}
+                      {...props}
+                    >
+                      {cleanCode || codeString}
+                    </LazySyntaxHighlighter>
+                  </div>
+                );
+              }
+
+              // Inline code - check if it looks like a file path
+              const inlineCode = String(children);
+              const filePathPattern =
+                /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
+
+              if (inline && filePathPattern.test(inlineCode)) {
+                const [path, lineRange] = inlineCode.split(":");
+                return (
+                  <span
+                    className="file-reference-badge"
+                    onClick={() => onFileClick && onFileClick(path, lineRange)}
+                    title={`Open ${path}`}
+                  >
+                    <Files className="file-icon" width={14} height={14} />
+                    {inlineCode}
+                  </span>
+                );
+              }
+
+              return (
+                <code className={className} {...props}>
+                  {children}
+                </code>
+              );
+            },
+            // Enhanced paragraph to detect file references
+            p({ children, ...props }) {
+              return <p {...props}>{children}</p>;
+            },
+          }}
+        >
+          {children}
+        </ReactMarkdown>
+      </div>
+    );
+  };
+
+  const handleCopyResponse = useCallback(async () => {
+    if (!children || typeof children !== "string") {
+      return;
+    }
+
+    if (copyResponseTimeoutRef.current) {
+      window.clearTimeout(copyResponseTimeoutRef.current);
+    }
+
+    try {
+      const didCopy = await clipboard.writeText(children);
+
+      if (!didCopy) {
+        throw new Error("Clipboard copy did not complete");
+      }
+
+      setResponseCopyStatus("success");
+    } catch (error) {
+      console.error("Failed to copy response:", error);
+      setResponseCopyStatus("error");
+    }
+
+    copyResponseTimeoutRef.current = window.setTimeout(() => {
+      setResponseCopyStatus("idle");
+      copyResponseTimeoutRef.current = null;
+    }, 1200);
+  }, [children]);
+
+  const renderMessageActions = () => {
+    const copyButtonLabel =
+      responseCopyStatus === "success"
+        ? "Copied"
+        : responseCopyStatus === "error"
+        ? COPY_BUTTON_ERROR_LABEL
+        : "Copy";
+    const canRetry = typeof onRegenerateResponse === "function";
+    const canCopyResponse = typeof children === "string" && children.length > 0;
+
+    if (
+      !isUserSubmitted &&
+      isComplete &&
+      isLastMessage &&
+      (canRetry || canCopyResponse)
+    ) {
+      return (
+        <div className="chat-message-actions">
+          {canRetry ? (
+            <button
+              className="chat-message-action-button"
+              type="button"
+              onClick={onRegenerateResponse}
+              title="Retry"
+              aria-label="Retry"
+            >
+              <Refresh width={14} height={14} />
+            </button>
+          ) : null}
+          {canCopyResponse ? (
+            <button
+              className={`chat-message-action-button ${
+                responseCopyStatus === "success"
+                  ? "active"
+                  : responseCopyStatus === "error"
+                  ? "error"
+                  : ""
+              }`.trim()}
+              type="button"
+              onClick={handleCopyResponse}
+              title={copyButtonLabel}
+              aria-label={copyButtonLabel}
+            >
+              <Files width={14} height={14} />
+            </button>
+          ) : null}
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const renderToolStatus = () => {
+    if (!toolResults || toolResults.length === 0) return null;
+
+    // Filter out tools that have completed and have results to show (diff, regex, etc.)
+    // Only show status for in-progress tools or completed simple tools
+    const toolsToShow = toolResults.filter((toolResult) => {
+      const result = toolResult.result;
+      const name = toolResult.name || toolResult.tool;
+
+      // Don't show status for tools that have rich UI components
+      if (name === "regexSearch" && result?.success && result.results) {
+        return false; // Will be shown by renderToolResults
+      }
+      if (name === "editFile" && result?.success && result.diff) {
+        return false; // Will be shown by renderToolResults
+      }
+      if (result?.files && Array.isArray(result.files)) {
+        return false; // Will be shown by renderToolResults
+      }
+
+      return true; // Show status for this tool
+    });
+
+    if (toolsToShow.length === 0) return null;
+
+    // Show executing tools with status indicators
+    const executingTools = toolsToShow.map((toolResult) => ({
+      name: toolResult.name || toolResult.tool,
+      args: toolResult.args,
+      isExecuting: !toolResult.result || isLoading,
+      result: toolResult.result,
+    }));
+
+    return <ToolStatusGroup tools={executingTools} />;
+  };
+
+  const renderToolResults = () => {
+    if (!toolResults || toolResults.length === 0) return null;
+
+    // Collect all file edits for the FileChangesSummary component
+    // Use a Map to keep only the latest change for each unique file path
+    const fileChangesMap = new Map();
+    const otherResults = [];
+
+    toolResults.forEach((toolResult, index) => {
+      const rawResult = toolResult.result;
+      // Handle wrapped result format: {type: "json", value: {...}}
+      const result = rawResult?.value || rawResult;
+      const toolName = toolResult.name || toolResult.tool;
+
+      // Check for file edit/write results with diff information
+      if (
+        (toolName === "editFile" || toolName === "writeFile") &&
+        result?.success &&
+        result.diff
+      ) {
+        // Use linesAdded/linesRemoved from result if available, otherwise calculate from diff
+        const linesAdded =
+          result.linesAdded ?? (result.diff.match(/^\+[^+]/gm) || []).length;
+        const linesRemoved =
+          result.linesRemoved ?? (result.diff.match(/^-[^-]/gm) || []).length;
+        const filePath =
+          toolResult.args?.filePath || result.filePath || "unknown";
+
+        // Store in map - later entries overwrite earlier ones for same file
+        fileChangesMap.set(filePath, {
+          filePath,
+          diff: result.diff,
+          linesAdded,
+          linesRemoved,
+          oldContent: result.oldContent || "",
+          newContent: result.newContent || result.content || "",
+        });
+      } else {
+        // Non-file-edit results - collect for separate rendering
+        otherResults.push({ toolResult, result, index });
+      }
+    });
+
+    // Convert map to array - now contains only the latest change per file
+    const fileChanges = Array.from(fileChangesMap.values());
+
+    return (
+      <>
+        {/* Render FileChangesSummary if there are any file edits */}
+        {fileChanges.length > 0 && (
+          <FileChangesSummary
+            fileChanges={fileChanges}
+            onKeepAll={() => {
+              console.log(
+                "Keeping all changes:",
+                fileChanges.map((f) => f.filePath),
+              );
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_ACCEPTED event");
+              eventBus.emit(Events.CHANGES_ACCEPTED);
+              // Changes are already applied, just close the diff tabs
+            }}
+            onUndoAll={async () => {
+              console.log(
+                "Undoing all changes:",
+                fileChanges.map((f) => f.filePath),
+              );
+
+              // Revert each file to its old content by emitting reject events
+              for (const file of fileChanges) {
+                if (file.oldContent !== undefined) {
+                  console.log(
+                    `♻️ Reverting ${file.filePath} to original content`,
+                  );
+
+                  // Emit event to revert this specific file
+                  // The diff viewer's reject handler will handle the actual revert + save
+                  eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                    filePath: file.filePath,
+                    revert: true,
+                    oldContent: file.oldContent,
+                  });
+                }
+              }
+
+              // Emit event to collapse the footer panel
+              console.log("🔥 Emitting CHANGES_UNDONE event");
+              eventBus.emit(Events.CHANGES_UNDONE);
+            }}
+          />
+        )}
+
+        {/* Render other tool results */}
+        {otherResults.map(({ toolResult, result, index }) => {
+          // Check for regex search results
+          if (
+            toolResult.name === "regexSearch" &&
+            result?.success &&
+            result.results
+          ) {
+            return (
+              <RegexSearchResults
+                key={index}
+                results={result.results}
+                description={result.description}
+                pattern={result.pattern}
+                suggestedActions={result.suggestedActions}
+                onContinue={(action) => {
+                  if (onContinueAction) {
+                    onContinueAction(`Continue with: ${action}`, result);
+                  }
+                }}
+                onSkip={() => {
+                  if (onContinueAction) {
+                    onContinueAction("Skip this suggestion", result);
+                  }
+                }}
+              />
+            );
+          }
+
+          // Check for multiple file edits - use integrated CodeReferenceGroup
+          if (result?.files && Array.isArray(result.files)) {
+            const references = result.files.map((file) => ({
+              filePath: file.path,
+              code: file.newContent || file.content,
+              diffContent: file.diff,
+              linesAdded: file.linesAdded || 0,
+              linesRemoved: file.linesRemoved || 0,
+              onAccept: (diff) => {
+                if (onContinueAction) {
+                  onContinueAction("Accept changes", diff);
+                }
+              },
+              onReject: (diff) => {
+                if (onContinueAction) {
+                  onContinueAction("Revert changes", diff);
+                }
+              },
+            }));
+
+            return (
+              <CodeReferenceGroup
+                key={index}
+                references={references}
+                title="Changes Summary"
+                onFileClick={onFileClick}
+                onAcceptAll={(refs) => {
+                  if (onContinueAction) {
+                    onContinueAction("Accept all changes", refs);
+                  }
+                }}
+                onRejectAll={(refs) => {
+                  if (onContinueAction) {
+                    onContinueAction("Revert all changes", refs);
+                  }
+                }}
+              />
+            );
+          }
+
+          // Check for code context results (getCodeContext tool)
+          if (
+            (toolResult.name === "getCodeContext" ||
+              toolResult.tool === "getCodeContext") &&
+            result?.success &&
+            result.codeReferences?.length > 0
+          ) {
+            return (
+              <CodeReferenceGroup
+                key={index}
+                references={result.codeReferences}
+                title={result.summary}
+                onFileClick={onFileClick}
+              />
+            );
+          }
+
+          // Check for readFile results - show as code reference
+          if (
+            (toolResult.name === "readFile" ||
+              toolResult.tool === "readFile") &&
+            result?.success &&
+            result.content
+          ) {
+            return (
+              <CodeReference
+                key={index}
+                filePath={
+                  toolResult.args?.filePath || result.filePath || "unknown"
+                }
+                code={result.content}
+                startLine={toolResult.args?.startLine}
+                endLine={toolResult.args?.endLine}
+                isCollapsed={true}
+                onFileClick={onFileClick}
+              />
+            );
+          }
+
+          return null;
+        })}
+      </>
+    );
+  };
+
+  // Render code references passed directly to the message
+  const renderCodeReferences = () => {
+    if (!codeReferences || codeReferences.length === 0) return null;
+
+    return (
+      <CodeReferenceGroup
+        references={codeReferences}
+        title="Referenced Code"
+        onFileClick={onFileClick}
+      />
+    );
+  };
+
+  /* Lifecycle Methods */
+
+  return (
+    <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
+      <div className="messageContainer">
+        {renderMessage()}
+        {renderCodeReferences()}
+        {renderToolStatus()}
+        {renderToolResults()}
+        {renderMessageActions()}
+      </div>
+    </div>
+  );
+};
+
+export default ChatMessage;
