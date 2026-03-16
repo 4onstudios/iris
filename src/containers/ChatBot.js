@@ -2496,7 +2496,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   {isComposerEditListExpanded ? (
                     <div className="chatbot-edit-session-file-list">
                       {currentFileChanges.map((file, index) => {
-                        const fileName = file.filePath.split("/").pop();
+                        const fileName = file.filePath.split(/[\\/]/).pop();
 
                         return (
                           <button

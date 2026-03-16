@@ -305,6 +305,7 @@ const ChatMessage = ({
                     : copyStatus === "error"
                     ? COPY_BUTTON_ERROR_LABEL
                     : COPY_BUTTON_LABEL;
+                const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
 
                 return (
                   <div className="code-block-container">
@@ -339,10 +340,8 @@ const ChatMessage = ({
                         onClick={() =>
                           handleCopyCodeBlock(blockId, cleanCode || codeString)
                         }
-                        title={copyStatus === "idle" ? "Copy code" : copyLabel}
-                        aria-label={
-                          copyStatus === "idle" ? "Copy code" : copyLabel
-                        }
+                        title={copyButtonTooltip}
+                        aria-label={copyButtonTooltip}
                       >
                         {copyLabel}
                       </button>
