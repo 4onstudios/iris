@@ -2454,40 +2454,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           topContent={
             <div className="chatbot-composer-top">
               {hasPendingComposerEdits ? (
-                <>
-                  <div className="chatbot-composer-edit-session-actions">
-                    <div className="chatbot-edit-session-actions">
-                      <button
-                        className="chatbot-edit-session-button keep"
-                        onClick={() => {
-                          setAreChangesAccepted(true);
-                          eventBus.emit(Events.CHANGES_ACCEPTED);
-                        }}
-                        type="button"
-                        title="Keep all pending chat edits"
-                      >
-                        <span className="chatbot-edit-session-button-icon">
-                          ✓
-                        </span>
-                        Keep
-                      </button>
-                      <button
-                        className="chatbot-edit-session-button undo"
-                        onClick={() => {
-                          setAreChangesAccepted(true);
-                          eventBus.emit(Events.CHANGES_UNDONE);
-                        }}
-                        type="button"
-                        title="Undo all pending chat edits"
-                      >
-                        <span className="chatbot-edit-session-button-icon">
-                          ↩
-                        </span>
-                        Undo
-                      </button>
-                    </div>
-                  </div>
-                  <div className="chatbot-composer-edit-session">
+                <div className="chatbot-composer-edit-session">
                     <div className="chatbot-composer-session-row">
                       <button
                         className="chatbot-edit-session-summary"
@@ -2520,6 +2487,69 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                           </span>
                         )}
                       </button>
+                      <div className="chatbot-edit-session-actions">
+                        <button
+                          className="chatbot-edit-session-button keep"
+                          onClick={() => {
+                            setAreChangesAccepted(true);
+                            eventBus.emit(Events.CHANGES_ACCEPTED);
+                          }}
+                          type="button"
+                          title="Keep all pending chat edits"
+                        >
+                          Keep
+                        </button>
+                        <button
+                          className="chatbot-edit-session-button undo"
+                          onClick={() => {
+                            setAreChangesAccepted(true);
+                            eventBus.emit(Events.CHANGES_UNDONE);
+                          }}
+                          type="button"
+                          title="Undo all pending chat edits"
+                        >
+                          Undo
+                        </button>
+                        <button
+                          className="chatbot-edit-session-button icon"
+                          onClick={() => {
+                            if (currentFileChanges.length > 0) {
+                              handleComposerChangeClick(currentFileChanges[0]);
+                            }
+                          }}
+                          type="button"
+                          title="Open changes"
+                          aria-label="Open changes"
+                        >
+                          <svg
+                            width="16"
+                            height="16"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M8 2.75V9.25"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                              strokeLinecap="round"
+                            />
+                            <path
+                              d="M5.75 7L8 9.25L10.25 7"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M3 12.25H13"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
                     </div>
 
                     {isComposerEditListExpanded ? (
@@ -2555,8 +2585,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                         })}
                       </div>
                     ) : null}
-                  </div>
-                </>
+                </div>
               ) : null}
 
               {filesInContext.length > 0 ? (

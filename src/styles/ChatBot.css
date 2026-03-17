@@ -168,6 +168,8 @@
     gap: 0 !important;
     overflow: visible !important;
     padding-top: 0 !important;
+    background: var(--color-bg-input) !important;
+    box-shadow: 0 0 0 1px var(--color-border-light);
 }
 
 .chatbot-composer-area--has-edit-session .inputFieldTopContent {
@@ -196,7 +198,7 @@
 .chatbot-composer-top {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 6px;
     width: 100%;
     position: relative;
 }
@@ -204,33 +206,22 @@
 .chatbot-composer-session-row {
     display: flex;
     align-items: center;
-    justify-content: flex-start;
+    justify-content: space-between;
     gap: 6px;
     min-width: 0;
-    height: 22px;
-    line-height: 22px;
-    cursor: pointer;
-    padding-right: 3px;
+    min-height: 36px;
+    padding: 0;
 }
 
 .chatbot-composer-edit-session {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding: 4px 3px 4px 3px;
+    padding: 8px 10px 2px 10px;
     box-sizing: border-box;
-    background-color: var(--color-bg-primary);
-    border-bottom: 1px solid var(--color-border);
+    background: transparent;
+    border-bottom: 1px solid var(--color-border-light);
     overflow: hidden;
-}
-
-.chatbot-composer-edit-session-actions {
-    position: absolute;
-    top: 0;
-    right: 12px;
-    transform: translateY(calc(-100% - 8px));
-    z-index: 4;
-    pointer-events: none;
 }
 
 .chatbot-edit-session-summary {
@@ -240,15 +231,16 @@
     min-width: 0;
     flex: 1;
     max-width: 100%;
-    padding: 4px 6px 4px 0;
+    padding: 5px 0;
     border: none;
     background: transparent;
-    color: var(--vscode-descriptionForeground, var(--color-text-secondary));
-    font-size: 12px;
-    line-height: 22px;
+    color: var(--color-text-primary);
+    font-size: 13px;
+    line-height: 1.25;
+    font-weight: 500;
     cursor: pointer;
     text-align: left;
-    border-radius: 2px;
+    border-radius: 4px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -271,7 +263,7 @@
     align-items: center;
     justify-content: center;
     width: 12px;
-    color: var(--color-text-tertiary);
+    color: var(--color-text-secondary);
 }
 
 .chatbot-edit-session-label {
@@ -304,56 +296,68 @@
 .chatbot-edit-session-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 3px;
     flex-shrink: 0;
-    padding: 4px;
-    border-radius: 10px;
-    border: 1px solid var(--color-border);
-    background: linear-gradient(180deg, var(--color-bg-primary), var(--color-bg-secondary));
-    box-shadow: 0 8px 20px var(--color-shadow), inset 0 1px 0 var(--color-border-light);
-    pointer-events: auto;
+    min-height: 18px;
 }
 
 .chatbot-edit-session-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
-    min-width: auto;
-    height: auto;
-    padding: 4px 8px;
-    border-radius: 4px;
-    border: none;
-    font-size: 11px;
-    line-height: 14px;
+    min-height: 18px;
+    padding: 0 4px;
+    border-radius: 2px;
+    border: 1px solid transparent;
+    font-size: 12px;
+    line-height: 16px;
     font-weight: 400;
     cursor: pointer;
-    background-color: var(--vscode-button-secondaryBackground, var(--color-button-secondary));
-    color: var(--vscode-button-secondaryForeground, var(--color-text-primary));
-    overflow: hidden;
     white-space: nowrap;
+    transition: background 0.1s, color 0.1s, border-color 0.1s;
+    background: transparent;
+    color: var(--vscode-button-secondaryForeground, var(--color-text-secondary));
 }
 
 .chatbot-edit-session-button:hover {
-    background-color: var(--vscode-button-secondaryHoverBackground, var(--color-button-secondary-hover));
+    background: var(--vscode-toolbar-hoverBackground, var(--color-bg-hover));
+    border-color: transparent;
     color: var(--vscode-button-secondaryForeground, var(--color-text-primary));
 }
 
 .chatbot-edit-session-button.keep {
-    background-color: var(--vscode-button-background, var(--color-button-primary));
+    background: var(--vscode-button-background, var(--color-button-primary));
+    border-color: transparent;
     color: var(--vscode-button-foreground, #ffffff);
+    font-weight: 500;
+    padding: 0 8px;
 }
 
 .chatbot-edit-session-button.keep:hover {
-    background-color: var(--vscode-button-hoverBackground, var(--color-button-primary-hover));
+    background: var(--vscode-button-hoverBackground, var(--color-button-primary-hover));
+    border-color: transparent;
     color: var(--vscode-button-foreground, #ffffff);
 }
 
-.chatbot-edit-session-button .chatbot-edit-session-button-icon {
-    display: inline-flex;
-    align-items: center;
-    font-size: 14px;
-    line-height: 1;
+.chatbot-edit-session-button.undo {
+    color: var(--color-text-secondary);
+}
+
+.chatbot-edit-session-button.undo:hover {
+    background: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+    color: var(--color-text-primary);
+}
+
+.chatbot-edit-session-button.icon {
+    width: 18px;
+    min-width: 18px;
+    padding: 0;
+    color: var(--color-text-secondary);
+}
+
+.chatbot-edit-session-button.icon:hover {
+    background: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+    color: var(--color-text-primary);
 }
 
 .chatbot-edit-session-file-list {
@@ -371,7 +375,7 @@
     gap: 8px;
     width: 100%;
     min-width: 0;
-    padding: 2px 3px 2px 20px;
+    padding: 3px 0 4px 18px;
     border: none;
     border-radius: 2px;
     background: transparent;
@@ -548,21 +552,8 @@
 }
 
 @media (max-width: 820px) {
-    .chatbot-composer-edit-session-actions {
-        position: static;
-        transform: none;
-        margin-bottom: 4px;
-        pointer-events: auto;
-    }
-
     .chatbot-composer-session-row {
         flex-wrap: nowrap;
-    }
-
-    .chatbot-edit-session-actions {
-        width: fit-content;
-        justify-content: flex-start;
-        margin-left: auto;
     }
 
     .chatbot-edit-session-file-list {

@@ -36,6 +36,12 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
     });
   };
 
+  const handleOpenFirstChange = () => {
+    if (fileChanges.length > 0) {
+      handleFileClick(fileChanges[0]);
+    }
+  };
+
   const handleKeepAll = () => {
     setIsResolved(true);
     if (onKeepAll) {
@@ -98,15 +104,38 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
             >
               Undo
             </button>
-            <button className="action-btn icon-btn" title="Download changes">
+            <button
+              className="action-btn icon-btn"
+              onClick={handleOpenFirstChange}
+              title="Open changes"
+              aria-label="Open changes"
+            >
               <svg
                 width="16"
                 height="16"
                 viewBox="0 0 16 16"
-                fill="currentColor"
+                fill="none"
+                xmlns="http://www.w3.org/2000/svg"
               >
-                <path d="M8 12L4 8h2.5V3h3v5H12L8 12z" />
-                <path d="M14 13v1H2v-1h12z" />
+                <path
+                  d="M8 2.75V9.25"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d="M5.75 7L8 9.25L10.25 7"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d="M3 12.25H13"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                />
               </svg>
             </button>
           </div>
@@ -117,6 +146,9 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
         <div className="file-changes-list">
           {fileChanges.map((file, index) => {
             const fileName = file.filePath.split(/[\\/]/).pop();
+            const pathSegments = file.filePath.split(/[\\/]/).filter(Boolean);
+            const parentPath = pathSegments.slice(0, -1).join("/");
+
             return (
               <div
                 key={index}
@@ -125,7 +157,12 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
                 title={`Open diff for ${file.filePath}`}
               >
                 <span className="file-icon">ⓘ</span>
-                <span className="file-name">{fileName}</span>
+                <span className="file-change-item-main">
+                  <span className="file-name">{fileName}</span>
+                  {parentPath ? (
+                    <span className="file-path">{parentPath}</span>
+                  ) : null}
+                </span>
                 <span className="file-stats">
                   {file.linesAdded > 0 && (
                     <span className="lines-added">+{file.linesAdded}</span>
