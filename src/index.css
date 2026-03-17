@@ -3,6 +3,7 @@
 :root {
   --app-ui-zoom: 1;
   --app-editor-zoom: 1;
+  --app-mono-font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   --app-ui-font-size: calc(16px * var(--app-ui-zoom));
   --app-ui-title-font-size: calc(11px * var(--app-ui-zoom));
   --app-ui-small-font-size: calc(12px * var(--app-ui-zoom));

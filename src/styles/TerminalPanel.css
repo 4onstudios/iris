@@ -4,8 +4,8 @@
   flex-direction: column;
   background: var(--terminal-bg);
   color: var(--terminal-text);
-  font-family: "Menlo", "Monaco", "Courier New", monospace;
-  font-size: 13px;
+  font-family: var(--app-mono-font-family);
+  font-size: var(--app-code-font-size);
   border-top: 1px solid var(--terminal-border);
   height: 100%;
   overflow: hidden;

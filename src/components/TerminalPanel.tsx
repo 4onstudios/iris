@@ -24,9 +24,9 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
-// Read theme synchronously from the DOM so it can be applied before first paint.
-const getXtermTheme = () => {
-  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+// Resolve xterm theme from the active app theme.
+const getXtermTheme = (mode = document.documentElement.getAttribute("data-theme") || "dark") => {
+  const isDark = mode !== "light";
   return isDark ? {
     background: "#1e1e1e",
     foreground: "#d4d4d4",
@@ -72,6 +72,19 @@ const getXtermTheme = () => {
   };
 };
 
+const getTerminalFontFamily = () => {
+  const rootStyles = window.getComputedStyle(document.documentElement);
+  const fontFamily = rootStyles.getPropertyValue("--app-mono-font-family").trim();
+  return fontFamily || '"SF Mono", Monaco, "Cascadia Code", "Roboto Mono", Consolas, "Courier New", monospace';
+};
+
+const getTerminalFontSize = () => {
+  const rootStyles = window.getComputedStyle(document.documentElement);
+  const rawFontSize = rootStyles.getPropertyValue("--app-code-font-size").trim();
+  const parsedFontSize = Number.parseFloat(rawFontSize);
+  return Number.isFinite(parsedFontSize) ? parsedFontSize : 14;
+};
+
 const TerminalPanel = forwardRef<any, any>(
   ({ isOpen = false, onClose = undefined, onToggle = undefined }, ref) => {
   const { mode: themeMode } = useTheme();
@@ -99,6 +112,16 @@ const TerminalPanel = forwardRef<any, any>(
   const xtermRef = useRef(null);
   const fitAddonRef = useRef(null);
   const { logs } = useObservability();
+
+  const applyTerminalTypography = useCallback(() => {
+    if (!xtermRef.current) {
+      return;
+    }
+
+    xtermRef.current.options.fontFamily = getTerminalFontFamily();
+    xtermRef.current.options.fontSize = getTerminalFontSize();
+    fitAddonRef.current?.fit();
+  }, []);
 
   // Dismiss security warning helper
   const dismissSecurityWarning = useCallback(() => {
@@ -630,9 +653,9 @@ const TerminalPanel = forwardRef<any, any>(
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 14,
-      fontFamily: '"Cascadia Code", Menlo, Monaco, "Courier New", monospace',
-      theme: getXtermTheme(),
+      fontSize: getTerminalFontSize(),
+      fontFamily: getTerminalFontFamily(),
+      theme: getXtermTheme(themeMode),
       allowProposedApi: true,
     });
 
@@ -823,9 +846,35 @@ const TerminalPanel = forwardRef<any, any>(
   // Update xterm theme when the user switches themes while the terminal is open.
   useEffect(() => {
     if (xtermRef.current) {
-      xtermRef.current.options.theme = getXtermTheme();
+      xtermRef.current.options.theme = getXtermTheme(themeMode);
+      requestAnimationFrame(() => {
+        if (!xtermRef.current) {
+          return;
+        }
+
+        xtermRef.current.refresh(0, Math.max(0, xtermRef.current.rows - 1));
+      });
     }
   }, [themeMode]);
+
+  // Keep xterm font metrics aligned with app/editor zoom CSS variables.
+  useEffect(() => {
+    applyTerminalTypography();
+
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => {
+      applyTerminalTypography();
+    });
+
+    observer.observe(root, {
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [applyTerminalTypography]);
 
   const executeCommand = (command) => {
     if (!command.trim()) return;
