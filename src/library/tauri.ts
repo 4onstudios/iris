@@ -14,7 +14,10 @@ type DialogOpenOptions = {
 };
 
 export const isTauri = () => {
-  return window.__TAURI__ !== undefined;
+  return (
+    window.__TAURI__ !== undefined ||
+    (window as any).__TAURI_IPC__ !== undefined
+  );
 };
 
 /**

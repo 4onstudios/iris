@@ -75,6 +75,7 @@ declare global {
 
   interface Window {
     __TAURI__?: unknown;
+    __TAURI_IPC__?: unknown;
     blobUrls?: Set<string>;
     directoryHandle?: any;
     eventBus?: {

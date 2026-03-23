@@ -172,6 +172,11 @@ const App = (props) => {
     setOpenTabs((prev) =>
       prev.filter((tab) => !tab.path?.startsWith("diff://")),
     );
+
+    // Sync locally-stored API keys to the backend on app start
+    import("../components/Settings").then((mod) => {
+      mod.syncApiKeysToBackend?.();
+    });
   }, []);
 
   useEffect(() => {

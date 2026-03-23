@@ -16,6 +16,7 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
+import { resolveApiUrl, agentHeaders } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -43,27 +44,7 @@ const waitForCondition = (condition, timeout, interval = 100) => {
   });
 };
 
-const resolveAgentApiUrl = (path) => {
-  if (typeof window === "undefined") {
-    return path;
-  }
-
-  const protocol = window.location.protocol;
-  const isHttpOrigin = protocol === "http:" || protocol === "https:";
-
-  // In browser/dev-server contexts, always prefer same-origin relative routes
-  // so webpack proxy or the production server can handle /api requests.
-  if (isHttpOrigin) {
-    return path;
-  }
-
-  // Only fall back to localhost when running in a non-HTTP desktop context.
-  if (isTauri()) {
-    return `http://127.0.0.1:8080${path}`;
-  }
-
-  return path;
-};
+// URL resolution and auth headers are provided by ../library/agentApi
 
 const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
 const INLINE_TEXT_FILE_EXTENSIONS = new Set([
@@ -800,7 +781,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         // In Tauri mode, use full URL because there's no proxy
-        const apiUrl = resolveAgentApiUrl("/api/agent/chat");
+        const apiUrl = resolveApiUrl("/api/agent/chat");
 
         // Streaming disabled for now - use standard axios request
         // Get maxSteps from settings
@@ -831,6 +812,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           {
             signal: abortSignal,
             timeout: 5 * 60 * 1000, // 5 minutes timeout for long-running operations
+            headers: agentHeaders(),
           },
         );
 
@@ -969,12 +951,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                     } else {
                       // Not in Tauri mode - use backend
                       const execResponse = await axios.post(
-                        resolveAgentApiUrl("/api/agent/command-confirmation"),
+                        resolveApiUrl("/api/agent/command-confirmation"),
                         {
                           confirmationId: confirmation.confirmationId,
                           approved: true,
                           toolArgs: confirmation.toolArgs,
                         },
+                        { headers: agentHeaders() },
                       );
 
                       // Add result to chat

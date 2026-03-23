@@ -13,12 +13,23 @@ desktop:
 	@sleep 1
 	npm start & npm run tauri:dev
 
+agent-service:
+	@lsof -ti:8080 | xargs kill -9 2>/dev/null || true
+	@sleep 1
+	npm run agent:service
+
+desktop-service:
+	npm run desktop:service
+
 build:
 	npm i --legacy-peer-deps
 
 build-desktop:
 	@rm -rf src-tauri/target/release/bundle
+	npm run desktop:setup
 	npm run tauri:build
+	npm run desktop:prepare-distribution
+	npm run desktop:package-dmg
 
 test:
 	npm run test

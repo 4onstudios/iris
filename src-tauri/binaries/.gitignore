@@ -1,0 +1,2 @@
+# Sidecar binaries are build artifacts — do not commit
+node-*

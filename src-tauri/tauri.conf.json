@@ -4,7 +4,7 @@
     "beforeBuildCommand": "npm run build",
     "devPath": "http://localhost:3000",
     "distDir": "../dist",
-    "withGlobalTauri": false
+    "withGlobalTauri": true
   },
   "package": {
     "productName": "Airis",
@@ -27,7 +27,15 @@
       },
       "shell": {
         "all": false,
-        "open": true
+        "open": true,
+        "sidecar": true,
+        "scope": [
+          {
+            "name": "binaries/node",
+            "sidecar": true,
+            "args": true
+          }
+        ]
       },
       "path": {
         "all": true
@@ -55,6 +63,12 @@
         "icons/128x128@2x.png",
         "icons/icon.icns",
         "icons/icon.ico"
+      ],
+      "externalBin": [
+        "binaries/node"
+      ],
+      "resources": [
+        "resources/server-bundle.cjs"
       ]
     },
     "security": {

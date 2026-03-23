@@ -40,7 +40,7 @@ app.use(express.json());
 // API routes
 app.use("/api/agent", agentRouter);
 
-if (process.env.NODE_ENV === "production") {
+if (process.env.NODE_ENV === "production" && !process.env.TAURI_BUNDLED) {
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.header("x-forwarded-proto") !== "https") {
       res.redirect(`https://${req.header("host")}${req.url}`);

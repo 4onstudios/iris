@@ -730,4 +730,48 @@ router.post("/read-file", async (req: Request<{}, {}, ReadFileRequestBody>, res:
   }
 });
 
+// ── API Key management ─────────────────────────────────────────────
+// Allowed env vars that the frontend can set via this endpoint.
+const ALLOWED_KEY_NAMES = new Set([
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+]);
+
+// POST /api/agent/keys - Set API keys at runtime (desktop app)
+router.post("/keys", (req: Request, res: Response) => {
+  const keys = req.body?.keys;
+  if (!keys || typeof keys !== "object") {
+    return res.status(400).json({ success: false, error: "Missing keys object" });
+  }
+
+  const applied: string[] = [];
+  for (const [name, value] of Object.entries(keys)) {
+    if (!ALLOWED_KEY_NAMES.has(name)) continue;
+    if (typeof value === "string" && value.length > 0) {
+      process.env[name] = value;
+      applied.push(name);
+    } else if (value === "" || value === null) {
+      delete process.env[name];
+      applied.push(name);
+    }
+  }
+
+  // Clear cached agents so they pick up the new keys on next request
+  if (applied.length > 0) {
+    agentCache.clear();
+  }
+
+  res.json({ success: true, applied });
+});
+
+// GET /api/agent/keys - Check which keys are configured (never returns values)
+router.get("/keys", (_req: Request, res: Response) => {
+  const status: Record<string, boolean> = {};
+  for (const name of ALLOWED_KEY_NAMES) {
+    status[name] = !!process.env[name];
+  }
+  res.json({ success: true, keys: status });
+});
+
 export default router;

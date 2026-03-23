@@ -1,0 +1,2 @@
+# Bundled server is a build artifact — do not commit
+server-bundle.cjs

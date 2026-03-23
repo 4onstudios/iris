@@ -35,3 +35,4 @@ export { default as Coins } from "./Coins";
 export { default as DollarSign } from "./DollarSign";
 export { default as Gear } from "./Gear";
 export { default as Monitor } from "./Monitor";
+export { default as Key } from "./Key";

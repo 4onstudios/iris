@@ -2,117 +2,216 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::net::TcpStream;
-use std::process::Command;
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
-
-use std::sync::Arc;
 
 mod search;
 mod terminal;
 
 use terminal::TerminalManager;
 
+const TARGET_TRIPLE: &str = env!("TARGET_TRIPLE");
+const SERVER_PORT: u16 = 8080;
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}!", name)
 }
 
-fn check_server_running() -> bool {
-    // Check if server is already running on port 8080
+fn check_server_running(port: u16) -> bool {
     TcpStream::connect_timeout(
-        &"127.0.0.1:8080".parse().unwrap(),
+        &format!("127.0.0.1:{}", port).parse().unwrap(),
         Duration::from_millis(500),
     )
     .is_ok()
 }
 
-fn start_server() -> Result<std::process::Child, std::io::Error> {
-    // Try to find server.js in common locations
-    let possible_paths = vec![
-        std::env::current_dir().ok().map(|p| p.join("server.js")),
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.to_path_buf()))
-            .map(|mut p| {
-                // Try going up directories to find project root
-                for _ in 0..5 {
-                    let server_path = p.join("server.js");
-                    if server_path.exists() {
-                        return server_path;
-                    }
-                    if !p.pop() {
-                        break;
-                    }
+/// Locate the bundled Node.js sidecar binary.
+/// In development: src-tauri/binaries/node-<triple>
+/// In production:  alongside the app executable (placed by Tauri's externalBin)
+fn find_node_sidecar() -> Option<PathBuf> {
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let binary_name_with_triple = format!("node-{}{}", TARGET_TRIPLE, ext);
+    // Tauri strips the triple in production bundles
+    let binary_name_plain = format!("node{}", ext);
+
+    // Development: resolve relative to the Cargo manifest directory
+    if cfg!(debug_assertions) {
+        let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("binaries")
+            .join(&binary_name_with_triple);
+        if dev_path.exists() {
+            return Some(dev_path);
+        }
+    }
+
+    // Production: resolve relative to the current executable
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            // Try with triple first (Tauri v1 may use either format)
+            for name in [&binary_name_with_triple, &binary_name_plain] {
+                let path = exe_dir.join(name);
+                if path.exists() {
+                    return Some(path);
                 }
-                p.join("server.js")
-            }),
-    ];
-
-    for path_opt in possible_paths {
-        if let Some(server_path) = path_opt {
-            if server_path.exists() {
-                println!("[server] Found server.js at: {:?}", server_path);
-
-                return Command::new("node")
-                    .arg(&server_path)
-                    .current_dir(server_path.parent().unwrap())
-                    .spawn();
-            } else {
-                println!("[server] server.js not found at: {:?}", server_path);
             }
         }
+    }
+
+    // Fallback: system-installed node
+    if std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok()
+    {
+        return Some(PathBuf::from("node"));
+    }
+
+    None
+}
+
+/// Locate the bundled server JavaScript file.
+/// In development: src-tauri/resources/server-bundle.cjs
+/// In production:  resolved via Tauri's resource system
+fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
+    // Tauri resource resolver (works in both dev and production)
+    if let Some(path) = app
+        .path_resolver()
+        .resolve_resource("resources/server-bundle.cjs")
+    {
+        if path.exists() {
+            return Some(path);
+        }
+    }
+
+    // Development fallback: direct path
+    if cfg!(debug_assertions) {
+        let dev_path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/server-bundle.cjs");
+        if dev_path.exists() {
+            return Some(dev_path);
+        }
+    }
+
+    None
+}
+
+/// Start the agent backend server using the bundled node binary and server bundle.
+fn start_bundled_server(node: &PathBuf, server_bundle: &PathBuf) -> Result<Child, std::io::Error> {
+    println!("[server] Starting bundled server…");
+    println!("[server]   node:   {:?}", node);
+    println!("[server]   bundle: {:?}", server_bundle);
+    println!("[server]   port:   {}", SERVER_PORT);
+
+    std::process::Command::new(node)
+        .arg(server_bundle)
+        .env("PORT", SERVER_PORT.to_string())
+        .env("NODE_ENV", "production")
+        .env("TAURI_BUNDLED", "1")
+        .spawn()
+}
+
+/// Fallback: try starting the server the old way using `npm start` or `tsx server.ts`.
+fn start_dev_server() -> Result<Child, std::io::Error> {
+    // Try to find the project root (where server.ts lives)
+    let project_root = std::env::current_dir()?;
+    let server_ts = project_root.join("server.ts");
+
+    if server_ts.exists() {
+        println!(
+            "[server] Falling back to tsx server.ts in {:?}",
+            project_root
+        );
+        return std::process::Command::new("npx")
+            .args(["tsx", "server.ts"])
+            .current_dir(&project_root)
+            .spawn();
     }
 
     Err(std::io::Error::new(
         std::io::ErrorKind::NotFound,
-        "Could not find server.js. Please start the server manually with 'npm start'",
+        "Could not find server.ts for fallback",
     ))
 }
 
-fn main() {
-    // Check if server is already running
-    if check_server_running() {
-        println!("[server] Already running on port 8080");
-    } else {
-        println!("[server] Not detected on port 8080, attempting to start...");
-
-        // Try to start the backend server
-        match start_server() {
-            Ok(child) => {
-                println!("[server] Started with PID: {}", child.id());
-                println!("Waiting for server to be ready...");
-
-                // Wait a bit for server to start
-                std::thread::sleep(std::time::Duration::from_secs(2));
-
-                if check_server_running() {
-                    println!("[server] Ready");
-                } else {
-                    eprintln!("[server] May not be ready yet, continuing anyway...");
-                }
-            }
-            Err(e) => {
-                eprintln!("[server] Failed to start: {}", e);
-                eprintln!("");
-                eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-                eprintln!("  MANUAL SERVER START REQUIRED");
-                eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-                eprintln!("");
-                eprintln!("Please start the server manually:");
-                eprintln!("  1. Open terminal in the project directory");
-                eprintln!("  2. Run: npm start");
-                eprintln!("  3. Keep the terminal running");
-                eprintln!("");
-                eprintln!("Or use the Makefile:");
-                eprintln!("  make desktop  (starts server + app)");
-                eprintln!("");
-                eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
-            }
+fn wait_for_server(port: u16, timeout_ms: u64) -> bool {
+    let attempts = timeout_ms / 500;
+    for i in 0..attempts {
+        std::thread::sleep(Duration::from_millis(500));
+        if check_server_running(port) {
+            println!("[server] Ready after {}ms", (i + 1) * 500);
+            return true;
         }
     }
+    false
+}
+
+fn main() {
+    let server_process: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let server_for_setup = server_process.clone();
+    let server_for_exit = server_process.clone();
 
     tauri::Builder::default()
         .manage(Arc::new(TerminalManager::new()))
+        .setup(move |app| {
+            if check_server_running(SERVER_PORT) {
+                println!("[server] Already running on port {}", SERVER_PORT);
+                return Ok(());
+            }
+
+            println!("[server] Not detected on port {}, starting…", SERVER_PORT);
+
+            // ── Try bundled sidecar first ───────────────────────────
+            let node = find_node_sidecar();
+            let bundle = find_server_bundle(app);
+
+            let started = if let (Some(node_path), Some(bundle_path)) = (node, bundle) {
+                match start_bundled_server(&node_path, &bundle_path) {
+                    Ok(child) => {
+                        println!("[server] Started with PID: {}", child.id());
+                        *server_for_setup.lock().unwrap() = Some(child);
+                        true
+                    }
+                    Err(e) => {
+                        eprintln!("[server] Bundled start failed: {}", e);
+                        false
+                    }
+                }
+            } else {
+                eprintln!("[server] Bundled node/server not found, trying fallback…");
+                false
+            };
+
+            // ── Fallback: development-mode server ──────────────────
+            if !started {
+                match start_dev_server() {
+                    Ok(child) => {
+                        println!("[server] Fallback started with PID: {}", child.id());
+                        *server_for_setup.lock().unwrap() = Some(child);
+                    }
+                    Err(e) => {
+                        eprintln!("[server] All start methods failed: {}", e);
+                        eprintln!("");
+                        eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+                        eprintln!("  MANUAL SERVER START REQUIRED");
+                        eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+                        eprintln!("  Run:  npm start    (in project directory)");
+                        eprintln!("  Or:   make desktop");
+                        eprintln!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+                        return Ok(());
+                    }
+                }
+            }
+
+            // ── Wait for server to be ready (up to 15s) ────────────
+            if !wait_for_server(SERVER_PORT, 15_000) {
+                eprintln!("[server] Not ready after 15s — continuing anyway…");
+            }
+
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             search::search_files,
@@ -123,6 +222,19 @@ fn main() {
             terminal::pause_terminal_output,
             terminal::resume_terminal_output,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(move |_app_handle, event| {
+            // ── Kill server when the app exits ─────────────────────
+            if let tauri::RunEvent::ExitRequested { .. } = &event {
+                if let Ok(mut guard) = server_for_exit.lock() {
+                    if let Some(ref mut child) = *guard {
+                        println!("[server] Shutting down (PID: {})…", child.id());
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        println!("[server] Stopped");
+                    }
+                }
+            }
+        });
 }
