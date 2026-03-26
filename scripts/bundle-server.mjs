@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+/**
+ * Bundles server.ts + agent backend into a single CJS file for Tauri desktop distribution.
+ * Uses esbuild to inline all pure-JS dependencies.
+ * Native modules (sqlite3, puppeteer) are marked external — those tools
+ * will gracefully error if invoked without the native dep installed.
+ */
+import { build } from "esbuild";
+import { cpSync, existsSync, mkdirSync, rmSync } from "fs";
+
+const OUTFILE = "src-tauri/resources/server-bundle.cjs";
+const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
+const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
+const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
+
+mkdirSync("src-tauri/resources", { recursive: true });
+
+try {
+  await build({
+    entryPoints: ["server.ts"],
+    bundle: true,
+    platform: "node",
+    target: "node18",
+    outfile: OUTFILE,
+    format: "cjs",
+    minify: true,
+    sourcemap: false,
+    // Native addons / large CLI tools that can't be inlined
+    external: [
+      "sqlite3",
+      "better-sqlite3",
+      "puppeteer",
+      // Spawned as child processes, not require()'d at bundle time
+      "pyright",
+      "typescript-language-server",
+    ],
+    // Polyfill import.meta.url for CJS output
+    banner: {
+      js: 'var import_meta_url = typeof __filename !== "undefined" ? require("url").pathToFileURL(__filename).href : undefined;',
+    },
+    define: {
+      "import.meta.url": "import_meta_url",
+      "process.env.TAURI_BUNDLED": '"true"',
+    },
+    logLevel: "info",
+  });
+
+  // Ship the libsql runtime packages alongside the bundled server. The
+  // generated bundle still contains a dynamic require('@libsql/<target>')
+  // inside libsql's native loader, so the platform package must exist in the
+  // packaged app's resource directory.
+  rmSync(LIBSQL_SCOPE_DEST, { recursive: true, force: true });
+  if (existsSync(LIBSQL_SCOPE_SOURCE)) {
+    mkdirSync(TAURI_NODE_MODULES_DIR, { recursive: true });
+    cpSync(LIBSQL_SCOPE_SOURCE, LIBSQL_SCOPE_DEST, { recursive: true });
+  }
+
+  console.log(`\n✅  Server bundled → ${OUTFILE}\n`);
+} catch (err) {
+  console.error("❌  Bundle failed:", err);
+  process.exit(1);
+}

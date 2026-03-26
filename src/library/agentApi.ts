@@ -1,0 +1,86 @@
+import { isTauri } from "./tauri";
+
+const DEFAULT_AGENT_PORT = 8080;
+let _agentPort: number | null = null;
+let _desktopToken: string | null = null;
+let _desktopConnectionPromise: Promise<void> | null = null;
+
+const isTauriWebview = (): boolean => {
+  if (typeof window === "undefined") return false;
+
+  const protocol = window.location.protocol;
+  const hostname = window.location.hostname;
+  return (
+    hostname === "tauri.localhost" ||
+    hostname.endsWith(".tauri.localhost") ||
+    protocol === "tauri:"
+  );
+};
+
+/**
+ * Resolve a relative API path to a full URL.
+ * In browser/dev mode: returns the path as-is (same-origin / webpack proxy).
+ * In Tauri desktop mode: returns http://127.0.0.1:<port><path>.
+ */
+export const resolveApiUrl = (path: string): string => {
+  if (typeof window === "undefined") return path;
+
+  const protocol = window.location.protocol;
+  const isTauriWebviewHost = isTauriWebview();
+
+  if ((protocol === "http:" || protocol === "https:") && !isTauriWebviewHost) {
+    return path;
+  }
+
+  if (isTauri() || isTauriWebviewHost) {
+    return `http://127.0.0.1:${_agentPort ?? DEFAULT_AGENT_PORT}${path}`;
+  }
+
+  return path;
+};
+
+/**
+ * Returns headers that must be included on every request to the agent backend.
+ * In Tauri mode this includes the per-launch auth token.
+ */
+
+/**
+ * Fetch the per-launch desktop connection details from the Tauri invoke bridge
+ * and cache them in memory. Only available inside the Tauri webview.
+ */
+export const initDesktopConnection = async (): Promise<void> => {
+  if (!isTauri() && !isTauriWebview()) return;
+  if (_desktopToken && _agentPort !== null) return;
+  if (_desktopConnectionPromise) return _desktopConnectionPromise;
+
+  _desktopConnectionPromise = (async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/tauri");
+      const [token, port] = await Promise.all([
+        invoke<string>("get_desktop_token"),
+        invoke<number>("get_agent_port"),
+      ]);
+
+      _desktopToken = typeof token === "string" && token.length > 0 ? token : null;
+      _agentPort = typeof port === "number" && Number.isFinite(port) ? port : DEFAULT_AGENT_PORT;
+    } catch {
+      // Not a desktop build or Tauri IPC unavailable — desktop calls will fall back.
+    } finally {
+      _desktopConnectionPromise = null;
+    }
+  })();
+
+  return _desktopConnectionPromise;
+};
+
+export const initDesktopToken = async (): Promise<void> => {
+  await initDesktopConnection();
+};
+
+export const agentHeaders = (): Record<string, string> => {
+  const headers: Record<string, string> = {};
+  if (_desktopToken) {
+    headers["X-Desktop-Token"] = _desktopToken;
+  }
+  return headers;
+};

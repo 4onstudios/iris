@@ -1,10 +1,13 @@
 import React, { useState, useEffect } from "react";
-import { Edit, AiAgent, Close, Lightbulb } from "./icons";
+import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import { isTauri } from "../library/tauri";
+import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import axios from "axios";
 import "../styles/Settings.css";
 
 // Settings keys
@@ -13,6 +16,30 @@ const SETTINGS_KEYS = {
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
 };
+
+// API key definitions
+const API_KEY_PROVIDERS = [
+  {
+    id: "OPENAI_API_KEY",
+    label: "OpenAI",
+    placeholder: "sk-...",
+    description: "Required for GPT-4o, GPT-3.5 Turbo, and other OpenAI models",
+  },
+  {
+    id: "ANTHROPIC_API_KEY",
+    label: "Anthropic",
+    placeholder: "sk-ant-...",
+    description: "Required for Claude Opus, Sonnet, and Haiku models",
+  },
+  {
+    id: "GOOGLE_GENERATIVE_AI_API_KEY",
+    label: "Google AI",
+    placeholder: "AI...",
+    description: "Required for Gemini Pro and other Google AI models",
+  },
+];
+
+const API_KEYS_STORAGE_KEY = "settings.apiKeys";
 
 // Default settings
 const DEFAULT_SETTINGS = {
@@ -83,6 +110,44 @@ export const updateSetting = (key, value) => {
   );
 };
 
+// ── API Key helpers ─────────────────────────────────────────────────
+const loadApiKeys = (): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+};
+
+const persistApiKeys = (keys: Record<string, string>) => {
+  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+};
+
+/**
+ * Push saved keys to the backend so process.env gets updated.
+ *
+ * This MUST only run in Tauri desktop contexts. In a web deployment the
+ * backend is a shared process: posting browser-local keys to /api/agent/keys
+ * would mutate process.env for all users, which is a security risk.
+ */
+export const syncApiKeysToBackend = async () => {
+  if (!isTauri()) return;
+  await initDesktopConnection();
+
+  const keys = loadApiKeys();
+  // Send all known provider keys. Empty values tell the backend to unset
+  // the corresponding env var, ensuring a cleared key is actually removed.
+  const payload = Object.fromEntries(
+    API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
+  );
+  try {
+    await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
+  } catch (err) {
+    console.warn("Failed to sync API keys to backend:", err);
+  }
+};
+
 const Settings = ({
   isOpen,
   onClose,
@@ -94,11 +159,23 @@ const Settings = ({
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
   const [searchQuery, setSearchQuery] = useState("");
+  const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
+  const [keyVisibility, setKeyVisibility] = useState<Record<string, boolean>>({});
+  const [keySyncStatus, setKeySyncStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [backendKeyStatus, setBackendKeyStatus] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (isOpen) {
       const loaded = loadSettings();
       setSettings(loaded);
+      if (isTauri()) {
+        setApiKeys(loadApiKeys());
+        // Ensure the desktop connection details are available before calling authenticated endpoints
+        initDesktopConnection()
+          .then(() => axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
+          .then((res) => setBackendKeyStatus(res.data?.keys || {}))
+          .catch(() => {});
+      }
     }
   }, [isOpen]);
 
@@ -166,6 +243,17 @@ const Settings = ({
       label: "AI Agent",
       icon: <AiAgent width={16} height={16} />,
     },
+    // API key management is desktop-only — keys are stored locally and synced
+    // to the bundled backend via Tauri IPC-authenticated requests.
+    ...(isTauri()
+      ? [
+          {
+            id: "keys",
+            label: "API Keys",
+            icon: <Key width={16} height={16} />,
+          },
+        ]
+      : []),
   ];
 
   const filteredSettings = {
@@ -321,6 +409,40 @@ const Settings = ({
     }
   };
 
+  const handleApiKeyChange = (keyId: string, value: string) => {
+    const updated = { ...apiKeys, [keyId]: value };
+    setApiKeys(updated);
+    persistApiKeys(updated);
+    setKeySyncStatus("idle");
+  };
+
+  const handleSyncKeys = async () => {
+    if (!isTauri()) return;
+    setKeySyncStatus("saving");
+    try {
+      // Ensure the desktop connection details are available before calling authenticated endpoints
+      await initDesktopConnection();
+      // Send all known provider keys. Empty values tell the backend to unset
+      // the corresponding env var so a cleared key is actually removed.
+      const payload = Object.fromEntries(
+        API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
+      );
+      await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
+      setKeySyncStatus("saved");
+      // Refresh backend status
+      const res = await axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });
+      setBackendKeyStatus(res.data?.keys || {});
+      setTimeout(() => setKeySyncStatus("idle"), 2000);
+    } catch {
+      setKeySyncStatus("error");
+      setTimeout(() => setKeySyncStatus("idle"), 3000);
+    }
+  };
+
+  const toggleKeyVisibility = (keyId: string) => {
+    setKeyVisibility((prev) => ({ ...prev, [keyId]: !prev[keyId] }));
+  };
+
   return (
     <div className="settings-overlay" onClick={onClose}>
       <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
@@ -380,14 +502,92 @@ const Settings = ({
                   +/-/0 for editor-only zoom.
                 </p>
               )}
-              <div className="settings-list">
-                {visibleSettings[activeTab]?.map(renderSetting)}
-                {visibleSettings[activeTab]?.length === 0 && (
-                  <div className="settings-empty-state">
-                    No settings match "{searchQuery}".
+
+              {/* API Keys tab */}
+              {activeTab === "keys" ? (
+                <div className="settings-list">
+                  <p className="settings-shortcut-hint">
+                    Enter your API keys below. Keys are stored locally and sent to
+                    the backend on save.
+                  </p>
+                  {API_KEY_PROVIDERS.map((provider) => {
+                    const isVisible = keyVisibility[provider.id];
+                    const currentValue = apiKeys[provider.id] || "";
+                    const isConfigured = backendKeyStatus[provider.id];
+                    return (
+                      <div key={provider.id} className="setting-item">
+                        <div className="setting-info">
+                          <label className="setting-label">
+                            {provider.label}
+                            {isConfigured && (
+                              <span className="api-key-status configured" title="Key is active on the server">
+                                Active
+                              </span>
+                            )}
+                            {!isConfigured && currentValue && (
+                              <span className="api-key-status pending" title="Key saved locally, click Save to activate">
+                                Not synced
+                              </span>
+                            )}
+                          </label>
+                          <p className="setting-description">
+                            {provider.description}
+                          </p>
+                        </div>
+                        <div className="api-key-input-group">
+                          <input
+                            type={isVisible ? "text" : "password"}
+                            value={currentValue}
+                            placeholder={provider.placeholder}
+                            onChange={(e) =>
+                              handleApiKeyChange(provider.id, e.target.value)
+                            }
+                            className="setting-text-input"
+                            autoComplete="current-password"
+                            spellCheck={false}
+                          />
+                          <button
+                            className="api-key-toggle-btn"
+                            onClick={() => toggleKeyVisibility(provider.id)}
+                            title={isVisible ? "Hide key" : "Show key"}
+                            type="button"
+                          >
+                            {isVisible ? "Hide" : "Show"}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div className="api-keys-actions">
+                    <button
+                      className={`api-keys-save-btn ${
+                        keySyncStatus === "saved" ? "saved" : ""
+                      } ${
+                        keySyncStatus === "error" ? "error" : ""
+                      }`}
+                      onClick={handleSyncKeys}
+                      disabled={keySyncStatus === "saving"}
+                    >
+                      {keySyncStatus === "saving"
+                        ? "Saving..."
+                        : keySyncStatus === "saved"
+                          ? "Saved \u2713"
+                          : keySyncStatus === "error"
+                            ? "Failed \u2014 Retry"
+                            : "Save & Activate Keys"}
+                    </button>
                   </div>
-                )}
-              </div>
+                </div>
+              ) : (
+                <div className="settings-list">
+                  {visibleSettings[activeTab]?.map(renderSetting)}
+                  {visibleSettings[activeTab]?.length === 0 && (
+                    <div className="settings-empty-state">
+                      No settings match "{searchQuery}".
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Info Footer */}

@@ -8,6 +8,10 @@ import agentRouter from "./api/agent";
 // Load environment variables
 dotenv.config();
 
+// IRIS_DESKTOP_TOKEN is now generated in Rust (src-tauri/src/main.rs) and
+// injected into this process via the environment before the sidecar starts.
+// The webview retrieves it through a Tauri invoke command, never over HTTP.
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -17,13 +21,33 @@ const app = express();
 // Increase timeout for long-running agent operations (LSP, large codebases)
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
-// Enable CORS for Tauri desktop app
+// Origins the Tauri webview is served from (varies by platform/version).
+const TAURI_ORIGINS = new Set([
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+]);
+
+// Enable CORS — restricted to Tauri webview origins in desktop builds.
 app.use((req: Request, res: Response, next: NextFunction) => {
-  res.header("Access-Control-Allow-Origin", "*");
+  const origin = req.headers.origin;
+
+  if (process.env.TAURI_BUNDLED) {
+    // Desktop: only reflect the origin back if it is a known Tauri origin.
+    // Everything else (browser tabs, curl, etc.) gets no ACAO header and
+    // the browser will block the response.
+    if (origin && TAURI_ORIGINS.has(origin)) {
+      res.header("Access-Control-Allow-Origin", origin);
+      res.header("Vary", "Origin");
+    }
+  } else {
+    res.header("Access-Control-Allow-Origin", "*");
+  }
+
   res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
   res.header(
     "Access-Control-Allow-Headers",
-    "Origin, X-Requested-With, Content-Type, Accept, Authorization"
+    "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Desktop-Token",
   );
 
   // Handle preflight requests
@@ -40,7 +64,7 @@ app.use(express.json());
 // API routes
 app.use("/api/agent", agentRouter);
 
-if (process.env.NODE_ENV === "production") {
+if (process.env.NODE_ENV === "production" && !process.env.TAURI_BUNDLED) {
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (req.header("x-forwarded-proto") !== "https") {
       res.redirect(`https://${req.header("host")}${req.url}`);

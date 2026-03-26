@@ -1,5 +1,5 @@
 import express from "express";
-import type { Request, Response } from "express";
+import type { Request, Response, NextFunction } from "express";
 import { createCodingAgent } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
@@ -728,6 +728,87 @@ router.post("/read-file", async (req: Request<{}, {}, ReadFileRequestBody>, res:
       error: err.message || "Failed to read file",
     });
   }
+});
+
+// ── Desktop security helpers ────────────────────────────────────────────────
+
+/** True only for IPv4/IPv6 loopback connections. */
+function isLoopback(req: Request): boolean {
+  const ip = req.socket.remoteAddress ?? "";
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+}
+
+/**
+ * Reject with 403 unless ALL of:
+ *   1. The server was started as a Tauri desktop sidecar (TAURI_BUNDLED=1)
+ *   2. The request originates from the loopback interface
+ *   3. The X-Desktop-Token header matches the per-launch secret
+ *
+ * This gates the mutable /keys endpoint so arbitrary web pages or local
+ * processes cannot change API keys on behalf of the user.
+ */
+function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
+  const token = process.env.IRIS_DESKTOP_TOKEN;
+
+  if (!process.env.TAURI_BUNDLED || !token) {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+
+  if (!isLoopback(req)) {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+
+  const raw = req.headers["x-desktop-token"];
+  const provided = Array.isArray(raw) ? raw[0] : raw;
+  if (!provided || provided !== token) {
+    return res.status(403).json({ error: "Forbidden" });
+  }
+
+  next();
+}
+
+// ── API Key management ─────────────────────────────────────────────
+// Allowed env vars that the frontend can set via this endpoint.
+const ALLOWED_KEY_NAMES = new Set([
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+]);
+
+// POST /api/agent/keys - Set API keys at runtime (desktop app only)
+router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
+  const keys = req.body?.keys;
+  if (!keys || typeof keys !== "object") {
+    return res.status(400).json({ success: false, error: "Missing keys object" });
+  }
+
+  const applied: string[] = [];
+  for (const [name, value] of Object.entries(keys)) {
+    if (!ALLOWED_KEY_NAMES.has(name)) continue;
+    if (typeof value === "string" && value.length > 0) {
+      process.env[name] = value;
+      applied.push(name);
+    } else if (value === "" || value === null) {
+      delete process.env[name];
+      applied.push(name);
+    }
+  }
+
+  // Clear cached agents so they pick up the new keys on next request
+  if (applied.length > 0) {
+    agentCache.clear();
+  }
+
+  res.json({ success: true, applied });
+});
+
+// GET /api/agent/keys - Check which keys are configured (never returns values)
+router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
+  const status: Record<string, boolean> = {};
+  for (const name of ALLOWED_KEY_NAMES) {
+    status[name] = !!process.env[name];
+  }
+  res.json({ success: true, keys: status });
 });
 
 export default router;

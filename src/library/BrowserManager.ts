@@ -1,5 +1,3 @@
-import puppeteer from "puppeteer";
-
 //creating a class to manage the browsing activities and how it will be handled
 
 class BrowserManager {
@@ -28,6 +26,8 @@ class BrowserManager {
     // --no-sandbox / --disable-setuid-sandbox disable a major Chromium security
     // boundary and should only be used in constrained environments (e.g. CI/Docker)
     // where the OS sandbox is unavailable. Set BROWSER_NO_SANDBOX=true to opt in.
+    const { default: puppeteer } = await import("puppeteer");
+
     const noSandboxArgs =
       process.env.BROWSER_NO_SANDBOX === "true"
         ? ["--no-sandbox", "--disable-setuid-sandbox"]
