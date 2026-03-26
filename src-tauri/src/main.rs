@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use uuid::Uuid;
 
 mod search;
 mod terminal;
@@ -18,6 +19,17 @@ const SERVER_PORT: u16 = 8080;
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}!", name)
+}
+
+/// Holds the per-launch secret generated in Rust and injected into the sidecar.
+/// Exposed only via Tauri IPC — never served over HTTP.
+struct DesktopTokenState(String);
+
+/// Return the per-launch token to the webview via Tauri IPC.
+/// Only the Tauri webview can reach this command; no external process can call it.
+#[tauri::command]
+fn get_desktop_token(state: tauri::State<DesktopTokenState>) -> String {
+    state.0.clone()
 }
 
 fn check_server_running(port: u16) -> bool {
@@ -99,7 +111,11 @@ fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
 }
 
 /// Start the agent backend server using the bundled node binary and server bundle.
-fn start_bundled_server(node: &PathBuf, server_bundle: &PathBuf) -> Result<Child, std::io::Error> {
+fn start_bundled_server(
+    node: &PathBuf,
+    server_bundle: &PathBuf,
+    token: &str,
+) -> Result<Child, std::io::Error> {
     println!("[server] Starting bundled server…");
     println!("[server]   node:   {:?}", node);
     println!("[server]   bundle: {:?}", server_bundle);
@@ -110,11 +126,12 @@ fn start_bundled_server(node: &PathBuf, server_bundle: &PathBuf) -> Result<Child
         .env("PORT", SERVER_PORT.to_string())
         .env("NODE_ENV", "production")
         .env("TAURI_BUNDLED", "1")
+        .env("IRIS_DESKTOP_TOKEN", token)
         .spawn()
 }
 
 /// Fallback: try starting the server the old way using `npm start` or `tsx server.ts`.
-fn start_dev_server() -> Result<Child, std::io::Error> {
+fn start_dev_server(token: &str) -> Result<Child, std::io::Error> {
     // Try to find the project root (where server.ts lives)
     let project_root = std::env::current_dir()?;
     let server_ts = project_root.join("server.ts");
@@ -127,6 +144,8 @@ fn start_dev_server() -> Result<Child, std::io::Error> {
         return std::process::Command::new("npx")
             .args(["tsx", "server.ts"])
             .current_dir(&project_root)
+            .env("TAURI_BUNDLED", "1")
+            .env("IRIS_DESKTOP_TOKEN", token)
             .spawn();
     }
 
@@ -163,12 +182,18 @@ fn main() {
 
             println!("[server] Not detected on port {}, starting…", SERVER_PORT);
 
+            // Generate a per-launch secret in Rust and store it in Tauri managed
+            // state. The webview retrieves it via invoke("get_desktop_token") — no
+            // HTTP endpoint needed, so no other local process can obtain the token.
+            let token = Uuid::new_v4().to_string();
+            app.manage(DesktopTokenState(token.clone()));
+
             // ── Try bundled sidecar first ───────────────────────────
             let node = find_node_sidecar();
             let bundle = find_server_bundle(app);
 
             let started = if let (Some(node_path), Some(bundle_path)) = (node, bundle) {
-                match start_bundled_server(&node_path, &bundle_path) {
+                match start_bundled_server(&node_path, &bundle_path, &token) {
                     Ok(child) => {
                         println!("[server] Started with PID: {}", child.id());
                         *server_for_setup.lock().unwrap() = Some(child);
@@ -186,7 +211,7 @@ fn main() {
 
             // ── Fallback: development-mode server ──────────────────
             if !started {
-                match start_dev_server() {
+                match start_dev_server(&token) {
                     Ok(child) => {
                         println!("[server] Fallback started with PID: {}", child.id());
                         *server_for_setup.lock().unwrap() = Some(child);
@@ -214,6 +239,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             greet,
+            get_desktop_token,
             search::search_files,
             terminal::create_terminal,
             terminal::write_to_terminal,

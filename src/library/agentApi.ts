@@ -37,22 +37,19 @@ export const resolveApiUrl = (path: string): string => {
 let _desktopToken: string | null = null;
 
 /**
- * Fetch the per-launch token from the agent server and cache it in memory.
- * Must be called once on startup (in Tauri context only) before any key
- * management requests are made. Safe to call multiple times — no-ops after
- * the first successful fetch.
+ * Fetch the per-launch token from the Tauri invoke bridge and cache it.
+ * Only available inside the Tauri webview — no HTTP roundtrip required.
+ * Must be called once on startup before any key-management requests.
+ * Safe to call multiple times — no-ops after the first successful fetch.
  */
 export const initDesktopToken = async (): Promise<void> => {
   if (_desktopToken) return; // already initialised
   try {
-    const res = await fetch(`http://127.0.0.1:${AGENT_PORT}/api/agent/desktop-token`);
-    if (res.ok) {
-      const data = await res.json();
-      _desktopToken = typeof data.token === "string" ? data.token : null;
-    }
+    const { invoke } = await import("@tauri-apps/api");
+    const token = await invoke<string>("get_desktop_token");
+    _desktopToken = typeof token === "string" && token.length > 0 ? token : null;
   } catch {
-    // Server not ready yet or not a desktop build — callers handle the
-    // resulting 403 gracefully via their own error handling.
+    // Not a desktop build or Tauri IPC unavailable — key sync will be skipped.
   }
 };
 

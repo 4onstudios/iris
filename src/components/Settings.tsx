@@ -135,12 +135,13 @@ export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
 
   const keys = loadApiKeys();
-  const nonEmpty = Object.fromEntries(
-    Object.entries(keys).filter(([, v]) => v && v.length > 0),
+  // Send all known provider keys. Empty values tell the backend to unset
+  // the corresponding env var, ensuring a cleared key is actually removed.
+  const payload = Object.fromEntries(
+    API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
   );
-  if (Object.keys(nonEmpty).length === 0) return;
   try {
-    await axios.post(resolveApiUrl("/api/agent/keys"), { keys: nonEmpty }, { headers: agentHeaders() });
+    await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
   } catch (err) {
     console.warn("Failed to sync API keys to backend:", err);
   }
@@ -409,10 +410,12 @@ const Settings = ({
   const handleSyncKeys = async () => {
     setKeySyncStatus("saving");
     try {
-      const nonEmpty = Object.fromEntries(
-        Object.entries(apiKeys).filter(([, v]) => v && v.length > 0),
+      // Send all known provider keys. Empty values tell the backend to unset
+      // the corresponding env var so a cleared key is actually removed.
+      const payload = Object.fromEntries(
+        API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      await axios.post(resolveApiUrl("/api/agent/keys"), { keys: nonEmpty }, { headers: agentHeaders() });
+      await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
       setKeySyncStatus("saved");
       // Refresh backend status
       const res = await axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });

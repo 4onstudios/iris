@@ -2,19 +2,15 @@ import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import path from "path";
 import { fileURLToPath } from "url";
-import { randomUUID } from "crypto";
 import dotenv from "dotenv";
 import agentRouter from "./api/agent";
 
 // Load environment variables
 dotenv.config();
 
-// Generate a per-launch secret used to authenticate the desktop webview.
-// Written to process.env so router handlers (loaded from agent.ts) can read
-// it lazily at request time — after all modules have been imported.
-if (process.env.TAURI_BUNDLED) {
-  process.env.IRIS_DESKTOP_TOKEN = randomUUID();
-}
+// IRIS_DESKTOP_TOKEN is now generated in Rust (src-tauri/src/main.rs) and
+// injected into this process via the environment before the sidecar starts.
+// The webview retrieves it through a Tauri invoke command, never over HTTP.
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

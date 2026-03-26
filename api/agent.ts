@@ -739,18 +739,6 @@ function isLoopback(req: Request): boolean {
 }
 
 /**
- * Reject with 403 if the request does not come from the local loopback
- * interface. This prevents external network callers from reaching sensitive
- * endpoints even if the server port is accidentally exposed.
- */
-function requireLoopback(req: Request, res: Response, next: NextFunction) {
-  if (!isLoopback(req)) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-  next();
-}
-
-/**
  * Reject with 403 unless ALL of:
  *   1. The server was started as a Tauri desktop sidecar (TAURI_BUNDLED=1)
  *   2. The request originates from the loopback interface
@@ -777,18 +765,6 @@ function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
 
   next();
 }
-
-// GET /api/agent/desktop-token — hand the per-launch secret to the Tauri
-// webview so it can authenticate subsequent mutating requests.
-// Guards: TAURI_BUNDLED + loopback only. CORS already restricts the web
-// origin; this prevents non-loopback callers from obtaining the token.
-router.get("/desktop-token", requireLoopback, (_req: Request, res: Response) => {
-  const token = process.env.IRIS_DESKTOP_TOKEN;
-  if (!process.env.TAURI_BUNDLED || !token) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-  res.json({ token });
-});
 
 // ── API Key management ─────────────────────────────────────────────
 // Allowed env vars that the frontend can set via this endpoint.

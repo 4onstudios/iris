@@ -180,7 +180,7 @@ const App = (props) => {
       import("../library/agentApi")
         .then(({ initDesktopToken }) => initDesktopToken())
         .then(() => import("../components/Settings"))
-        .then((mod) => { mod.syncApiKeysToBackend?.(); })
+        .then((mod) => mod.syncApiKeysToBackend?.())
         .catch((err) => { console.warn("[startup] Failed to sync API keys:", err); });
     }
   }, []);
