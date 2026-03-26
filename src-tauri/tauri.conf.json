@@ -68,7 +68,8 @@
         "binaries/node"
       ],
       "resources": [
-        "resources/server-bundle.cjs"
+        "resources/server-bundle.cjs",
+        "resources/node_modules"
       ]
     },
     "security": {

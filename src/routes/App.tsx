@@ -178,7 +178,7 @@ const App = (props) => {
     // that the subsequent POST /api/agent/keys carries the auth header.
     if (isTauri()) {
       import("../library/agentApi")
-        .then(({ initDesktopToken }) => initDesktopToken())
+        .then(({ initDesktopConnection }) => initDesktopConnection())
         .then(() => import("../components/Settings"))
         .then((mod) => mod.syncApiKeysToBackend?.())
         .catch((err) => { console.warn("[startup] Failed to sync API keys:", err); });

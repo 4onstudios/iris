@@ -1,7 +1,7 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -26,11 +26,19 @@ fn greet(name: &str) -> String {
 /// Exposed only via Tauri IPC — never served over HTTP.
 struct DesktopTokenState(String);
 
+/// Holds the loopback port chosen for the bundled backend process.
+struct AgentPortState(u16);
+
 /// Return the per-launch token to the webview via Tauri IPC.
 /// Only the Tauri webview can reach this command; no external process can call it.
 #[tauri::command]
 fn get_desktop_token(state: tauri::State<DesktopTokenState>) -> String {
     state.0.clone()
+}
+
+#[tauri::command]
+fn get_agent_port(state: tauri::State<AgentPortState>) -> u16 {
+    state.0
 }
 
 fn check_server_running(port: u16) -> bool {
@@ -39,6 +47,18 @@ fn check_server_running(port: u16) -> bool {
         Duration::from_millis(500),
     )
     .is_ok()
+}
+
+fn pick_server_port() -> std::io::Result<u16> {
+    if let Ok(listener) = TcpListener::bind("127.0.0.1:8080") {
+        drop(listener);
+        return Ok(SERVER_PORT);
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    drop(listener);
+    Ok(port)
 }
 
 /// Locate the bundled Node.js sidecar binary.
@@ -115,16 +135,17 @@ fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
 fn start_bundled_server(
     node: &PathBuf,
     server_bundle: &PathBuf,
+    port: u16,
     token: &str,
 ) -> Result<Child, std::io::Error> {
     println!("[server] Starting bundled server…");
     println!("[server]   node:   {:?}", node);
     println!("[server]   bundle: {:?}", server_bundle);
-    println!("[server]   port:   {}", SERVER_PORT);
+    println!("[server]   port:   {}", port);
 
     std::process::Command::new(node)
         .arg(server_bundle)
-        .env("PORT", SERVER_PORT.to_string())
+        .env("PORT", port.to_string())
         .env("NODE_ENV", "production")
         .env("TAURI_BUNDLED", "1")
         .env("IRIS_DESKTOP_TOKEN", token)
@@ -132,7 +153,7 @@ fn start_bundled_server(
 }
 
 /// Fallback: try starting the server the old way using `npm start` or `tsx server.ts`.
-fn start_dev_server(token: &str) -> Result<Child, std::io::Error> {
+fn start_dev_server(port: u16, token: &str) -> Result<Child, std::io::Error> {
     // Try to find the project root (where server.ts lives)
     let project_root = std::env::current_dir()?;
     let server_ts = project_root.join("server.ts");
@@ -145,6 +166,7 @@ fn start_dev_server(token: &str) -> Result<Child, std::io::Error> {
         return std::process::Command::new("npx")
             .args(["tsx", "server.ts"])
             .current_dir(&project_root)
+            .env("PORT", port.to_string())
             .env("TAURI_BUNDLED", "1")
             .env("IRIS_DESKTOP_TOKEN", token)
             .spawn();
@@ -176,25 +198,28 @@ fn main() {
     tauri::Builder::default()
         .manage(Arc::new(TerminalManager::new()))
         .setup(move |app| {
-            if check_server_running(SERVER_PORT) {
-                println!("[server] Already running on port {}", SERVER_PORT);
-                return Ok(());
-            }
-
-            println!("[server] Not detected on port {}, starting…", SERVER_PORT);
-
-            // Generate a per-launch secret in Rust and store it in Tauri managed
-            // state. The webview retrieves it via invoke("get_desktop_token") — no
-            // HTTP endpoint needed, so no other local process can obtain the token.
+            // Generate a per-launch secret and register it in Tauri managed state
+            // before launching the backend. The webview retrieves it via IPC.
             let token = Uuid::new_v4().to_string();
+            let port = match pick_server_port() {
+                Ok(port) => port,
+                Err(e) => {
+                    eprintln!("[server] Failed to choose a backend port: {}", e);
+                    return Ok(());
+                }
+            };
+
             app.manage(DesktopTokenState(token.clone()));
+            app.manage(AgentPortState(port));
+
+            println!("[server] Starting backend on port {}…", port);
 
             // ── Try bundled sidecar first ───────────────────────────
             let node = find_node_sidecar();
             let bundle = find_server_bundle(app);
 
             let started = if let (Some(node_path), Some(bundle_path)) = (node, bundle) {
-                match start_bundled_server(&node_path, &bundle_path, &token) {
+                match start_bundled_server(&node_path, &bundle_path, port, &token) {
                     Ok(child) => {
                         println!("[server] Started with PID: {}", child.id());
                         *server_for_setup.lock().unwrap() = Some(child);
@@ -212,7 +237,7 @@ fn main() {
 
             // ── Fallback: development-mode server ──────────────────
             if !started {
-                match start_dev_server(&token) {
+                match start_dev_server(port, &token) {
                     Ok(child) => {
                         println!("[server] Fallback started with PID: {}", child.id());
                         *server_for_setup.lock().unwrap() = Some(child);
@@ -232,7 +257,7 @@ fn main() {
             }
 
             // ── Wait for server to be ready (up to 15s) ────────────
-            if !wait_for_server(SERVER_PORT, 15_000) {
+            if !wait_for_server(port, 15_000) {
                 eprintln!("[server] Not ready after 15s — continuing anyway…");
             }
 
@@ -241,6 +266,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             greet,
             get_desktop_token,
+            get_agent_port,
             search::search_files,
             terminal::create_terminal,
             terminal::write_to_terminal,

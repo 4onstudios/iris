@@ -6,7 +6,7 @@ import {
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { isTauri } from "../library/tauri";
-import { resolveApiUrl, agentHeaders, initDesktopToken } from "../library/agentApi";
+import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import axios from "axios";
 import "../styles/Settings.css";
 
@@ -133,6 +133,7 @@ const persistApiKeys = (keys: Record<string, string>) => {
  */
 export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
+  await initDesktopConnection();
 
   const keys = loadApiKeys();
   // Send all known provider keys. Empty values tell the backend to unset
@@ -169,8 +170,8 @@ const Settings = ({
       setSettings(loaded);
       if (isTauri()) {
         setApiKeys(loadApiKeys());
-        // Ensure the desktop token is available before calling authenticated endpoints
-        initDesktopToken()
+        // Ensure the desktop connection details are available before calling authenticated endpoints
+        initDesktopConnection()
           .then(() => axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
           .then((res) => setBackendKeyStatus(res.data?.keys || {}))
           .catch(() => {});
@@ -419,8 +420,8 @@ const Settings = ({
     if (!isTauri()) return;
     setKeySyncStatus("saving");
     try {
-      // Ensure the desktop token is available before calling authenticated endpoints
-      await initDesktopToken();
+      // Ensure the desktop connection details are available before calling authenticated endpoints
+      await initDesktopConnection();
       // Send all known provider keys. Empty values tell the backend to unset
       // the corresponding env var so a cleared key is actually removed.
       const payload = Object.fromEntries(

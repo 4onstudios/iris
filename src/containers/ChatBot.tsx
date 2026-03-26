@@ -16,7 +16,7 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import { resolveApiUrl, agentHeaders } from "../library/agentApi";
+import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -780,7 +780,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           }));
         }
 
-        // In Tauri mode, use full URL because there's no proxy
+        if (isTauri()) {
+          await initDesktopConnection();
+        }
+
+        // In Tauri mode, use the desktop backend loopback URL because there's no proxy
         const apiUrl = resolveApiUrl("/api/agent/chat");
 
         // Streaming disabled for now - use standard axios request
