@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tauri::Manager;
 use uuid::Uuid;
 
 mod search;
