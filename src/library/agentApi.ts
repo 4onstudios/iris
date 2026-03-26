@@ -45,7 +45,7 @@ let _desktopToken: string | null = null;
 export const initDesktopToken = async (): Promise<void> => {
   if (_desktopToken) return; // already initialised
   try {
-    const { invoke } = await import("@tauri-apps/api");
+    const { invoke } = await import("@tauri-apps/api/tauri");
     const token = await invoke<string>("get_desktop_token");
     _desktopToken = typeof token === "string" && token.length > 0 ? token : null;
   } catch {

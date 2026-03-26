@@ -758,7 +758,8 @@ function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
     return res.status(403).json({ error: "Forbidden" });
   }
 
-  const provided = req.headers["x-desktop-token"];
+  const raw = req.headers["x-desktop-token"];
+  const provided = Array.isArray(raw) ? raw[0] : raw;
   if (!provided || provided !== token) {
     return res.status(403).json({ error: "Forbidden" });
   }

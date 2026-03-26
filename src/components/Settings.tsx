@@ -6,7 +6,7 @@ import {
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { isTauri } from "../library/tauri";
-import { resolveApiUrl, agentHeaders } from "../library/agentApi";
+import { resolveApiUrl, agentHeaders, initDesktopToken } from "../library/agentApi";
 import axios from "axios";
 import "../styles/Settings.css";
 
@@ -167,12 +167,14 @@ const Settings = ({
     if (isOpen) {
       const loaded = loadSettings();
       setSettings(loaded);
-      setApiKeys(loadApiKeys());
-      // Check which keys the backend already has
-      axios
-        .get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() })
-        .then((res) => setBackendKeyStatus(res.data?.keys || {}))
-        .catch(() => {});
+      if (isTauri()) {
+        setApiKeys(loadApiKeys());
+        // Ensure the desktop token is available before calling authenticated endpoints
+        initDesktopToken()
+          .then(() => axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
+          .then((res) => setBackendKeyStatus(res.data?.keys || {}))
+          .catch(() => {});
+      }
     }
   }, [isOpen]);
 
@@ -240,11 +242,17 @@ const Settings = ({
       label: "AI Agent",
       icon: <AiAgent width={16} height={16} />,
     },
-    {
-      id: "keys",
-      label: "API Keys",
-      icon: <Key width={16} height={16} />,
-    },
+    // API key management is desktop-only — keys are stored locally and synced
+    // to the bundled backend via Tauri IPC-authenticated requests.
+    ...(isTauri()
+      ? [
+          {
+            id: "keys",
+            label: "API Keys",
+            icon: <Key width={16} height={16} />,
+          },
+        ]
+      : []),
   ];
 
   const filteredSettings = {
@@ -408,8 +416,11 @@ const Settings = ({
   };
 
   const handleSyncKeys = async () => {
+    if (!isTauri()) return;
     setKeySyncStatus("saving");
     try {
+      // Ensure the desktop token is available before calling authenticated endpoints
+      await initDesktopToken();
       // Send all known provider keys. Empty values tell the backend to unset
       // the corresponding env var so a cleared key is actually removed.
       const payload = Object.fromEntries(
