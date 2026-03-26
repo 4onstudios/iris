@@ -90,7 +90,7 @@
     color: white;
     font-size: 58px;
     font-weight: 900;
-    font-family: "Gilroy";
+    font-family: var(--app-display-font-family);
     margin: 0;
 }
 .paymentSubtitle {
@@ -116,7 +116,7 @@
     color: white;
     font-size: 32px;
     font-weight: 900;
-    font-family: "Gilroy";
+    font-family: var(--app-display-font-family);
     margin: 0;
     text-align: center;
     margin-bottom: 16px;
@@ -144,7 +144,7 @@
 
 .planTitle {
     font-size: 24px;
-    font-family: "Gilroy";
+    font-family: var(--app-display-font-family);
     font-weight: 600;
     color: #fff;
     text-align: center;
@@ -160,7 +160,7 @@
     margin: 0;
     margin-top: 8px;
     font-size: 18px;
-    font-family: "Gilroy";
+    font-family: var(--app-display-font-family);
     text-align: center;
 }
 
@@ -195,7 +195,7 @@
     font-weight: 900;
     text-align: center;
     margin: 0;
-    font-family: "Gilroy";
+    font-family: var(--app-display-font-family);
     padding-bottom: 20px;
 }
 

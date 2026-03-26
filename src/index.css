@@ -3,6 +3,8 @@
 :root {
   --app-ui-zoom: 1;
   --app-editor-zoom: 1;
+  --app-ui-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --app-display-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --app-mono-font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   --app-ui-font-size: calc(16px * var(--app-ui-zoom));
   --app-ui-title-font-size: calc(11px * var(--app-ui-zoom));
@@ -21,7 +23,7 @@
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: var(--app-ui-font-family);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* Prevent WKWebView (Tauri desktop) from auto-scaling text sizes */
@@ -29,6 +31,22 @@ body {
   text-size-adjust: 100%;
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-family: var(--app-display-font-family);
 }
 
 code {

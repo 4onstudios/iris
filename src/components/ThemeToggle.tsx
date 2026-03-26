@@ -1,18 +1,32 @@
 import React from "react";
 import { useTheme } from "../contexts/ThemeContext";
+import { THEME_MODES } from "../library/theme";
 import "../styles/ThemeToggle.css";
 
 const ThemeToggle = () => {
   const { mode, toggleTheme } = useTheme();
+  const isLightMode =
+    mode === THEME_MODES.light || mode === THEME_MODES.quietLight;
 
   return (
     <button
       className="theme-toggle"
       onClick={toggleTheme}
-      title={`Switch to ${mode === "dark" ? "light" : "dark"} mode`}
+      title={`Switch to ${isLightMode ? "dark" : "light"} mode`}
       aria-label="Toggle theme"
     >
-      {mode === "dark" ? (
+      {isLightMode ? (
+        // Moon icon for switching to dark mode
+        <svg
+          className="theme-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+        >
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </svg>
+      ) : (
         // Sun icon for switching to light mode
         <svg
           className="theme-icon"
@@ -30,17 +44,6 @@ const ThemeToggle = () => {
           <line x1="21" y1="12" x2="23" y2="12" />
           <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
           <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-        </svg>
-      ) : (
-        // Moon icon for switching to dark mode
-        <svg
-          className="theme-icon"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
         </svg>
       )}
     </button>

@@ -5,6 +5,14 @@ import {
   APP_UI_ZOOM_CONFIG,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import {
+  DEFAULT_EDITOR_THEME,
+  EDITOR_THEME_OPTIONS,
+  EDITOR_THEME_STORAGE_KEY,
+  normalizeEditorTheme,
+} from "../library/editorTheme";
+import { useTheme } from "../contexts/ThemeContext";
+import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import axios from "axios";
@@ -15,6 +23,7 @@ const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
+  EDITOR_THEME: EDITOR_THEME_STORAGE_KEY,
 };
 
 // API key definitions
@@ -40,12 +49,39 @@ const API_KEY_PROVIDERS = [
 ];
 
 const API_KEYS_STORAGE_KEY = "settings.apiKeys";
+const COLOR_THEME_OPTIONS = [
+  {
+    value: THEME_MODES.dark,
+    label: "Dark",
+  },
+  {
+    value: THEME_MODES.githubDark,
+    label: "GitHub Dark",
+  },
+  {
+    value: THEME_MODES.oneDark,
+    label: "One Dark",
+  },
+  {
+    value: THEME_MODES.tokyoNight,
+    label: "Tokyo Night",
+  },
+  {
+    value: THEME_MODES.light,
+    label: "Light",
+  },
+  {
+    value: THEME_MODES.quietLight,
+    label: "Quiet Light",
+  },
+];
 
 // Default settings
 const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
+  editorTheme: DEFAULT_EDITOR_THEME,
 };
 
 // Settings storage
@@ -54,6 +90,7 @@ const loadSettings = () => {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
+    const editorTheme = localStorage.getItem(SETTINGS_KEYS.EDITOR_THEME);
 
     return {
       autoSave:
@@ -66,6 +103,7 @@ const loadSettings = () => {
         agentMaxSteps !== null
           ? parseInt(agentMaxSteps)
           : DEFAULT_SETTINGS.agentMaxSteps,
+      editorTheme: normalizeEditorTheme(editorTheme),
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -87,6 +125,7 @@ const saveSettings = (settings) => {
       SETTINGS_KEYS.AGENT_MAX_STEPS,
       settings.agentMaxSteps.toString(),
     );
+    localStorage.setItem(SETTINGS_KEYS.EDITOR_THEME, settings.editorTheme);
   } catch (err) {
     console.error("Error saving settings:", err);
   }
@@ -156,6 +195,7 @@ const Settings = ({
   onUiZoomChange,
   onEditorZoomChange,
 }) => {
+  const { mode, setMode } = useTheme();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
   const [searchQuery, setSearchQuery] = useState("");
@@ -180,6 +220,16 @@ const Settings = ({
   }, [isOpen]);
 
   const handleSettingChange = (key, value) => {
+    if (key === "colorTheme") {
+      setMode(value);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: { key, value, settings: { ...settings, colorTheme: value } },
+        }),
+      );
+      return;
+    }
+
     if (key === "uiZoom") {
       onUiZoomChange?.(value);
       window.dispatchEvent(
@@ -219,6 +269,7 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
+    setMode(THEME_MODES.dark);
     onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
     onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
     window.dispatchEvent(
@@ -226,6 +277,7 @@ const Settings = ({
         detail: {
           settings: {
             ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
             uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
             editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
           },
@@ -259,6 +311,15 @@ const Settings = ({
   const filteredSettings = {
     editor: [
       {
+        id: "colorTheme",
+        label: "Color Theme",
+        description:
+          "Choose the workbench color theme for the app, similar to VS Code's color theme picker.",
+        type: "select",
+        value: mode,
+        options: COLOR_THEME_OPTIONS,
+      },
+      {
         id: "uiZoom",
         label: "Window Zoom Level",
         description: `Adjust the overall app zoom level. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
@@ -280,6 +341,15 @@ const Settings = ({
         min: APP_EDITOR_ZOOM_CONFIG.min,
         max: APP_EDITOR_ZOOM_CONFIG.max,
         step: APP_EDITOR_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorTheme",
+        label: "Editor Color Theme",
+        description:
+          "Choose the editor color theme. By default it follows the selected app Color Theme, but you can override it here.",
+        type: "select",
+        value: settings.editorTheme,
+        options: EDITOR_THEME_OPTIONS,
       },
       {
         id: "autoSave",
@@ -400,6 +470,30 @@ const Settings = ({
                   ? "lvl"
                   : ""}
               </span>
+            </div>
+          </div>
+        );
+
+      case "select":
+        return (
+          <div key={setting.id} className="setting-item">
+            <div className="setting-info">
+              <label className="setting-label">{setting.label}</label>
+              <p className="setting-description">{setting.description}</p>
+            </div>
+            <div className="setting-input-group">
+              <select
+                value={setting.value}
+                onChange={(e) => handleSettingChange(setting.id, e.target.value)}
+                disabled={setting.disabled}
+                className="setting-select-input"
+              >
+                {setting.options.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         );

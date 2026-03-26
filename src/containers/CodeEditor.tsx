@@ -53,7 +53,15 @@ import {
 import { searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { lintKeymap } from "@codemirror/lint";
 import { tags as t } from "@lezer/highlight";
+import { oneDark } from "@codemirror/theme-one-dark";
 import type { DiffSessionHunk } from "../library/diffSession";
+import {
+  EDITOR_THEMES,
+  resolveEditorTheme,
+  getStoredEditorTheme,
+  normalizeEditorTheme,
+} from "../library/editorTheme";
+import { useTheme } from "../contexts/ThemeContext";
 
 // Language modes
 import { python } from "@codemirror/lang-python";
@@ -218,6 +226,264 @@ const customHighlightStyle = HighlightStyle.define([
   { tag: t.tagName, color: "var(--color-syntax-tag)" },
   { tag: t.attributeName, color: "var(--color-syntax-attribute)" },
 ]);
+
+const createStandaloneEditorTheme = ({
+  isDark,
+  background,
+  foreground,
+  gutterBackground,
+  gutterForeground,
+  gutterBorder,
+  activeLineGutter,
+  caret,
+  selection,
+  activeLine,
+  searchMatch,
+  searchMatchSelected,
+  matchingBracket,
+  matchingBracketOutline,
+  nonMatchingBracket,
+  keyword,
+  variable,
+  functionColor,
+  number,
+  operator,
+  comment,
+  string,
+  tag,
+  attribute,
+}) => [
+  EditorView.theme(
+    {
+      ".cm-gutters": {
+        backgroundColor: gutterBackground,
+        color: gutterForeground,
+        border: "none",
+        borderRight: `1px solid ${gutterBorder}`,
+        fontSize: "var(--app-code-font-size)",
+      },
+      ".cm-lineNumbers .cm-gutterElement": {
+        padding: "0 8px",
+        minWidth: "3ch",
+        textAlign: "right",
+        color: gutterForeground,
+        fontSize: "var(--app-code-font-size)",
+      },
+      ".cm-lineNumbers .cm-gutterElement[style*='visibility: hidden']": {
+        display: "none",
+      },
+      ".cm-activeLineGutter": {
+        backgroundColor: activeLineGutter,
+      },
+      "&": {
+        backgroundColor: background,
+        color: foreground,
+        height: "100%",
+      },
+      ".cm-content": {
+        caretColor: caret,
+        fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
+        fontSize: "var(--app-code-font-size)",
+        paddingBottom: "150px",
+      },
+      ".cm-cursor, .cm-dropCursor": {
+        borderLeftColor: caret,
+        borderLeftWidth: "2px",
+      },
+      "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection": {
+        backgroundColor: selection,
+      },
+      ".cm-activeLine": {
+        backgroundColor: activeLine,
+      },
+      ".cm-searchMatch": {
+        backgroundColor: searchMatch,
+        outline: `1px solid ${searchMatch}`,
+      },
+      ".cm-searchMatch.cm-searchMatch-selected": {
+        backgroundColor: searchMatchSelected,
+      },
+      ".cm-matchingBracket": {
+        backgroundColor: matchingBracket,
+        outline: `1px solid ${matchingBracketOutline}`,
+      },
+      ".cm-nonmatchingBracket": {
+        backgroundColor: nonMatchingBracket,
+      },
+      ".cm-scroller": {
+        fontFamily: "'Menlo', 'Monaco', 'Courier New', monospace",
+        fontSize: "var(--app-code-font-size)",
+        lineHeight: "1.5",
+        paddingBottom: "300px",
+      },
+    },
+    { dark: isDark },
+  ),
+  syntaxHighlighting(
+    HighlightStyle.define([
+      { tag: t.keyword, color: keyword },
+      {
+        tag: [t.name, t.deleted, t.character, t.propertyName, t.macroName],
+        color: variable,
+      },
+      {
+        tag: [t.function(t.variableName), t.labelName],
+        color: functionColor,
+      },
+      {
+        tag: [t.color, t.constant(t.name), t.standard(t.name)],
+        color: variable,
+      },
+      {
+        tag: [t.definition(t.name), t.separator],
+        color: variable,
+      },
+      {
+        tag: [
+          t.typeName,
+          t.className,
+          t.number,
+          t.changed,
+          t.annotation,
+          t.modifier,
+          t.self,
+          t.namespace,
+        ],
+        color: number,
+      },
+      {
+        tag: [
+          t.operator,
+          t.operatorKeyword,
+          t.url,
+          t.escape,
+          t.regexp,
+          t.link,
+          t.special(t.string),
+        ],
+        color: operator,
+      },
+      { tag: [t.meta, t.comment], color: comment },
+      { tag: t.strong, fontWeight: "bold" },
+      { tag: t.emphasis, fontStyle: "italic" },
+      { tag: t.strikethrough, textDecoration: "line-through" },
+      { tag: t.link, color: keyword, textDecoration: "underline" },
+      { tag: t.heading, fontWeight: "bold", color: keyword },
+      {
+        tag: [t.atom, t.bool, t.special(t.variableName)],
+        color: number,
+      },
+      {
+        tag: [t.processingInstruction, t.string, t.inserted],
+        color: string,
+      },
+      { tag: t.invalid, color: "#ff4d4f" },
+      { tag: t.tagName, color: tag },
+      { tag: t.attributeName, color: attribute },
+    ]),
+  ),
+];
+
+const githubDarkEditorTheme = createStandaloneEditorTheme({
+  isDark: true,
+  background: "#0d1117",
+  foreground: "#e6edf3",
+  gutterBackground: "#161b22",
+  gutterForeground: "#6e7681",
+  gutterBorder: "#30363d",
+  activeLineGutter: "#21262d",
+  caret: "#e6edf3",
+  selection: "rgba(56, 139, 253, 0.28)",
+  activeLine: "rgba(110, 118, 129, 0.12)",
+  searchMatch: "rgba(210, 153, 34, 0.22)",
+  searchMatchSelected: "rgba(47, 129, 247, 0.28)",
+  matchingBracket: "rgba(88, 166, 255, 0.16)",
+  matchingBracketOutline: "rgba(88, 166, 255, 0.36)",
+  nonMatchingBracket: "rgba(255, 123, 114, 0.2)",
+  keyword: "#ff7b72",
+  variable: "#ffa657",
+  functionColor: "#d2a8ff",
+  number: "#79c0ff",
+  operator: "#e6edf3",
+  comment: "#8b949e",
+  string: "#a5d6ff",
+  tag: "#7ee787",
+  attribute: "#d2a8ff",
+});
+
+const tokyoNightEditorTheme = createStandaloneEditorTheme({
+  isDark: true,
+  background: "#1a1b26",
+  foreground: "#c0caf5",
+  gutterBackground: "#16161e",
+  gutterForeground: "#565f89",
+  gutterBorder: "#2f3549",
+  activeLineGutter: "#24283b",
+  caret: "#c0caf5",
+  selection: "rgba(122, 162, 247, 0.28)",
+  activeLine: "rgba(65, 72, 104, 0.2)",
+  searchMatch: "rgba(224, 175, 104, 0.22)",
+  searchMatchSelected: "rgba(125, 207, 255, 0.24)",
+  matchingBracket: "rgba(122, 162, 247, 0.18)",
+  matchingBracketOutline: "rgba(122, 162, 247, 0.4)",
+  nonMatchingBracket: "rgba(247, 118, 142, 0.22)",
+  keyword: "#bb9af7",
+  variable: "#f7768e",
+  functionColor: "#7aa2f7",
+  number: "#ff9e64",
+  operator: "#c0caf5",
+  comment: "#565f89",
+  string: "#9ece6a",
+  tag: "#7dcfff",
+  attribute: "#e0af68",
+});
+
+const quietLightEditorTheme = createStandaloneEditorTheme({
+  isDark: false,
+  background: "#fafaf7",
+  foreground: "#1f2937",
+  gutterBackground: "#f1efea",
+  gutterForeground: "#6b7280",
+  gutterBorder: "#d6d3d1",
+  activeLineGutter: "#e7e2da",
+  caret: "#1f2937",
+  selection: "rgba(37, 99, 235, 0.18)",
+  activeLine: "rgba(37, 99, 235, 0.06)",
+  searchMatch: "rgba(217, 119, 6, 0.18)",
+  searchMatchSelected: "rgba(37, 99, 235, 0.22)",
+  matchingBracket: "rgba(37, 99, 235, 0.12)",
+  matchingBracketOutline: "rgba(37, 99, 235, 0.28)",
+  nonMatchingBracket: "rgba(220, 38, 38, 0.16)",
+  keyword: "#7c3aed",
+  variable: "#be123c",
+  functionColor: "#1d4ed8",
+  number: "#b45309",
+  operator: "#1f2937",
+  comment: "#6b7280",
+  string: "#047857",
+  tag: "#1d4ed8",
+  attribute: "#b45309",
+});
+
+const getEditorThemeExtension = (themeId) => {
+  if (themeId === EDITOR_THEMES.oneDark) {
+    return oneDark;
+  }
+
+  if (themeId === EDITOR_THEMES.githubDark) {
+    return githubDarkEditorTheme;
+  }
+
+  if (themeId === EDITOR_THEMES.tokyoNight) {
+    return tokyoNightEditorTheme;
+  }
+
+  if (themeId === EDITOR_THEMES.quietLight) {
+    return quietLightEditorTheme;
+  }
+
+  return [customTheme, syntaxHighlighting(customHighlightStyle)];
+};
 
 const htmlTags = [
   "div",
@@ -1069,11 +1335,16 @@ const CodeEditor = ({
   previewRevealState = {},
   onRevealPreviewContext = (_blockId, _direction) => {},
 }) => {
+  const { mode: appThemeMode } = useTheme();
+  const [editorThemeId, setEditorThemeId] = useState(() =>
+    getStoredEditorTheme(),
+  );
   const [alertMessage, setAlertMessage] = useState("");
   const editorRef = useRef(null);
   const editorViewRef = useRef(null);
   const languageCompartment = useRef(new Compartment());
   const completionCompartment = useRef(new Compartment());
+  const editorThemeCompartment = useRef(new Compartment());
   const highlightTimeoutRef = useRef(null); // Track highlight removal timeout to prevent conflicts
   const currentFileRef = useRef(null); // Track current file to avoid stale closures in event handlers
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
@@ -1277,6 +1548,10 @@ const CodeEditor = ({
     // Get language mode
     const langMode = language.mode ? language.mode() : [];
     const completionExtension = getAutocompletionExtension(language.value);
+    const editorTheme = resolveEditorTheme(
+      getStoredEditorTheme(),
+      document.documentElement.getAttribute("data-theme"),
+    );
 
     console.log(
       "Initializing editor with language:",
@@ -1416,7 +1691,9 @@ const CodeEditor = ({
           ...lintKeymap,
           indentWithTab,
         ]),
-        customTheme,
+        editorThemeCompartment.current.of(
+          getEditorThemeExtension(editorTheme),
+        ),
         languageCompartment.current.of(langMode),
         updateListener,
         EditorView.lineWrapping,
@@ -1439,6 +1716,51 @@ const CodeEditor = ({
       view.destroy();
     };
   }, []); // Only run on mount
+
+  useEffect(() => {
+    const handleSettingsChanged = (event) => {
+      const changedThemeId =
+        event?.detail?.key === "editorTheme"
+          ? normalizeEditorTheme(event.detail.value)
+          : getStoredEditorTheme();
+
+      setEditorThemeId(changedThemeId);
+
+      if (!editorViewRef.current) {
+        return;
+      }
+
+      editorViewRef.current.dispatch({
+        effects: editorThemeCompartment.current.reconfigure(
+          getEditorThemeExtension(
+            resolveEditorTheme(changedThemeId, appThemeMode),
+          ),
+        ),
+      });
+    };
+
+    window.addEventListener("settingsChanged", handleSettingsChanged);
+
+    return () => {
+      window.removeEventListener("settingsChanged", handleSettingsChanged);
+    };
+  }, [appThemeMode]);
+
+  useEffect(() => {
+    if (!editorViewRef.current) {
+      return;
+    }
+
+    if (editorThemeId !== EDITOR_THEMES.appTheme) {
+      return;
+    }
+
+    editorViewRef.current.dispatch({
+      effects: editorThemeCompartment.current.reconfigure(
+        getEditorThemeExtension(resolveEditorTheme(editorThemeId, appThemeMode)),
+      ),
+    });
+  }, [appThemeMode, editorThemeId]);
 
   // Update editor content when switching files or when code changes externally
   useEffect(() => {
@@ -1697,6 +2019,7 @@ const CodeEditor = ({
               className={["codeEditor cm6-editor", isRateLimited && "blocked"]
                 .filter(Boolean)
                 .join(" ")}
+              data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)}
               style={{ height: "100%", width: "100%" }}
             />
           </div>

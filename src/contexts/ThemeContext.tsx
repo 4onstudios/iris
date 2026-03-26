@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { getCSSVariables } from "../library/theme";
+import {
+  DEFAULT_THEME_MODE,
+  getCSSVariables,
+  normalizeThemeMode,
+  THEME_MODES,
+} from "../library/theme";
 
 const ThemeContext = createContext<any>(null);
 
@@ -15,17 +20,17 @@ export const ThemeProvider = ({ children }) => {
   const [mode, setMode] = useState(() => {
     // Check localStorage first
     const saved = localStorage.getItem("iris-theme-mode");
-    if (saved) return saved;
+    if (saved) return normalizeThemeMode(saved);
 
     // Check system preference
     if (
       window.matchMedia &&
       window.matchMedia("(prefers-color-scheme: dark)").matches
     ) {
-      return "dark";
+      return THEME_MODES.dark;
     }
 
-    return "dark"; // Default to dark mode for professional IDE
+    return DEFAULT_THEME_MODE; // Default to dark mode for professional IDE
   });
 
   // Apply theme to document root
@@ -41,7 +46,9 @@ export const ThemeProvider = ({ children }) => {
   }, [mode]);
 
   const toggleTheme = () => {
-    setMode((prevMode) => (prevMode === "dark" ? "light" : "dark"));
+    setMode((prevMode) =>
+      prevMode === THEME_MODES.light ? THEME_MODES.dark : THEME_MODES.light,
+    );
   };
 
   return (

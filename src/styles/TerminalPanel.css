@@ -2,11 +2,11 @@
 .terminal-panel {
   display: flex;
   flex-direction: column;
-  background: var(--terminal-bg);
-  color: var(--terminal-text);
+  background: var(--terminal-bg, var(--color-bg-primary));
+  color: var(--terminal-text, var(--color-text-primary));
   font-family: var(--app-mono-font-family);
   font-size: var(--app-code-font-size);
-  border-top: 1px solid var(--terminal-border);
+  border-top: 1px solid var(--terminal-border, var(--color-border));
   height: 100%;
   overflow: hidden;
 }
@@ -16,8 +16,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: var(--terminal-header-bg);
-  border-bottom: 1px solid var(--terminal-border);
+  background: var(--terminal-header-bg, var(--color-bg-secondary));
+  border-bottom: 1px solid var(--terminal-border, var(--color-border));
   height: 35px;
   flex-shrink: 0;
 }
@@ -207,7 +207,7 @@
   overflow: hidden;
   min-height: 0;
   /* Match xterm canvas background before it paints — VS Code approach */
-  background: var(--terminal-bg);
+  background: var(--terminal-bg, var(--color-bg-primary));
 }
 
 /* Let the container div hold the background; xterm viewport sits on top */
@@ -221,46 +221,6 @@
   height: 16px;
   background: var(--terminal-cursor);
   animation: blink 1s step-start infinite;
-}
-
-/* Dark theme variables */
-[data-theme="dark"] {
-  --terminal-bg: #1e1e1e;
-  --terminal-header-bg: #252526;
-  --terminal-text: #cccccc;
-  --terminal-tab-text: #999999;
-  --terminal-tab-hover: #2d2d30;
-  --terminal-border: #3e3e42;
-  --terminal-command: #4ec9b0;
-  --terminal-error: #f48771;
-  --terminal-success: #89d185;
-  --terminal-system: #c586c0;
-  --terminal-prompt: #569cd6;
-  --terminal-cursor: #cccccc;
-  --terminal-placeholder: #666666;
-  --terminal-scrollbar: #424242;
-  --terminal-scrollbar-hover: #4e4e4e;
-  --terminal-selection: rgba(51, 153, 255, 0.3);
-}
-
-/* Light theme variables */
-[data-theme="light"] {
-  --terminal-bg: #f3f3f3;
-  --terminal-header-bg: #ebebeb;
-  --terminal-text: #1e1e1e;
-  --terminal-tab-text: #5a5a5a;
-  --terminal-tab-hover: #e0e0e0;
-  --terminal-border: #d0d0d0;
-  --terminal-command: #0070c1;
-  --terminal-error: #cd3131;
-  --terminal-success: #16825d;
-  --terminal-system: #af00db;
-  --terminal-prompt: #0451a5;
-  --terminal-cursor: #1e1e1e;
-  --terminal-placeholder: #999999;
-  --terminal-scrollbar: #d0d0d0;
-  --terminal-scrollbar-hover: #b0b0b0;
-  --terminal-selection: rgba(173, 214, 255, 0.5);
 }
 
 /* Workspace Error State */

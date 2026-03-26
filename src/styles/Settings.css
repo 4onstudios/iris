@@ -340,6 +340,27 @@
   cursor: not-allowed;
 }
 
+.setting-select-input {
+  min-width: 200px;
+  padding: 8px 12px;
+  background: var(--color-bg-tertiary);
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-primary);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 0.2s;
+}
+
+.setting-select-input:focus {
+  border-color: var(--color-primary);
+}
+
+.setting-select-input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .setting-unit {
   font-size: 13px;
   color: var(--color-text-secondary);

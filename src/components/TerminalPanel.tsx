@@ -24,51 +24,71 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
-// Resolve xterm theme from the active app theme.
-const getXtermTheme = (mode = document.documentElement.getAttribute("data-theme") || "dark") => {
-  const isDark = mode !== "light";
-  return isDark ? {
-    background: "#1e1e1e",
-    foreground: "#d4d4d4",
-    cursor: "#ffffff",
-    selectionBackground: "#264f78",
-    black: "#000000",
-    red: "#cd3131",
-    green: "#0dbc79",
-    yellow: "#e5e510",
-    blue: "#2472c8",
-    magenta: "#bc3fbc",
-    cyan: "#11a8cd",
-    white: "#e5e5e5",
-    brightBlack: "#666666",
-    brightRed: "#f14c4c",
-    brightGreen: "#23d18b",
-    brightYellow: "#f5f543",
-    brightBlue: "#3b8eea",
-    brightMagenta: "#d670d6",
-    brightCyan: "#29b8db",
-    brightWhite: "#e5e5e5",
-  } : {
-    background: "#f3f3f3",
-    foreground: "#1e1e1e",
-    cursor: "#1e1e1e",
-    selectionBackground: "rgba(173, 214, 255, 0.5)",
-    black: "#000000",
-    red: "#cd3131",
-    green: "#16825d",
-    yellow: "#795e26",
-    blue: "#0451a5",
-    magenta: "#af00db",
-    cyan: "#0070c1",
-    white: "#555555",
-    brightBlack: "#666666",
-    brightRed: "#cd3131",
-    brightGreen: "#16825d",
-    brightYellow: "#795e26",
-    brightBlue: "#0451a5",
-    brightMagenta: "#af00db",
-    brightCyan: "#0070c1",
-    brightWhite: "#000000",
+const readCssVariable = (styles, name, fallback) => {
+  const value = styles.getPropertyValue(name).trim();
+  return value || fallback;
+};
+
+// Resolve xterm theme from the active app theme tokens.
+const getXtermTheme = () => {
+  const rootStyles = window.getComputedStyle(document.documentElement);
+  return {
+    background: readCssVariable(rootStyles, "--terminal-bg", "#1e1e1e"),
+    foreground: readCssVariable(rootStyles, "--terminal-text", "#d4d4d4"),
+    cursor: readCssVariable(rootStyles, "--terminal-cursor", "#ffffff"),
+    selectionBackground: readCssVariable(
+      rootStyles,
+      "--terminal-selection",
+      "rgba(38, 79, 120, 0.65)",
+    ),
+    black: readCssVariable(rootStyles, "--terminal-ansi-black", "#000000"),
+    red: readCssVariable(rootStyles, "--terminal-ansi-red", "#cd3131"),
+    green: readCssVariable(rootStyles, "--terminal-ansi-green", "#0dbc79"),
+    yellow: readCssVariable(rootStyles, "--terminal-ansi-yellow", "#e5e510"),
+    blue: readCssVariable(rootStyles, "--terminal-ansi-blue", "#2472c8"),
+    magenta: readCssVariable(rootStyles, "--terminal-ansi-magenta", "#bc3fbc"),
+    cyan: readCssVariable(rootStyles, "--terminal-ansi-cyan", "#11a8cd"),
+    white: readCssVariable(rootStyles, "--terminal-ansi-white", "#e5e5e5"),
+    brightBlack: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-black",
+      "#666666",
+    ),
+    brightRed: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-red",
+      "#f14c4c",
+    ),
+    brightGreen: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-green",
+      "#23d18b",
+    ),
+    brightYellow: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-yellow",
+      "#f5f543",
+    ),
+    brightBlue: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-blue",
+      "#3b8eea",
+    ),
+    brightMagenta: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-magenta",
+      "#d670d6",
+    ),
+    brightCyan: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-cyan",
+      "#29b8db",
+    ),
+    brightWhite: readCssVariable(
+      rootStyles,
+      "--terminal-ansi-bright-white",
+      "#e5e5e5",
+    ),
   };
 };
 
@@ -655,7 +675,7 @@ const TerminalPanel = forwardRef<any, any>(
       cursorBlink: true,
       fontSize: getTerminalFontSize(),
       fontFamily: getTerminalFontFamily(),
-      theme: getXtermTheme(themeMode),
+      theme: getXtermTheme(),
       allowProposedApi: true,
     });
 
@@ -846,7 +866,7 @@ const TerminalPanel = forwardRef<any, any>(
   // Update xterm theme when the user switches themes while the terminal is open.
   useEffect(() => {
     if (xtermRef.current) {
-      xtermRef.current.options.theme = getXtermTheme(themeMode);
+      xtermRef.current.options.theme = getXtermTheme();
       requestAnimationFrame(() => {
         if (!xtermRef.current) {
           return;
