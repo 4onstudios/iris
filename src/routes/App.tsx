@@ -173,10 +173,16 @@ const App = (props) => {
       prev.filter((tab) => !tab.path?.startsWith("diff://")),
     );
 
-    // Sync locally-stored API keys to the backend on app start
-    import("../components/Settings").then((mod) => {
-      mod.syncApiKeysToBackend?.();
-    });
+    // Sync locally-stored API keys to the backend on app start.
+    // Only runs in Tauri desktop builds. The token must be fetched first so
+    // that the subsequent POST /api/agent/keys carries the auth header.
+    if (isTauri()) {
+      import("../library/agentApi")
+        .then(({ initDesktopToken }) => initDesktopToken())
+        .then(() => import("../components/Settings"))
+        .then((mod) => { mod.syncApiKeysToBackend?.(); })
+        .catch((err) => { console.warn("[startup] Failed to sync API keys:", err); });
+    }
   }, []);
 
   useEffect(() => {

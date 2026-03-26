@@ -6,7 +6,7 @@ import {
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { isTauri } from "../library/tauri";
-import { resolveApiUrl as resolveAgentApiUrl, agentHeaders } from "../library/agentApi";
+import { resolveApiUrl, agentHeaders } from "../library/agentApi";
 import axios from "axios";
 import "../styles/Settings.css";
 
@@ -111,8 +111,6 @@ export const updateSetting = (key, value) => {
 };
 
 // ── API Key helpers ─────────────────────────────────────────────────
-const resolveApiUrl = resolveAgentApiUrl;
-
 const loadApiKeys = (): Record<string, string> => {
   try {
     const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
@@ -126,8 +124,16 @@ const persistApiKeys = (keys: Record<string, string>) => {
   localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
 };
 
-/** Push saved keys to the backend so process.env gets updated. */
+/**
+ * Push saved keys to the backend so process.env gets updated.
+ *
+ * This MUST only run in Tauri desktop contexts. In a web deployment the
+ * backend is a shared process: posting browser-local keys to /api/agent/keys
+ * would mutate process.env for all users, which is a security risk.
+ */
 export const syncApiKeysToBackend = async () => {
+  if (!isTauri()) return;
+
   const keys = loadApiKeys();
   const nonEmpty = Object.fromEntries(
     Object.entries(keys).filter(([, v]) => v && v.length > 0),
@@ -422,11 +428,6 @@ const Settings = ({
     setKeyVisibility((prev) => ({ ...prev, [keyId]: !prev[keyId] }));
   };
 
-  const maskKey = (key: string) => {
-    if (!key || key.length < 8) return key ? "\u2022".repeat(key.length) : "";
-    return key.slice(0, 4) + "\u2022".repeat(Math.min(key.length - 8, 20)) + key.slice(-4);
-  };
-
   return (
     <div className="settings-overlay" onClick={onClose}>
       <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
@@ -521,27 +522,13 @@ const Settings = ({
                         <div className="api-key-input-group">
                           <input
                             type={isVisible ? "text" : "password"}
-                            value={
-                              isVisible ? currentValue : maskKey(currentValue)
-                            }
+                            value={currentValue}
                             placeholder={provider.placeholder}
                             onChange={(e) =>
                               handleApiKeyChange(provider.id, e.target.value)
                             }
-                            onFocus={() =>
-                              setKeyVisibility((prev) => ({
-                                ...prev,
-                                [provider.id]: true,
-                              }))
-                            }
-                            onBlur={() =>
-                              setKeyVisibility((prev) => ({
-                                ...prev,
-                                [provider.id]: false,
-                              }))
-                            }
                             className="setting-text-input"
-                            autoComplete="off"
+                            autoComplete="current-password"
                             spellCheck={false}
                           />
                           <button
