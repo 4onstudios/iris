@@ -17,7 +17,7 @@ try {
     entryPoints: ["server.ts"],
     bundle: true,
     platform: "node",
-    target: "node22",
+    target: "node18",
     outfile: OUTFILE,
     format: "cjs",
     minify: true,
