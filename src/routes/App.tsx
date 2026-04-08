@@ -80,7 +80,13 @@ const LazyObservabilityDashboard = lazy(
 const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
 
-const App = (props) => {
+type AppTab = {
+  path: string;
+  handle?: any;
+  [key: string]: any;
+};
+
+const App = (props: any) => {
   const [state, setState] = useState({
     language: DEFAULT_LANGUAGE,
     code: ["# Paste your code here"],
@@ -95,16 +101,16 @@ const App = (props) => {
   });
 
   const [persistedData] = useState(() => loadOpenTabs());
-  const [openTabs, setOpenTabs] = useState([]);
-  const [activeTab, setActiveTab] = useState(null);
-  const [fileContents, setFileContents] = useState({});
-  const [fileHandles, setFileHandles] = useState({});
+  const [openTabs, setOpenTabs] = useState<AppTab[]>([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [fileContents, setFileContents] = useState<Record<string, string>>({});
+  const [fileHandles, setFileHandles] = useState<Record<string, any>>({});
   const activeSplitDragCleanupRef = useRef(null);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
-  const [currentFile, setCurrentFile] = useState(null);
-  const [cursorInfo, setCursorInfo] = useState(null);
+  const [currentFile, setCurrentFile] = useState<any>(null);
+  const [cursorInfo, setCursorInfo] = useState<any>(null);
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
@@ -119,19 +125,21 @@ const App = (props) => {
   const [editorZoom, setEditorZoom] = useState(() =>
     getStoredEditorZoomLevel(),
   );
-  const terminalRef = useRef(null);
-  const diffSessionVersionRef = useRef({});
+  const terminalRef = useRef<any>(null);
+  const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Split editor state
   const [isSplitView, setIsSplitView] = useState(false);
-  const [rightPaneTabs, setRightPaneTabs] = useState([]);
-  const [rightPaneActiveTab, setRightPaneActiveTab] = useState(null);
+  const [rightPaneTabs, setRightPaneTabs] = useState<AppTab[]>([]);
+  const [rightPaneActiveTab, setRightPaneActiveTab] = useState<string | null>(
+    null,
+  );
   const [rightPaneState, setRightPaneState] = useState({
     language: DEFAULT_LANGUAGE,
     code: [""],
     diffs: [],
   });
-  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
+  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState<any>(null);
   const [focusedPane, setFocusedPane] = useState("left");
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [splitRatioAccessibilityBounds, setSplitRatioAccessibilityBounds] =
@@ -139,24 +147,30 @@ const App = (props) => {
   const rightPaneIsSwitchingRef = useRef(false);
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
-  const rightPaneTabsRef = useRef([]);
-  const splitContainerRef = useRef(null);
-  const splitDragBoundsRef = useRef(null);
+  const rightPaneTabsRef = useRef<AppTab[]>([]);
+  const splitContainerRef = useRef<any>(null);
+  const splitDragBoundsRef = useRef<any>(null);
 
   // Diff tabs state - stores diff data for each diff tab
-  const [diffTabs, setDiffTabs] = useState({});
-  const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
-  const [diffRevealState, setDiffRevealState] = useState({});
-  const [activeDiffHunkIds, setActiveDiffHunkIds] = useState({});
+  const [diffTabs, setDiffTabs] = useState<Record<string, any>>({});
+  const [diffStatus, setDiffStatus] = useState<Record<string, any>>({}); // Track accepted status
+  const [diffRevealState, setDiffRevealState] = useState<Record<string, any>>({});
+  const [activeDiffHunkIds, setActiveDiffHunkIds] = useState<
+    Record<string, string | undefined>
+  >({});
 
   // Track original file contents
-  const [originalContents, setOriginalContents] = useState({});
+  const [originalContents, setOriginalContents] = useState<Record<string, any>>(
+    {},
+  );
 
   // Track when to emit FILE_LOADED after content is rendered (avoids race conditions)
-  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState(null);
+  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState<
+    string | null
+  >(null);
 
   // Track current diff data for active file
-  const [currentDiffData, setCurrentDiffData] = useState(null);
+  const [currentDiffData, setCurrentDiffData] = useState<any>(null);
 
   // VS Code style: Diffs are session-only, no persistence
   // Clear diff state on app load for clean slate
@@ -225,15 +239,15 @@ const App = (props) => {
   const { parseFile, getCodeSummary } = useKnowledgeGraph();
 
   // Ref to track current file content without triggering re-renders
-  const fileContentsRef = useRef(fileContents);
-  const originalContentsRef = useRef(originalContents);
-  const saveTimeoutRef = useRef(null);
-  const currentFileRef = useRef(currentFile);
-  const activeTabRef = useRef(activeTab);
+  const fileContentsRef = useRef<Record<string, string>>(fileContents);
+  const originalContentsRef = useRef<Record<string, any>>(originalContents);
+  const saveTimeoutRef = useRef<any>(null);
+  const currentFileRef = useRef<any>(currentFile);
+  const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
-  const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
-  const savingInProgressRef = useRef({}); // Track files currently being saved
-  const fileWatcherIntervalRef = useRef(null); // File system watcher interval
+  const lastSaveRef = useRef<Record<string, number>>({}); // Track last save time per file to prevent duplicates
+  const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
+  const fileWatcherIntervalRef = useRef<NodeJS.Timeout | null>(null); // File system watcher interval
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -603,7 +617,7 @@ const App = (props) => {
       const activeToSave = activeTab?.startsWith("diff://")
         ? regularTabs[regularTabs.length - 1].path
         : activeTab;
-      saveOpenTabs(regularTabs, activeToSave);
+      saveOpenTabs(regularTabs as any, activeToSave);
     }
   }, [openTabs, activeTab]);
 
@@ -3390,13 +3404,9 @@ const App = (props) => {
                     diffTabs[activeTab] ? (
                       <DiffViewer
                         filePath={diffTabs[activeTab].filePath}
-                        diffContent={diffTabs[activeTab].diffContent}
                         originalContent={diffTabs[activeTab].originalContent}
                         modifiedContent={diffTabs[activeTab].modifiedContent}
                         hunks={diffTabs[activeTab].session?.hunks || []}
-                        revealState={
-                          diffRevealState[diffTabs[activeTab].filePath] || {}
-                        }
                         activeHunkId={
                           activeDiffHunkIds[diffTabs[activeTab].filePath]
                         }
@@ -3404,13 +3414,6 @@ const App = (props) => {
                           handleSelectDiffHunk(
                             diffTabs[activeTab].filePath,
                             hunkId,
-                          )
-                        }
-                        onRevealContext={(blockId, direction) =>
-                          handleRevealDiffContext(
-                            diffTabs[activeTab].filePath,
-                            blockId,
-                            direction,
                           )
                         }
                         onAccept={() =>
@@ -3434,9 +3437,6 @@ const App = (props) => {
                             "reject",
                             sessionVersion,
                           )
-                        }
-                        onClose={() =>
-                          handleCloseDiffTab(diffTabs[activeTab].filePath)
                         }
                         readOnly={false}
                         isAccepted={

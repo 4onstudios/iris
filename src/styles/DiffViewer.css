@@ -69,6 +69,34 @@
   padding-bottom: 80px;
 }
 
+.diff-viewer-content.monaco-diff-content {
+  padding-bottom: 0;
+}
+
+.monaco-diff-content .monaco-editor,
+.monaco-diff-content .overflow-guard,
+.monaco-diff-content .monaco-diff-editor {
+  height: 100% !important;
+}
+
+.monaco-diff-hunk-range {
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+}
+
+.monaco-diff-hunk-active {
+  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-primary) 80%, white 20%);
+}
+
+.monaco-diff-hunk-range-original {
+  background: color-mix(in srgb, var(--color-status-error) 10%, transparent);
+}
+
+.monaco-diff-hunk-active-original {
+  background: color-mix(in srgb, var(--color-status-error) 18%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-status-error) 76%, white 24%);
+}
+
 /* ── Floating toolbar pill — pinned to bottom-right, VS Code style ── */
 .diff-viewer {
   position: relative;
@@ -98,11 +126,11 @@
   align-items: center;
   gap: 2px;
   padding: 3px 8px;
-  background: rgba(30, 32, 36, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--color-bg-secondary) 92%, transparent);
+  border: 1px solid var(--color-border-light);
   border-radius: 8px;
   backdrop-filter: blur(6px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 4px 14px var(--color-shadow);
 }
 
 .diff-float-badge {
@@ -126,7 +154,7 @@
 }
 
 .diff-float-nav-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: color-mix(in srgb, var(--color-bg-hover) 82%, transparent);
   color: var(--color-text-primary);
 }
 
@@ -156,13 +184,13 @@
 }
 
 .diff-float-mode-btn:hover {
-  background: rgba(255, 255, 255, 0.07);
+  background: color-mix(in srgb, var(--color-bg-hover) 78%, transparent);
   color: var(--color-text-primary);
 }
 
 .diff-float-mode-btn.active {
-  background: #4f7fd6;
-  color: #ffffff;
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
 .diff-float-actions {
@@ -184,22 +212,22 @@
 }
 
 .diff-float-btn.accept {
-  background: #4f7fd6;
-  color: #ffffff;
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
 }
 
 .diff-float-btn.accept:hover {
-  background: #5f90ea;
+  background: var(--color-button-primary-hover);
 }
 
 .diff-float-btn.reject {
   background: transparent;
-  color: rgba(255, 255, 255, 0.75);
+  color: var(--color-text-secondary);
 }
 
 .diff-float-btn.reject:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: color-mix(in srgb, var(--color-bg-hover) 82%, transparent);
+  color: var(--color-text-primary);
 }
 
 .diff-float-accepted {

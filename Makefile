@@ -11,7 +11,7 @@ dev:
 desktop:
 	@lsof -ti:3000 -ti:8080 | xargs kill -9 2>/dev/null || true
 	@sleep 1
-	npm start & npm run tauri:dev
+	npm run tauri:dev
 
 agent-service:
 	@lsof -ti:8080 | xargs kill -9 2>/dev/null || true

@@ -26,8 +26,36 @@
 .cm6-editor {
   height: 100%;
   width: 100%;
+  position: relative;
   font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
   font-size: var(--app-code-font-size);
+}
+
+.cm6-editor::before,
+.cm6-editor::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 8;
+}
+
+.cm6-editor::before {
+  width: 1px;
+  background: color-mix(in srgb, var(--color-border-light) 88%, transparent);
+  opacity: 0.9;
+}
+
+.cm6-editor::after {
+  width: 24px;
+  background: linear-gradient(
+    to left,
+    color-mix(in srgb, var(--color-shadow) 28%, transparent) 0%,
+    color-mix(in srgb, var(--color-shadow) 14%, transparent) 38%,
+    transparent 100%
+  );
 }
 
 .cm6-editor .cm-editor {
@@ -38,6 +66,22 @@
 .cm6-editor .cm-scroller {
   overflow: auto;
   font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+}
+
+.monaco-editor-host .monaco-editor,
+.monaco-editor-host .overflow-guard {
+  height: 100% !important;
+}
+
+.monaco-inline-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.monaco-inline-overlay .cm-inline-diff-widget {
+  pointer-events: auto;
 }
 
 /* Integration with existing styles */

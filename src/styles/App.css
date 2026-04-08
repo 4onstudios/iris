@@ -1,3 +1,5 @@
+@import "./DiffViewer.css";
+
 .app {
   position: absolute;
   display: flex;
