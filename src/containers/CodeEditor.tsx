@@ -137,6 +137,7 @@ const createInlineWidget = (hunk, isActive, onAccept, onReject, onOpenDiff) => {
     openDiffButton.className = "cm-inline-diff-button icon";
     openDiffButton.textContent = "+";
     openDiffButton.title = "Open full diff";
+    openDiffButton.setAttribute("aria-label", "Open full diff");
     openDiffButton.onclick = (event) => {
       event.preventDefault();
       event.stopPropagation();
