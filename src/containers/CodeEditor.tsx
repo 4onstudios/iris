@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import MonacoEditor, { useMonaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import type { DiffSessionHunk } from "../library/diffSession";
 import {
@@ -13,7 +14,55 @@ import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
 import { CheckMark } from "../components/icons";
-import "../styles/CodeEditor.css";
+
+type LanguageOption = {
+  label: string;
+  value: string;
+  compilerId: number | null;
+  mode: null;
+};
+
+type CurrentFile = {
+  path: string;
+  type?: string;
+  content?: string;
+  name?: string;
+  [key: string]: any;
+};
+
+type CursorMovePayload = {
+  line: number;
+  col: number;
+  startLine: number;
+  endLine: number;
+};
+
+type RevealDirection = "up" | "down";
+
+type CodeEditorProps = {
+  language: LanguageOption;
+  code: string | string[];
+  onChange?: (editor: unknown, data: { isUserInput: boolean }, newCode: string) => void;
+  onSelectLanguage: (language: LanguageOption) => void;
+  isRateLimited: boolean;
+  diffs: DiffSessionHunk[];
+  onResolveAllDiffs?: (acceptAll?: boolean) => void;
+  waitingForDiffResolution?: boolean;
+  onCloseDiffAlert?: () => void;
+  onResolveDiff?: (hunk: DiffSessionHunk, ...args: any[]) => void;
+  onRejectDiff?: (hunk: DiffSessionHunk, ...args: any[]) => void;
+  onSuggestChanges?: unknown;
+  currentFile?: CurrentFile | null;
+  onSaveFile?: () => Promise<void | boolean> | void | boolean;
+  onCursorMove?: (payload: CursorMovePayload) => void;
+  isSidebarVisible?: boolean;
+  currentDiffData?: unknown;
+  onViewDiff?: () => void;
+  activeHunkId?: string;
+  onActiveDiffChange?: (hunkId?: string) => void;
+  previewRevealState?: Record<string, unknown>;
+  onRevealPreviewContext?: (blockId: string, direction: RevealDirection) => void;
+};
 
 const SEARCH_HIGHLIGHT_DURATION =
   parseInt(
@@ -31,7 +80,7 @@ const MONACO_THEME_IDS = {
   quietLight: "quiet-light",
 } as const;
 
-const LANGUAGES = [
+const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
   { label: "Node.js", value: "javascript", compilerId: 56, mode: null },
@@ -59,14 +108,14 @@ const LANGUAGES = [
   { label: "Markdown", value: "markdown", compilerId: null, mode: null },
 ];
 
-const detectLanguageFromFilename = (filename) => {
+const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
   if (!filename) return LANGUAGES[0];
-  const extension = filename.split(".").pop().toLowerCase();
-  const extensionMap = {
+  const extension = filename.split(".").pop()?.toLowerCase();
+  const extensionMap: Record<string, string> = {
     py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "javascript", tsx: "javascript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
   };
 
-  const detectedValue = extensionMap[extension];
+  const detectedValue = extension ? extensionMap[extension] : undefined;
   if (detectedValue) {
     const language = LANGUAGES.find((lang) => lang.value === detectedValue);
     if (language) return language;
@@ -81,14 +130,15 @@ const detectLanguageFromFilename = (filename) => {
 
 export { detectLanguageFromFilename, LANGUAGES };
 
-const mapLanguageToMonaco = (value) => {
-  const map = {
+const mapLanguageToMonaco = (value?: string | null): string => {
+  const map: Record<string, string> = {
     python: "python", javascript: "javascript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "r", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "perl", scala: "scala", haskell: "haskell", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
   };
+  if (!value) return "plaintext";
   return map[value] || "plaintext";
 };
 
-const getThemeName = (resolvedTheme, appThemeMode) => {
+const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
   if (resolvedTheme === EDITOR_THEMES.oneDark) return MONACO_THEME_IDS.oneDark;
   if (resolvedTheme === EDITOR_THEMES.githubDark) return MONACO_THEME_IDS.githubDark;
   if (resolvedTheme === EDITOR_THEMES.tokyoNight) return MONACO_THEME_IDS.tokyoNight;
@@ -98,7 +148,13 @@ const getThemeName = (resolvedTheme, appThemeMode) => {
     : MONACO_THEME_IDS.irisDark;
 };
 
-const createInlineWidget = (hunk, isActive, onAccept, onReject, onOpenDiff) => {
+const createInlineWidget = (
+  hunk: DiffSessionHunk,
+  isActive: boolean,
+  onAccept: (hunk: DiffSessionHunk) => void,
+  onReject: (hunk: DiffSessionHunk) => void,
+  onOpenDiff?: () => void,
+) => {
   const container = document.createElement("div");
   container.className = ["cm-inline-diff-widget", isActive ? "active" : ""].filter(Boolean).join(" ");
 
@@ -149,7 +205,7 @@ const createInlineWidget = (hunk, isActive, onAccept, onReject, onOpenDiff) => {
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, onSuggestChanges, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = (_hunkId) => {}, previewRevealState = {}, onRevealPreviewContext = (_blockId, _direction) => {} }) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, onSuggestChanges, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = (_hunkId?: string) => {}, previewRevealState = {}, onRevealPreviewContext = (_blockId: string, _direction: RevealDirection) => {} }: CodeEditorProps) => {
   void onSuggestChanges;
   void currentDiffData;
   void previewRevealState;
@@ -169,27 +225,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [currentDiffIndex, setCurrentDiffIndex] = useState(-1);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
-  const monacoRef = useRef<typeof MonacoType | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
   const languageDropdownRef = useRef<HTMLDivElement | null>(null);
   const currentFileRef = useRef(currentFile);
   const diffsRef = useRef(diffs || []);
   const currentDiffIndexRef = useRef(-1);
+  const onResolveDiffRef = useRef(onResolveDiff);
+  const onRejectDiffRef = useRef(onRejectDiff);
+  const onSaveFileRef = useRef(onSaveFile);
+  const onViewDiffRef = useRef(onViewDiff);
+  const navigateDiffRef = useRef<(direction: number) => boolean>(() => false);
+  const resolveNearestDiffRef = useRef<
+    (action: "accept" | "reject") => boolean
+  >(() => false);
   const initialContentRef = useRef<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
   const suppressChangeRef = useRef(false);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
 
-  const clampDiffIndex = (index, nextDiffs = diffsRef.current || []) => {
+  const clampDiffIndex = (index: number, nextDiffs = diffsRef.current || []): number => {
     if (!nextDiffs.length) return -1;
     return Math.min(Math.max(index, 0), nextDiffs.length - 1);
   };
 
   const getDiffAnchorLine = (hunk: DiffSessionHunk) => Math.max(1, hunk?.modifiedRangeStart || hunk?.newStart || 1);
 
-  const revealDiffAtIndex = useCallback((index) => {
+  const revealDiffAtIndex = useCallback((index: number): boolean => {
     const targetDiffs = diffsRef.current || [];
     const targetIndex = clampDiffIndex(index, targetDiffs);
     const editor = editorRef.current;
@@ -208,23 +272,23 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return true;
   }, []);
 
-  const getNearestDiffIndex = useCallback(() => {
+  const getNearestDiffIndex = useCallback((): number => {
     const targetDiffs = diffsRef.current || [];
     const editor = editorRef.current;
     if (!targetDiffs.length || !editor) return -1;
     const lineNumber = editor.getPosition()?.lineNumber || 1;
-    const containingIndex = targetDiffs.findIndex((hunk) => {
+    const containingIndex = targetDiffs.findIndex((hunk: DiffSessionHunk) => {
       const start = getDiffAnchorLine(hunk);
       const end = start + Math.max(1, hunk.modifiedRangeLines || 1) - 1;
       return lineNumber >= start && lineNumber <= end;
     });
     if (containingIndex >= 0) return containingIndex;
-    const nextIndex = targetDiffs.findIndex((hunk) => lineNumber <= getDiffAnchorLine(hunk));
+    const nextIndex = targetDiffs.findIndex((hunk: DiffSessionHunk) => lineNumber <= getDiffAnchorLine(hunk));
     if (nextIndex >= 0) return nextIndex;
     return currentDiffIndexRef.current >= 0 ? clampDiffIndex(currentDiffIndexRef.current, targetDiffs) : targetDiffs.length - 1;
   }, []);
 
-  const navigateDiff = useCallback((direction) => {
+  const navigateDiff = useCallback((direction: number): boolean => {
     const targetDiffs = diffsRef.current || [];
     if (!targetDiffs.length) return false;
     const baseIndex = currentDiffIndexRef.current >= 0 ? currentDiffIndexRef.current : getNearestDiffIndex();
@@ -236,10 +300,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const nearestIndex = getNearestDiffIndex();
     const hunk = nearestIndex >= 0 ? (diffsRef.current || [])[nearestIndex] : undefined;
     if (!hunk) return false;
-    if (action === "accept") onResolveDiff?.(hunk);
-    else onRejectDiff?.(hunk);
+    if (action === "accept") onResolveDiffRef.current?.(hunk);
+    else onRejectDiffRef.current?.(hunk);
     return true;
-  }, [getNearestDiffIndex, onRejectDiff, onResolveDiff]);
+  }, [getNearestDiffIndex]);
 
   const updateDiffUI = useCallback(() => {
     const editor = editorRef.current;
@@ -249,7 +313,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (!editor || !overlay || !model || !monacoNs) return;
 
     const lineDecorations: MonacoType.editor.IModelDeltaDecoration[] = [];
-    (diffsRef.current || []).forEach((hunk, index) => {
+    (diffsRef.current || []).forEach((hunk: DiffSessionHunk, index: number) => {
       const isActive = hunk.id === activeHunkId;
       const startLine = getDiffAnchorLine(hunk);
       const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
@@ -274,8 +338,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     diffDecorationsRef.current = editor.deltaDecorations(diffDecorationsRef.current, lineDecorations);
 
     const widgets: HTMLElement[] = [];
-    (diffsRef.current || []).forEach((hunk) => {
-      const widget = createInlineWidget(hunk, hunk.id === activeHunkId, (resolvedHunk) => onResolveDiff?.(resolvedHunk), (rejectedHunk) => onRejectDiff?.(rejectedHunk), onViewDiff);
+    (diffsRef.current || []).forEach((hunk: DiffSessionHunk) => {
+      const widget = createInlineWidget(
+        hunk,
+        hunk.id === activeHunkId,
+        (resolvedHunk: DiffSessionHunk) => onResolveDiffRef.current?.(resolvedHunk),
+        (rejectedHunk: DiffSessionHunk) => onRejectDiffRef.current?.(rejectedHunk),
+        onViewDiffRef.current,
+      );
       const top = editor.getTopForLineNumber(getDiffAnchorLine(hunk)) + 2;
       widget.style.position = "absolute";
       widget.style.top = `${Math.max(0, top)}px`;
@@ -284,11 +354,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     });
     overlay.replaceChildren(...widgets);
     overlay.style.height = `${Math.max(editor.getScrollHeight(), editor.getLayoutInfo().height)}px`;
-  }, [activeHunkId, onRejectDiff, onResolveDiff, onViewDiff]);
+  }, [activeHunkId]);
 
   useEffect(() => {
     diffsRef.current = diffs || [];
   }, [diffs]);
+
+  useEffect(() => {
+    onResolveDiffRef.current = onResolveDiff;
+  }, [onResolveDiff]);
+
+  useEffect(() => {
+    onRejectDiffRef.current = onRejectDiff;
+  }, [onRejectDiff]);
+
+  useEffect(() => {
+    onSaveFileRef.current = onSaveFile;
+  }, [onSaveFile]);
+
+  useEffect(() => {
+    onViewDiffRef.current = onViewDiff;
+  }, [onViewDiff]);
+
+  useEffect(() => {
+    navigateDiffRef.current = navigateDiff;
+  }, [navigateDiff]);
+
+  useEffect(() => {
+    resolveNearestDiffRef.current = resolveNearestDiff;
+  }, [resolveNearestDiff]);
 
   useEffect(() => {
     currentFileRef.current = currentFile;
@@ -312,7 +406,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     if (!activeHunkId || !diffs?.length) return;
-    const targetIndex = diffs.findIndex((diff) => diff.id === activeHunkId);
+    const targetIndex = diffs.findIndex((diff: DiffSessionHunk) => diff.id === activeHunkId);
     if (targetIndex >= 0 && targetIndex !== currentDiffIndexRef.current) revealDiffAtIndex(targetIndex);
   }, [activeHunkId, diffs, revealDiffAtIndex]);
 
@@ -330,8 +424,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [appThemeMode, monaco]);
 
   useEffect(() => {
-    const handleSettingsChanged = (event) => {
-      const changedThemeId = event?.detail?.key === "editorTheme" ? normalizeEditorTheme(event.detail.value) : getStoredEditorTheme();
+    const handleSettingsChanged = (event: Event) => {
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: string }>;
+      const changedThemeId = settingsEvent?.detail?.key === "editorTheme" ? normalizeEditorTheme(settingsEvent.detail.value) : getStoredEditorTheme();
       setEditorThemeId(changedThemeId);
       monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
     };
@@ -344,7 +439,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [appThemeMode, editorThemeId]);
 
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, ({ line, file }) => {
+    const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, (payload) => {
+      const { line, file } = (payload || {}) as { line?: number; file?: string };
       const editor = editorRef.current;
       const model = editor?.getModel();
       if (!editor || !model) return;
@@ -415,7 +511,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     };
   }, [isSidebarVisible, updateDiffUI]);
 
-  const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: typeof MonacoType) => {
+  const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
 
@@ -428,15 +524,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     monacoNs.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
 
-    editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyY, () => resolveNearestDiff("accept"));
-    editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyN, () => resolveNearestDiff("reject"));
-    editor.addCommand(monacoNs.KeyCode.F7, () => navigateDiff(1));
-    editor.addCommand(monacoNs.KeyMod.Shift | monacoNs.KeyCode.F7, () => navigateDiff(-1));
+    editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyY, () => resolveNearestDiffRef.current("accept"));
+    editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyN, () => resolveNearestDiffRef.current("reject"));
+    editor.addCommand(monacoNs.KeyCode.F7, () => navigateDiffRef.current(1));
+    editor.addCommand(monacoNs.KeyMod.Shift | monacoNs.KeyCode.F7, () => navigateDiffRef.current(-1));
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, async () => {
-      if (!onSaveFile) return;
+      if (!onSaveFileRef.current) return;
       setIsSaving(true);
       try {
-        await onSaveFile();
+        await onSaveFileRef.current();
         initialContentRef.current = editor.getValue();
         setIsModified(false);
       } catch (_error) {
@@ -492,14 +588,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     updateDiffUI();
   };
 
-  const handleLanguageSelect = (lang) => {
+  const handleLanguageSelect = (lang: LanguageOption) => {
     onSelectLanguage(lang);
     setShowLanguageDropdown(false);
   };
 
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (languageDropdownRef.current && !languageDropdownRef.current.contains(event.target)) {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (languageDropdownRef.current && target && !languageDropdownRef.current.contains(target)) {
         setShowLanguageDropdown(false);
       }
     };
@@ -527,7 +624,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             <div className="editor-breadcrumb">
               {currentFile && (() => {
                 const parts = currentFile.path.replace(/\\/g, "/").split("/").filter(Boolean);
-                return parts.map((part, i) => (
+                return parts.map((part: string, i: number) => (
                   <span key={i} className="breadcrumb-segment">
                     {i < parts.length - 1 ? <span className="breadcrumb-dir">{part}</span> : <span className={["breadcrumb-file", isModified && "unsaved"].filter(Boolean).join(" ")}>{part}{isModified && <span className="breadcrumb-dot" title={isSaving ? "Saving..." : "Unsaved changes"}>{isSaving ? "o" : "*"}</span>}</span>}
                     {i < parts.length - 1 && <span className="breadcrumb-sep">&gt;</span>}
@@ -535,7 +632,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 ));
               })()}
             </div>
-            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={onResolveAllDiffs} title="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs(false)} title="Reject All Changes">Undo All</button></div>}
+            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Reject All Changes">Undo All</button></div>}
           </div>
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}

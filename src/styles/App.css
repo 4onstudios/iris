@@ -1,4 +1,5 @@
 @import "./DiffViewer.css";
+@import "./CodeEditor.css";
 
 .app {
   position: absolute;
