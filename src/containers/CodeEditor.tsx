@@ -83,6 +83,7 @@ const MONACO_THEME_IDS = {
 const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
+  { label: "TypeScript", value: "typescript", compilerId: null, mode: null },
   { label: "Node.js", value: "javascript", compilerId: 56, mode: null },
   { label: "Java", value: "java", compilerId: 10, mode: null },
   { label: "Ruby", value: "ruby", compilerId: 17, mode: null },
@@ -112,7 +113,7 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
   if (!filename) return LANGUAGES[0];
   const extension = filename.split(".").pop()?.toLowerCase();
   const extensionMap: Record<string, string> = {
-    py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "javascript", tsx: "javascript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
+    py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
   };
 
   const detectedValue = extension ? extensionMap[extension] : undefined;
@@ -132,7 +133,7 @@ export { detectLanguageFromFilename, LANGUAGES };
 
 const mapLanguageToMonaco = (value?: string | null): string => {
   const map: Record<string, string> = {
-    python: "python", javascript: "javascript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
+    python: "python", javascript: "javascript", typescript: "typescript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
   };
   if (!value) return "plaintext";
   return map[value] || "plaintext";
@@ -206,11 +207,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, onSuggestChanges, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = (_hunkId?: string) => {}, previewRevealState = {}, onRevealPreviewContext = (_blockId: string, _direction: RevealDirection) => {} }: CodeEditorProps) => {
-  void onSuggestChanges;
-  void currentDiffData;
-  void previewRevealState;
-  void onRevealPreviewContext;
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, onSuggestChanges: _onSuggestChanges, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData: _currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = (_hunkId?: string) => {}, previewRevealState: _previewRevealState = {}, onRevealPreviewContext: _onRevealPreviewContext = (_blockId: string, _direction: RevealDirection) => {} }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -633,7 +630,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 ));
               })()}
             </div>
-            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Reject All Changes">Undo All</button></div>}
+            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)" aria-label="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)" aria-label="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes" aria-label="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Reject All Changes" aria-label="Reject All Changes">Undo All</button></div>}
           </div>
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
