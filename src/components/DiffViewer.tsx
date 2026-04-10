@@ -6,9 +6,10 @@ import { Edit, CheckMark } from "./icons";
 import {
   EDITOR_THEMES,
   getStoredEditorTheme,
+  normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
-import type { EditorThemeId } from "../library/editorTheme";
+
 import type { DiffSessionHunk } from "../library/diffSession";
 import { useTheme } from "../contexts/ThemeContext";
 
@@ -210,24 +211,16 @@ const DiffViewer = ({
   }, [appThemeMode, editorThemeId]);
 
   const stats = useMemo(() => {
-    if (hunks.length) {
-      return hunks.reduce(
-        (acc, hunk) => {
-          acc.added += hunk.linesAdded || 0;
-          acc.removed += hunk.linesRemoved || 0;
-          return acc;
-        },
-        { added: 0, removed: 0 },
-      );
-    }
-
-    const originalLines = originalContent.split("\n");
-    const modifiedLines = modifiedContent.split("\n");
-    return {
-      added: Math.max(0, modifiedLines.length - originalLines.length),
-      removed: Math.max(0, originalLines.length - modifiedLines.length),
-    };
-  }, [hunks, modifiedContent, originalContent]);
+    if (!hunks.length) return null;
+    return hunks.reduce(
+      (acc, hunk) => {
+        acc.added += hunk.linesAdded || 0;
+        acc.removed += hunk.linesRemoved || 0;
+        return acc;
+      },
+      { added: 0, removed: 0 },
+    );
+  }, [hunks]);
 
   const selectHunkAtIndex = (index: number): void => {
     if (!hunks.length) return;
@@ -379,11 +372,10 @@ const DiffViewer = ({
         key?: string;
         value?: string;
       }>;
-      const changedThemeId =
+      const nextThemeId =
         settingsEvent?.detail?.key === "editorTheme"
-          ? settingsEvent.detail.value
+          ? normalizeEditorTheme(settingsEvent.detail.value)
           : getStoredEditorTheme();
-      const nextThemeId = (changedThemeId || getStoredEditorTheme()) as EditorThemeId;
 
       setEditorThemeId(nextThemeId);
 
@@ -498,10 +490,12 @@ const DiffViewer = ({
           <Edit className="diff-icon" width={16} height={16} />
           <span className="diff-file-path">{filePath}</span>
         </div>
-        <div className="diff-viewer-stats">
-          {stats.added > 0 && <span className="stat-added">+{stats.added}</span>}
-          {stats.removed > 0 && <span className="stat-removed">-{stats.removed}</span>}
-        </div>
+        {stats && (
+          <div className="diff-viewer-stats">
+            {stats.added > 0 && <span className="stat-added">+{stats.added}</span>}
+            {stats.removed > 0 && <span className="stat-removed">-{stats.removed}</span>}
+          </div>
+        )}
       </div>
 
       <div className="diff-float-toolbar">

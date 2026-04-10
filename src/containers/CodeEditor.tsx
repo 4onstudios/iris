@@ -132,7 +132,7 @@ export { detectLanguageFromFilename, LANGUAGES };
 
 const mapLanguageToMonaco = (value?: string | null): string => {
   const map: Record<string, string> = {
-    python: "python", javascript: "javascript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "r", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "perl", scala: "scala", haskell: "haskell", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
+    python: "python", javascript: "javascript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
   };
   if (!value) return "plaintext";
   return map[value] || "plaintext";
