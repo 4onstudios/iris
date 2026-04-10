@@ -4,6 +4,7 @@ import MiniCssExtractPlugin from "mini-css-extract-plugin";
 import HtmlWebpackPlugin from "html-webpack-plugin";
 import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
+import MonacoWebpackPlugin from "monaco-editor-webpack-plugin";
 import type { Configuration as DevServerConfiguration } from "webpack-dev-server";
 import dotenv from "dotenv";
 import { createAppZoomBootstrapScript } from "./src/library/appZoom";
@@ -56,6 +57,32 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
       "process.env.HUGGING_API_KEY": JSON.stringify(
         process.env.HUGGING_API_KEY,
       ),
+    }),
+    new MonacoWebpackPlugin({
+      languages: [
+        "javascript",
+        "typescript",
+        "python",
+        "java",
+        "cpp",
+        "c",
+        "csharp",
+        "css",
+        "go",
+        "html",
+        "json",
+        "kotlin",
+        "markdown",
+        "objective-c",
+        "php",
+        "ruby",
+        "rust",
+        "shell",
+        "sql",
+        "swift",
+        "xml",
+        "yaml",
+      ],
     }),
   ],
   devServer: {

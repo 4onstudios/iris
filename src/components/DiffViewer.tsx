@@ -1,97 +1,244 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { DiffEditor, useMonaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
+import type { editor as MonacoEditor, IDisposable } from "monaco-editor";
 import { Edit, CheckMark } from "./icons";
-import "../styles/DiffViewer.css";
+import {
+  EDITOR_THEMES,
+  getStoredEditorTheme,
+  normalizeEditorTheme,
+  resolveEditorTheme,
+} from "../library/editorTheme";
 
-const COLLAPSE_MIN_UNCHANGED_LINES = 7;
-const COLLAPSE_VISIBLE_EDGE_LINES = 2;
-const COLLAPSE_REVEAL_STEP = 8;
+import type { DiffSessionHunk } from "../library/diffSession";
+import { useTheme } from "../contexts/ThemeContext";
 
-/**
- * VS Code style diff viewer component
- * Shows side-by-side or inline diff view in a read-only tab
- */
+const MONACO_THEME_IDS = {
+  irisDark: "iris-dark",
+  irisLight: "iris-light",
+  oneDark: "one-dark",
+  githubDark: "github-dark",
+  tokyoNight: "tokyo-night",
+  quietLight: "quiet-light",
+};
+
+type DiffSide = "original" | "modified";
+type DiffAction = "accept" | "reject";
+type ViewMode = "inline" | "split";
+
+type DiffViewerProps = {
+  filePath: string;
+  originalContent?: string;
+  modifiedContent?: string;
+  hunks?: DiffSessionHunk[];
+  activeHunkId?: string;
+  onSelectHunk?: (hunkId: string) => void;
+  onAccept?: () => void;
+  onReject?: () => void;
+  onAcceptHunk?: (hunkId: string, sessionVersion: number) => void;
+  onRejectHunk?: (hunkId: string, sessionVersion: number) => void;
+  readOnly?: boolean;
+  isAccepted?: boolean;
+};
+
+const mapLanguageFromPath = (filePath = "") => {
+  const extension = filePath.split(".").pop()?.toLowerCase();
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "typescript",
+    js: "javascript",
+    jsx: "javascript",
+    py: "python",
+    java: "java",
+    cpp: "cpp",
+    cc: "cpp",
+    cxx: "cpp",
+    c: "c",
+    cs: "csharp",
+    go: "go",
+    rs: "rust",
+    php: "php",
+    sql: "sql",
+    json: "json",
+    md: "markdown",
+    markdown: "markdown",
+    html: "html",
+    css: "css",
+    xml: "xml",
+    sh: "shell",
+    yml: "yaml",
+    yaml: "yaml",
+  };
+
+  if (!extension) {
+    return "plaintext";
+  }
+
+  return map[extension] || "plaintext";
+};
+
+const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
+  if (resolvedTheme === EDITOR_THEMES.oneDark) return MONACO_THEME_IDS.oneDark;
+  if (resolvedTheme === EDITOR_THEMES.githubDark)
+    return MONACO_THEME_IDS.githubDark;
+  if (resolvedTheme === EDITOR_THEMES.tokyoNight)
+    return MONACO_THEME_IDS.tokyoNight;
+  if (resolvedTheme === EDITOR_THEMES.quietLight)
+    return MONACO_THEME_IDS.quietLight;
+
+  const isLight = appThemeMode === "light" || appThemeMode === "quiet-light";
+  return isLight ? MONACO_THEME_IDS.irisLight : MONACO_THEME_IDS.irisDark;
+};
+
+const defineMonacoThemes = (monaco: Monaco): void => {
+  monaco.editor.defineTheme(MONACO_THEME_IDS.irisDark, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#1E1E1E",
+      "editor.foreground": "#E0E0E0",
+      "editorGutter.background": "#1E1E1E",
+      "diffEditor.insertedTextBackground": "#2ea04333",
+      "diffEditor.removedTextBackground": "#f8514933",
+      "diffEditor.insertedLineBackground": "#2ea0431f",
+      "diffEditor.removedLineBackground": "#f851491f",
+      "minimap.background": "#1E1E1E",
+    },
+  });
+
+  monaco.editor.defineTheme(MONACO_THEME_IDS.irisLight, {
+    base: "vs",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#FFFFFF",
+      "editor.foreground": "#1E1E1E",
+      "editorGutter.background": "#FFFFFF",
+      "diffEditor.insertedTextBackground": "#2da44e33",
+      "diffEditor.removedTextBackground": "#cf222e33",
+      "diffEditor.insertedLineBackground": "#2da44e1a",
+      "diffEditor.removedLineBackground": "#cf222e1a",
+      "minimap.background": "#FFFFFF",
+    },
+  });
+
+  monaco.editor.defineTheme(MONACO_THEME_IDS.oneDark, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#282C34",
+      "editor.foreground": "#ABB2BF",
+      "editorGutter.background": "#282C34",
+      "minimap.background": "#282C34",
+    },
+  });
+
+  monaco.editor.defineTheme(MONACO_THEME_IDS.githubDark, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#0d1117",
+      "editor.foreground": "#e6edf3",
+      "editorGutter.background": "#161b22",
+      "minimap.background": "#0d1117",
+    },
+  });
+
+  monaco.editor.defineTheme(MONACO_THEME_IDS.tokyoNight, {
+    base: "vs-dark",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#1a1b26",
+      "editor.foreground": "#c0caf5",
+      "editorGutter.background": "#16161e",
+      "minimap.background": "#1a1b26",
+    },
+  });
+
+  monaco.editor.defineTheme(MONACO_THEME_IDS.quietLight, {
+    base: "vs",
+    inherit: true,
+    rules: [],
+    colors: {
+      "editor.background": "#fafaf7",
+      "editor.foreground": "#1f2937",
+      "editorGutter.background": "#f1efea",
+      "minimap.background": "#fafaf7",
+    },
+  });
+};
+
 const DiffViewer = ({
   filePath,
   originalContent = "",
   modifiedContent = "",
-  diffContent = "",
   hunks = [],
-  revealState = {},
   activeHunkId,
-  onRevealContext,
   onSelectHunk,
   onAccept,
   onReject,
   onAcceptHunk,
   onRejectHunk,
-  onClose,
   readOnly = true,
   isAccepted = false,
-}) => {
-  const [viewMode, setViewMode] = useState("inline"); // "inline" or "split"
+}: DiffViewerProps) => {
+  const { mode: appThemeMode } = useTheme();
+  const monaco = useMonaco();
+
+  const [viewMode, setViewMode] = useState<ViewMode>("inline");
+  const [editorThemeId, setEditorThemeId] = useState(() => getStoredEditorTheme());
+
+  const diffEditorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(
+    null,
+  );
+  const monacoRef = useRef<Monaco | null>(null);
+  const modifiedDecorationsRef = useRef<string[]>([]);
+  const originalDecorationsRef = useRef<string[]>([]);
+  const editorSubscriptionsRef = useRef<IDisposable[]>([]);
+
   const activeHunkIndex = useMemo(
     () => hunks.findIndex((hunk) => hunk.id === activeHunkId),
     [activeHunkId, hunks],
   );
 
-  // Parse diff content into structured format
-  const parsedDiff = useMemo(() => {
-    if (hunks.length > 0) {
-      return buildDisplayLinesFromHunks(hunks);
-    }
+  const monacoThemeName = useMemo(() => {
+    const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
+    return getThemeName(resolvedTheme, appThemeMode);
+  }, [appThemeMode, editorThemeId]);
 
-    if (!diffContent) {
-      // If no diff provided, compute it from original and modified
-      return computeDiff(originalContent, modifiedContent);
-    }
-    return parseDiffContent(diffContent);
-  }, [diffContent, hunks, originalContent, modifiedContent]);
-
-  // Compute diff stats
   const stats = useMemo(() => {
-    let added = 0;
-    let removed = 0;
-    parsedDiff.forEach((line) => {
-      if (line.type === "added") added++;
-      else if (line.type === "removed") removed++;
-    });
-    return { added, removed };
-  }, [parsedDiff]);
+    if (!hunks.length) return null;
+    return hunks.reduce(
+      (acc, hunk) => {
+        acc.added += hunk.linesAdded || 0;
+        acc.removed += hunk.linesRemoved || 0;
+        return acc;
+      },
+      { added: 0, removed: 0 },
+    );
+  }, [hunks]);
 
-  const visibleLines = useMemo(
-    () => collapseDiffLines(parsedDiff, revealState),
-    [parsedDiff, revealState],
-  );
-
-  const selectHunkAtIndex = (index) => {
-    if (!hunks.length) {
-      return;
-    }
-
+  const selectHunkAtIndex = (index: number): void => {
+    if (!hunks.length) return;
     const normalizedIndex = ((index % hunks.length) + hunks.length) % hunks.length;
     onSelectHunk?.(hunks[normalizedIndex].id);
   };
 
-  const navigateHunks = (direction) => {
-    if (!hunks.length) {
-      return;
-    }
-
+  const navigateHunks = (direction: number): void => {
+    if (!hunks.length) return;
     const baseIndex = activeHunkIndex >= 0 ? activeHunkIndex : direction > 0 ? -1 : 0;
     selectHunkAtIndex(baseIndex + direction);
   };
 
-  const resolveActiveHunk = (action) => {
-    if (readOnly || !hunks.length) {
-      return;
-    }
+  const resolveActiveHunk = (action: DiffAction): void => {
+    if (readOnly || !hunks.length) return;
 
-    const targetHunk =
-      activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
-
-    if (!targetHunk) {
-      return;
-    }
+    const targetHunk = activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
+    if (!targetHunk) return;
 
     if (action === "accept") {
       onAcceptHunk?.(targetHunk.id, targetHunk.sessionVersion);
@@ -101,10 +248,198 @@ const DiffViewer = ({
     onRejectHunk?.(targetHunk.id, targetHunk.sessionVersion);
   };
 
-  const handleKeyDown = (event) => {
+  const getModifiedRangeForHunk = (
+    hunk: DiffSessionHunk,
+    model: MonacoEditor.ITextModel,
+  ) => {
+    const start = Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
+    const lineCount = Math.max(1, hunk.modifiedRangeLines || hunk.newLines || 1);
+    const end = Math.min(model.getLineCount(), start + lineCount - 1);
+    const endColumn = model.getLineMaxColumn(end);
+    return { start, end, endColumn };
+  };
+
+  const getOriginalRangeForHunk = (
+    hunk: DiffSessionHunk,
+    model: MonacoEditor.ITextModel,
+  ) => {
+    const start = Math.max(1, hunk.originalRangeStart || hunk.oldStart || 1);
+    const lineCount = Math.max(1, hunk.originalRangeLines || hunk.oldLines || 1);
+    const end = Math.min(model.getLineCount(), start + lineCount - 1);
+    const endColumn = model.getLineMaxColumn(end);
+    return { start, end, endColumn };
+  };
+
+  const selectHunkByLine = (
+    lineNumber: number,
+    side: DiffSide = "modified",
+  ): void => {
     if (!hunks.length) {
       return;
     }
+
+    const index = hunks.findIndex((hunk) => {
+      const start =
+        side === "original"
+          ? Math.max(1, hunk.originalRangeStart || hunk.oldStart || 1)
+          : Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
+      const lineCount =
+        side === "original"
+          ? Math.max(1, hunk.originalRangeLines || hunk.oldLines || 1)
+          : Math.max(1, hunk.modifiedRangeLines || hunk.newLines || 1);
+      const end = start + lineCount - 1;
+      return lineNumber >= start && lineNumber <= end;
+    });
+
+    if (index < 0) {
+      return;
+    }
+
+    const selectedHunk = hunks[index];
+    if (!selectedHunk || selectedHunk.id === activeHunkId) {
+      return;
+    }
+
+    onSelectHunk?.(selectedHunk.id);
+  };
+
+  const applyHunkDecorations = () => {
+    const diffEditor = diffEditorRef.current;
+    const monacoNs = monacoRef.current;
+    if (!diffEditor || !monacoNs) return;
+
+    const modifiedEditor = diffEditor.getModifiedEditor();
+    const originalEditor = diffEditor.getOriginalEditor();
+    const modifiedModel = modifiedEditor.getModel();
+    const originalModel = originalEditor.getModel();
+    if (!modifiedModel || !originalModel) return;
+
+    const modifiedDecorations = hunks.flatMap((hunk) => {
+      const { start, end } = getModifiedRangeForHunk(hunk, modifiedModel);
+      const isActive = hunk.id === activeHunkId;
+
+      return [
+        {
+          range: new monacoNs.Range(start, 1, end, 1),
+          options: {
+            isWholeLine: true,
+            className: isActive
+              ? "monaco-diff-hunk-active"
+              : "monaco-diff-hunk-range",
+          },
+        },
+      ];
+    });
+
+    const originalDecorations = hunks.flatMap((hunk) => {
+      const { start, end } = getOriginalRangeForHunk(hunk, originalModel);
+      const isActive = hunk.id === activeHunkId;
+
+      return [
+        {
+          range: new monacoNs.Range(start, 1, end, 1),
+          options: {
+            isWholeLine: true,
+            className: isActive
+              ? "monaco-diff-hunk-active-original"
+              : "monaco-diff-hunk-range-original",
+          },
+        },
+      ];
+    });
+
+    modifiedDecorationsRef.current = modifiedEditor.deltaDecorations(
+      modifiedDecorationsRef.current,
+      modifiedDecorations,
+    );
+
+    originalDecorationsRef.current = originalEditor.deltaDecorations(
+      originalDecorationsRef.current,
+      originalDecorations,
+    );
+  };
+
+  useEffect(() => {
+    if (!monaco) return;
+
+    defineMonacoThemes(monaco);
+    monaco.editor.setTheme(monacoThemeName);
+  }, [monaco, monacoThemeName]);
+
+  useEffect(() => {
+    const handleSettingsChanged = (event: Event) => {
+      const settingsEvent = event as CustomEvent<{
+        key?: string;
+        value?: string;
+      }>;
+      const nextThemeId =
+        settingsEvent?.detail?.key === "editorTheme"
+          ? normalizeEditorTheme(settingsEvent.detail.value)
+          : getStoredEditorTheme();
+
+      setEditorThemeId(nextThemeId);
+
+      if (monacoRef.current) {
+        const resolvedTheme = resolveEditorTheme(nextThemeId, appThemeMode);
+        monacoRef.current.editor.setTheme(getThemeName(resolvedTheme, appThemeMode));
+      }
+    };
+
+    window.addEventListener("settingsChanged", handleSettingsChanged);
+    return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
+  }, [appThemeMode]);
+
+  useEffect(() => {
+    if (!monacoRef.current) return;
+    monacoRef.current.editor.setTheme(monacoThemeName);
+  }, [monacoThemeName]);
+
+  useEffect(() => {
+    applyHunkDecorations();
+  }, [activeHunkId, hunks]);
+
+  useEffect(() => {
+    if (!hunks.length) return;
+    const targetHunk = activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
+    if (!targetHunk || !diffEditorRef.current) return;
+
+    const modifiedEditor = diffEditorRef.current.getModifiedEditor();
+    const originalEditor = diffEditorRef.current.getOriginalEditor();
+    const modifiedModel = modifiedEditor.getModel();
+    const originalModel = originalEditor.getModel();
+    if (!modifiedModel || !originalModel) return;
+
+    const modifiedRange = getModifiedRangeForHunk(targetHunk, modifiedModel);
+    const originalRange = getOriginalRangeForHunk(targetHunk, originalModel);
+
+    const modifiedSelection = {
+      startLineNumber: modifiedRange.start,
+      startColumn: 1,
+      endLineNumber: modifiedRange.end,
+      endColumn: modifiedRange.endColumn,
+    };
+    const originalSelection = {
+      startLineNumber: originalRange.start,
+      startColumn: 1,
+      endLineNumber: originalRange.end,
+      endColumn: originalRange.endColumn,
+    };
+
+    modifiedEditor.setSelection(modifiedSelection);
+    originalEditor.setSelection(originalSelection);
+    modifiedEditor.revealRangeInCenter(modifiedSelection);
+    originalEditor.revealRangeInCenter(originalSelection);
+  }, [activeHunkIndex, hunks]);
+
+  useEffect(() => {
+    return () => {
+      editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
+      editorSubscriptionsRef.current = [];
+    };
+  }, []);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!hunks.length) return;
 
     if (event.key === "F7") {
       event.preventDefault();
@@ -121,601 +456,162 @@ const DiffViewer = ({
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
       event.preventDefault();
       resolveActiveHunk("reject");
-      return;
     }
   };
 
+  const handleMount = (
+    editor: MonacoEditor.IStandaloneDiffEditor,
+    monacoNs: Monaco,
+  ) => {
+    diffEditorRef.current = editor;
+    monacoRef.current = monacoNs;
+
+    editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
+    editorSubscriptionsRef.current = [];
+
+    const modifiedEditor = editor.getModifiedEditor();
+    const originalEditor = editor.getOriginalEditor();
+
+    const modifiedCursorSub = modifiedEditor.onDidChangeCursorPosition((event: MonacoEditor.ICursorPositionChangedEvent) => {
+      selectHunkByLine(event.position.lineNumber, "modified");
+    });
+    const originalCursorSub = originalEditor.onDidChangeCursorPosition((event: MonacoEditor.ICursorPositionChangedEvent) => {
+      selectHunkByLine(event.position.lineNumber, "original");
+    });
+
+    editorSubscriptionsRef.current.push(modifiedCursorSub, originalCursorSub);
+    applyHunkDecorations();
+  };
+
   return (
-    <div
-      className="diff-viewer"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-    >
-      {/* Minimal tab-bar style header: just file path + stats */}
+    <div className="diff-viewer" tabIndex={0} onKeyDown={handleKeyDown}>
       <div className="diff-viewer-header">
         <div className="diff-viewer-title">
           <Edit className="diff-icon" width={16} height={16} />
           <span className="diff-file-path">{filePath}</span>
         </div>
-        <div className="diff-viewer-stats">
-          {stats.added > 0 && (
-            <span className="stat-added">+{stats.added}</span>
-          )}
-          {stats.removed > 0 && (
-            <span className="stat-removed">-{stats.removed}</span>
-          )}
-        </div>
-      </div>
-
-      {/* Floating badge toolbar — pinned to bottom-right, VS Code style */}
-      <div className="diff-float-toolbar">
-          {hunks.length > 0 && (
-            <span className="diff-float-badge">
-              {hunks.length} pending {hunks.length === 1 ? "change" : "changes"}
-            </span>
-          )}
-          {hunks.length > 0 && (
-            <div className="diff-float-nav">
-              <button
-                className="diff-float-nav-btn"
-                onClick={() => navigateHunks(-1)}
-                title="Previous Change (Shift+F7)"
-              >
-                Prev
-              </button>
-              <span className="diff-float-nav-pos">
-                {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
-              </span>
-              <button
-                className="diff-float-nav-btn"
-                onClick={() => navigateHunks(1)}
-                title="Next Change (F7)"
-              >
-                Next
-              </button>
-            </div>
-          )}
-          <div className="diff-float-view-toggle">
-            <button
-              className={`diff-float-mode-btn ${viewMode === "inline" ? "active" : ""}`}
-              onClick={() => setViewMode("inline")}
-              title="Inline View"
-            >
-              ≡
-            </button>
-            <button
-              className={`diff-float-mode-btn ${viewMode === "split" ? "active" : ""}`}
-              onClick={() => setViewMode("split")}
-              title="Split View"
-            >
-              ⧉
-            </button>
+        {stats && (
+          <div className="diff-viewer-stats">
+            {stats.added > 0 && <span className="stat-added">+{stats.added}</span>}
+            {stats.removed > 0 && <span className="stat-removed">-{stats.removed}</span>}
           </div>
-          {!readOnly && (
-            <div className="diff-float-actions">
-              {isAccepted ? (
-                <span className="diff-float-accepted">
-                  <CheckMark width={12} height={12} style={{ verticalAlign: "middle", marginRight: 3 }} />
-                  Accepted
-                </span>
-              ) : hunks.length === 0 ? (
-                <span className="diff-float-accepted">All resolved</span>
-              ) : (
-                <>
-                  <button
-                    className="diff-float-btn accept"
-                    onClick={onAccept}
-                    title="Accept Remaining Changes (⌘↵)"
-                  >
-                    <CheckMark width={11} height={11} style={{ verticalAlign: "middle", marginRight: 3 }} />
-                    Keep All
-                  </button>
-                  <button
-                    className="diff-float-btn reject"
-                    onClick={onReject}
-                    title="Discard Remaining Changes (⌘⌫)"
-                  >
-                    Undo All
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-      </div>
-
-      {/* Diff content */}
-      <div className={`diff-viewer-content ${viewMode}`}>
-        {viewMode === "inline" ? (
-          <InlineDiffView
-            lines={visibleLines}
-            onRevealContext={onRevealContext}
-          />
-        ) : (
-          <SplitDiffView
-            lines={visibleLines}
-            onRevealContext={onRevealContext}
-          />
         )}
       </div>
-    </div>
-  );
-};
 
-/**
- * Inline diff view - shows additions and deletions in a single pane
- */
-const InlineDiffView = ({ lines, onRevealContext }) => {
-  return (
-    <div className="inline-diff">
-      <div className="diff-gutter">
-        {lines.map((line, index) => (
-          <div key={index} className={`gutter-line ${line.type}`}>
-            <span className="line-number old">
-              {line.type === "collapsed"
-                ? formatCollapsedLineRange(line.oldStart, line.oldEnd)
-                : line.type !== "added"
-                ? line.oldLineNumber
-                : ""}
+      <div className="diff-float-toolbar">
+        {hunks.length > 0 && (
+          <span className="diff-float-badge">
+            {hunks.length} pending {hunks.length === 1 ? "change" : "changes"}
+          </span>
+        )}
+        {hunks.length > 0 && (
+          <div className="diff-float-nav">
+            <button
+              className="diff-float-nav-btn"
+              onClick={() => navigateHunks(-1)}
+              title="Previous Change (Shift+F7)"
+            >
+              Prev
+            </button>
+            <span className="diff-float-nav-pos">
+              {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
             </span>
-            <span className="line-number new">
-              {line.type === "collapsed"
-                ? formatCollapsedLineRange(line.newStart, line.newEnd)
-                : line.type !== "removed"
-                ? line.newLineNumber
-                : ""}
-            </span>
+            <button
+              className="diff-float-nav-btn"
+              onClick={() => navigateHunks(1)}
+              title="Next Change (F7)"
+            >
+              Next
+            </button>
           </div>
-        ))}
-      </div>
-      <div className="diff-lines">
-        {lines.map((line, index) => (
-          <div key={index} className={`diff-line ${line.type}`}>
-            {line.type === "collapsed" ? (
-              <CollapsedContextControls
-                line={line}
-                onRevealContext={onRevealContext}
-              />
+        )}
+        <div className="diff-float-view-toggle">
+          <button
+            className={`diff-float-mode-btn ${
+              viewMode === "inline" ? "active" : ""
+            }`}
+            onClick={() => setViewMode("inline")}
+            title="Inline View"
+          >
+            ≡
+          </button>
+          <button
+            className={`diff-float-mode-btn ${
+              viewMode === "split" ? "active" : ""
+            }`}
+            onClick={() => setViewMode("split")}
+            title="Split View"
+          >
+            ⧉
+          </button>
+        </div>
+        {!readOnly && (
+          <div className="diff-float-actions">
+            {isAccepted ? (
+              <span className="diff-float-accepted">
+                <CheckMark
+                  width={12}
+                  height={12}
+                  style={{ verticalAlign: "middle", marginRight: 3 }}
+                />
+                Accepted
+              </span>
+            ) : hunks.length === 0 ? (
+              <span className="diff-float-accepted">All resolved</span>
             ) : (
               <>
-                <span className="line-indicator">
-                  {line.type === "added"
-                    ? "+"
-                    : line.type === "removed"
-                    ? "-"
-                    : " "}
-                </span>
-                <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
+                <button
+                  className="diff-float-btn accept"
+                  onClick={onAccept}
+                  title="Accept Remaining Changes"
+                >
+                  <CheckMark
+                    width={11}
+                    height={11}
+                    style={{ verticalAlign: "middle", marginRight: 3 }}
+                  />
+                  Keep All
+                </button>
+                <button
+                  className="diff-float-btn reject"
+                  onClick={onReject}
+                  title="Discard Remaining Changes"
+                >
+                  Undo All
+                </button>
               </>
             )}
           </div>
-        ))}
+        )}
+      </div>
+
+      <div className="diff-viewer-content monaco-diff-content">
+        <DiffEditor
+          original={originalContent || ""}
+          modified={modifiedContent || ""}
+          language={mapLanguageFromPath(filePath)}
+          theme={monacoThemeName}
+          onMount={handleMount}
+          options={{
+            readOnly: true,
+            renderSideBySide: viewMode === "split",
+            originalEditable: false,
+            wordWrap: "on",
+            minimap: {
+              enabled: true,
+              renderCharacters: false,
+              showSlider: "mouseover",
+              size: "proportional",
+            },
+            lineNumbers: "on",
+            scrollBeyondLastLine: true,
+            automaticLayout: true,
+            renderOverviewRuler: true,
+          }}
+        />
       </div>
     </div>
   );
 };
-
-/**
- * Split diff view - shows old and new side by side
- */
-const SplitDiffView = ({ lines, onRevealContext }) => {
-  // Separate lines into old and new columns
-  const { oldLines, newLines } = useMemo(() => {
-    const old = [];
-    const newL = [];
-    let oldIdx = 0;
-    let newIdx = 0;
-
-    lines.forEach((line) => {
-      if (line.type === "collapsed") {
-        old.push({ ...line, displayLine: null });
-        newL.push({ ...line, displayLine: null });
-        return;
-      }
-
-      if (line.type === "removed") {
-        old.push({ ...line, displayLine: ++oldIdx });
-        newL.push({ type: "empty", content: "", displayLine: null });
-      } else if (line.type === "added") {
-        old.push({ type: "empty", content: "", displayLine: null });
-        newL.push({ ...line, displayLine: ++newIdx });
-      } else {
-        old.push({ ...line, displayLine: ++oldIdx });
-        newL.push({ ...line, displayLine: ++newIdx });
-      }
-    });
-
-    return { oldLines: old, newLines: newL };
-  }, [lines]);
-
-  return (
-    <div className="split-diff">
-      <div className="split-pane old-pane">
-        <div className="pane-header">Original</div>
-        <div className="pane-content">
-          {oldLines.map((line, index) => (
-            <div key={index} className={`split-line ${line.type}`}>
-              {line.type === "collapsed" ? (
-                <CollapsedContextControls
-                  line={line}
-                  onRevealContext={onRevealContext}
-                  split
-                />
-              ) : (
-                <>
-                  <span className="line-number">{line.displayLine || ""}</span>
-                  <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="split-pane new-pane">
-        <div className="pane-header">Modified</div>
-        <div className="pane-content">
-          {newLines.map((line, index) => (
-            <div key={index} className={`split-line ${line.type}`}>
-              {line.type === "collapsed" ? (
-                <CollapsedContextControls
-                  line={line}
-                  onRevealContext={onRevealContext}
-                  split
-                />
-              ) : (
-                <>
-                  <span className="line-number">{line.displayLine || ""}</span>
-                  <code className="line-content">{renderLineSegments(line.segments, line.content)}</code>
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-};
-
-const CollapsedContextControls = ({ line, onRevealContext, split = false }) => {
-  const label = `${line.hiddenLineCount} unchanged ${line.hiddenLineCount === 1 ? "line" : "lines"} hidden`;
-
-  return (
-    <div className={`collapsed-context-controls ${split ? "split" : ""}`.trim()}>
-      <button
-        type="button"
-        className={`collapsed-context-button ${split ? "split" : ""}`.trim()}
-        onClick={() => onRevealContext(line.id, "top")}
-      >
-        Show more above
-      </button>
-      <span className="collapsed-context-label">{label}</span>
-      <button
-        type="button"
-        className={`collapsed-context-button ${split ? "split" : ""}`.trim()}
-        onClick={() => onRevealContext(line.id, "bottom")}
-      >
-        Show more below
-      </button>
-    </div>
-  );
-};
-
-/**
- * Parse unified diff format into structured lines
- */
-function parseDiffContent(diffContent) {
-  const lines = diffContent.split("\n");
-  const result = [];
-  let oldLineNum = 0;
-  let newLineNum = 0;
-
-  for (const line of lines) {
-    // Skip diff headers
-    if (line.startsWith("---") || line.startsWith("+++")) {
-      continue;
-    }
-
-    // Parse hunk header @@ -start,count +start,count @@
-    if (line.startsWith("@@")) {
-      const match = line.match(/@@ -(\d+),?\d* \+(\d+),?\d* @@/);
-      if (match) {
-        oldLineNum = parseInt(match[1], 10) - 1;
-        newLineNum = parseInt(match[2], 10) - 1;
-      }
-      result.push({
-        type: "header",
-        content: line,
-        oldLineNumber: null,
-        newLineNumber: null,
-      });
-      continue;
-    }
-
-    if (line.startsWith("+")) {
-      newLineNum++;
-      result.push({
-        type: "added",
-        content: line.substring(1),
-        oldLineNumber: null,
-        newLineNumber: newLineNum,
-      });
-    } else if (line.startsWith("-")) {
-      oldLineNum++;
-      result.push({
-        type: "removed",
-        content: line.substring(1),
-        oldLineNumber: oldLineNum,
-        newLineNumber: null,
-      });
-    } else if (line.startsWith(" ") || line === "") {
-      oldLineNum++;
-      newLineNum++;
-      result.push({
-        type: "unchanged",
-        content: line.substring(1) || "",
-        oldLineNumber: oldLineNum,
-        newLineNumber: newLineNum,
-      });
-    }
-  }
-
-  return result;
-}
-
-function formatCollapsedLineRange(start, end) {
-  if (!start && !end) {
-    return "";
-  }
-
-  if (start === end || !end) {
-    return start;
-  }
-
-  return `${start}-${end}`;
-}
-
-function collapseDiffLines(lines, expandedContextBlocks) {
-  const collapsed = [];
-  let unchangedRun = [];
-  const blockCounters = {};
-
-  const flushUnchangedRun = () => {
-    if (!unchangedRun.length) {
-      return;
-    }
-
-    if (unchangedRun.length < COLLAPSE_MIN_UNCHANGED_LINES) {
-      collapsed.push(...unchangedRun);
-      unchangedRun = [];
-      return;
-    }
-
-    const sourceId = unchangedRun[0]?.hunkId || "diff";
-    const blockIndex = blockCounters[sourceId] || 0;
-    blockCounters[sourceId] = blockIndex + 1;
-    const blockId = `${sourceId}:context:${blockIndex}`;
-    const head = unchangedRun.slice(0, COLLAPSE_VISIBLE_EDGE_LINES);
-    const tail = unchangedRun.slice(-COLLAPSE_VISIBLE_EDGE_LINES);
-    const hidden = unchangedRun.slice(
-      COLLAPSE_VISIBLE_EDGE_LINES,
-      unchangedRun.length - COLLAPSE_VISIBLE_EDGE_LINES,
-    );
-    const revealState = expandedContextBlocks[blockId] || { top: 0, bottom: 0 };
-    const revealTopCount = Math.min(
-      (revealState.top || 0) * COLLAPSE_REVEAL_STEP,
-      hidden.length,
-    );
-    const revealBottomCount = Math.min(
-      (revealState.bottom || 0) * COLLAPSE_REVEAL_STEP,
-      Math.max(0, hidden.length - revealTopCount),
-    );
-    const revealedTop = hidden.slice(0, revealTopCount);
-    const revealedBottom = hidden.slice(hidden.length - revealBottomCount);
-    const remainingHidden = hidden.slice(
-      revealTopCount,
-      hidden.length - revealBottomCount,
-    );
-
-    collapsed.push(...head);
-    collapsed.push(...revealedTop);
-    if (remainingHidden.length > 0) {
-      collapsed.push({
-        type: "collapsed",
-        id: blockId,
-        hiddenLineCount: remainingHidden.length,
-        oldStart:
-          remainingHidden[0]?.oldLineNumber ?? head[head.length - 1]?.oldLineNumber,
-        oldEnd:
-          remainingHidden[remainingHidden.length - 1]?.oldLineNumber ??
-          tail[0]?.oldLineNumber,
-        newStart:
-          remainingHidden[0]?.newLineNumber ?? head[head.length - 1]?.newLineNumber,
-        newEnd:
-          remainingHidden[remainingHidden.length - 1]?.newLineNumber ??
-          tail[0]?.newLineNumber,
-        content: "",
-        segments: [],
-      });
-    }
-    collapsed.push(...revealedBottom);
-    collapsed.push(...tail);
-    unchangedRun = [];
-  };
-
-  lines.forEach((line) => {
-    if (line.type === "unchanged") {
-      unchangedRun.push(line);
-      return;
-    }
-
-    flushUnchangedRun();
-    collapsed.push(line);
-  });
-
-  flushUnchangedRun();
-  return collapsed;
-}
-
-function renderLineSegments(segments, fallbackContent = "") {
-  const safeSegments = segments?.length
-    ? segments
-    : [{ text: fallbackContent, changed: false }];
-
-  return safeSegments.map((segment, index) => (
-    <span
-      key={`${segment.text}-${index}`}
-      className={segment.changed ? "inner-change-segment" : undefined}
-    >
-      {segment.text}
-    </span>
-  ));
-}
-
-function hunkPreviewSegments(hunk) {
-  const changedLine = hunk.lines.find(
-    (line) => line.type === "added" || line.type === "removed",
-  );
-
-  if (!changedLine) {
-    return [{ text: hunk.preview || "", changed: false }];
-  }
-
-  return changedLine.segments?.length
-    ? changedLine.segments
-    : [{ text: changedLine.content, changed: changedLine.type !== "context" }];
-}
-
-function buildDisplayLinesFromHunks(hunks) {
-  const lines = [];
-
-  hunks.forEach((hunk) => {
-    let oldLineNum = hunk.oldStart;
-    let newLineNum = hunk.newStart;
-
-    lines.push({
-      type: "header",
-      content: hunk.header,
-      hunkId: hunk.id,
-      segments: [{ text: hunk.header, changed: false }],
-      oldLineNumber: null,
-      newLineNumber: null,
-    });
-
-    hunk.lines.forEach((line) => {
-      if (line.type === "added") {
-        lines.push({
-          type: "added",
-          content: line.content,
-          hunkId: hunk.id,
-          segments: line.segments,
-          oldLineNumber: null,
-          newLineNumber: newLineNum,
-        });
-        newLineNum += 1;
-        return;
-      }
-
-      if (line.type === "removed") {
-        lines.push({
-          type: "removed",
-          content: line.content,
-          hunkId: hunk.id,
-          segments: line.segments,
-          oldLineNumber: oldLineNum,
-          newLineNumber: null,
-        });
-        oldLineNum += 1;
-        return;
-      }
-
-      if (line.type === "meta") {
-        lines.push({
-          type: "meta",
-          content: line.content,
-          hunkId: hunk.id,
-          segments: line.segments,
-          oldLineNumber: null,
-          newLineNumber: null,
-        });
-        return;
-      }
-
-      lines.push({
-        type: "unchanged",
-        content: line.content,
-        hunkId: hunk.id,
-        segments: line.segments,
-        oldLineNumber: oldLineNum,
-        newLineNumber: newLineNum,
-      });
-      oldLineNum += 1;
-      newLineNum += 1;
-    });
-  });
-
-  return lines;
-}
-
-/**
- * Compute diff from original and modified content
- */
-function computeDiff(original, modified) {
-  const oldLines = original.split("\n");
-  const newLines = modified.split("\n");
-  const result = [];
-
-  // Simple line-by-line diff (for more sophisticated diff, use a proper algorithm)
-  let i = 0;
-  let j = 0;
-
-  while (i < oldLines.length || j < newLines.length) {
-    if (i >= oldLines.length) {
-      // All remaining new lines are additions
-      result.push({
-        type: "added",
-        content: newLines[j],
-        oldLineNumber: null,
-        newLineNumber: j + 1,
-      });
-      j++;
-    } else if (j >= newLines.length) {
-      // All remaining old lines are deletions
-      result.push({
-        type: "removed",
-        content: oldLines[i],
-        oldLineNumber: i + 1,
-        newLineNumber: null,
-      });
-      i++;
-    } else if (oldLines[i] === newLines[j]) {
-      // Lines match
-      result.push({
-        type: "unchanged",
-        content: oldLines[i],
-        oldLineNumber: i + 1,
-        newLineNumber: j + 1,
-      });
-      i++;
-      j++;
-    } else {
-      // Lines differ - show as removal then addition
-      result.push({
-        type: "removed",
-        content: oldLines[i],
-        oldLineNumber: i + 1,
-        newLineNumber: null,
-      });
-      result.push({
-        type: "added",
-        content: newLines[j],
-        oldLineNumber: null,
-        newLineNumber: j + 1,
-      });
-      i++;
-      j++;
-    }
-  }
-
-  return result;
-}
 
 export default DiffViewer;

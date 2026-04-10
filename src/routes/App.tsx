@@ -44,10 +44,9 @@ import { codeEditClaude } from "../api/anthropic";
 
 import { ObservabilityProvider } from "../contexts/ObservabilityContext";
 import { AgentProvider } from "../contexts/AgentContext";
-import { useWorkspace, WorkspaceProvider } from "../contexts/WorkspaceContext";
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import {
   useFileTracking,
-  useSmartContext,
 } from "../library/observabilityHooks";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
@@ -80,8 +79,36 @@ const LazyObservabilityDashboard = lazy(
 const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
 
-const App = (props) => {
-  const [state, setState] = useState({
+type AppTab = {
+  name?: string;
+  path: string;
+  type?: string;
+  isDiff?: boolean;
+  blobUrl?: string;
+  handle?: any;
+  [key: string]: any;
+};
+
+type AppState = {
+  language: {
+    label: string;
+    value: string;
+    compilerId: number | null;
+    mode: null;
+  };
+  code: string[];
+  errorMessage: string;
+  diffs: any[];
+  selectedModel: string;
+  waitingForDebug: boolean;
+  waitingForSuggestedChanges: boolean;
+  suggestedMessages: any[];
+  waitingForDiffResolution: boolean;
+  isRateLimited: boolean;
+};
+
+const App = (props: any) => {
+  const [state, setState] = useState<AppState>({
     language: DEFAULT_LANGUAGE,
     code: ["# Paste your code here"],
     errorMessage: "",
@@ -95,16 +122,18 @@ const App = (props) => {
   });
 
   const [persistedData] = useState(() => loadOpenTabs());
-  const [openTabs, setOpenTabs] = useState([]);
-  const [activeTab, setActiveTab] = useState(null);
-  const [fileContents, setFileContents] = useState({});
-  const [fileHandles, setFileHandles] = useState({});
-  const activeSplitDragCleanupRef = useRef(null);
+  const [openTabs, setOpenTabs] = useState<AppTab[]>([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [fileContents, setFileContents] = useState<Record<string, string>>({});
+  const [fileHandles, setFileHandles] = useState<Record<string, any>>({});
+  const activeSplitDragCleanupRef = useRef<
+    (() => void) | null
+  >(null);
   const [isSidebarVisible, setIsSidebarVisible] = useState(true);
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
-  const [currentFile, setCurrentFile] = useState(null);
-  const [cursorInfo, setCursorInfo] = useState(null);
+  const [currentFile, setCurrentFile] = useState<any>(null);
+  const [cursorInfo, setCursorInfo] = useState<any>(null);
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
@@ -119,19 +148,21 @@ const App = (props) => {
   const [editorZoom, setEditorZoom] = useState(() =>
     getStoredEditorZoomLevel(),
   );
-  const terminalRef = useRef(null);
-  const diffSessionVersionRef = useRef({});
+  const terminalRef = useRef<any>(null);
+  const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Split editor state
   const [isSplitView, setIsSplitView] = useState(false);
-  const [rightPaneTabs, setRightPaneTabs] = useState([]);
-  const [rightPaneActiveTab, setRightPaneActiveTab] = useState(null);
+  const [rightPaneTabs, setRightPaneTabs] = useState<AppTab[]>([]);
+  const [rightPaneActiveTab, setRightPaneActiveTab] = useState<string | null>(
+    null,
+  );
   const [rightPaneState, setRightPaneState] = useState({
     language: DEFAULT_LANGUAGE,
     code: [""],
     diffs: [],
   });
-  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState(null);
+  const [rightPaneCurrentFile, setRightPaneCurrentFile] = useState<any>(null);
   const [focusedPane, setFocusedPane] = useState("left");
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [splitRatioAccessibilityBounds, setSplitRatioAccessibilityBounds] =
@@ -139,24 +170,30 @@ const App = (props) => {
   const rightPaneIsSwitchingRef = useRef(false);
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
-  const rightPaneTabsRef = useRef([]);
-  const splitContainerRef = useRef(null);
-  const splitDragBoundsRef = useRef(null);
+  const rightPaneTabsRef = useRef<AppTab[]>([]);
+  const splitContainerRef = useRef<any>(null);
+  const splitDragBoundsRef = useRef<any>(null);
 
   // Diff tabs state - stores diff data for each diff tab
-  const [diffTabs, setDiffTabs] = useState({});
-  const [diffStatus, setDiffStatus] = useState({}); // Track accepted status
-  const [diffRevealState, setDiffRevealState] = useState({});
-  const [activeDiffHunkIds, setActiveDiffHunkIds] = useState({});
+  const [diffTabs, setDiffTabs] = useState<Record<string, any>>({});
+  const [diffStatus, setDiffStatus] = useState<Record<string, any>>({}); // Track accepted status
+  const [diffRevealState, setDiffRevealState] = useState<Record<string, any>>({});
+  const [activeDiffHunkIds, setActiveDiffHunkIds] = useState<
+    Record<string, string | undefined>
+  >({});
 
   // Track original file contents
-  const [originalContents, setOriginalContents] = useState({});
+  const [originalContents, setOriginalContents] = useState<Record<string, any>>(
+    {},
+  );
 
   // Track when to emit FILE_LOADED after content is rendered (avoids race conditions)
-  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState(null);
+  const [pendingFileLoadedPath, setPendingFileLoadedPath] = useState<
+    string | null
+  >(null);
 
   // Track current diff data for active file
-  const [currentDiffData, setCurrentDiffData] = useState(null);
+  const [currentDiffData, setCurrentDiffData] = useState<any>(null);
 
   // VS Code style: Diffs are session-only, no persistence
   // Clear diff state on app load for clean slate
@@ -218,22 +255,19 @@ const App = (props) => {
 
   // Observability hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
-  const { queryContext } = useSmartContext();
   const { updateCurrentFile } = useWorkspace();
 
   // Knowledge graph integration
-  const { parseFile, getCodeSummary } = useKnowledgeGraph();
+  const { parseFile } = useKnowledgeGraph();
 
   // Ref to track current file content without triggering re-renders
-  const fileContentsRef = useRef(fileContents);
-  const originalContentsRef = useRef(originalContents);
-  const saveTimeoutRef = useRef(null);
-  const currentFileRef = useRef(currentFile);
-  const activeTabRef = useRef(activeTab);
+  const fileContentsRef = useRef<Record<string, string>>(fileContents);
+  const originalContentsRef = useRef<Record<string, any>>(originalContents);
+  const currentFileRef = useRef<any>(currentFile);
+  const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
-  const lastSaveRef = useRef({}); // Track last save time per file to prevent duplicates
-  const savingInProgressRef = useRef({}); // Track files currently being saved
-  const fileWatcherIntervalRef = useRef(null); // File system watcher interval
+  const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
+  const fileWatcherIntervalRef = useRef<NodeJS.Timeout | null>(null); // File system watcher interval
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -603,7 +637,13 @@ const App = (props) => {
       const activeToSave = activeTab?.startsWith("diff://")
         ? regularTabs[regularTabs.length - 1].path
         : activeTab;
-      saveOpenTabs(regularTabs, activeToSave);
+      const tabsToPersist = regularTabs.map((tab) => ({
+        name: tab.name || tab.path.split("/").pop() || tab.path,
+        path: tab.path,
+        type: tab.type || "code",
+        isDiff: tab.isDiff,
+      }));
+      saveOpenTabs(tabsToPersist, activeToSave);
     }
   }, [openTabs, activeTab]);
 
@@ -909,6 +949,8 @@ const App = (props) => {
     // Small delay to let FileExplorer restore the folder first
     const timer = setTimeout(restoreSession, 500);
     return () => clearTimeout(timer);
+    // Intentionally run once on mount to restore persisted session state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // NOTE: Diff restoration on app load has been disabled.
@@ -931,6 +973,7 @@ const App = (props) => {
     setRightPaneState({ code: content.split("\n"), language: lang, diffs: [] });
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const closeSplitView = () => {
     setIsSplitView(false);
     setRightPaneTabs([]);
@@ -952,6 +995,7 @@ const App = (props) => {
     }
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const openSplitView = () => {
     if (isSplitView) return;
     if (!currentFile || !activeTab || activeTab.startsWith("diff://")) return;
@@ -1118,7 +1162,9 @@ const App = (props) => {
     [getSplitRatioBounds],
   );
 
-  const handleSplitDividerPointerDown = (e) => {
+  const handleSplitDividerPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
     e.preventDefault();
     e.stopPropagation();
 
@@ -1145,7 +1191,7 @@ const App = (props) => {
       divider.setPointerCapture(pointerId);
     }
 
-    const handlePointerMove = (moveEvent) => {
+    const handlePointerMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) {
         return;
       }
@@ -1154,7 +1200,7 @@ const App = (props) => {
       updateSplitRatioFromClientX(moveEvent.clientX);
     };
 
-    const cleanupPointerDrag = (moveEvent) => {
+    const cleanupPointerDrag = (moveEvent?: PointerEvent) => {
       if (moveEvent && moveEvent.pointerId !== pointerId) {
         return;
       }
@@ -2035,6 +2081,11 @@ const App = (props) => {
   };
 
   const closeTab = (path) => {
+    // Get the actual file path if this is a diff tab
+    const actualFilePath = path.startsWith("diff://")
+      ? path.replace("diff://", "")
+      : path;
+
     // Find the tab being closed
     const closingTab = openTabs.find((tab) => tab.path === path);
 
@@ -2070,11 +2121,6 @@ const App = (props) => {
       // This ensures future diff operations start from a clean state and don't reference this closed tab
       setCurrentDiffData(null);
     }
-
-    // Get the actual file path if this is a diff tab
-    const actualFilePath = path.startsWith("diff://")
-      ? path.replace("diff://", "")
-      : path;
 
     // Don't delete diff from database - keep it for later
     // removing the paired diff tab for this file if closing a normal file
@@ -2476,13 +2522,10 @@ const App = (props) => {
     },
     [
       openTabs,
-      fileHandles,
-      activeTab,
       setOpenTabs,
       setFileContents,
       setActiveTab,
       setCurrentFile,
-      setState,
       setFileHandles,
     ],
   );
@@ -2513,7 +2556,7 @@ const App = (props) => {
       "/src/components/Button.js":
         "import React from 'react';\n\nconst Button = ({ children }) => {\n  return <button>{children}</button>;\n};\n\nexport default Button;",
       "/package.json":
-        '{\n  "name": "iris",\n  "version": "1.0.0",\n  "description": "AI Code Assistant"\n}',
+        "{\n  \"name\": \"iris\",\n  \"version\": \"1.0.0\",\n  \"description\": \"AI Code Assistant\"\n}",
     };
 
     return (
@@ -2580,7 +2623,7 @@ const App = (props) => {
     handleCloseDiffTab(activeTab);
   };
 
-  const onResolveDiff = (diff, _linesToDelete, _indicatorLineNum) => {
+  const onResolveDiff = (diff) => {
     if (!activeTab || !diff?.id) {
       return;
     }
@@ -2673,7 +2716,7 @@ const App = (props) => {
   };
 
   const onCodeChange = (_editor, data, newCode) => {
-    const { code, diffs } = state;
+    const { diffs } = state;
     newCode = newCode.split("\n");
 
     // Check if this is a user edit or programmatic change
@@ -2880,6 +2923,7 @@ const App = (props) => {
     }));
   };
 
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const saveCurrentFile = async () => {
     if (!currentFile || !currentFile.handle) {
       alert("No file open or file system access not available");
@@ -2991,7 +3035,7 @@ const App = (props) => {
     const currentContent = state.code.join("\n");
 
     // Get original content from when file was opened
-    let originalData = originalContents[activeTab];
+    const originalData = originalContents[activeTab];
     let originalContent = originalData?.content;
 
     // If no original content, use current file contents as baseline
@@ -3101,6 +3145,7 @@ const App = (props) => {
   // This effect was causing unwanted diff tabs to appear
 
   // Quick diff viewer function
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewCurrentDiff = () => {
     if (currentDiffData) {
       openDiffTab(currentDiffData);
@@ -3114,13 +3159,11 @@ const App = (props) => {
     code,
     diffs,
     waitingForDiffResolution,
-    waitingForSuggestedChanges,
-    suggestedMessages,
-    errorMessage,
     isRateLimited,
   } = state;
 
   // Keyboard shortcuts
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
     const handleKeyDown = (e) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
@@ -3240,7 +3283,7 @@ const App = (props) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [currentFile, state.code, isSplitView, openSplitView, closeSplitView]);
+  }, [isSettingsOpen, isSplitView, openSplitView, closeSplitView, saveCurrentFile, viewCurrentDiff]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
@@ -3390,13 +3433,9 @@ const App = (props) => {
                     diffTabs[activeTab] ? (
                       <DiffViewer
                         filePath={diffTabs[activeTab].filePath}
-                        diffContent={diffTabs[activeTab].diffContent}
                         originalContent={diffTabs[activeTab].originalContent}
                         modifiedContent={diffTabs[activeTab].modifiedContent}
                         hunks={diffTabs[activeTab].session?.hunks || []}
-                        revealState={
-                          diffRevealState[diffTabs[activeTab].filePath] || {}
-                        }
                         activeHunkId={
                           activeDiffHunkIds[diffTabs[activeTab].filePath]
                         }
@@ -3404,13 +3443,6 @@ const App = (props) => {
                           handleSelectDiffHunk(
                             diffTabs[activeTab].filePath,
                             hunkId,
-                          )
-                        }
-                        onRevealContext={(blockId, direction) =>
-                          handleRevealDiffContext(
-                            diffTabs[activeTab].filePath,
-                            blockId,
-                            direction,
                           )
                         }
                         onAccept={() =>
@@ -3434,9 +3466,6 @@ const App = (props) => {
                             "reject",
                             sessionVersion,
                           )
-                        }
-                        onClose={() =>
-                          handleCloseDiffTab(diffTabs[activeTab].filePath)
                         }
                         readOnly={false}
                         isAccepted={
@@ -3578,9 +3607,9 @@ const App = (props) => {
                           currentDiffData={null}
                           onViewDiff={() => {}}
                           activeHunkId={undefined}
-                          onActiveDiffChange={(_hunkId) => {}}
+                          onActiveDiffChange={() => {}}
                           previewRevealState={{}}
-                          onRevealPreviewContext={(_blockId, _direction) => {}}
+                          onRevealPreviewContext={() => {}}
                         />
                       ) : (
                         <div className="editor-pane-empty">

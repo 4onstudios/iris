@@ -1,10 +1,8 @@
-import { python } from "@codemirror/lang-python";
-
 export const DEFAULT_LANGUAGE = {
   label: "Python",
   value: "python",
   compilerId: 116,
-  mode: () => python(),
+  mode: null,
 };
 export const DEMO_CODE = [
   "#################",
