@@ -1,6 +1,7 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
+import { eventBus, Events } from "../library/eventBus";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
@@ -22,8 +23,108 @@ const Header = ({
   onToggleObservability = undefined,
   onToggleTerminal = undefined,
   onToggleSettings = undefined,
+  onUpdateApp = undefined,
 }) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
+  const [headerSearchQuery, setHeaderSearchQuery] = React.useState("");
+  const [isQuickOpenVisible, setIsQuickOpenVisible] = React.useState(false);
+  const [highlightedResultIndex, setHighlightedResultIndex] =
+    React.useState(0);
+  const [workspaceFiles, setWorkspaceFiles] = React.useState([]);
+  const quickOpenRef = React.useRef(null);
+  const quickOpenInputRef = React.useRef(null);
+
+  const refreshWorkspaceFiles = React.useCallback(() => {
+    const root = window.workspaceStructure || window.tauriWorkspaceStructure;
+
+    if (!root) {
+      setWorkspaceFiles([]);
+      return;
+    }
+
+    const files = [];
+
+    const walk = (node) => {
+      if (!node) return;
+      if (node.type === "file" && node.path) {
+        files.push({
+          name: node.name || String(node.path).split(/[\\/]/).pop(),
+          path: node.path,
+        });
+        return;
+      }
+
+      if (Array.isArray(node.children)) {
+        node.children.forEach(walk);
+      }
+    };
+
+    walk(root);
+    setWorkspaceFiles(files);
+  }, []);
+
+  React.useEffect(() => {
+    refreshWorkspaceFiles();
+
+    const handleWorkspaceChanged = () => {
+      refreshWorkspaceFiles();
+    };
+
+    const handleOutsideClick = (event) => {
+      if (!quickOpenRef.current?.contains(event.target)) {
+        setIsQuickOpenVisible(false);
+      }
+    };
+
+    window.addEventListener("workspaceChanged", handleWorkspaceChanged);
+    document.addEventListener("mousedown", handleOutsideClick);
+
+    const unsubscribeQuickOpenFocus = eventBus.subscribe(
+      Events.FOCUS_FILE_QUICK_OPEN,
+      () => {
+        setIsQuickOpenVisible(true);
+        refreshWorkspaceFiles();
+        requestAnimationFrame(() => {
+          quickOpenInputRef.current?.focus();
+          quickOpenInputRef.current?.select();
+        });
+      },
+    );
+
+    return () => {
+      window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
+      document.removeEventListener("mousedown", handleOutsideClick);
+      unsubscribeQuickOpenFocus();
+    };
+  }, [refreshWorkspaceFiles]);
+
+  const filteredFiles = React.useMemo(() => {
+    const query = headerSearchQuery.trim().toLowerCase();
+    const files = workspaceFiles || [];
+
+    if (!query) {
+      return files.slice(0, 12);
+    }
+
+    const startsWithName = [];
+    const includesName = [];
+    const includesPath = [];
+
+    files.forEach((file) => {
+      const name = String(file.name || "").toLowerCase();
+      const path = String(file.path || "").toLowerCase();
+
+      if (name.startsWith(query)) {
+        startsWithName.push(file);
+      } else if (name.includes(query)) {
+        includesName.push(file);
+      } else if (path.includes(query)) {
+        includesPath.push(file);
+      }
+    });
+
+    return [...startsWithName, ...includesName, ...includesPath].slice(0, 20);
+  }, [headerSearchQuery, workspaceFiles]);
 
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
@@ -36,6 +137,52 @@ const Header = ({
         returnTo: window.location.pathname,
       },
     });
+  };
+
+  const openQuickFile = (filePath) => {
+    if (!filePath) return;
+
+    eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: filePath });
+    setIsQuickOpenVisible(false);
+    setHeaderSearchQuery("");
+  };
+
+  const handleQuickOpenFocus = () => {
+    refreshWorkspaceFiles();
+    setIsQuickOpenVisible(true);
+    setHighlightedResultIndex(0);
+  };
+
+  const handleQuickOpenKeyDown = (e) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setIsQuickOpenVisible(true);
+      setHighlightedResultIndex((prev) =>
+        Math.min(prev + 1, Math.max(filteredFiles.length - 1, 0)),
+      );
+      return;
+    }
+
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlightedResultIndex((prev) => Math.max(prev - 1, 0));
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setIsQuickOpenVisible(false);
+      quickOpenInputRef.current?.blur();
+      return;
+    }
+
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const selectedFile = filteredFiles[highlightedResultIndex] || filteredFiles[0];
+      if (selectedFile?.path) {
+        openQuickFile(selectedFile.path);
+      }
+    }
   };
 
   return (
@@ -54,6 +201,54 @@ const Header = ({
           <Link to="/">
             <img src="./images/logo.png" />
           </Link>
+        </div>
+      </div>
+
+      <div className="header-center">
+        <div className="header-search" role="search" ref={quickOpenRef}>
+          <Search className="header-search-icon" width={14} height={14} />
+          <input
+            type="text"
+            ref={quickOpenInputRef}
+            value={headerSearchQuery}
+            onChange={(e) => {
+              setHeaderSearchQuery(e.target.value);
+              setIsQuickOpenVisible(true);
+              setHighlightedResultIndex(0);
+            }}
+            onFocus={handleQuickOpenFocus}
+            onKeyDown={handleQuickOpenKeyDown}
+            className="header-search-input"
+            placeholder="Quick Open File"
+            aria-label="Quick open file"
+          />
+
+          {isQuickOpenVisible && (
+            <div className="header-search-results" role="listbox">
+              {filteredFiles.length === 0 ? (
+                <div className="header-search-empty">No matching files</div>
+              ) : (
+                filteredFiles.map((file, index) => (
+                  <button
+                    key={file.path}
+                    className={`header-search-result ${
+                      index === highlightedResultIndex ? "active" : ""
+                    }`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      openQuickFile(file.path);
+                    }}
+                    onMouseEnter={() => setHighlightedResultIndex(index)}
+                    role="option"
+                    aria-selected={index === highlightedResultIndex}
+                  >
+                    <span className="header-search-result-name">{file.name}</span>
+                    <span className="header-search-result-path">{file.path}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -85,6 +280,15 @@ const Header = ({
               title="Observability Dashboard (⌘K / Ctrl+K)"
             >
               <Search width={16} height={16} />
+            </button>
+          )}
+          {onUpdateApp && (
+            <button
+              className="update-app-btn"
+              onClick={onUpdateApp}
+              title="Open latest Iris release"
+            >
+              Update
             </button>
           )}
         </div>

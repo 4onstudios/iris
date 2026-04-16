@@ -78,6 +78,7 @@ const LazyObservabilityDashboard = lazy(
 );
 const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
+const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
 
 type AppTab = {
   name?: string;
@@ -295,7 +296,14 @@ const App = (props: any) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(
       Events.REQUEST_FILE_CONTENTS,
-      ({ requestId }) => {
+      (data) => {
+        if (!data || typeof data !== "object") {
+          return;
+        }
+        const { requestId } = data as { requestId?: string };
+        if (!requestId) {
+          return;
+        }
         // Include request ID in response to match with the requesting search
         // Use ref to access current fileContents without recreating subscription
         eventBus.emit(Events.FILE_CONTENTS_RESPONSE, {
@@ -361,7 +369,22 @@ const App = (props: any) => {
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(
       Events.CLOSE_DIFF_TAB,
-      async ({ filePath, revert, oldContent }) => {
+      async (data) => {
+        if (!data || typeof data !== "object") {
+          return;
+        }
+        const {
+          filePath,
+          revert,
+          oldContent,
+        } = data as {
+          filePath?: string;
+          revert?: boolean;
+          oldContent?: string;
+        };
+        if (!filePath) {
+          return;
+        }
         console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
         const diffPath = `diff://${filePath}`;
 
@@ -808,7 +831,7 @@ const App = (props: any) => {
         const failedTabs = [];
 
         // Helper function to get file handle from directory
-        const getFileHandleFromPath = async (rootHandle, filePath) => {
+        const getFileHandleFromPath = async (rootHandle: any, filePath: string) => {
           const parts = filePath.split("/");
           let currentHandle = rootHandle;
 
@@ -956,13 +979,13 @@ const App = (props: any) => {
   // NOTE: Diff restoration on app load has been disabled.
   // Diffs are now cleared on app load and only kept for the current session's latest output.
 
-  const onSelectLanguage = (language) => {
+  const onSelectLanguage = (language: any) => {
     setState((prevState) => ({ ...prevState, language: language }));
   };
 
   // ─── Split editor ─────────────────────────────────────────────────────────
 
-  const switchRightPaneTab = (path) => {
+  const switchRightPaneTab = (path: string) => {
     const tab = rightPaneTabsRef.current.find((t) => t.path === path);
     if (!tab) return;
     rightPaneIsSwitchingRef.current = true;
@@ -982,7 +1005,7 @@ const App = (props: any) => {
     setFocusedPane("left");
   };
 
-  const closeRightPaneTab = (path) => {
+  const closeRightPaneTab = (path: string) => {
     const newTabs = rightPaneTabsRef.current.filter((t) => t.path !== path);
     setRightPaneTabs(newTabs);
     rightPaneTabsRef.current = newTabs;
@@ -1015,7 +1038,7 @@ const App = (props: any) => {
     setFocusedPane("right");
   };
 
-  const openFileInRightPane = async (file) => {
+  const openFileInRightPane = async (file: any) => {
     const { name, path, content, handle } = file;
 
     // Load content if not already cached
@@ -1055,7 +1078,11 @@ const App = (props: any) => {
     });
   };
 
-  const onRightPaneCodeChange = (_editor, data, newCode) => {
+  const onRightPaneCodeChange = (
+    _editor: any,
+    data: any,
+    newCode: string,
+  ) => {
     const isUserEdit =
       data?.isUserInput !== false && !rightPaneIsSwitchingRef.current;
     if (!isUserEdit) {
@@ -1297,7 +1324,7 @@ const App = (props: any) => {
 
   // ─── End split editor ─────────────────────────────────────────────────────
 
-  const openFile = async (file) => {
+  const openFile = async (file: any) => {
     const { name, path, content, handle } = file;
 
     // Route to right pane when it is the focused pane
@@ -1698,15 +1725,15 @@ const App = (props: any) => {
     return () => unsubscribe();
   }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
 
-  const handleAcceptChanges = async (filePath) => {
+  const handleAcceptChanges = async (filePath: string) => {
     await finalizeDiffResolution(filePath, "accepted");
   };
 
-  const handleRejectChanges = async (filePath) => {
+  const handleRejectChanges = async (filePath: string) => {
     await finalizeDiffResolution(filePath, "rejected");
   };
 
-  const handleCloseDiffTab = (filePath) => {
+  const handleCloseDiffTab = (filePath: string) => {
     const diffPath = `diff://${filePath}`;
 
     // Close the specific diff tab
@@ -1745,7 +1772,7 @@ const App = (props: any) => {
     console.log("✅ Diff tab closed for:", filePath);
   };
 
-  const getNextDiffSessionVersion = (filePath) => {
+  const getNextDiffSessionVersion = (filePath: string) => {
     const nextVersion = (diffSessionVersionRef.current[filePath] || 0) + 1;
     diffSessionVersionRef.current = {
       ...diffSessionVersionRef.current,
@@ -1755,8 +1782,8 @@ const App = (props: any) => {
   };
 
   const updateDiffSessionState = (
-    filePath,
-    session,
+    filePath: string,
+    session: any,
     options: { syncBuffer?: boolean; forceCurrent?: boolean } = {},
   ) => {
     const { syncBuffer = true, forceCurrent = false } = options;
@@ -1791,7 +1818,7 @@ const App = (props: any) => {
       [filePath]: session.hunks[0]?.id,
     }));
 
-    setCurrentDiffData((prev) => {
+    setCurrentDiffData((prev: any) => {
       if ((!prev || prev.filePath !== filePath) && !forceCurrent) {
         return prev;
       }
@@ -1831,7 +1858,11 @@ const App = (props: any) => {
     };
   };
 
-  const handleRevealDiffContext = (filePath, blockId, direction) => {
+  const handleRevealDiffContext = (
+    filePath: string,
+    blockId: string,
+    direction: "top" | "bottom",
+  ) => {
     if (!filePath || !blockId || !direction) {
       return;
     }
@@ -1862,7 +1893,7 @@ const App = (props: any) => {
     });
   };
 
-  const handleSetActiveDiffHunk = (filePath, hunkId) => {
+  const handleSetActiveDiffHunk = (filePath: string, hunkId?: string) => {
     if (!filePath) {
       return;
     }
@@ -1879,7 +1910,7 @@ const App = (props: any) => {
     });
   };
 
-  const handleSelectDiffHunk = async (filePath, hunkId) => {
+  const handleSelectDiffHunk = async (filePath: string, hunkId: string) => {
     if (!filePath || !hunkId) {
       return;
     }
@@ -1889,8 +1920,8 @@ const App = (props: any) => {
   };
 
   const finalizeDiffResolution = async (
-    filePath,
-    outcome,
+    filePath: string,
+    outcome: "accepted" | "rejected",
     sessionOverride = null,
   ) => {
     const diffPath = `diff://${filePath}`;
@@ -1986,10 +2017,10 @@ const App = (props: any) => {
   };
 
   const handleResolveDiffHunk = (
-    filePath,
-    hunkId,
-    action,
-    expectedSessionVersion,
+    filePath: string,
+    hunkId: string,
+    action: "accept" | "reject",
+    expectedSessionVersion?: number,
   ) => {
     const diffPath = `diff://${filePath}`;
     const diffData = diffTabs[diffPath];
@@ -2023,10 +2054,10 @@ const App = (props: any) => {
     }
   };
 
-  const getFileType = (filename) => {
+  const getFileType = (filename?: string) => {
     if (!filename) return "code";
 
-    const extension = filename.split(".").pop().toLowerCase();
+    const extension = (filename.split(".").pop() || "").toLowerCase();
 
     const imageExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"];
     const videoExtensions = ["mp4", "webm", "ogg", "mov"];
@@ -2042,7 +2073,7 @@ const App = (props: any) => {
   };
 
   // Render image preview for image files
-  const renderImagePreview = (file) => {
+  const renderImagePreview = (file: any) => {
     if (!file.isImage || !file.imageUrl) return null;
 
     return (
@@ -2080,7 +2111,7 @@ const App = (props: any) => {
     );
   };
 
-  const closeTab = (path) => {
+  const closeTab = (path: string) => {
     // Get the actual file path if this is a diff tab
     const actualFilePath = path.startsWith("diff://")
       ? path.replace("diff://", "")
@@ -2186,7 +2217,7 @@ const App = (props: any) => {
   };
 
   const switchTab = useCallback(
-    async (path) => {
+    async (path: string) => {
       console.log(`🔄 switchTab called with path: "${path}"`);
       const tab = openTabs.find((t) => t.path === path);
       if (!tab) {
@@ -2532,10 +2563,13 @@ const App = (props: any) => {
 
   // Listen for tab switch requests (e.g., from SearchPanel)
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (filePath) => {
-      console.log(`📑 TAB_SWITCH event received: ${filePath}`);
-      switchTab(filePath).catch((err) => {
-        console.error(`❌ Error switching to tab ${filePath}:`, err);
+    const unsubscribe = eventBus.subscribe(Events.TAB_SWITCH, (data) => {
+      if (typeof data !== "string") {
+        return;
+      }
+      console.log(`📑 TAB_SWITCH event received: ${data}`);
+      switchTab(data).catch((err) => {
+        console.error(`❌ Error switching to tab ${data}:`, err);
       });
     });
 
@@ -2545,7 +2579,7 @@ const App = (props: any) => {
   }, [switchTab]); // Only switchTab - it already includes openTabs in its useCallback dependencies
 
   // Mock function to fetch file content
-  const fetchFileContent = async (path) => {
+  const fetchFileContent = async (path: string | File) => {
     if (path instanceof File) {
       return await path.text();
     }
@@ -2617,13 +2651,13 @@ const App = (props: any) => {
       };
     }
 
-    setCurrentDiffData((prev) =>
+    setCurrentDiffData((prev: any) =>
       prev?.filePath === activeTab ? null : prev,
     );
     handleCloseDiffTab(activeTab);
   };
 
-  const onResolveDiff = (diff) => {
+  const onResolveDiff = (diff: any) => {
     if (!activeTab || !diff?.id) {
       return;
     }
@@ -2631,7 +2665,7 @@ const App = (props: any) => {
     handleResolveDiffHunk(activeTab, diff.id, "accept", diff.sessionVersion);
   };
 
-  const onSuggestChanges = async (message) => {
+  const onSuggestChanges = async (message: string) => {
     const { isAuthenticated, loginWithRedirect } = props.auth;
     const { code, diffs } = state;
 
@@ -2715,7 +2749,7 @@ const App = (props: any) => {
     }
   };
 
-  const onCodeChange = (_editor, data, newCode) => {
+  const onCodeChange = (_editor: any, data: any, newCode: any) => {
     const { diffs } = state;
     newCode = newCode.split("\n");
 
@@ -2878,7 +2912,7 @@ const App = (props: any) => {
 
       nextDiffs = nextSession.hunks;
       if (nextSession.hunks.length === 0) {
-        setCurrentDiffData((prev) =>
+        setCurrentDiffData((prev: any) =>
           prev?.filePath === currentPath ? null : prev,
         );
         handleCloseDiffTab(currentPath);
@@ -3165,7 +3199,7 @@ const App = (props: any) => {
   // Keyboard shortcuts
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
       if (isModifierPressed) {
@@ -3240,6 +3274,11 @@ const App = (props: any) => {
         e.preventDefault();
         setIsChatBotVisible((prev) => !prev);
       }
+      // Cmd+P (Mac) or Ctrl+P (Windows/Linux) - Focus Quick Open
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN);
+      }
       // Cmd+K (Mac) or Ctrl+K (Windows/Linux) - Toggle Observability Dashboard
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
@@ -3283,12 +3322,35 @@ const App = (props: any) => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSettingsOpen, isSplitView, openSplitView, closeSplitView, saveCurrentFile, viewCurrentDiff]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [
+    isSettingsOpen,
+    isSplitView,
+    openSplitView,
+    closeSplitView,
+    saveCurrentFile,
+    viewCurrentDiff,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
     (t) => !t.path?.startsWith("diff://"),
   ).length;
+
+  const handleAppUpdate = useCallback(async () => {
+    try {
+      if (isTauri()) {
+        const { open } = await tauriImport("@tauri-apps/api/shell");
+        await open(LATEST_RELEASE_URL);
+        return;
+      }
+
+      window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
+    } catch (error) {
+      console.warn("[update] Failed to open release page:", error);
+      window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
+    }
+  }, []);
+
   if (isRestoringFiles && regularTabsCount > 0) {
     return (
       <div
@@ -3353,6 +3415,7 @@ const App = (props: any) => {
               }
               onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
               onToggleSettings={() => setIsSettingsOpen(!isSettingsOpen)}
+              onUpdateApp={handleAppUpdate}
             />
 
             <div className="body">
@@ -3379,7 +3442,7 @@ const App = (props: any) => {
                   >
                     <Sidebar
                       isExpanded={isSidebarPanelExpanded}
-                      onExpandedChange={(expanded) => {
+                      onExpandedChange={(expanded: boolean) => {
                         setIsSidebarPanelExpanded(expanded);
                       }}
                     />
@@ -3633,7 +3696,7 @@ const App = (props: any) => {
                         const startY = e.clientY;
                         const startHeight = terminalHeight;
 
-                        const handleMouseMove = (e) => {
+                        const handleMouseMove = (e: MouseEvent) => {
                           const deltaY = startY - e.clientY;
                           const newHeight = Math.min(
                             Math.max(startHeight + deltaY, 100),

@@ -161,6 +161,9 @@ export const Events = {
   CHANGES_UNDONE: "ui:changes:undone",
   REQUEST_FILE_CONTENTS: "ui:request_file_contents",
   FILE_CONTENTS_RESPONSE: "ui:file_contents_response",
+  OPEN_SEARCH_PANEL: "ui:search:open",
+  OPEN_FILE_BY_PATH: "ui:file:open_by_path",
+  FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",

@@ -22,6 +22,7 @@ const SearchPanel = () => {
   const requestIdRef = useRef(0); // Track request IDs to prevent race conditions
   const openFileCleanupRef = useRef(null); // Track active openFile cleanup (subscriptions/timeouts)
   const openFileRequestRef = useRef(null); // Track expected file path for most recent openFile request
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const performSearch = useCallback(async () => {
     if (!searchQuery.trim()) {
@@ -135,6 +136,28 @@ const SearchPanel = () => {
     };
   }, []);
 
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_SEARCH_PANEL, (payload) => {
+      const { query, focusInput } = (payload || {}) as {
+        query?: string;
+        focusInput?: boolean;
+      };
+
+      if (typeof query === "string") {
+        setSearchQuery(query);
+      }
+
+      if (focusInput) {
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        });
+      }
+    });
+
+    return () => unsubscribe();
+  }, []);
+
   const toggleFile = (file) => {
     setExpandedFiles((prev) => {
       const next = new Set(prev);
@@ -211,6 +234,7 @@ const SearchPanel = () => {
             onChange={(e) => setSearchQuery(e.target.value)}
             className="search-input"
             autoFocus
+            ref={searchInputRef}
           />
           <div className="search-options">
             <button
