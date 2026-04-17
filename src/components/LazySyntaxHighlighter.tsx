@@ -1,8 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { useTheme } from "../contexts/ThemeContext";
 
 type LoadedHighlighter = {
   SyntaxHighlighter: React.ComponentType<any>;
-  style: Record<string, unknown>;
+  styles: {
+    light: Record<string, unknown>;
+    dark: Record<string, unknown>;
+  };
 };
 
 type LazySyntaxHighlighterProps = {
@@ -25,7 +29,10 @@ const loadHighlighter = async (): Promise<LoadedHighlighter> => {
       import("react-syntax-highlighter/dist/esm/styles/prism"),
     ]).then(([highlighterModule, styleModule]) => ({
       SyntaxHighlighter: highlighterModule.Prism,
-      style: styleModule.dracula,
+      styles: {
+        light: styleModule.oneLight || styleModule.coy,
+        dark: styleModule.vscDarkPlus || styleModule.oneDark || styleModule.dracula,
+      },
     }));
   }
 
@@ -38,6 +45,7 @@ const LazySyntaxHighlighter = ({
   customStyle,
   ...props
 }: LazySyntaxHighlighterProps) => {
+  const { mode } = useTheme();
   const [loadedHighlighter, setLoadedHighlighter] =
     useState<LoadedHighlighter | null>(null);
 
@@ -63,7 +71,8 @@ const LazySyntaxHighlighter = ({
     );
   }
 
-  const { SyntaxHighlighter, style } = loadedHighlighter;
+  const { SyntaxHighlighter, styles } = loadedHighlighter;
+  const style = mode === "light" ? styles.light : styles.dark;
 
   return (
     <SyntaxHighlighter
