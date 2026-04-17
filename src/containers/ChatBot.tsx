@@ -220,6 +220,29 @@ const buildContextFilePayload = async (fileObject, baseFile) => {
   };
 };
 
+const formatAssistantDisplayMessage = (responseText, thoughtSteps = []) => {
+  const safeResponse = typeof responseText === "string" ? responseText : "";
+  const safeThoughts = Array.isArray(thoughtSteps)
+    ? thoughtSteps
+        .map((step) => (typeof step === "string" ? step.trim() : ""))
+        .filter((step) => step.length > 0)
+    : [];
+
+  if (safeThoughts.length === 0) {
+    return safeResponse;
+  }
+
+  const thoughtsMarkdown = safeThoughts
+    .map((step, index) => `- **Step ${index + 1}:** ${step}`)
+    .join("\n");
+
+  if (!safeResponse.trim()) {
+    return `**Agent Thoughts**\n\n${thoughtsMarkdown}`;
+  }
+
+  return `**Agent Thoughts**\n\n${thoughtsMarkdown}\n\n---\n\n${safeResponse}`;
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
@@ -1048,6 +1071,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         let aiResponse = response.data.response;
+        const thoughtSteps = response.data.thoughtSteps || [];
         const toolCalls = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
         const maxStepsReached = response.data.maxStepsReached || false;
@@ -1063,8 +1087,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         // Always track the latest AI response
-        if (aiResponse && aiResponse.trim().length > 0) {
-          lastAIResponse = aiResponse;
+        const displayResponse = formatAssistantDisplayMessage(
+          aiResponse,
+          thoughtSteps,
+        );
+
+        if (displayResponse && displayResponse.trim().length > 0) {
+          lastAIResponse = displayResponse;
         }
 
         console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
@@ -1237,7 +1266,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
 
         // ✨ Simulate streaming by displaying text progressively
-        await simulateStreaming(aiResponse, newMessages, setMessages);
+        await simulateStreaming(displayResponse, newMessages, setMessages);
 
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
@@ -1531,7 +1560,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         setMessages([
           ...newMessages.slice(0, newMessages.length - 1),
           {
-            message: `${aiResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
+            message: `${displayResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
             isUserSubmitted: false,
             isComplete: false,
             isLoading: true,
@@ -2085,15 +2114,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   const handleFileClick = useCallback((filePath, lineInfo) => {
     console.log("📂 File clicked:", filePath, "line:", lineInfo);
 
-    // If we're in a workspace context, emit an event to open the file
-    if (typeof window !== "undefined" && window.eventBus) {
-      window.eventBus.emit("openFile", {
-        path: filePath,
-        line:
-          typeof lineInfo === "string"
-            ? parseInt(lineInfo.replace(/^L?/, ""), 10)
-            : lineInfo,
-      });
+    const parsedLine =
+      typeof lineInfo === "string"
+        ? parseInt((lineInfo.match(/\d+/)?.[0] || ""), 10)
+        : typeof lineInfo === "number"
+        ? lineInfo
+        : undefined;
+
+    // Use app-level events so chat navigation matches the rest of the IDE flow.
+    if (filePath) {
+      eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: filePath });
+
+      if (Number.isFinite(parsedLine)) {
+        // Give file-open handlers a tick to load the target file before reveal.
+        window.setTimeout(() => {
+          eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, {
+            file: filePath,
+            line: parsedLine,
+          });
+        }, 80);
+      }
     }
 
     // Also update current file in context if possible

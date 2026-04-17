@@ -171,7 +171,7 @@
     width: 100%;
     max-width: 500px;
     font-size: 1em;
-    font-family: "Source Code Pro", monospace;
+    font-family: var(--app-mono-font-family);
     box-shadow: rgba(50, 50, 93, 0.14902) 0px 1px 3px, rgba(0, 0, 0, 0.0196078) 0px 1px 0px;
     border: 0;
     outline: 0;

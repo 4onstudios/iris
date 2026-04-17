@@ -96,7 +96,7 @@
 
 .tab-name {
   font-size: 13px;
-  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
   color: var(--color-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;

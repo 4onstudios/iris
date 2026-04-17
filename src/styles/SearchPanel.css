@@ -177,7 +177,7 @@
   padding: 4px 16px 4px 34px;
   cursor: pointer;
   font-size: 12px;
-  font-family: "Courier New", monospace;
+  font-family: var(--app-mono-font-family);
   gap: 8px;
 }
 

@@ -8,7 +8,7 @@
   width: 100%;
   height: 100%;
   background-color: var(--color-bg-primary);
-  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
   font-size: var(--app-ui-font-size);
   color: var(--color-text-primary);
   overflow: hidden;

@@ -36,12 +36,12 @@
 
 .tool-file-name {
   color: var(--color-text-primary);
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-family: var(--app-mono-font-family);
   font-size: 12px;
 }
 
 .tool-detail {
-  font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+  font-family: var(--app-mono-font-family);
   font-size: 11px;
   margin-left: 6px;
   padding: 2px 6px;

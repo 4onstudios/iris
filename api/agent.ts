@@ -430,6 +430,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const toolCalls: Array<Record<string, unknown>> = [];
     const executedToolResults: ExecutedToolResult[] = []; // Track all tools that were executed
     const toolCallArgs = new Map<string, Record<string, unknown>>(); // Map to store tool call args by toolCallId
+    const thoughtSteps: string[] = []; // Intermediate agent text steps for UI display
 
     // Check steps for tool execution details
     if (result.steps && result.steps.length > 0) {
@@ -439,6 +440,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         // Collect ALL executed tools from all steps (not just last step)
         if (step.content && Array.isArray(step.content)) {
+          // Capture intermediate text/thought content emitted in step stream
+          step.content.forEach((item) => {
+            const maybeText = (item as { text?: unknown }).text;
+            if (item.type === "text" && typeof maybeText === "string") {
+              const text = maybeText.trim();
+              if (text.length > 0) {
+                thoughtSteps.push(text);
+              }
+            }
+          });
+
           // First pass: collect tool-call args
           step.content.forEach((item) => {
             if (item.type === "tool-call" && item.toolName && item.toolCallId) {
@@ -567,8 +579,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
+    const uniqueThoughtSteps = Array.from(
+      new Set(
+        thoughtSteps
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0 && t !== responseText.trim()),
+      ),
+    );
+
     console.log("Final tool calls count:", toolCalls.length);
     console.log("Executed tool results count:", executedToolResults.length);
+    console.log("Thought steps count:", uniqueThoughtSteps.length);
 
     // Check if any tool results are pending user confirmation
     const pendingConfirmations = executedToolResults.filter(
@@ -612,6 +633,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       response: responseText, // Use result.text, not aiResponse.content
       toolCalls: toolCalls, // Pending tool calls that need client execution
       executedToolResults: executedToolResults, // Tools that were already executed with results
+      thoughtSteps: uniqueThoughtSteps,
       model: modelId,
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,

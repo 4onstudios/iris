@@ -27,7 +27,7 @@
   height: 100%;
   width: 100%;
   position: relative;
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
   font-size: var(--app-code-font-size);
 }
 
@@ -65,7 +65,7 @@
 
 .cm6-editor .cm-scroller {
   overflow: auto;
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
 }
 
 .monaco-editor-host .monaco-editor,
@@ -389,7 +389,7 @@
 .cm-editor .cm-scroller {
   overflow: auto !important;
   position: relative;
-  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
   font-size: var(--app-code-font-size) !important;
   line-height: 1.5;
 }

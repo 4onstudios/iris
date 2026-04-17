@@ -378,7 +378,7 @@
 .event-time,
 .log-time {
   color: var(--text-muted);
-  font-family: "Courier New", monospace;
+  font-family: var(--app-mono-font-family);
 }
 
 .event-type,

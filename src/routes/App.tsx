@@ -3585,7 +3585,7 @@ const App = (props: any) => {
                           handleRevealDiffContext(
                             currentFile?.path,
                             blockId,
-                            direction,
+                            direction === "up" ? "top" : "bottom",
                           )
                         }
                       />

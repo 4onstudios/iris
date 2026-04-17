@@ -62,7 +62,7 @@ const CodeReference = ({
   // Detect language from file extension if not provided
   const detectLanguage = (path) => {
     const ext = path?.split(".").pop()?.toLowerCase();
-    const langMap = {
+    const langMap: Record<string, string> = {
       js: "javascript",
       jsx: "jsx",
       ts: "typescript",
@@ -90,10 +90,19 @@ const CodeReference = ({
       bash: "bash",
       zsh: "bash",
     };
+    if (!ext) {
+      return "text";
+    }
+
     return langMap[ext] || "text";
   };
 
   const displayLanguage = language || detectLanguage(filePath);
+  const isMarkdownLike =
+    displayLanguage === "markdown" ||
+    displayLanguage === "md" ||
+    displayLanguage === "text";
+  const shouldShowLineNumbers = !isMarkdownLike;
   const hasDiff = !!diffContent;
   const hasCode = !!code;
 
@@ -262,12 +271,14 @@ const CodeReference = ({
             <LazySyntaxHighlighter
               language={displayLanguage}
               PreTag="div"
-              showLineNumbers={true}
+              showLineNumbers={shouldShowLineNumbers}
+              wrapLongLines={isMarkdownLike}
               startingLineNumber={startLine || 1}
               customStyle={{
                 margin: 0,
                 borderRadius: hasDiff ? "0" : "0 0 6px 6px",
                 fontSize: "13px",
+                width: "100%",
               }}
             >
               {code.trim()}
