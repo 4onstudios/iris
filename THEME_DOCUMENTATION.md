@@ -95,6 +95,46 @@ All colors are available as CSS custom properties:
 }
 ```
 
+### Typography Tokens
+
+Use these font tokens consistently across the UI:
+
+- `--app-ui-font-family` for regular UI text: buttons, inputs, labels, and body copy.
+- `--app-display-font-family` for headings and prominent titles.
+- `--app-mono-font-family` for code, file paths, logs, and terminal-like output.
+
+Quick examples:
+
+```css
+/* Standard UI controls */
+.panel,
+.button,
+.form-label {
+  font-family: var(--app-ui-font-family);
+}
+
+/* Headings */
+.section-title,
+h1,
+h2 {
+  font-family: var(--app-display-font-family);
+}
+
+/* Code / technical text */
+code,
+pre,
+.file-path,
+.terminal-line {
+  font-family: var(--app-mono-font-family);
+}
+```
+
+Guidelines:
+
+- Prefer tokens over hardcoded font stacks in component styles.
+- Use `inherit` only when the parent already applies the correct token.
+- Keep code-focused UI in mono fonts for readability and alignment.
+
 ## Available CSS Variables
 
 ### Primary Colors

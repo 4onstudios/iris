@@ -4,8 +4,8 @@
   flex-direction: column;
   background: var(--terminal-bg, var(--color-bg-primary));
   color: var(--terminal-text, var(--color-text-primary));
-  font-family: var(--app-mono-font-family);
-  font-size: var(--app-code-font-size);
+  font-family: var(--app-chat-terminal-font-family);
+  font-size: var(--app-chat-terminal-font-size);
   border-top: 1px solid var(--terminal-border, var(--color-border));
   height: 100%;
   overflow: hidden;

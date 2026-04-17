@@ -728,6 +728,46 @@ const FileExplorer = () => {
     }
   };
 
+  useEffect(() => {
+    const findFileNodeByPath = (node, targetPath) => {
+      if (!node) return null;
+      if (node.type === "file" && node.path === targetPath) {
+        return node;
+      }
+
+      if (Array.isArray(node.children)) {
+        for (const child of node.children) {
+          const found = findFileNodeByPath(child, targetPath);
+          if (found) return found;
+        }
+      }
+
+      return null;
+    };
+
+    const unsubscribe = eventBus.subscribe(Events.OPEN_FILE_BY_PATH, (payload) => {
+      const targetPath = (payload as { path?: string } | undefined)?.path;
+      if (!targetPath) return;
+
+      const matchingFile = findFileNodeByPath(fileStructure, targetPath);
+      if (matchingFile) {
+        handleFileClick(matchingFile);
+        return;
+      }
+
+      if (isTauriApp) {
+        const fileName = targetPath.split(/[\\/]/).pop() || targetPath;
+        handleFileClick({
+          name: fileName,
+          path: targetPath,
+          type: "file",
+        });
+      }
+    });
+
+    return () => unsubscribe();
+  }, [fileStructure, isTauriApp]);
+
   const handleFolderSelect = async (
     event?: React.ChangeEvent<HTMLInputElement>
   ) => {

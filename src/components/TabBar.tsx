@@ -1,6 +1,25 @@
 import React from "react";
 import { Exit } from "./icons";
+// @ts-ignore CSS handled by bundler
 import "../styles/TabBar.css";
+
+type TabItem = {
+  path: string;
+  name?: string;
+  isDiff?: boolean;
+};
+
+type TabBarProps = {
+  openTabs: TabItem[];
+  activeTab: string | null;
+  onTabClick: (path: string) => void;
+  onTabClose: (path: string) => void;
+  onSplit?: (() => void) | undefined;
+  isSplitActive?: boolean;
+  isFocused?: boolean;
+  isRightPane?: boolean;
+  onClosePane?: (() => void) | undefined;
+};
 
 const SplitEditorIcon = () => (
   <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
@@ -30,7 +49,7 @@ const TabBar = ({
   isFocused = false,
   isRightPane = false,
   onClosePane = undefined,
-}) => {
+}: TabBarProps) => {
   const showEmptyBar = openTabs.length === 0;
 
   return (

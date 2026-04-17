@@ -45,7 +45,7 @@
 }
 
 .command-to-execute code {
-  font-family: "Fira Code", "Monaco", "Courier New", monospace;
+  font-family: var(--app-mono-font-family);
   font-size: 13px;
   color: #d63384;
   word-break: break-all;

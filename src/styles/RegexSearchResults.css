@@ -4,7 +4,7 @@
   border-radius: 8px;
   padding: 16px;
   margin: 12px 0;
-  font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
+  font-family: var(--app-mono-font-family);
 }
 
 .regex-search-results.empty {

@@ -33,7 +33,7 @@
     resize: none;
     font-size: var(--app-chat-font-size);
     line-height: 1.5;
-    font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace !important;
+    font-family: var(--app-mono-font-family) !important;
     min-height: 72px;
     max-height: 220px;
     overflow-y: auto;

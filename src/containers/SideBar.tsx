@@ -5,6 +5,7 @@ import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
 import SearchPanel from "../components/SearchPanel";
+import { eventBus, Events } from "../library/eventBus";
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
   const [activeTab, setActiveTab] = useState("files");
@@ -40,6 +41,18 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
       JSON.stringify({ expanded: isExpanded, tab: activeTab })
     );
   }, [isExpanded, activeTab]);
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_SEARCH_PANEL, () => {
+      setActiveTab("search");
+      setIsExpanded(true);
+      if (onExpandedChange) {
+        onExpandedChange(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [onExpandedChange]);
 
   const tabs = [
     { id: "files", icon: Files, label: "Explorer" },
