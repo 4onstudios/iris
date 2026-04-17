@@ -66,7 +66,9 @@ import {
   uiZoomLevelToScale,
 } from "../library/appZoom";
 
+// @ts-ignore CSS handled by bundler
 import "../styles/App.css";
+// @ts-ignore CSS handled by bundler
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
 
@@ -106,6 +108,14 @@ type AppState = {
   suggestedMessages: any[];
   waitingForDiffResolution: boolean;
   isRateLimited: boolean;
+};
+
+const getErrorMessage = (err: unknown): string => {
+  if (err instanceof Error) {
+    return err.message;
+  }
+
+  return String(err);
 };
 
 const App = (props: any) => {
@@ -158,7 +168,11 @@ const App = (props: any) => {
   const [rightPaneActiveTab, setRightPaneActiveTab] = useState<string | null>(
     null,
   );
-  const [rightPaneState, setRightPaneState] = useState({
+  const [rightPaneState, setRightPaneState] = useState<{
+    language: AppState["language"];
+    code: string[];
+    diffs: any[];
+  }>({
     language: DEFAULT_LANGUAGE,
     code: [""],
     diffs: [],
@@ -623,7 +637,7 @@ const App = (props: any) => {
         } catch (err) {
           // Silently skip errors - file might be deleted or temporarily inaccessible
           // Only log if it's not a "file not found" error
-          if (!err.message?.includes("No such file")) {
+          if (!(err instanceof Error && err.message.includes("No such file"))) {
             console.error(`Error checking file ${tab.path}:`, err);
           }
         }
@@ -694,11 +708,11 @@ const App = (props: any) => {
         if (isTauri()) {
           console.log("🖥️ Tauri mode - restoring files from paths");
 
-          const restoredContents = {};
-          const restoredHandles = {};
-          const restoredOriginals = {}; // Track original contents for diff detection
-          const updatedTabs = [];
-          const failedTabs = [];
+          const restoredContents: Record<string, string> = {};
+          const restoredHandles: Record<string, any> = {};
+          const restoredOriginals: Record<string, any> = {}; // Track original contents for diff detection
+          const updatedTabs: AppTab[] = [];
+          const failedTabs: AppTab[] = [];
 
           for (const tab of regularTabs) {
             try {
@@ -715,7 +729,7 @@ const App = (props: any) => {
                 content = await readTextFile(tab.path);
               }
 
-              restoredContents[tab.path] = content;
+              restoredContents[tab.path] = content ?? "";
               restoredHandles[tab.path] = handle;
 
               // Store original content for diff detection (VS Code style) - including empty files
@@ -824,11 +838,11 @@ const App = (props: any) => {
           "saved handles",
         );
 
-        const restoredContents = {};
-        const restoredHandles = {};
-        const restoredOriginals = {}; // Track original contents for diff detection
-        const updatedTabs = [];
-        const failedTabs = [];
+        const restoredContents: Record<string, string> = {};
+        const restoredHandles: Record<string, any> = {};
+        const restoredOriginals: Record<string, any> = {}; // Track original contents for diff detection
+        const updatedTabs: AppTab[] = [];
+        const failedTabs: AppTab[] = [];
 
         // Helper function to get file handle from directory
         const getFileHandleFromPath = async (rootHandle: any, filePath: string) => {
@@ -898,7 +912,7 @@ const App = (props: any) => {
               content = await fileData.text();
             }
 
-            restoredContents[tab.path] = content;
+            restoredContents[tab.path] = content ?? "";
             restoredHandles[tab.path] = handle;
 
             // Store original content for diff detection (VS Code style) - including empty files
@@ -957,7 +971,9 @@ const App = (props: any) => {
         }
       } catch (err) {
         console.error("Error restoring session:", err);
-        console.error("Error stack:", err.stack);
+        if (err instanceof Error) {
+          console.error("Error stack:", err.stack);
+        }
         // Still show tabs so user can manually reopen them (but only regular tabs, not diffs)
         setOpenTabs(regularTabs);
         setActiveTab(persistedData.activeTab);
@@ -1439,7 +1455,7 @@ const App = (props: any) => {
           console.error("❌ Error reloading file:", err);
           alert(
             `Error loading file: ${
-              err?.message || String(err) || "Unknown error"
+              getErrorMessage(err) || "Unknown error"
             }`,
           );
           return;
@@ -1922,7 +1938,7 @@ const App = (props: any) => {
   const finalizeDiffResolution = async (
     filePath: string,
     outcome: "accepted" | "rejected",
-    sessionOverride = null,
+    sessionOverride: any | null = null,
   ) => {
     const diffPath = `diff://${filePath}`;
     const diffData = diffTabs[diffPath];
@@ -1978,10 +1994,10 @@ const App = (props: any) => {
         alert(
           outcome === "accepted"
             ? `Warning: Changes accepted but save failed: ${
-                err?.message || String(err) || "Unknown error"
+                getErrorMessage(err) || "Unknown error"
               }\nPlease save manually with Cmd+S`
             : `Warning: Changes discarded in memory but save failed: ${
-                err?.message || String(err) || "Unknown error"
+                getErrorMessage(err) || "Unknown error"
               }\nFile may be out of sync with disk.`,
         );
       }
@@ -2276,7 +2292,7 @@ const App = (props: any) => {
             console.error(`❌ Failed to open file: ${path}`, err);
             alert(
               `Failed to open file: ${path}. ${
-                err?.message || String(err) || "Unknown error"
+                getErrorMessage(err) || "Unknown error"
               }`,
             );
             return;
@@ -2513,7 +2529,7 @@ const App = (props: any) => {
                 setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
 
                 // Set content
-                setFileContents((prev) => ({ ...prev, [path]: content }));
+                setFileContents((prev) => ({ ...prev, [path]: content ?? "" }));
 
                 if (content && activeTabRef.current === path) {
                   // Set flag to prevent auto-save trigger from tab switch
@@ -2536,7 +2552,7 @@ const App = (props: any) => {
 
           alert(
             `Could not load file: ${
-              err?.message || String(err) || "Unknown error"
+              getErrorMessage(err) || "Unknown error"
             }. Try clicking it from the sidebar.`,
           );
         }
@@ -2584,7 +2600,7 @@ const App = (props: any) => {
       return await path.text();
     }
 
-    const mockContents = {
+    const mockContents: Record<string, string> = {
       "/src/components/Alert.js":
         "import React from 'react';\n\nconst Alert = () => {\n  return <div>Alert Component</div>;\n};\n\nexport default Alert;",
       "/src/components/Button.js":
@@ -3052,7 +3068,7 @@ const App = (props: any) => {
       console.error("Error saving file:", err);
       alert(
         "Error saving file: " +
-          (err?.message || String(err) || "Unknown error"),
+          (getErrorMessage(err) || "Unknown error"),
       );
       return false;
     }

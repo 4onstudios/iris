@@ -1,5 +1,19 @@
 import React, { useState, useRef, useEffect } from "react";
+// @ts-ignore CSS handled by bundler
 import "../styles/ResizablePanel.css";
+
+type ResizablePanelProps = {
+  children: React.ReactNode;
+  minWidth?: number;
+  maxWidth?: number;
+  defaultWidth?: number;
+  side?: "left" | "right";
+  storageKey?: string | null;
+  forceWidth?: number | null;
+  snapThreshold?: number | null;
+  onSnap?: (() => void) | null;
+  onExpand?: (() => void) | null;
+};
 
 const ResizablePanel = ({
   children,
@@ -12,7 +26,7 @@ const ResizablePanel = ({
   snapThreshold = null,
   onSnap = null,
   onExpand = null,
-}) => {
+}: ResizablePanelProps) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
     if (storageKey) {
@@ -29,7 +43,7 @@ const ResizablePanel = ({
   // Use forceWidth if provided
   const actualWidth = forceWidth !== null ? forceWidth : width;
   const [isDragging, setIsDragging] = useState(false);
-  const panelRef = useRef(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   // Keep refs in sync so drag handlers always see the latest prop values
   const forceWidthRef = useRef(forceWidth);
@@ -61,7 +75,7 @@ const ResizablePanel = ({
   }, [width, storageKey]);
 
   useEffect(() => {
-    const handleMouseMove = (e) => {
+    const handleMouseMove = (e: { clientX: number; }) => {
       if (!isDragging) return;
 
       const container = panelRef.current?.parentElement;
@@ -140,7 +154,7 @@ const ResizablePanel = ({
     };
   }, [isDragging, minWidth, maxWidth, side]);
 
-  const handleMouseDown = (e) => {
+  const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(true);
   };

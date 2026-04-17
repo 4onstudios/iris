@@ -60,7 +60,7 @@ const CodeReference = ({
   const fileName = filePath?.split("/").pop() || "unknown";
 
   // Detect language from file extension if not provided
-  const detectLanguage = (path) => {
+  const detectLanguage = (path: string) => {
     const ext = path?.split(".").pop()?.toLowerCase();
     const langMap: Record<string, string> = {
       js: "javascript",
@@ -105,6 +105,8 @@ const CodeReference = ({
   const shouldShowLineNumbers = !isMarkdownLike;
   const hasDiff = !!diffContent;
   const hasCode = !!code;
+  const normalizedLinesAdded = linesAdded ?? 0;
+  const normalizedLinesRemoved = linesRemoved ?? 0;
 
   // When there's a diff, clicking the file path opens the diff tab
   // Otherwise, it opens the regular file
@@ -114,8 +116,8 @@ const CodeReference = ({
       eventBus.emit(Events.OPEN_DIFF_TAB, {
         filePath,
         diffContent,
-        linesAdded,
-        linesRemoved,
+        linesAdded: normalizedLinesAdded,
+        linesRemoved: normalizedLinesRemoved,
         originalContent: code,
         onAccept,
         onReject,
@@ -127,7 +129,12 @@ const CodeReference = ({
 
   const handleAccept = () => {
     if (onAccept) {
-      onAccept({ linesAdded, linesRemoved, filePath, diffContent });
+      onAccept({
+        linesAdded: normalizedLinesAdded,
+        linesRemoved: normalizedLinesRemoved,
+        filePath,
+        diffContent,
+      });
     }
     // Close the diff tab after accepting
     eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
@@ -142,13 +149,13 @@ const CodeReference = ({
   };
 
   // Open diff in a separate tab (DiffViewer)
-  const handleOpenDiffTab = (e) => {
+  const handleOpenDiffTab = (e: { stopPropagation: () => void; }) => {
     e.stopPropagation();
     eventBus.emit(Events.OPEN_DIFF_TAB, {
       filePath,
       diffContent,
-      linesAdded,
-      linesRemoved,
+      linesAdded: normalizedLinesAdded,
+      linesRemoved: normalizedLinesRemoved,
       originalContent: code,
       onAccept,
       onReject,
@@ -208,11 +215,11 @@ const CodeReference = ({
             {/* Show diff stats inline with file path when there's a diff */}
             {hasDiff && (
               <span className="code-reference-inline-stats">
-                {linesAdded > 0 && (
-                  <span className="lines-added">+{linesAdded}</span>
+                {normalizedLinesAdded > 0 && (
+                  <span className="lines-added">+{normalizedLinesAdded}</span>
                 )}
-                {linesRemoved > 0 && (
-                  <span className="lines-removed">-{linesRemoved}</span>
+                {normalizedLinesRemoved > 0 && (
+                  <span className="lines-removed">-{normalizedLinesRemoved}</span>
                 )}
               </span>
             )}

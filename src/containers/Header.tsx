@@ -14,7 +14,30 @@ import {
   Activity,
 } from "../components/icons";
 
+// @ts-ignore CSS handled by bundler
 import "../styles/Header.css";
+
+type HeaderProps = {
+  isTransparent?: boolean;
+  onToggleChatBot?: (() => void) | undefined;
+  onToggleSidebar?: (() => void) | undefined;
+  onToggleObservability?: (() => void) | undefined;
+  onToggleTerminal?: (() => void) | undefined;
+  onToggleSettings?: (() => void) | undefined;
+  onUpdateApp?: (() => void | Promise<void>) | undefined;
+};
+
+type QuickOpenFile = {
+  name: string;
+  path: string;
+};
+
+type WorkspaceNode = {
+  type?: string;
+  name?: string;
+  path?: string;
+  children?: WorkspaceNode[];
+};
 
 const Header = ({
   isTransparent = false,
@@ -24,31 +47,37 @@ const Header = ({
   onToggleTerminal = undefined,
   onToggleSettings = undefined,
   onUpdateApp = undefined,
-}) => {
+}: HeaderProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const [headerSearchQuery, setHeaderSearchQuery] = React.useState("");
   const [isQuickOpenVisible, setIsQuickOpenVisible] = React.useState(false);
   const [highlightedResultIndex, setHighlightedResultIndex] =
     React.useState(0);
-  const [workspaceFiles, setWorkspaceFiles] = React.useState([]);
-  const quickOpenRef = React.useRef(null);
-  const quickOpenInputRef = React.useRef(null);
+  const [workspaceFiles, setWorkspaceFiles] = React.useState<QuickOpenFile[]>(
+    [],
+  );
+  const quickOpenRef = React.useRef<HTMLDivElement | null>(null);
+  const quickOpenInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const refreshWorkspaceFiles = React.useCallback(() => {
-    const root = window.workspaceStructure || window.tauriWorkspaceStructure;
+    const root = (window.workspaceStructure ||
+      window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
 
     if (!root) {
       setWorkspaceFiles([]);
       return;
     }
 
-    const files = [];
+    const files: QuickOpenFile[] = [];
 
-    const walk = (node) => {
+    const walk = (node: WorkspaceNode | undefined) => {
       if (!node) return;
       if (node.type === "file" && node.path) {
         files.push({
-          name: node.name || String(node.path).split(/[\\/]/).pop(),
+          name:
+            node.name ||
+            String(node.path).split(/[\\/]/).pop() ||
+            String(node.path),
           path: node.path,
         });
         return;
@@ -70,8 +99,9 @@ const Header = ({
       refreshWorkspaceFiles();
     };
 
-    const handleOutsideClick = (event) => {
-      if (!quickOpenRef.current?.contains(event.target)) {
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && !quickOpenRef.current?.contains(target)) {
         setIsQuickOpenVisible(false);
       }
     };
@@ -106,9 +136,9 @@ const Header = ({
       return files.slice(0, 12);
     }
 
-    const startsWithName = [];
-    const includesName = [];
-    const includesPath = [];
+    const startsWithName: QuickOpenFile[] = [];
+    const includesName: QuickOpenFile[] = [];
+    const includesPath: QuickOpenFile[] = [];
 
     files.forEach((file) => {
       const name = String(file.name || "").toLowerCase();
@@ -139,7 +169,7 @@ const Header = ({
     });
   };
 
-  const openQuickFile = (filePath) => {
+  const openQuickFile = (filePath: string) => {
     if (!filePath) return;
 
     eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: filePath });
@@ -153,7 +183,7 @@ const Header = ({
     setHighlightedResultIndex(0);
   };
 
-  const handleQuickOpenKeyDown = (e) => {
+  const handleQuickOpenKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setIsQuickOpenVisible(true);
