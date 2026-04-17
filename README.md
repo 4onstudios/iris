@@ -1,16 +1,16 @@
 # Airis
 
-Airis is an **agentic coding service** with advanced observability and token optimization. It's powered by vector search, large language models, and a sophisticated event-based architecture with knowledge graph technology.
+Airis is an **Agentic IDE for developers made by developers** with advanced observability and token optimization. It's powered by vector search, large language models, and a sophisticated event-based architecture with knowledge graph technology.
 
 ![Demo](demo.gif)
 
-## 🎯 What is Iris?
+## 🎯 What is Airis?
 
-Iris is a **specialized AI coding assistant** that combines an intelligent editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Iris focuses on AI-powered development with exceptional cost savings and transparency.
+Airis is an **Agentic IDE for developers made by developers** that combines an intelligent editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-powered development with exceptional cost savings and transparency.
 
 **Think of it as "Cursor/GitHub Copilot as a standalone tool"** - optimized for AI-assisted coding rather than replacing your IDE.
 
-### 🆚 Iris vs VS Code
+### 🆚 Airis vs VS Code
 
 | Feature                | Iris                                   | VS Code                         |
 | ---------------------- | -------------------------------------- | ------------------------------- |
