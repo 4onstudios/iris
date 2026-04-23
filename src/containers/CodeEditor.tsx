@@ -221,6 +221,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [isModified, setIsModified] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [currentDiffIndex, setCurrentDiffIndex] = useState(-1);
+  const [wordWrap, setWordWrap] = useState<"on" | "off">("on");
+  const [renderWhitespace, setRenderWhitespace] = useState<"none" | "selection" | "all">("none");
+  const [tabSize, setTabSize] = useState(2);
+  const [insertSpaces, setInsertSpaces] = useState(true);
+  const [overtypeMode, setOvertypeMode] = useState(false);
+  const [formatOnSave, setFormatOnSave] = useState(false);
+  const [autoSave, setAutoSave] = useState(false);
+  const [columnSelection, setColumnSelection] = useState(false);
+  const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -243,6 +252,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const suppressChangeRef = useRef(false);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const formatOnSaveRef = useRef(false);
+  const autoSaveRef = useRef(false);
+  const tabSizeDropdownRef = useRef<HTMLDivElement | null>(null);
 
   const clampDiffIndex = (index: number, nextDiffs = diffsRef.current || []): number => {
     if (!nextDiffs.length) return -1;
@@ -386,6 +399,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFileRef.current = currentFile;
   }, [currentFile]);
 
+  useEffect(() => { formatOnSaveRef.current = formatOnSave; }, [formatOnSave]);
+  useEffect(() => { autoSaveRef.current = autoSave; }, [autoSave]);
+
   useEffect(() => {
     if (!diffs?.length) {
       setCurrentDiffIndex(-1);
@@ -407,6 +423,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const targetIndex = diffs.findIndex((diff: DiffSessionHunk) => diff.id === activeHunkId);
     if (targetIndex >= 0 && targetIndex !== currentDiffIndexRef.current) revealDiffAtIndex(targetIndex);
   }, [activeHunkId, diffs, revealDiffAtIndex]);
+
+  useEffect(() => { editorRef.current?.updateOptions({ wordWrap }); }, [wordWrap]);
+  useEffect(() => { editorRef.current?.updateOptions({ renderWhitespace }); }, [renderWhitespace]);
+  useEffect(() => { editorRef.current?.updateOptions({ columnSelection }); }, [columnSelection]);
+  useEffect(() => { editorRef.current?.updateOptions({ cursorStyle: overtypeMode ? "block" : "line" }); }, [overtypeMode]);
+  useEffect(() => {
+    const model = editorRef.current?.getModel();
+    if (model) model.updateOptions({ tabSize, insertSpaces });
+  }, [tabSize, insertSpaces]);
 
   useEffect(() => {
     if (!monaco) return;
@@ -518,6 +543,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       initialContentRef.current = model.getValue();
       setTotalLines(model.getLineCount());
       monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
+      model.updateOptions({ tabSize, insertSpaces });
     }
 
     monacoNs.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
@@ -526,8 +552,23 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyN, () => resolveNearestDiffRef.current("reject"));
     editor.addCommand(monacoNs.KeyCode.F7, () => navigateDiffRef.current(1));
     editor.addCommand(monacoNs.KeyMod.Shift | monacoNs.KeyCode.F7, () => navigateDiffRef.current(-1));
+    // Word wrap toggle (Alt+Z)
+    editor.addCommand(monacoNs.KeyMod.Alt | monacoNs.KeyCode.KeyZ, () => {
+      setWordWrap(prev => prev === "on" ? "off" : "on");
+    });
+    // Overtype mode toggle (Cmd+Alt+O)
+    editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyMod.Alt | monacoNs.KeyCode.KeyO, () => {
+      setOvertypeMode(prev => !prev);
+    });
+    // Column selection toggle (Shift+Alt+Insert or via status bar)
+    editor.addCommand(monacoNs.KeyMod.Shift | monacoNs.KeyMod.Alt | monacoNs.KeyCode.Insert, () => {
+      setColumnSelection(prev => !prev);
+    });
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, async () => {
       if (!onSaveFileRef.current) return;
+      if (formatOnSaveRef.current) {
+        try { await editor.getAction("editor.action.formatDocument")?.run(); } catch (_e) { /* formatter unavailable */ }
+      }
       setIsSaving(true);
       try {
         await onSaveFileRef.current();
@@ -570,6 +611,22 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (!suppressChangeRef.current) onChange?.(null, { isUserInput: true }, newCode);
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
       updateDiffUI();
+      // Auto-save with 1s debounce
+      if (autoSaveRef.current && !suppressChangeRef.current) {
+        if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = window.setTimeout(async () => {
+          if (onSaveFileRef.current) {
+            setIsSaving(true);
+            try {
+              await onSaveFileRef.current();
+              initialContentRef.current = editorRef.current?.getValue() ?? null;
+              setIsModified(false);
+            } catch (_e) { /* silent fail for auto-save */ } finally {
+              setIsSaving(false);
+            }
+          }
+        }, 1000);
+      }
     });
 
     editor.onDidScrollChange(() => {
@@ -601,6 +658,17 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (showLanguageDropdown) document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showLanguageDropdown]);
+
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (tabSizeDropdownRef.current && target && !tabSizeDropdownRef.current.contains(target)) {
+        setShowTabSizeDropdown(false);
+      }
+    };
+    if (showTabSizeDropdown) document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showTabSizeDropdown]);
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
@@ -635,7 +703,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
             <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={{ automaticLayout: true, fontFamily: "Menlo, Monaco, Courier New, monospace", fontSize: parseInt(getComputedStyle(document.documentElement).getPropertyValue("--app-code-font-size").trim()) || 14, lineNumbers: "on", minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" }, scrollBeyondLastLine: true, renderLineHighlight: "all", wordWrap: "on", contextmenu: true, bracketPairColorization: { enabled: true }, folding: true, guides: { indentation: true }, rulers: showRuler ? [80] : [], readOnly: Boolean(isRateLimited) }} />
+              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={{ automaticLayout: true, fontFamily: "Menlo, Monaco, Courier New, monospace", fontSize: parseInt(getComputedStyle(document.documentElement).getPropertyValue("--app-code-font-size").trim()) || 14, lineNumbers: "on", minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" }, scrollBeyondLastLine: true, renderLineHighlight: "all", wordWrap, contextmenu: true, bracketPairColorization: { enabled: true }, folding: true, guides: { indentation: true, bracketPairs: true }, rulers: showRuler ? [80] : [], readOnly: Boolean(isRateLimited), stickyScroll: { enabled: true, defaultModel: "outlineModel" }, smoothScrolling: true, linkedEditing: true, dragAndDrop: true, lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode }, cursorBlinking: "blink", cursorSmoothCaretAnimation: "on", fontLigatures: true, formatOnPaste: true, snippetSuggestions: "top", tabCompletion: "on", quickSuggestions: { other: true, comments: false, strings: false }, inlayHints: { enabled: "on" }, autoIndent: "full", accessibilitySupport: "auto", renderFinalNewline: "on", occurrencesHighlight: "singleFile", selectionHighlight: true, matchBrackets: "always", multiCursorModifier: "alt", multiCursorMergeOverlapping: true, columnSelection, renderWhitespace, cursorStyle: overtypeMode ? "block" : "line", tabSize, insertSpaces }} />
               <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
             </div>
           </div>
@@ -649,14 +717,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         <div className="status-bar-left">
           <span className="status-item">Ln {cursorPosition.line}, Col {cursorPosition.col}</span>
           {selectionInfo.chars > 0 && <span className="status-item">({selectionInfo.chars} {selectionInfo.chars === 1 ? "char" : "chars"}, {selectionInfo.lines} {selectionInfo.lines === 1 ? "line" : "lines"} selected)</span>}
+          {columnSelection && <span className="status-item status-item-active" onClick={() => setColumnSelection(false)} title="Column Selection Mode — click to disable">COL</span>}
         </div>
         <div className="status-bar-right">
           <span className="status-item">{totalLines} lines</span>
+          <span className={["status-item", overtypeMode && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setOvertypeMode(v => !v)} title={overtypeMode ? "Overtype Mode — click for Insert" : "Insert Mode — click for Overtype"}>{overtypeMode ? "OVR" : "INS"}</span>
+          <span className={["status-item", wordWrap === "off" && "status-item-dimmed"].filter(Boolean).join(" ")} onClick={() => setWordWrap(v => v === "on" ? "off" : "on")} title={wordWrap === "on" ? "Word Wrap On (Alt+Z) — click to disable" : "Word Wrap Off (Alt+Z) — click to enable"}>WW</span>
+          <span className={["status-item", renderWhitespace !== "none" && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setRenderWhitespace(v => v === "none" ? "selection" : v === "selection" ? "all" : "none")} title={`Render Whitespace: ${renderWhitespace} — click to cycle`}>{renderWhitespace === "none" ? "·" : renderWhitespace === "selection" ? "·sel" : "·all"}</span>
+          <span className={["status-item", formatOnSave && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setFormatOnSave(v => !v)} title={formatOnSave ? "Format on Save: On — click to disable" : "Format on Save: Off — click to enable"}>fS</span>
+          <span className={["status-item", autoSave && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setAutoSave(v => !v)} title={autoSave ? "Auto Save: On — click to disable" : "Auto Save: Off — click to enable"}>AS</span>
           <span className="status-item language-selector" onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}>{language.label}</span>
           <span className="status-item ruler-toggle" onClick={() => setShowRuler(!showRuler)} title={showRuler ? "Hide Ruler" : "Show Ruler at Column 80"}>{showRuler ? "r80" : "80col"}</span>
           {showLanguageDropdown && <div className="language-dropdown-menu" ref={languageDropdownRef}><div className="language-dropdown-header">Select Language Mode</div><div className="language-dropdown-list">{LANGUAGES.map((lang) => <div key={lang.value} className={["language-dropdown-item", language.value === lang.value && "active"].filter(Boolean).join(" ")} onClick={() => handleLanguageSelect(lang)}><span className="language-name">{lang.label}</span>{language.value === lang.value && <CheckMark className="language-checkmark" width={14} height={14} />}</div>)}</div></div>}
+          {showTabSizeDropdown && <div className="language-dropdown-menu" ref={tabSizeDropdownRef}><div className="language-dropdown-header">Indentation</div><div className="language-dropdown-list"><div className="language-dropdown-item" onClick={() => { setInsertSpaces(true); setShowTabSizeDropdown(false); }}><span className="language-name">Indent Using Spaces</span>{insertSpaces && <CheckMark className="language-checkmark" width={14} height={14} />}</div><div className="language-dropdown-item" onClick={() => { setInsertSpaces(false); setShowTabSizeDropdown(false); }}><span className="language-name">Indent Using Tabs</span>{!insertSpaces && <CheckMark className="language-checkmark" width={14} height={14} />}</div>{[2, 4, 8].map(n => <div key={n} className={["language-dropdown-item", tabSize === n && "active"].filter(Boolean).join(" ")} onClick={() => { setTabSize(n); setShowTabSizeDropdown(false); }}><span className="language-name">Tab Size: {n}</span>{tabSize === n && <CheckMark className="language-checkmark" width={14} height={14} />}</div>)}</div></div>}
+          <span className="status-item" onClick={() => setShowTabSizeDropdown(v => !v)} title="Click to change indentation">{insertSpaces ? "Spaces" : "Tab"}: {tabSize}</span>
           <span className="status-item">UTF-8</span>
-          <span className="status-item">Spaces: 2</span>
         </div>
       </div>
     </div>
