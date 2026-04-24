@@ -1,6 +1,3 @@
-import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
-
 import {
   deleteFileViaServer,
   writeFileViaServer,
@@ -63,12 +60,12 @@ describe("fileOperations server fallback", () => {
       "/workspace/virtual-root",
     );
 
-    assert.equal(result.success, true);
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0]?.url, "/api/agent/write-file");
-    assert.equal(calls[1]?.url, "/api/agent/write-file");
-    assert.equal(calls[0]?.body.workspaceRoot, "/workspace/virtual-root");
-    assert.equal(Object.hasOwn(calls[1]?.body || {}, "workspaceRoot"), false);
+    expect(result.success).toBe(true);
+    expect(calls.length).toBe(2);
+    expect(calls[0]?.url).toBe("/api/agent/write-file");
+    expect(calls[1]?.url).toBe("/api/agent/write-file");
+    expect(calls[0]?.body.workspaceRoot).toBe("/workspace/virtual-root");
+    expect(Object.hasOwn(calls[1]?.body || {}, "workspaceRoot")).toBe(false);
   });
 
   it("writeFileViaServer does not retry when no workspaceRoot is provided", async () => {
@@ -83,9 +80,9 @@ describe("fileOperations server fallback", () => {
 
     const result = await writeFileViaServer("src/index.tsx", "content");
 
-    assert.equal(result.success, false);
-    assert.equal(callCount, 1);
-    assert.match(result.message || "", /server error|HTTP 500/i);
+    expect(result.success).toBe(false);
+    expect(callCount).toBe(1);
+    expect(result.message || "").toMatch(/server error|HTTP 500/i);
   });
 
   it("deleteFileViaServer retries without workspaceRoot when first attempt fails", async () => {
@@ -108,9 +105,9 @@ describe("fileOperations server fallback", () => {
       "/workspace/virtual-root",
     );
 
-    assert.equal(result.success, true);
-    assert.equal(calls.length, 2);
-    assert.equal(calls[0]?.workspaceRoot, "/workspace/virtual-root");
-    assert.equal(Object.hasOwn(calls[1] || {}, "workspaceRoot"), false);
+    expect(result.success).toBe(true);
+    expect(calls.length).toBe(2);
+    expect(calls[0]?.workspaceRoot).toBe("/workspace/virtual-root");
+    expect(Object.hasOwn(calls[1] || {}, "workspaceRoot")).toBe(false);
   });
 });

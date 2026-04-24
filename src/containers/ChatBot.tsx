@@ -2519,6 +2519,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
     eventBus.emit(Events.CHANGES_UNDONE);
   }, [currentFileChanges]);
 
+  const handleComposerUndoFile = useCallback(
+    (filePath: string) => {
+      const targetFile = currentFileChanges.find((file) => file.filePath === filePath);
+      if (!targetFile) {
+        return;
+      }
+
+      eventBus.emit(Events.CLOSE_DIFF_TAB, {
+        filePath: targetFile.filePath,
+        revert: true,
+        oldContent: targetFile.oldContent,
+        fileExisted: targetFile.fileExisted !== false,
+      });
+
+      const remainingChanges = currentFileChanges.filter(
+        (file) => file.filePath !== filePath,
+      );
+      setCurrentFileChanges(remainingChanges);
+
+      if (remainingChanges.length === 0) {
+        setAreChangesAccepted(true);
+        eventBus.emit(Events.CHANGES_UNDONE);
+      }
+    },
+    [currentFileChanges],
+  );
+
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
@@ -2703,29 +2730,41 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
                           const fileName = file.filePath.split(/[\\/]/).pop();
 
                           return (
-                            <button
+                            <div
                               key={`${file.filePath}-${index}`}
-                              className="chatbot-edit-session-file-item"
-                              onClick={() => handleComposerChangeClick(file)}
-                              type="button"
-                              title={`Open diff for ${file.filePath}`}
+                              className="chatbot-edit-session-file-row"
                             >
-                              <span className="chatbot-edit-session-file-name">
-                                {fileName}
-                              </span>
-                              <span className="chatbot-edit-session-file-stats">
-                                {file.linesAdded > 0 ? (
-                                  <span className="chatbot-edit-session-stat added">
-                                    +{file.linesAdded}
-                                  </span>
-                                ) : null}
-                                {file.linesRemoved > 0 ? (
-                                  <span className="chatbot-edit-session-stat removed">
-                                    -{file.linesRemoved}
-                                  </span>
-                                ) : null}
-                              </span>
-                            </button>
+                              <button
+                                className="chatbot-edit-session-file-item"
+                                onClick={() => handleComposerChangeClick(file)}
+                                type="button"
+                                title={`Open diff for ${file.filePath}`}
+                              >
+                                <span className="chatbot-edit-session-file-name">
+                                  {fileName}
+                                </span>
+                                <span className="chatbot-edit-session-file-stats">
+                                  {file.linesAdded > 0 ? (
+                                    <span className="chatbot-edit-session-stat added">
+                                      +{file.linesAdded}
+                                    </span>
+                                  ) : null}
+                                  {file.linesRemoved > 0 ? (
+                                    <span className="chatbot-edit-session-stat removed">
+                                      -{file.linesRemoved}
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </button>
+                              <button
+                                className="chatbot-edit-session-file-undo"
+                                onClick={() => handleComposerUndoFile(file.filePath)}
+                                type="button"
+                                title={`Undo changes for ${file.filePath}`}
+                              >
+                                Undo
+                              </button>
+                            </div>
                           );
                         })}
                       </div>

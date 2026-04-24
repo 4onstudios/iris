@@ -488,6 +488,14 @@ const App = (props: any) => {
         if (revert && (oldContent !== undefined || fileExisted === false)) {
           console.log(`♻️ Reverting ${filePath} to original content`);
 
+          // Remove all diff-dedup keys for this file so the same diff can be
+          // opened again if the AI re-applies the same change after an undo.
+          for (const key of [...globalOpenedDiffs]) {
+            if (key.startsWith(`${filePath}-`)) {
+              globalOpenedDiffs.delete(key);
+            }
+          }
+
           const safeOldContent = oldContent ?? "";
 
           if (fileExisted !== false) {
@@ -504,8 +512,8 @@ const App = (props: any) => {
               [filePath]: safeOldContent,
             };
 
-            // If the file is active, update the editor
-            if (activeTabRef.current === filePath) {
+            // If the file or its diff tab is active, update the editor
+            if (activeTabRef.current === filePath || activeTabRef.current === diffPath) {
               setState((prevState) => ({
                 ...prevState,
                 code: safeOldContent.split("\n"),
@@ -625,6 +633,9 @@ const App = (props: any) => {
       setDiffTabs({});
       setCurrentDiffData(null);
       setDiffStatus({});
+
+      // Allow the same diffs to be reopened after a clear
+      globalOpenedDiffs.clear();
 
       console.log("✅ All diff tabs cleared (session-only)");
     });
@@ -1860,6 +1871,13 @@ const App = (props: any) => {
 
   const handleCloseDiffTab = (filePath: string) => {
     const diffPath = `diff://${filePath}`;
+
+    // Allow identical diffs for this file to be shown again in future turns.
+    for (const key of [...globalOpenedDiffs]) {
+      if (key.startsWith(`${filePath}-`)) {
+        globalOpenedDiffs.delete(key);
+      }
+    }
 
     // Close the specific diff tab
     setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
