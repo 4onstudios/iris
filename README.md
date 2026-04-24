@@ -2,11 +2,17 @@
 
 Airis is an **Agentic IDE for developers made by developers** with advanced observability and token optimization. It's powered by vector search, large language models, and a sophisticated event-based architecture with knowledge graph technology.
 
+Airis is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams**. You bring and control your own LLM API keys (OpenAI, Anthropic, Google), so your organization keeps control over provider access, billing, and key lifecycle.
+
+**Enterprise-ready BYOK:** configure provider keys in **Settings -> API Keys**.
+
 ![Demo](demo.gif)
 
 ## 🎯 What is Airis?
 
 Airis is an **Agentic IDE for developers made by developers** that combines an intelligent editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-powered development with exceptional cost savings and transparency.
+
+For enterprise adoption, Airis follows a **BYOK model**: your company uses its own model-provider credentials instead of shared platform keys.
 
 **Think of it as "Cursor/GitHub Copilot as a standalone tool"** - optimized for AI-assisted coding rather than replacing your IDE.
 
@@ -30,6 +36,7 @@ Airis is an **Agentic IDE for developers made by developers** that combines an i
 ### 🤖 Agentic Coding
 
 - **Multi-model support** - Switch between OpenAI, Anthropic, and Google models
+- **BYOK for enterprise** - Use your organization's own API keys and billing accounts
 - **AI-powered code assistance** - Intelligent refactoring and suggestions
 - **LSP integration** - Code completion, go-to-definition, find references
 - **Autonomous task execution** - Multi-step operations with progress tracking
@@ -73,6 +80,25 @@ Press `⌘K` (Mac) or `Ctrl+K` (Windows) to access:
   - No permissions needed
   - 3MB bundle size (vs 100MB+ Electron)
   - Offline support
+
+## 🏢 Enterprise BYOK & Security
+
+Airis is built for enterprise teams using a **Bring Your Own Key (BYOK)** model.
+
+- **Your keys, your control** - API keys stay under your organization's ownership and rotation policy
+- **Your provider billing** - Usage is billed directly to your OpenAI, Anthropic, or Google account
+- **No shared platform key requirement** - Teams can use existing compliance and key-management workflows
+- **Desktop-safe key sync** - In Tauri desktop mode, saved keys are synced to the local desktop sidecar only
+
+### Configure BYOK in Settings
+
+Set provider keys in the app under **Settings → API Keys**.
+
+- `OPENAI_API_KEY`
+- `ANTHROPIC_API_KEY`
+- `GOOGLE_GENERATIVE_AI_API_KEY`
+
+This is the recommended setup path for enterprise BYOK usage.
 
 ## 🏗️ Architecture
 
