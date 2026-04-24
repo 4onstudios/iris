@@ -3,8 +3,8 @@
  * Provides a single API for file reading/writing across platforms
  */
 
-import { isTauri, fileSystem as tauriFileSystem } from "./tauri";
-import { saveFileHandle, loadFileHandle } from "./fileSystemDB";
+import { isTauri } from "./tauri";
+import { saveFileHandle } from "./fileSystemDB";
 import { tauriImport } from "./tauriImport";
 
 type TauriFileHandle = {
@@ -13,6 +13,7 @@ type TauriFileHandle = {
 };
 
 type WritableStreamLike = {
+  // eslint-disable-next-line no-unused-vars
   write: (data: string) => Promise<void>;
   close: () => Promise<void>;
 };
@@ -20,7 +21,9 @@ type WritableStreamLike = {
 type BrowserFileHandle = {
   getFile?: () => Promise<File>;
   createWritable?: () => Promise<WritableStreamLike>;
+  // eslint-disable-next-line no-unused-vars
   queryPermission?: (opts: { mode: "readwrite" }) => Promise<PermissionState>;
+  // eslint-disable-next-line no-unused-vars
   requestPermission?: (opts: { mode: "readwrite" }) => Promise<PermissionState>;
 };
 
@@ -242,7 +245,9 @@ export const createAutoSave = (
   filePath: string | null,
   options: {
     delay?: number;
+    // eslint-disable-next-line no-unused-vars
     onSave?: ((filePath: string | null) => void) | null;
+    // eslint-disable-next-line no-unused-vars
     onError?: ((error: unknown) => void) | null;
   } = {},
 ) => {

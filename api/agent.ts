@@ -92,10 +92,8 @@ type AgentGenerateResult = {
 };
 
 type GeneratedAgent = {
-  generate: (
-    prompt: string,
-    options?: Record<string, unknown>,
-  ) => Promise<AgentGenerateResult>;
+  // eslint-disable-next-line no-unused-vars
+  generate: (...args: [string, (Record<string, unknown> | undefined)?]) => Promise<AgentGenerateResult>;
 };
 
 type ExecutedToolResult = {
@@ -517,7 +515,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
               // Remove workspacePath so client uses its default (root)
               // The agent often hallucinates paths like "social-bot"
-              const { workspacePath, ...rest } = args;
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
               args = rest;
             }
 
@@ -539,7 +538,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             // Sanitize args for web workspace
             let args: Record<string, unknown> = call.args || {};
             if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-              const { workspacePath, ...rest } = args;
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
               args = rest;
             }
 
@@ -567,7 +567,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           // Sanitize args for web workspace
           let args: Record<string, unknown> = call.args || {};
           if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-            const { workspacePath, ...rest } = args;
+            const rest = { ...args };
+            delete (rest as Record<string, unknown>).workspacePath;
             args = rest;
           }
 

@@ -1,9 +1,9 @@
 import React, {
   useEffect,
   useRef,
-  useMemo,
   useState,
   useCallback,
+  useMemo,
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -96,9 +96,11 @@ type ChatMessageProps = {
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
-  onContinueAction?: ((action: string, payload?: unknown) => void) | undefined;
+  // eslint-disable-next-line no-unused-vars
+  onContinueAction?: ((...args: [string, unknown?]) => void) | undefined;
   onFileClick?:
-    | ((path: string, line?: number | string | null) => void)
+    // eslint-disable-next-line no-unused-vars
+    | ((...args: [string, (number | string | null)?]) => void)
     | undefined;
 };
 
@@ -190,13 +192,7 @@ const ChatMessage = ({
     };
   }, []);
 
-  // Stabilize toolResults reference - only changes if actual content changes
-  const stableToolResults = useMemo(() => {
-    return toolResults || [];
-  }, [
-    toolResults?.length,
-    JSON.stringify(toolResults?.map((t) => t.name || t.tool)),
-  ]);
+  const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -411,7 +407,7 @@ const ChatMessage = ({
           remarkPlugins={[remarkGfm, remarkBreaks]}
           components={{
             // Enhanced code block with file path detection
-            code({ node, inline, className, children, ...props }: any) {
+            code({ inline, className, children, ...props }: any) {
               const match = /language-(\w+)/.exec(className || "");
               const codeString = String(children).replace(/\n$/, "");
 
@@ -714,6 +710,7 @@ const ChatMessage = ({
         {fileChanges.length > 0 && (
           <FileChangesSummary
             fileChanges={fileChanges}
+            showActions={false}
             onKeepAll={() => {
               console.log(
                 "Keeping all changes:",

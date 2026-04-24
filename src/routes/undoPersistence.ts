@@ -7,12 +7,17 @@ export type PersistUndoToDiskParams = {
   workspaceRoot?: string;
   fileHandle?: unknown;
   writeFileViaServer: (
+    // eslint-disable-next-line no-unused-vars
     filePath: string,
+    // eslint-disable-next-line no-unused-vars
     content: string,
+    // eslint-disable-next-line no-unused-vars
     workspaceRoot?: string,
   ) => Promise<{ success: boolean; message?: string }>;
   deleteFileViaServer: (
+    // eslint-disable-next-line no-unused-vars
     filePath: string,
+    // eslint-disable-next-line no-unused-vars
     workspaceRoot?: string,
   ) => Promise<{ success: boolean; message?: string }>;
   saveFileWithFeedback: typeof saveFileWithFeedback;

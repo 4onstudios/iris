@@ -18,7 +18,10 @@ let actions = {
   alias: (id) => {
     mixpanel.alias(id);
   },
-  track: (name, props) => {},
+  track: (name, props) => {
+    void name;
+    void props;
+  },
   people: {
     set: (props) => {
       mixpanel.people.set(props);

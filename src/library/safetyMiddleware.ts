@@ -46,7 +46,9 @@ type BlockEvent = {
 type SafetyOptions = {
   blockOnSecrets?: boolean;
   blockOnPII?: boolean;
+  // eslint-disable-next-line no-unused-vars
   onAudit?: ((event: AuditEvent) => void) | null;
+  // eslint-disable-next-line no-unused-vars
   onBlock?: ((event: BlockEvent) => void) | null;
 };
 
@@ -92,7 +94,6 @@ export function redact(text) {
 
   let redactions: Redaction[] = [];
   let output = text;
-  let offset = 0;
 
   const allPatterns = [...PII_PATTERNS, ...SECRET_PATTERNS];
 
@@ -172,6 +173,7 @@ export function redactMessages(messages) {
  * @returns {Function} - Wrapped handler function
  */
 export function withSafetyMiddleware(
+  // eslint-disable-next-line no-unused-vars
   handler: (req: SafetyRequest) => Promise<unknown>,
   options: SafetyOptions = {},
 ) {
@@ -283,6 +285,7 @@ export function withSafetyMiddleware(
  * @returns {Function} - Safe wrapped handler
  */
 export function createSafeLLM(
+  // eslint-disable-next-line no-unused-vars
   handler: (req: SafetyRequest) => Promise<unknown>,
   options: SafetyOptions = {},
 ) {

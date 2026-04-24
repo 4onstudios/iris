@@ -7,7 +7,8 @@ type AgentGenerateResult = {
 };
 
 type CodingAgent = {
-  generate: (query: string) => Promise<AgentGenerateResult>;
+  // eslint-disable-next-line no-unused-vars
+  generate: (...args: [string]) => Promise<AgentGenerateResult>;
 };
 
 async function main() {

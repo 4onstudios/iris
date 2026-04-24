@@ -1,3 +1,4 @@
+/* eslint-disable no-unused-vars */
 declare module "*.css" {
   const value: string;
   export default value;

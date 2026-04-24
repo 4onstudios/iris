@@ -6,7 +6,12 @@ import "../styles/FileChangesSummary.css";
  * FileChangesSummary - Shows a collapsible summary of all file changes
  * Similar to VS Code/Cursor's file changes panel
  */
-const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
+const FileChangesSummary = ({
+  fileChanges,
+  onKeepAll,
+  onUndoAll,
+  showActions = true,
+}) => {
   const [isExpanded, setIsExpanded] = useState(true);
   const [isResolved, setIsResolved] = useState(false);
 
@@ -78,7 +83,7 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
             )}
           </span>
         </div>
-        {!isResolved && (
+        {showActions && !isResolved && (
           <div
             className="file-changes-actions"
             onClick={(e) => e.stopPropagation()}

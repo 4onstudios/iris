@@ -13,21 +13,27 @@ type CodeReferenceData = {
   diffContent?: string;
   linesAdded?: number;
   linesRemoved?: number;
+  // eslint-disable-next-line no-unused-vars
   onAccept?: (payload: unknown) => void;
+  // eslint-disable-next-line no-unused-vars
   onReject?: (payload: unknown) => void;
   showDiffActions?: boolean;
 };
 
 type CodeReferenceProps = CodeReferenceData & {
   isCollapsed?: boolean;
+  // eslint-disable-next-line no-unused-vars
   onFileClick?: (filePath: string, startLine?: number) => void;
 };
 
 type CodeReferenceGroupProps = {
   references: CodeReferenceData[];
   title?: string;
+  // eslint-disable-next-line no-unused-vars
   onFileClick?: (filePath: string, startLine?: number) => void;
+  // eslint-disable-next-line no-unused-vars
   onAcceptAll?: (references: CodeReferenceData[]) => void;
+  // eslint-disable-next-line no-unused-vars
   onRejectAll?: (references: CodeReferenceData[]) => void;
 };
 
@@ -55,9 +61,6 @@ const CodeReference = ({
 }: CodeReferenceProps) => {
   const [isCollapsed, setIsCollapsed] = useState(initialCollapsed);
   const [viewMode, setViewMode] = useState(diffContent ? "diff" : "code"); // 'code' or 'diff'
-
-  // Extract filename from path
-  const fileName = filePath?.split("/").pop() || "unknown";
 
   // Detect language from file extension if not provided
   const detectLanguage = (path: string) => {

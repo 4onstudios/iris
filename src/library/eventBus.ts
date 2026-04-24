@@ -3,6 +3,7 @@
  * Reusable event system for decoupled component communication
  */
 
+// eslint-disable-next-line no-unused-vars
 type EventListener = (data?: unknown) => void;
 
 class EventBus {

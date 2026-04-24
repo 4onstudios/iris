@@ -13,7 +13,9 @@ type MockResponse = {
 };
 
 type MockFetch = (
+  // eslint-disable-next-line no-unused-vars
   input: RequestInfo | URL,
+  // eslint-disable-next-line no-unused-vars
   init?: RequestInit,
 ) => Promise<MockResponse>;
 

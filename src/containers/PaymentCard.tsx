@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import useAuth from "../auth/useAuth";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
@@ -26,13 +26,7 @@ const PaymentCard = () => {
   const [selectedPayment, setSelectedPayment] = useState(null);
   const [isListLoading, setIsListLoading] = useState(true);
 
-  useEffect(() => {
-    if (!isLoading && isAuthenticated) {
-      getPaymentList();
-    }
-  }, [isLoading, isAuthenticated]);
-
-  const getPaymentList = () => {
+  const getPaymentList = useCallback(() => {
     getAccessTokenSilently().then((token) => {
       fetch(`${API}/api/payment/get?user_id=${user.sub}`, {
         method: "GET",
@@ -52,7 +46,13 @@ const PaymentCard = () => {
           }
         });
     });
-  };
+  }, [getAccessTokenSilently, user.sub]);
+
+  useEffect(() => {
+    if (!isLoading && isAuthenticated) {
+      getPaymentList();
+    }
+  }, [isLoading, isAuthenticated, getPaymentList]);
 
   const setPaymentDefault = (paymentId) => {
     getAccessTokenSilently().then((token) => {

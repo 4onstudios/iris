@@ -12,7 +12,9 @@ type TabItem = {
 type TabBarProps = {
   openTabs: TabItem[];
   activeTab: string | null;
+  // eslint-disable-next-line no-unused-vars
   onTabClick: (path: string) => void;
+  // eslint-disable-next-line no-unused-vars
   onTabClose: (path: string) => void;
   onSplit?: (() => void) | undefined;
   isSplitActive?: boolean;

@@ -9,7 +9,6 @@ import { eventBus, Events } from "../library/eventBus";
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
   const [activeTab, setActiveTab] = useState("files");
-  const [previousTab, setPreviousTab] = useState(null);
 
   // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
   const [isExpanded, setIsExpanded] = useState(() => {
@@ -67,7 +66,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
     if (activeTab === tabId && isExpanded) {
       // Clicking the same active tab collapses sidebar
       newExpanded = false;
-      setPreviousTab(tabId);
     } else if (activeTab === tabId && !isExpanded) {
       // Clicking collapsed active tab expands it
       newExpanded = true;
@@ -75,7 +73,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
       // Switching to different tab
       setActiveTab(tabId);
       newExpanded = true;
-      setPreviousTab(activeTab);
     }
 
     setIsExpanded(newExpanded);

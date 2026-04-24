@@ -1,15 +1,5 @@
 import { isTauri } from "./tauri";
 
-type SearchMatch = {
-  line: number;
-  content: string;
-};
-
-type SearchResult = {
-  file: string;
-  matches: SearchMatch[];
-};
-
 type SearchWorkspaceParams = {
   query: string;
   caseSensitive: boolean;

@@ -18,7 +18,9 @@ import { EventEmitter } from "events";
 type JsonRpcId = number;
 
 type PendingRequestHandlers = {
+  // eslint-disable-next-line no-unused-vars
   resolve: (value: unknown) => void;
+  // eslint-disable-next-line no-unused-vars
   reject: (reason?: unknown) => void;
 };
 
@@ -76,7 +78,7 @@ class LSPClient extends EventEmitter {
   }
 
   processBuffer() {
-    while (true) {
+    for (;;) {
       const headerEnd = this.buffer.indexOf("\r\n\r\n");
       if (headerEnd === -1) break;
 

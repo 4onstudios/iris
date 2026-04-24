@@ -14,11 +14,13 @@ type ToolResult = Record<string, unknown> & {
 
 type ToolLike = {
   name?: string;
+  // eslint-disable-next-line no-unused-vars
   execute: (params: ToolParams) => Promise<ToolResult>;
 };
 
 type RecoveryOptions = {
   maxRetries?: number;
+  // eslint-disable-next-line no-unused-vars
   searchFiles?: ((pattern: string) => Promise<string[]>) | null;
   workspacePath?: string;
   timeout?: number;
@@ -39,6 +41,7 @@ type RecoveryResult =
 
 type RecoveryMiddlewareOptions = {
   maxRetries?: number;
+  // eslint-disable-next-line no-unused-vars
   onError?: ((error: Error, attempt: number, params: ToolParams) => Promise<boolean> | boolean) | null;
 };
 
@@ -282,6 +285,7 @@ export const wrapToolsWithRecovery = (tools: ToolLike[]): ToolLike[] => {
  * @returns {Function} Wrapped execute function
  */
 export const createRecoveryMiddleware = (
+  // eslint-disable-next-line no-unused-vars
   executeFunc: (params: ToolParams) => Promise<ToolResult>,
   options: RecoveryMiddlewareOptions = {}
 ) => {

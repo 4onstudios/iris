@@ -20,6 +20,7 @@ type LandingProps = {
     user: LandingAuthUser;
   };
   router: {
+    // eslint-disable-next-line no-unused-vars
     navigate: (path: string) => void;
   };
 };
@@ -47,7 +48,6 @@ class Landing extends Component<LandingProps> {
 
   render() {
     const { navigate } = this.props.router;
-    const { isAuthenticated } = this.props.auth;
 
     return (
       <>

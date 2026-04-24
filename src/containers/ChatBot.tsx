@@ -12,6 +12,7 @@ import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
+// @ts-ignore CSS handled by bundler
 import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
@@ -21,6 +22,39 @@ import { eventBus, Events } from "../library/eventBus";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
+type AnyRecord = Record<string, any>;
+
+type ChatToolResult = {
+  tool?: string;
+  name?: string;
+  args?: AnyRecord;
+  result?: AnyRecord | null;
+};
+
+type ChatMessagePayload = {
+  id?: string;
+  message?: string;
+  isUserSubmitted?: boolean;
+  isComplete?: boolean;
+  isLoading?: boolean;
+  isTemporary?: boolean;
+  isStreaming?: boolean;
+  toolResults?: ChatToolResult[];
+  codeReferences?: any[];
+  type?: string;
+  command?: string;
+  onApprove?: () => Promise<void> | void;
+  onSkip?: () => void;
+  [key: string]: any;
+};
+
+type ChatBotProps = {
+  auth: AnyRecord;
+  isExpanded: boolean;
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+};
+
 /**
  * Wait for a condition to be true with timeout
  * @param {Function} condition - Function that returns true when ready
@@ -28,7 +62,11 @@ const isDevelopment = process.env.NODE_ENV !== "production";
  * @param {number} interval - Polling interval in ms
  * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
  */
-const waitForCondition = (condition, timeout, interval = 100) => {
+const waitForCondition = (
+  condition: () => boolean,
+  timeout: number,
+  interval = 100,
+): Promise<boolean> => {
   return new Promise((resolve) => {
     const startTime = Date.now();
     const check = () => {
@@ -78,7 +116,7 @@ const INLINE_TEXT_FILE_EXTENSIONS = new Set([
   "yml",
 ]);
 
-const canInlineContextFile = (fileObject) => {
+const canInlineContextFile = (fileObject: AnyRecord | null | undefined): boolean => {
   if (!fileObject) {
     return false;
   }
@@ -115,7 +153,7 @@ const canInlineContextFile = (fileObject) => {
  *   2. A blob: URL (unique per object-URL allocation).
  *   3. A composite of {name, size, lastModified, type} as a last resort.
  */
-const getContextFileId = (file) => {
+const getContextFileId = (file: AnyRecord | null | undefined): string => {
   if (!file) {
     return "";
   }
@@ -147,7 +185,10 @@ const getContextFileId = (file) => {
   return p || file.name || "";
 };
 
-const getContextFilePathFromHandle = async (handle, selectedFile) => {
+const getContextFilePathFromHandle = async (
+  handle: AnyRecord,
+  selectedFile: AnyRecord,
+): Promise<{ path: string; isWorkspaceRelative: boolean }> => {
   const fallbackPath = handle?.name || selectedFile?.name || "";
 
   if (
@@ -186,7 +227,10 @@ const getContextFilePathFromHandle = async (handle, selectedFile) => {
   };
 };
 
-const buildContextFilePayload = async (fileObject, baseFile) => {
+const buildContextFilePayload = async (
+  fileObject: AnyRecord | null | undefined,
+  baseFile: AnyRecord,
+): Promise<AnyRecord> => {
   const contextFile = {
     name: baseFile.name,
     path: baseFile.path,
@@ -220,11 +264,14 @@ const buildContextFilePayload = async (fileObject, baseFile) => {
   };
 };
 
-const formatAssistantDisplayMessage = (responseText, thoughtSteps = []) => {
+const formatAssistantDisplayMessage = (
+  responseText: unknown,
+  thoughtSteps: unknown[] = [],
+): string => {
   const safeResponse = typeof responseText === "string" ? responseText : "";
   const safeThoughts = Array.isArray(thoughtSteps)
     ? thoughtSteps
-        .map((step) => (typeof step === "string" ? step.trim() : ""))
+        .map((step: unknown) => (typeof step === "string" ? step.trim() : ""))
         .filter((step) => step.length > 0)
     : [];
 
@@ -243,7 +290,19 @@ const formatAssistantDisplayMessage = (responseText, thoughtSteps = []) => {
   return `**Agent Thoughts**\n\n${thoughtsMarkdown}\n\n---\n\n${safeResponse}`;
 };
 
-const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
+const getToolResultValue = (rawResult: any): AnyRecord => {
+  if (!rawResult || typeof rawResult !== "object") {
+    return {};
+  }
+
+  if (rawResult.value && typeof rawResult.value === "object") {
+    return rawResult.value;
+  }
+
+  return rawResult;
+};
+
+const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
   // // Debug: Log whenever currentFile changes (dev only)
@@ -252,9 +311,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   // }
 
   // Context store instance (persists across renders and accumulates knowledge)
-  const contextStoreRef = useRef(null);
+  const contextStoreRef = useRef<ContextStore | null>(null);
 
-  const [messages, setMessages] = useState(() => {
+  const [messages, setMessages] = useState<ChatMessagePayload[]>(() => {
     // Load conversation history from localStorage on mount (like VS Code)
     if (typeof window !== "undefined") {
       try {
@@ -278,15 +337,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   });
 
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
-  const [filesInContext, setFilesInContext] = useState([]);
+  const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
-  const [currentFileChanges, setCurrentFileChanges] = useState([]);
+  const [currentFileChanges, setCurrentFileChanges] = useState<AnyRecord[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
-  const abortControllerRef = useRef(null);
-  const messagesEnd = useRef(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesEnd = useRef<HTMLDivElement | null>(null);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -307,24 +366,46 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       lastMessage.isUserSubmitted === false &&
       lastMessage?.toolResults
     ) {
-      const fileChangesMap = new Map();
-      lastMessage.toolResults.forEach(({ name, result }) => {
+      const fileChangesMap = new Map<string, AnyRecord>();
+      lastMessage.toolResults.forEach(({ name, tool, args, result }: AnyRecord) => {
         const isFileEditTool =
           name === "editFile" ||
           name === "writeFile" ||
           name === "edit_file" ||
-          name === "write_file";
+          name === "write_file" ||
+          tool === "editFile" ||
+          tool === "writeFile" ||
+          tool === "edit_file" ||
+          tool === "write_file";
 
-        if (isFileEditTool && result?.diff) {
-          const filePath = result.filePath || result.path;
+        const resolvedResult = getToolResultValue(result);
+
+        if (isFileEditTool && resolvedResult?.diff) {
+          const filePath =
+            resolvedResult.filePath ||
+            resolvedResult.path ||
+            args?.filePath;
           if (filePath) {
+            const existing = fileChangesMap.get(filePath);
             fileChangesMap.set(filePath, {
               filePath,
-              diff: result.diff,
-              linesAdded: result.linesAdded || 0,
-              linesRemoved: result.linesRemoved || 0,
-              oldContent: result.oldContent || "",
-              newContent: result.newContent || result.content || "",
+              diff: resolvedResult.diff,
+              linesAdded:
+                resolvedResult.linesAdded ??
+                (resolvedResult.diff.match(/^\+[^+]/gm) || []).length,
+              linesRemoved:
+                resolvedResult.linesRemoved ??
+                (resolvedResult.diff.match(/^-[^-]/gm) || []).length,
+              oldContent:
+                existing?.oldContent !== undefined
+                  ? existing.oldContent
+                  : resolvedResult.oldContent,
+              newContent:
+                resolvedResult.newContent ?? resolvedResult.content ?? "",
+              fileExisted:
+                existing?.fileExisted === false
+                  ? false
+                  : resolvedResult.fileExisted !== false,
             });
           }
         }
@@ -380,9 +461,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
             return true;
           })
-          .map((m) => {
-            const { toolResults, ...rest } = m;
-            return rest; // Save everything except toolResults
+            .map((m) => {
+              const rest = { ...m } as AnyRecord;
+              delete rest.toolResults;
+              return rest; // Save everything except toolResults
           });
         localStorage.setItem(
           "iris_conversation_history",
@@ -488,7 +570,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         }
       });
     }
-  }, [
+    }, [
+      currentFile,
     currentFile?.path,
     currentFile?.cursorInfo?.line,
     currentFile?.cursorInfo?.col,
@@ -503,7 +586,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   };
 
   // Simulate streaming by progressively displaying text character by character
-  const simulateStreaming = async (text, newMessages, setMessages) => {
+  const simulateStreaming = async (
+    text: string,
+    newMessages: ChatMessagePayload[],
+    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+  ) => {
     const chars = text.split("");
     const chunkSize = 5; // Display 5 characters at a time for smoother appearance
     const delayMs = 15; // Shorter delay for more natural feel
@@ -514,7 +601,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       const chunk = chars.slice(i, i + chunkSize).join("");
       displayedText += chunk;
 
-      setMessages([
+      setMessagesFn([
         ...newMessages.slice(0, newMessages.length - 1),
         {
           message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
@@ -530,7 +617,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     }
 
     // Final update without cursor
-    setMessages([
+    setMessagesFn([
       ...newMessages.slice(0, newMessages.length - 1),
       {
         message: text,
@@ -543,21 +630,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
   };
 
   // Add this function to handle iterative AI conversations with tool execution
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const handleAIConversationWithTools = async (
-    initialMessage,
-    modelId,
-    filesInContext,
-    workspaceRoot,
-    workspaceStructure,
-    abortSignal,
-    setMessages,
-    newMessages,
+    initialMessage: string,
+    modelId: string,
+    filesInContext: AnyRecord[],
+    workspaceRoot: string | null,
+    workspaceStructure: AnyRecord | null,
+    abortSignal: AbortSignal,
+    setMessages: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+    newMessages: ChatMessagePayload[],
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
     // Helper function to extract tool results from conversation history
-    const extractToolResults = (conversationMessages) => {
-      const toolResultsToReturn = [];
+    const extractToolResults = (conversationMessages: AnyRecord[]) => {
+      const toolResultsToReturn: ChatToolResult[] = [];
       // Look through conversation history for the last tool execution
       for (let i = conversationMessages.length - 1; i >= 0; i--) {
         const msg = conversationMessages[i];
@@ -567,7 +655,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           msg.toolCalls.length > 0
         ) {
           // Found the tool calls - extract results if they exist
-          msg.toolCalls.forEach((tc) => {
+          msg.toolCalls.forEach((tc: AnyRecord) => {
             if (tc && tc.result) {
               // Tool call structure: {name, args/arguments, result}
               const toolName = tc.name || tc.function?.name;
@@ -595,7 +683,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
     // Build conversation history from existing messages state
     // This maintains context across multiple user interactions (like VS Code)
-    let conversationMessages = [];
+    let conversationMessages: AnyRecord[] = [];
 
     // Track if the previous assistant message was waiting for user input
     // If so, we should NOT trigger clarification detection again for direct responses
@@ -674,7 +762,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
     const contextStore = contextStoreRef.current;
 
     // Helper function to accumulate important context from tool results
-    const accumulateContext = (toolResults) => {
+    const accumulateContext = (toolResults: ChatToolResult[]) => {
       if (!contextStore) return;
 
       for (const tr of toolResults) {
@@ -682,10 +770,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         // Accumulate file discoveries
         if (tool === "searchFiles" && result?.files?.length > 0) {
-          const fileList = result.files.map((f) => f.path).join(", ");
+          const fileList = (result?.files || [])
+            .map((f: AnyRecord) => f.path)
+            .join(", ");
           contextStore.add(
             `discovered_files_${tool}`,
-            `Found ${result.files.length} files: ${fileList}`,
+            `Found ${(result?.files || []).length} files: ${fileList}`,
             { tool, timestamp: Date.now() },
           );
         }
@@ -878,7 +968,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
           // Create all confirmation messages
           const confirmationMessages = confirmations.map(
-            (confirmation, index) => {
+            (confirmation: AnyRecord, index: number) => {
               // Use crypto.randomUUID() if available, fallback to Date.now() + random + index
               const confirmationId =
                 typeof crypto !== "undefined" && crypto.randomUUID
@@ -897,8 +987,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 confirmationData: confirmation,
                 onApprove: async () => {
                   // Remove the confirmation message first
-                  setMessages((prev) =>
-                    prev.filter((msg) => msg.id !== confirmationId),
+                  setMessages((prev: ChatMessagePayload[]) =>
+                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
                   );
 
                   // Check if we're in Tauri mode
@@ -907,8 +997,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   // Terminal readiness timeout constants
                   const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
                   const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
-                  const POLL_INTERVAL = 100; // Check every 100ms
-
                   try {
                     if (isTauriMode) {
                       // First, check if terminal ref exists. If not, open terminal first
@@ -949,7 +1037,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                           );
 
                         if (result.success) {
-                          setMessages((prev) => [
+                          setMessages((prev: ChatMessagePayload[]) => [
                             ...prev,
                             {
                               id: `result-${Date.now()}`,
@@ -993,7 +1081,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                         "Command executed successfully";
                       const exitCode = execResponse.data.result?.exitCode;
 
-                      setMessages((prev) => [
+                      setMessages((prev: ChatMessagePayload[]) => [
                         ...prev,
                         {
                           id: `result-${Date.now()}`,
@@ -1016,14 +1104,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                         },
                       ]);
                     }
-                  } catch (error) {
+                  } catch (error: unknown) {
                     console.error("❌ Command execution failed:", error);
-                    setMessages((prev) => [
+                    const err = error as AnyRecord;
+                    setMessages((prev: ChatMessagePayload[]) => [
                       ...prev,
                       {
                         id: `error-${Date.now()}`,
                         sender: "assistant",
-                        message: `Command execution failed: ${error.message}`,
+                        message: `Command execution failed: ${err.message}`,
                         isComplete: true,
                       },
                     ]);
@@ -1031,12 +1120,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 },
                 onSkip: () => {
                   // Remove the confirmation message
-                  setMessages((prev) =>
-                    prev.filter((msg) => msg.id !== confirmationId),
+                  setMessages((prev: ChatMessagePayload[]) =>
+                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
                   );
 
                   // Add skip message
-                  setMessages((prev) => [
+                  setMessages((prev: ChatMessagePayload[]) => [
                     ...prev,
                     {
                       id: `skip-${Date.now()}`,
@@ -1053,10 +1142,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           );
 
           // Add all confirmation messages at once, removing the loading placeholder
-          setMessages((prev) => {
+          setMessages((prev: ChatMessagePayload[]) => {
             // Remove the last loading message (empty message with isLoading: true)
             const withoutLoading = prev.filter(
-              (msg, index) =>
+              (msg: ChatMessagePayload, index: number) =>
                 !(
                   index === prev.length - 1 &&
                   msg.isLoading &&
@@ -1070,9 +1159,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           return { success: true, requiresConfirmation: true };
         }
 
-        let aiResponse = response.data.response;
+        let aiResponse: string = response.data.response;
         const thoughtSteps = response.data.thoughtSteps || [];
-        const toolCalls = response.data.toolCalls || [];
+        const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
         const maxStepsReached = response.data.maxStepsReached || false;
         const stepsUsed = response.data.stepsUsed || 0;
@@ -1118,20 +1207,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
           // Add to cumulative array for return value
           allExecutedToolResults.push(
-            ...executedToolResults.map((tr) => ({
+            ...executedToolResults.map((tr: AnyRecord) => ({
               name: tr.name,
               args: tr.args,
               result: tr.result,
             })),
           );
 
-          setMessages((prev) => {
+          setMessages((prev: ChatMessagePayload[]) => {
             const updated = [...prev];
             const lastIdx = updated.length - 1;
             if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
               const newToolResults = [
                 ...(updated[lastIdx].toolResults || []),
-                ...executedToolResults.map((tr) => ({
+                ...executedToolResults.map((tr: AnyRecord) => ({
                   name: tr.name,
                   args: tr.args,
                   result: tr.result,
@@ -1164,7 +1253,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           // Add AI response if available
           if (aiResponse && aiResponse.trim().length > 0) {
             // Update last message with AI response
-            setMessages((prev) => {
+            setMessages((prev: ChatMessagePayload[]) => {
               const updated = [...prev];
               updated[updated.length - 1] = {
                 message: aiResponse,
@@ -1180,7 +1269,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           const continueMessage =
             "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
-          setMessages((prev) => [
+          setMessages((prev: ChatMessagePayload[]) => [
             ...prev,
             {
               message: continueMessage,
@@ -1390,7 +1479,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 const toolResults = extractToolResults(conversationMessages);
                 if (toolResults.length > 0 && toolResults[0].result?.files) {
                   const files = toolResults[0].result.files;
-                  const fileList = files.map((f) => `- ${f.path}`).join("\n");
+                  const fileList = files.map((f: AnyRecord) => `- ${f.path}`).join("\n");
                   finalResponse = `I found ${files.length} index file${
                     files.length > 1 ? "s" : ""
                   } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
@@ -1427,7 +1516,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         });
 
         // Execute tool calls
-        const toolResults = [];
+        const toolResults: ChatToolResult[] = [];
 
         for (const toolCall of toolCalls) {
           // ✅ Validate tool call structure
@@ -1477,7 +1566,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           // In web mode OR Tauri mode, certain tools must run on the frontend
           const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
 
-          if (shouldExecuteLocally && tauriTools[name]) {
+          const localTools = tauriTools as AnyRecord;
+          if (shouldExecuteLocally && localTools[name]) {
             console.log("🖥️ Executing tool locally on frontend...");
 
             // Determine if we're in web mode (File System Access API)
@@ -1535,7 +1625,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             console.log("🌐 isWebMode:", isWebMode);
             console.log("🚀 Executing:", name);
 
-            result = await tauriTools[name](enhancedArgs);
+            result = await localTools[name](enhancedArgs);
             console.log("✅ Tool executed");
             console.log("📤 Result:", result);
           } else {
@@ -1589,7 +1679,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
         if (conversationMessages[lastAssistantIndex]?.role === "assistant") {
           conversationMessages[lastAssistantIndex].toolCalls = toolCalls.map(
-            (tc, index) => ({
+            (tc: AnyRecord, index: number) => ({
               ...tc,
               result: toolResults[index]?.result || null,
             }),
@@ -1616,16 +1706,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         // Loop will continue to next iteration
         // DON'T set continueLoop = false here - let it continue
-      } catch (error) {
+      } catch (error: unknown) {
+        const err = error as AnyRecord;
         console.error("❌ Error in conversation loop:", error);
         console.error("🔍 Error details:");
-        console.error("  - error.message:", error.message);
-        console.error("  - error.stack:", error.stack);
-        console.error("  - error.response:", error.response?.data);
+        console.error("  - error.message:", err.message);
+        console.error("  - error.stack:", err.stack);
+        console.error("  - error.response:", err.response?.data);
         console.groupEnd();
         return {
           success: false,
-          error: error.message,
+          error: err.message,
         };
       }
     }
@@ -1811,7 +1902,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                   content: content,
                   size: content.length,
                 });
-              } catch (err) {
+              } catch (err: any) {
                 console.error("❌ Failed to read Tauri file:", err);
                 filesWithContent.push({
                   name: file.name,
@@ -1844,7 +1935,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 );
 
                 filesWithContent.push(contextFile);
-              } catch (err) {
+              } catch (err: any) {
                 console.error("❌ Failed to read file:", err);
                 filesWithContent.push({
                   name: file.name,
@@ -1858,7 +1949,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 filesWithContent.push(
                   await buildContextFilePayload(file.fileObject, file),
                 );
-              } catch (err) {
+              } catch (err: any) {
                 console.error("❌ Failed to read selected file:", err);
                 filesWithContent.push({
                   name: file.name,
@@ -1907,7 +1998,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                 filesWithContent.push(
                   await buildContextFilePayload(file.fileObject, file),
                 );
-              } catch (err) {
+              } catch (err: any) {
                 console.error("❌ Failed to process selected file:", err);
                 filesWithContent.push({
                   name: file.name,
@@ -2011,12 +2102,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         } else {
           throw new Error(result.error);
         }
-      } catch (error) {
+      } catch (error: unknown) {
+        const err = error as AnyRecord;
         console.group("❌ Error Caught");
-        console.error("Error type:", error.name);
-        console.error("Error message:", error.message);
+        console.error("Error type:", err.name);
+        console.error("Error message:", err.message);
 
-        if (axios.isCancel(error) || error.name === "CanceledError") {
+        if (axios.isCancel(error) || err.name === "CanceledError") {
           console.warn("🛑 Request was cancelled by user");
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),
@@ -2029,16 +2121,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
           ]);
         } else {
           console.error("💥 Unexpected error:", error);
-          console.error("Response data:", error.response?.data);
-          console.error("Status code:", error.response?.status);
+          console.error("Response data:", err.response?.data);
+          console.error("Status code:", err.response?.status);
 
           let errorMessage = `Error: ${
-            error.response?.data?.error ||
-            error.message ||
+            err.response?.data?.error ||
+            err.message ||
             "Failed to generate response"
           }`;
 
-          if (error.response?.status === 413) {
+          if (err.response?.status === 413) {
             errorMessage +=
               "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
           }
@@ -2062,6 +2154,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         console.groupEnd();
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [
       messages,
       auth,
@@ -2286,7 +2379,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
             const selectedFile = await handle.getFile();
             const { path: resolvedPath, isWorkspaceRelative } =
               await getContextFilePathFromHandle(handle, selectedFile);
-            const entry = {
+            const entry: AnyRecord = {
               id: null,
               name: selectedFile.name,
               path: resolvedPath,
@@ -2315,7 +2408,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         filesToAdd = await Promise.all(
           selectedFiles.map(async (selectedFile) => {
-            const entry = {
+            const entry: AnyRecord = {
               id: null,
               name: selectedFile.name,
               path: selectedFile.webkitRelativePath || selectedFile.name,
@@ -2354,12 +2447,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
 
         return nextFiles.length === prev.length ? prev : nextFiles;
       });
-    } catch (error) {
-      if (error?.name === "AbortError") {
+    } catch (error: unknown) {
+      const err = error as AnyRecord;
+      if (err?.name === "AbortError") {
         return;
       }
 
-      console.error("Failed to pick files for context:", error);
+      console.error("Failed to pick files for context:", err);
     }
   }, []);
 
@@ -2392,8 +2486,38 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
       linesRemoved: file.linesRemoved,
       originalContent: file.oldContent || "",
       modifiedContent: file.newContent || "",
+      fileExisted: file.fileExisted !== false,
     });
   }, []);
+
+  const handleComposerKeepAll = useCallback(() => {
+    currentFileChanges.forEach((file) => {
+      eventBus.emit(Events.CLOSE_DIFF_TAB, {
+        filePath: file.filePath,
+        accept: true,
+        newContent: file.newContent || "",
+      });
+    });
+
+    setAreChangesAccepted(true);
+    setCurrentFileChanges([]);
+    eventBus.emit(Events.CHANGES_ACCEPTED);
+  }, [currentFileChanges]);
+
+  const handleComposerUndoAll = useCallback(() => {
+    currentFileChanges.forEach((file) => {
+      eventBus.emit(Events.CLOSE_DIFF_TAB, {
+        filePath: file.filePath,
+        revert: true,
+        oldContent: file.oldContent,
+        fileExisted: file.fileExisted !== false,
+      });
+    });
+
+    setAreChangesAccepted(true);
+    setCurrentFileChanges([]);
+    eventBus.emit(Events.CHANGES_UNDONE);
+  }, [currentFileChanges]);
 
   useEffect(() => {
     scrollToBottom();
@@ -2455,7 +2579,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
         {isContextPanelOpen && (
           <div className="chatbot-context-panel-container">
             <ContextPanel
-              filesInContext={filesInContext}
+              filesInContext={filesInContext as any}
               onRemoveFile={handleRemoveFile}
               onAddFile={handleAddFile}
               onPickFiles={handlePickFiles}
@@ -2517,10 +2641,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                       <div className="chatbot-edit-session-actions">
                         <button
                           className="chatbot-edit-session-button keep"
-                          onClick={() => {
-                            setAreChangesAccepted(true);
-                            eventBus.emit(Events.CHANGES_ACCEPTED);
-                          }}
+                          onClick={handleComposerKeepAll}
                           type="button"
                           title="Keep all pending chat edits"
                         >
@@ -2528,10 +2649,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
                         </button>
                         <button
                           className="chatbot-edit-session-button undo"
-                          onClick={() => {
-                            setAreChangesAccepted(true);
-                            eventBus.emit(Events.CHANGES_UNDONE);
-                          }}
+                          onClick={handleComposerUndoAll}
                           type="button"
                           title="Undo all pending chat edits"
                         >
@@ -2671,7 +2789,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }) => {
               ) : null}
             </div>
           }
-          footerContent={({ submit, hasValue, disabled }) => (
+          footerContent={({ submit, hasValue, disabled }: any) => (
             <div className="chatbot-composer-toolbar">
               <div className="chatbot-composer-toolbar-left">
                 <button

@@ -320,7 +320,7 @@ function getRelatedFiles(
   // Files that import this file
   knowledgeGraph.nodes.forEach((n) => {
     if (n.type === "file" && n.id !== filePath) {
-      n.relationships.forEach(({ nodeId, type }) => {
+      n.relationships.forEach(({ nodeId }) => {
         // Check if this node imports anything from our file
         const targetNode = knowledgeGraph.nodes.get(nodeId);
         if (targetNode?.metadata?.filePath === filePath) {

@@ -241,7 +241,7 @@ export class AgentRegistry {
    * Load built-in agent configurations
    */
   loadBuiltinAgents() {
-    for (const [key, config] of Object.entries(BUILTIN_AGENTS)) {
+    for (const config of Object.values(BUILTIN_AGENTS)) {
       this.register(config);
     }
   }

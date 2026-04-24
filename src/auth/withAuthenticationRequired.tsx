@@ -43,7 +43,7 @@ const withAuthenticationRequired = (
       (async () => {
         await loginWithRedirect(opts);
       })();
-    }, [isLoading, isAuthenticated, loginWithRedirect, loginOptions, returnTo]);
+    }, [isLoading, isAuthenticated, loginWithRedirect]);
 
     return isAuthenticated ? <Component {...props} /> : onRedirecting();
   };

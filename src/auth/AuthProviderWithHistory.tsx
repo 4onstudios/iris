@@ -39,7 +39,7 @@ const AuthProvider = ({
       setIsAuthenticated(true);
       setUser(user);
     }
-  }, []);
+  }, [user]);
 
   useEffect(() => {
     if (isAuthenticated && user) {
@@ -49,7 +49,8 @@ const AuthProvider = ({
     }
   }, [isAuthenticated, user, onRedirectCallback, authorizationParams]);
 
-  const handleLogin = async (_credentials?: unknown) => {
+  const handleLogin = async (credentials?: unknown) => {
+    void credentials;
     // Perform authentication logic here, e.g. call an API to verify user credentials
     // If successful, set isAuthenticated to true and setUser with the authenticated user data
     setIsAuthenticated(true);

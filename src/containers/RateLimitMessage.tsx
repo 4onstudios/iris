@@ -2,13 +2,13 @@ import React, { Component } from "react";
 
 import Button from "../components/Button";
 import { withRouter } from "../library/utilities";
-import Mixpanel from "../library/mixpanel";
 
 import "../styles/RateLimitMessage.css";
 
 type RateLimitMessageProps = {
   className?: string;
   router: {
+    // eslint-disable-next-line no-unused-vars
     navigate: (path: string) => void;
   };
 };

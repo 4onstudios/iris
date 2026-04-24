@@ -5,7 +5,6 @@
 
 import { useEffect, useCallback } from "react";
 import { knowledgeGraph } from "./knowledgeGraph";
-import { eventBus, Events } from "./eventBus";
 
 type KnowledgeRelationship = {
   nodeId: string;
@@ -151,7 +150,7 @@ export const useKnowledgeGraph = () => {
     });
 
     return Array.from(relatedFiles);
-  }, []);
+  }, [internalGraph.nodes]);
 
   /**
    * Get code summary for a file

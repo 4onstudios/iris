@@ -29,7 +29,9 @@ type WorkspaceContextValue = {
   workspaceRoot: string | null;
   workspaceName: string | null;
   currentFile: WorkspaceFile | null;
+  // eslint-disable-next-line no-unused-vars
   updateWorkspace: (path: string | null, name: string | null) => void;
+  // eslint-disable-next-line no-unused-vars
   updateCurrentFile: (file: WorkspaceFile | null) => void;
   clearWorkspace: () => void;
 };

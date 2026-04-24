@@ -108,7 +108,8 @@ const safeLLMHandler = createSafeLLM(wrappedRawHandler, {
   onBlock: (event) => {
     console.error("[ChatGPT Safety] BLOCKED REQUEST:", event.reason);
   },
-}) as (req: SafeRequest) => Promise<ProviderResponse>;
+// eslint-disable-next-line no-unused-vars
+}) as (...args: [SafeRequest]) => Promise<ProviderResponse>;
 
 // Main chatgpt function with safety middleware
 const chatgpt = async (

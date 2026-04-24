@@ -32,11 +32,14 @@ type DiffViewerProps = {
   modifiedContent?: string;
   hunks?: DiffSessionHunk[];
   activeHunkId?: string;
-  onSelectHunk?: (hunkId: string) => void;
+  // eslint-disable-next-line no-unused-vars
+  onSelectHunk?: (...args: [string]) => void;
   onAccept?: () => void;
   onReject?: () => void;
-  onAcceptHunk?: (hunkId: string, sessionVersion: number) => void;
-  onRejectHunk?: (hunkId: string, sessionVersion: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onAcceptHunk?: (...args: [string, number]) => void;
+  // eslint-disable-next-line no-unused-vars
+  onRejectHunk?: (...args: [string, number]) => void;
   readOnly?: boolean;
   isAccepted?: boolean;
 };
@@ -303,7 +306,7 @@ const DiffViewer = ({
     onSelectHunk?.(selectedHunk.id);
   };
 
-  const applyHunkDecorations = () => {
+  const applyHunkDecorations = React.useCallback(() => {
     const diffEditor = diffEditorRef.current;
     const monacoNs = monacoRef.current;
     if (!diffEditor || !monacoNs) return;
@@ -357,7 +360,7 @@ const DiffViewer = ({
       originalDecorationsRef.current,
       originalDecorations,
     );
-  };
+  }, [activeHunkId, hunks]);
 
   useEffect(() => {
     if (!monaco) return;
@@ -396,7 +399,7 @@ const DiffViewer = ({
 
   useEffect(() => {
     applyHunkDecorations();
-  }, [activeHunkId, hunks]);
+  }, [applyHunkDecorations]);
 
   useEffect(() => {
     if (!hunks.length) return;

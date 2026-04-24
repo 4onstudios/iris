@@ -157,7 +157,7 @@ export class CodeMatcher {
 
     // Simple tokenization - split by whitespace and operators
     const regex =
-      /(\w+|[{}()\[\];,.]|=>|===|==|=|!==|!=|<=|>=|<|>|\+\+|--|\+|-|\*|\/|&&|\|\||!)/g;
+      /(\w+|\[|\]|[{}();,.]|=>|===|==|=|!==|!=|<=|>=|<|>|\+\+|--|\+|-|\*|\/|&&|\|\||!)/g;
     let match;
 
     while ((match = regex.exec(line)) !== null) {
@@ -216,7 +216,7 @@ export class CodeMatcher {
     if (/^[A-Z]/.test(token)) return "CLASS_NAME";
     if (/^\d+$/.test(token)) return "NUMBER";
     if (/^[a-z_]\w*$/.test(token)) return "IDENTIFIER";
-    if (/^[{}\[\]()]$/.test(token)) return "BRACKET";
+    if (/^[{}[\]()]$/.test(token)) return "BRACKET";
     if (/^[;,.]$/.test(token)) return "PUNCTUATION";
     if (
       /^(=>|===|==|=|!==|!=|<=|>=|<|>|\+\+|--|\+|-|\*|\/|&&|\|\||!)$/.test(
