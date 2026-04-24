@@ -28,6 +28,8 @@ import {
 import {
   saveFileWithFeedback,
   isFileWritable,
+  deleteFileViaServer,
+  writeFileViaServer,
 } from "../library/fileOperations";
 
 import {
@@ -54,6 +56,7 @@ import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
+import { persistUndoToDisk } from "./undoPersistence";
 import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
@@ -116,6 +119,29 @@ const getErrorMessage = (err: unknown): string => {
   }
 
   return String(err);
+};
+
+const getClientWorkspaceRoot = (): string | undefined => {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  const tauriRoot = window.localStorage.getItem("tauriDirectoryPath") || undefined;
+  if (tauriRoot) {
+    return tauriRoot;
+  }
+
+  const contextRoot = window.workspaceRoot;
+  if (!contextRoot) {
+    return undefined;
+  }
+
+  // Ignore virtual web workspace roots when talking to local sidecar APIs.
+  if (contextRoot.startsWith("/workspace/")) {
+    return undefined;
+  }
+
+  return contextRoot;
 };
 
 const App = (props: any) => {
@@ -282,6 +308,7 @@ const App = (props: any) => {
   const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
+  const diffResolutionInFlightRef = useRef<Record<string, boolean>>({}); // Prevent duplicate concurrent diff resolve/revert
   const fileWatcherIntervalRef = useRef<NodeJS.Timeout | null>(null); // File system watcher interval
 
   // Keep refs in sync with state
@@ -391,80 +418,155 @@ const App = (props: any) => {
           filePath,
           revert,
           oldContent,
+          fileExisted,
+          accept,
+          newContent,
         } = data as {
           filePath?: string;
           revert?: boolean;
           oldContent?: string;
+          fileExisted?: boolean;
+          accept?: boolean;
+          newContent?: string;
         };
         if (!filePath) {
           return;
         }
+
+        if (diffResolutionInFlightRef.current[filePath]) {
+          console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${filePath}`);
+          return;
+        }
+
+        diffResolutionInFlightRef.current = {
+          ...diffResolutionInFlightRef.current,
+          [filePath]: true,
+        };
+
+        try {
         console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
         const diffPath = `diff://${filePath}`;
+        const isNewFileRevert = revert && fileExisted === false;
+        let shouldCloseDiff = true;
 
-        // If revert flag is set, revert the file to old content before closing
-        if (revert && oldContent !== undefined) {
-          console.log(`♻️ Reverting ${filePath} to original content`);
+        // If accept flag is set, update baseline to the new (accepted) content
+        if (accept && newContent !== undefined) {
+          console.log(`✅ Accepting changes for ${filePath} - updating baseline`);
 
-          // Update file content in memory
           setFileContents((prev) => ({
             ...prev,
-            [filePath]: oldContent,
+            [filePath]: newContent,
           }));
-
-          // Update ref immediately
           fileContentsRef.current = {
             ...fileContentsRef.current,
-            [filePath]: oldContent,
+            [filePath]: newContent,
           };
 
-          // If the file is active, update the editor
           if (activeTabRef.current === filePath) {
             setState((prevState) => ({
               ...prevState,
-              code: oldContent.split("\n"),
+              code: newContent.split("\n"),
             }));
           }
 
-          // Save reverted content to disk
-          const fileHandle = fileHandles[filePath];
-          if (fileHandle) {
-            try {
-              const result = await saveFileWithFeedback(
-                fileHandle,
-                oldContent,
-                filePath,
-              );
+          const newOriginal = {
+            content: newContent,
+            timestamp: Date.now(),
+            saved: true,
+          };
+          setOriginalContents((prev) => ({
+            ...prev,
+            [filePath]: newOriginal,
+          }));
+          originalContentsRef.current = {
+            ...originalContentsRef.current,
+            [filePath]: newOriginal,
+          };
+        }
 
-              if (result.success) {
-                // Update original content after successful save
-                const newOriginal = {
-                  content: oldContent,
-                  timestamp: Date.now(),
-                  saved: true,
-                };
-                setOriginalContents((prev) => ({
-                  ...prev,
-                  [filePath]: newOriginal,
-                }));
-                originalContentsRef.current = {
-                  ...originalContentsRef.current,
-                  [filePath]: newOriginal,
-                };
-                console.log(`💾 Reverted changes saved to disk: ${filePath}`);
-              } else {
-                console.error(
-                  `❌ Failed to save reverted changes: ${result.message}`,
-                );
-              }
-            } catch (err) {
-              console.error("❌ Error saving reverted changes:", err);
+        // If revert flag is set, revert the file to old content before closing
+        if (revert && (oldContent !== undefined || fileExisted === false)) {
+          console.log(`♻️ Reverting ${filePath} to original content`);
+
+          const safeOldContent = oldContent ?? "";
+
+          if (fileExisted !== false) {
+
+            // Update file content in memory
+            setFileContents((prev) => ({
+              ...prev,
+              [filePath]: safeOldContent,
+            }));
+
+            // Update ref immediately
+            fileContentsRef.current = {
+              ...fileContentsRef.current,
+              [filePath]: safeOldContent,
+            };
+
+            // If the file is active, update the editor
+            if (activeTabRef.current === filePath) {
+              setState((prevState) => ({
+                ...prevState,
+                code: safeOldContent.split("\n"),
+              }));
             }
-          } else {
-            console.warn(
-              `⚠️ No file handle found for ${filePath}, changes reverted in memory only`,
-            );
           }
+
+          const persistResult = await persistUndoToDisk({
+            filePath,
+            oldContent: safeOldContent,
+            fileExisted: fileExisted !== false,
+            workspaceRoot: getClientWorkspaceRoot(),
+            fileHandle: fileHandles[filePath],
+            writeFileViaServer,
+            deleteFileViaServer,
+            saveFileWithFeedback,
+          });
+
+          if (!persistResult.success) {
+            console.error(`❌ Failed to persist revert for ${filePath}: ${persistResult.message || "Unknown error"}`);
+            shouldCloseDiff = false;
+          } else if (persistResult.mode === "delete") {
+            setFileContents((prev) => {
+              const next = { ...prev };
+              delete next[filePath];
+              return next;
+            });
+
+            const nextFileContentsRef = { ...fileContentsRef.current };
+            delete nextFileContentsRef[filePath];
+            fileContentsRef.current = nextFileContentsRef;
+
+            setOriginalContents((prev) => {
+              const next = { ...prev };
+              delete next[filePath];
+              return next;
+            });
+
+            const nextOriginalRef = { ...originalContentsRef.current };
+            delete nextOriginalRef[filePath];
+            originalContentsRef.current = nextOriginalRef;
+
+            console.log(`🗑️ Reverted by deleting newly created file: ${filePath}`);
+          } else {
+            const newOriginal = {
+              content: safeOldContent,
+              timestamp: Date.now(),
+              saved: true,
+            };
+            setOriginalContents((prev) => ({ ...prev, [filePath]: newOriginal }));
+            originalContentsRef.current = {
+              ...originalContentsRef.current,
+              [filePath]: newOriginal,
+            };
+            console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+          }
+        }
+
+        if (!shouldCloseDiff) {
+          console.warn(`⚠️ Revert for ${filePath} did not persist to disk. Keeping diff tab open.`);
+          return;
         }
 
         // Close the specific diff tab
@@ -485,11 +587,16 @@ const App = (props: any) => {
         });
 
         // If this was the active tab, switch to the original file
-        if (activeTab === diffPath) {
+        if (activeTab === diffPath && !isNewFileRevert) {
           setActiveTab(filePath);
         }
 
         console.log("✅ Diff tab closed for:", filePath);
+        } finally {
+          const next = { ...diffResolutionInFlightRef.current };
+          delete next[filePath];
+          diffResolutionInFlightRef.current = next;
+        }
       },
     );
 
@@ -1625,6 +1732,7 @@ const App = (props: any) => {
       filePath,
       originalContent,
       modifiedContent,
+      fileExisted,
       session: providedSession,
       onAccept,
       onReject,
@@ -1632,7 +1740,7 @@ const App = (props: any) => {
 
     const session =
       providedSession ||
-      createDiffSession(filePath, originalContent || "", modifiedContent || "", {
+      createDiffSession(filePath, originalContent ?? "", modifiedContent ?? "", {
         version: (diffSessionVersionRef.current[filePath] || 0) + 1,
       });
 
@@ -1664,6 +1772,7 @@ const App = (props: any) => {
         linesRemoved: session.linesRemoved,
         originalContent: session.originalContent,
         modifiedContent: session.modifiedContent,
+        fileExisted: fileExisted !== false,
         session,
         onAccept,
         onReject,
@@ -1949,6 +2058,40 @@ const App = (props: any) => {
       return;
     }
 
+    const wasExistingFile = diffData?.fileExisted !== false;
+
+    if (outcome === "rejected" && !wasExistingFile) {
+      const deleteResult = await deleteFileViaServer(
+        filePath,
+        getClientWorkspaceRoot(),
+      );
+      if (!deleteResult.success) {
+        console.error(`❌ Failed to delete newly created file: ${deleteResult.message}`);
+      }
+
+      setFileContents((prev) => {
+        const next = { ...prev };
+        delete next[filePath];
+        return next;
+      });
+      const nextRef = { ...fileContentsRef.current };
+      delete nextRef[filePath];
+      fileContentsRef.current = nextRef;
+
+      setOriginalContents((prev) => {
+        const next = { ...prev };
+        delete next[filePath];
+        return next;
+      });
+      const nextOriginalRef = { ...originalContentsRef.current };
+      delete nextOriginalRef[filePath];
+      originalContentsRef.current = nextOriginalRef;
+
+      handleCloseDiffTab(filePath);
+      console.log(`❌ Changes for ${filePath} discarded by deleting new file.`);
+      return;
+    }
+
     const targetContent =
       outcome === "accepted" ? session.modifiedContent : session.originalContent;
 
@@ -1968,46 +2111,40 @@ const App = (props: any) => {
       }));
     }
 
-    const fileHandle = fileHandles[filePath];
-    if (fileHandle) {
-      try {
-        const result = await saveFileWithFeedback(
-          fileHandle,
-          targetContent,
-          filePath,
-        );
-
-        if (!result.success) {
-          console.error(
-            `❌ Failed to save ${outcome} changes: ${result.message}`,
-          );
-          alert(
-            outcome === "accepted"
-              ? `Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`
-              : `Warning: Changes discarded in memory but save failed: ${result.message}\nFile may be out of sync with disk.`,
-          );
-        } else {
-          console.log(`💾 ${outcome} changes saved to disk: ${filePath}`);
+    // Try the server API first (same path the agent tools use, always available
+    // in desktop), then fall back to the browser file-system handle.
+    const serverResult = await writeFileViaServer(
+      filePath,
+      targetContent,
+      getClientWorkspaceRoot(),
+    );
+    if (serverResult.success) {
+      console.log(`💾 ${outcome} changes saved to disk via server: ${filePath}`);
+    } else {
+      const fileHandle = fileHandles[filePath];
+      if (fileHandle) {
+        try {
+          const result = await saveFileWithFeedback(fileHandle, targetContent, filePath);
+          if (!result.success) {
+            console.error(`❌ Failed to save ${outcome} changes: ${result.message}`);
+            if (outcome === "accepted") {
+              alert(`Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`);
+            }
+          } else {
+            console.log(`💾 ${outcome} changes saved via file handle: ${filePath}`);
+          }
+        } catch (err) {
+          console.error(`❌ Error saving ${outcome} changes:`, err);
+          if (outcome === "accepted") {
+            alert(`Warning: Changes accepted but save failed: ${getErrorMessage(err) || "Unknown error"}\nPlease save manually with Cmd+S`);
+          }
         }
-      } catch (err) {
-        console.error(`❌ Error saving ${outcome} changes:`, err);
-        alert(
-          outcome === "accepted"
-            ? `Warning: Changes accepted but save failed: ${
-                getErrorMessage(err) || "Unknown error"
-              }\nPlease save manually with Cmd+S`
-            : `Warning: Changes discarded in memory but save failed: ${
-                getErrorMessage(err) || "Unknown error"
-              }\nFile may be out of sync with disk.`,
-        );
+      } else {
+        console.error(`❌ Could not save ${outcome} changes for ${filePath} — no server access and no file handle.`);
+        if (outcome === "accepted") {
+          alert("Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.");
+        }
       }
-    } else if (outcome === "accepted") {
-      console.warn(
-        `⚠️ No file handle found for ${filePath}, changes not saved to disk`,
-      );
-      alert(
-        "Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.",
-      );
     }
 
     const newOriginal = {
@@ -2024,7 +2161,13 @@ const App = (props: any) => {
       [filePath]: newOriginal,
     };
 
-    handleCloseDiffTab(filePath);
+    if (outcome === "accepted") {
+      // Briefly show the "✓ Accepted" state in the DiffViewer before closing
+      setDiffStatus((prev) => ({ ...prev, [filePath]: "accepted" }));
+      setTimeout(() => handleCloseDiffTab(filePath), 800);
+    } else {
+      handleCloseDiffTab(filePath);
+    }
     console.log(
       outcome === "accepted"
         ? `✅ Changes for ${filePath} accepted.`
@@ -2149,6 +2292,27 @@ const App = (props: any) => {
 
     // Clean up diff tabs data
     if (path.startsWith("diff://")) {
+      // When X-closing a diff tab treat it as an implicit accept: the agent
+      // already wrote the modified content to disk, so we only need to advance
+      // the originalContents baseline so future diffs are computed correctly.
+      const diffTabData = diffTabs[path];
+      if (diffTabData?.session?.modifiedContent !== undefined) {
+        const modifiedContent = diffTabData.session.modifiedContent;
+        const newOriginal = {
+          content: modifiedContent,
+          timestamp: Date.now(),
+          saved: true,
+        };
+        setOriginalContents((prev) => ({
+          ...prev,
+          [actualFilePath]: newOriginal,
+        }));
+        originalContentsRef.current = {
+          ...originalContentsRef.current,
+          [actualFilePath]: newOriginal,
+        };
+      }
+
       setDiffTabs((prev) => {
         const newDiffTabs = { ...prev };
         delete newDiffTabs[path];
@@ -2160,6 +2324,11 @@ const App = (props: any) => {
         return next;
       });
       setActiveDiffHunkIds((prev) => {
+        const next = { ...prev };
+        delete next[actualFilePath];
+        return next;
+      });
+      setDiffStatus((prev) => {
         const next = { ...prev };
         delete next[actualFilePath];
         return next;

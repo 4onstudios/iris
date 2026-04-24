@@ -33,6 +33,7 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
       linesRemoved: file.linesRemoved,
       originalContent: file.oldContent || "",
       modifiedContent: file.newContent || "",
+      fileExisted: file.fileExisted !== false,
     });
   };
 
@@ -47,10 +48,6 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
     if (onKeepAll) {
       onKeepAll();
     }
-    // Close all diff tabs
-    fileChanges.forEach((file) => {
-      eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath: file.filePath });
-    });
   };
 
   const handleUndoAll = () => {
@@ -58,10 +55,6 @@ const FileChangesSummary = ({ fileChanges, onKeepAll, onUndoAll }) => {
     if (onUndoAll) {
       onUndoAll();
     }
-    // Close all diff tabs
-    fileChanges.forEach((file) => {
-      eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath: file.filePath });
-    });
   };
 
   return (

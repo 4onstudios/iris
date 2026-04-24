@@ -13,6 +13,7 @@ type WriteFileParams = {
 type WriteFileSuccessResult = {
   success: true;
   filePath: string;
+  fileExisted: boolean;
   size: number;
   created: Date;
   modified: Date;
@@ -64,9 +65,14 @@ export async function writeFile({
     // Resolve to absolute path
     const absolutePath = path.resolve(filePath);
 
+    // Track whether the file existed before this write so undo can decide
+    // between restoring content vs deleting a newly created file.
+    let fileExisted = false;
+
     // Try to read existing content for diff (may not exist for new files)
     let oldContent = "";
     try {
+      fileExisted = true;
       oldContent = await fs.readFile(absolutePath, encoding);
     } catch {
       // File doesn't exist yet - that's fine
@@ -94,6 +100,7 @@ export async function writeFile({
     return {
       success: true,
       filePath: absolutePath,
+      fileExisted,
       size: stats.size,
       created: stats.birthtime,
       modified: stats.mtime,

@@ -433,8 +433,21 @@ const DiffViewer = ({
 
   useEffect(() => {
     return () => {
+      // Reset model before unmount/dispose to avoid Monaco race:
+      // "TextModel got disposed before DiffEditorWidget model got reset".
+      try {
+        diffEditorRef.current?.setModel(null);
+      } catch (error) {
+        // Best-effort cleanup; ignore if editor is already disposed.
+        console.warn("DiffViewer cleanup setModel(null) failed", error);
+      }
+
       editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
       editorSubscriptionsRef.current = [];
+      modifiedDecorationsRef.current = [];
+      originalDecorationsRef.current = [];
+      diffEditorRef.current = null;
+      monacoRef.current = null;
     };
   }, []);
 
