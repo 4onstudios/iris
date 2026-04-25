@@ -6,6 +6,11 @@
 import { isTauri } from "./tauri";
 import { saveFileHandle } from "./fileSystemDB";
 import { tauriImport } from "./tauriImport";
+import {
+  agentHeaders,
+  initDesktopConnection,
+  resolveApiUrl,
+} from "./agentApi";
 
 type TauriFileHandle = {
   isTauri: true;
@@ -337,12 +342,17 @@ export const writeFileViaServer = async (
   workspaceRoot?: string,
 ): Promise<{ success: boolean; message?: string }> => {
   const tryWrite = async (root?: string) => {
+    await initDesktopConnection();
+
     const body: Record<string, string> = { filePath, content };
     if (root) body.workspaceRoot = root;
 
-    const res = await fetch("/api/agent/write-file", {
+    const res = await fetch(resolveApiUrl("/api/agent/write-file"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...agentHeaders(),
+      },
       body: JSON.stringify(body),
     });
 
@@ -379,12 +389,17 @@ export const deleteFileViaServer = async (
   workspaceRoot?: string,
 ): Promise<{ success: boolean; message?: string }> => {
   const tryDelete = async (root?: string) => {
+    await initDesktopConnection();
+
     const body: Record<string, string> = { filePath };
     if (root) body.workspaceRoot = root;
 
-    const res = await fetch("/api/agent/delete-file", {
+    const res = await fetch(resolveApiUrl("/api/agent/delete-file"), {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...agentHeaders(),
+      },
       body: JSON.stringify(body),
     });
 

@@ -713,12 +713,7 @@ router.post(
 );
 
 // POST /api/agent/write-file - Write file content (for revert/undo operations)
-router.post("/write-file", async (req: Request, res: Response) => {
-  // Only allow loopback connections — this endpoint mutates disk state
-  if (!isLoopback(req)) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-
+router.post("/write-file", requireDesktopAuth, async (req: Request, res: Response) => {
   try {
     const { filePath, content, workspaceRoot } = req.body as {
       filePath?: string;
@@ -762,12 +757,7 @@ router.post("/write-file", async (req: Request, res: Response) => {
 });
 
 // POST /api/agent/delete-file - Delete file (for undoing newly created files)
-router.post("/delete-file", async (req: Request, res: Response) => {
-  // Only allow loopback connections — this endpoint mutates disk state
-  if (!isLoopback(req)) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-
+router.post("/delete-file", requireDesktopAuth, async (req: Request, res: Response) => {
   try {
     const { filePath, workspaceRoot } = req.body as {
       filePath?: string;
