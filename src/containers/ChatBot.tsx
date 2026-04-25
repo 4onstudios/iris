@@ -19,6 +19,10 @@ import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import {
+  applyUndoCloseDiffCompletion,
+  createUndoCloseDiffPayload,
+} from "../library/closeDiffTabUndo";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -2526,22 +2530,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
         return;
       }
 
-      eventBus.emit(Events.CLOSE_DIFF_TAB, {
-        filePath: targetFile.filePath,
-        revert: true,
-        oldContent: targetFile.oldContent,
-        fileExisted: targetFile.fileExisted !== false,
-      });
+      eventBus.emit(
+        Events.CLOSE_DIFF_TAB,
+        createUndoCloseDiffPayload(targetFile, (result) => {
+          if (!result?.success) {
+            return;
+          }
 
-      const remainingChanges = currentFileChanges.filter(
-        (file) => file.filePath !== filePath,
+          setCurrentFileChanges((prev) => {
+            const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(
+              prev,
+              filePath,
+              result,
+            );
+            if (allUndone) {
+              setAreChangesAccepted(true);
+              eventBus.emit(Events.CHANGES_UNDONE);
+            }
+            return nextChanges;
+          });
+        }),
       );
-      setCurrentFileChanges(remainingChanges);
-
-      if (remainingChanges.length === 0) {
-        setAreChangesAccepted(true);
-        eventBus.emit(Events.CHANGES_UNDONE);
-      }
     },
     [currentFileChanges],
   );

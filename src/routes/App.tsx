@@ -56,6 +56,10 @@ import { isTauri } from "../library/tauri";
 import { isImageFile } from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
+import {
+  clearDiffDedupKeysForFile,
+  shouldOpenDiffTab,
+} from "../library/diffUndoGuards";
 import { persistUndoToDisk } from "./undoPersistence";
 import {
   APP_EDITOR_ZOOM_CONFIG,
@@ -421,6 +425,7 @@ const App = (props: any) => {
           fileExisted,
           accept,
           newContent,
+          onComplete,
         } = data as {
           filePath?: string;
           revert?: boolean;
@@ -428,6 +433,11 @@ const App = (props: any) => {
           fileExisted?: boolean;
           accept?: boolean;
           newContent?: string;
+          onComplete?: (result: {
+            success: boolean;
+            filePath: string;
+            reason?: string;
+          }) => void;
         };
         if (!filePath) {
           return;
@@ -435,6 +445,7 @@ const App = (props: any) => {
 
         if (diffResolutionInFlightRef.current[filePath]) {
           console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${filePath}`);
+          onComplete?.({ success: false, filePath, reason: "in-flight" });
           return;
         }
 
@@ -488,13 +499,7 @@ const App = (props: any) => {
         if (revert && (oldContent !== undefined || fileExisted === false)) {
           console.log(`♻️ Reverting ${filePath} to original content`);
 
-          // Remove all diff-dedup keys for this file so the same diff can be
-          // opened again if the AI re-applies the same change after an undo.
-          for (const key of [...globalOpenedDiffs]) {
-            if (key.startsWith(`${filePath}-`)) {
-              globalOpenedDiffs.delete(key);
-            }
-          }
+          clearDiffDedupKeysForFile(globalOpenedDiffs, filePath);
 
           const safeOldContent = oldContent ?? "";
 
@@ -574,6 +579,7 @@ const App = (props: any) => {
 
         if (!shouldCloseDiff) {
           console.warn(`⚠️ Revert for ${filePath} did not persist to disk. Keeping diff tab open.`);
+          onComplete?.({ success: false, filePath, reason: "persist-failed" });
           return;
         }
 
@@ -600,6 +606,10 @@ const App = (props: any) => {
         }
 
         console.log("✅ Diff tab closed for:", filePath);
+        onComplete?.({ success: true, filePath });
+        } catch (error) {
+          console.error(`❌ Error while closing diff tab for ${filePath}:`, error);
+          onComplete?.({ success: false, filePath, reason: "exception" });
         } finally {
           const next = { ...diffResolutionInFlightRef.current };
           delete next[filePath];
@@ -1836,16 +1846,11 @@ const App = (props: any) => {
         diffKey?: string;
       };
 
-      if (!filePath || !diffKey) {
+      if (!filePath) {
         return;
       }
 
-      // Normalize content for comparison - handles line ending differences (CRLF vs LF) and trailing whitespace
-      const normalize = (str?: string | null) =>
-        str?.replace(/\r\n/g, "\n").replace(/\s+$/, "");
-
-      // If original and modified are identical, no changes to show
-      if (normalize(originalContent) === normalize(modifiedContent)) {
+      if (!shouldOpenDiffTab({ filePath, originalContent, modifiedContent })) {
         console.log("⏭️ No changes detected - skipping diff tab");
         return;
       }
@@ -1872,12 +1877,7 @@ const App = (props: any) => {
   const handleCloseDiffTab = (filePath: string) => {
     const diffPath = `diff://${filePath}`;
 
-    // Allow identical diffs for this file to be shown again in future turns.
-    for (const key of [...globalOpenedDiffs]) {
-      if (key.startsWith(`${filePath}-`)) {
-        globalOpenedDiffs.delete(key);
-      }
-    }
+    clearDiffDedupKeysForFile(globalOpenedDiffs, filePath);
 
     // Close the specific diff tab
     setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
