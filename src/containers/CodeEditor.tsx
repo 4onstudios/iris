@@ -502,6 +502,30 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, []);
 
   useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.EDITOR_ALERT, (payload) => {
+      if (typeof payload === "string") {
+        setAlertMessage(payload);
+        return;
+      }
+
+      const message =
+        payload &&
+        typeof payload === "object" &&
+        "message" in (payload as { message?: unknown })
+          ? (payload as { message?: unknown }).message
+          : undefined;
+
+      if (typeof message === "string" && message.length > 0) {
+        setAlertMessage(message);
+      }
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
     const editor = editorRef.current;
     const model = editor?.getModel();
     if (!editor || !model) return;

@@ -168,6 +168,7 @@ export const Events = {
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
+  EDITOR_ALERT: "editor:alert",
 
   // Agent events
   AGENT_START: "agent:start",

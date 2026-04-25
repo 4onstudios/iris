@@ -148,6 +148,10 @@ const getClientWorkspaceRoot = (): string | undefined => {
   return contextRoot;
 };
 
+const showEditorNotification = (message: string) => {
+  eventBus.emit(Events.EDITOR_ALERT, { message });
+};
+
 const App = (props: any) => {
   const [state, setState] = useState<AppState>({
     language: DEFAULT_LANGUAGE,
@@ -583,8 +587,23 @@ const App = (props: any) => {
           return;
         }
 
-        // Close the specific diff tab
-        setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
+        // Close the specific diff tab and keep activeTab valid.
+        setOpenTabs((prev) => {
+          const nextTabs = prev.filter((tab) => tab.path !== diffPath);
+
+          if (activeTab === diffPath) {
+            if (!isNewFileRevert) {
+              setActiveTab(filePath);
+            } else {
+              const fallbackPath = nextTabs.length > 0
+                ? nextTabs[nextTabs.length - 1].path
+                : null;
+              setActiveTab(fallbackPath);
+            }
+          }
+
+          return nextTabs;
+        });
 
         // Clear diff data for this tab
         setDiffTabs((prev) => {
@@ -599,11 +618,6 @@ const App = (props: any) => {
           delete newStatus[filePath];
           return newStatus;
         });
-
-        // If this was the active tab, switch to the original file
-        if (activeTab === diffPath && !isNewFileRevert) {
-          setActiveTab(filePath);
-        }
 
         console.log("✅ Diff tab closed for:", filePath);
         onComplete?.({ success: true, filePath });
@@ -2085,6 +2099,10 @@ const App = (props: any) => {
       );
       if (!deleteResult.success) {
         console.error(`❌ Failed to delete newly created file: ${deleteResult.message}`);
+        console.warn(
+          `⚠️ Keeping diff/state for ${filePath} because delete did not persist.`,
+        );
+        return;
       }
 
       setFileContents((prev) => {
@@ -2136,6 +2154,7 @@ const App = (props: any) => {
       targetContent,
       getClientWorkspaceRoot(),
     );
+    let persistSucceeded = serverResult.success;
     if (serverResult.success) {
       console.log(`💾 ${outcome} changes saved to disk via server: ${filePath}`);
     } else {
@@ -2145,24 +2164,44 @@ const App = (props: any) => {
           const result = await saveFileWithFeedback(fileHandle, targetContent, filePath);
           if (!result.success) {
             console.error(`❌ Failed to save ${outcome} changes: ${result.message}`);
+            persistSucceeded = false;
             if (outcome === "accepted") {
-              alert(`Warning: Changes accepted but save failed: ${result.message}\nPlease save manually with Cmd+S`);
+              showEditorNotification(
+                `Warning: Changes accepted but save failed: ${result.message}. Please save manually with Cmd+S.`,
+              );
             }
           } else {
+            persistSucceeded = true;
             console.log(`💾 ${outcome} changes saved via file handle: ${filePath}`);
           }
         } catch (err) {
           console.error(`❌ Error saving ${outcome} changes:`, err);
+          persistSucceeded = false;
           if (outcome === "accepted") {
-            alert(`Warning: Changes accepted but save failed: ${getErrorMessage(err) || "Unknown error"}\nPlease save manually with Cmd+S`);
+            showEditorNotification(
+              `Warning: Changes accepted but save failed: ${getErrorMessage(err) || "Unknown error"}. Please save manually with Cmd+S.`,
+            );
           }
         }
       } else {
         console.error(`❌ Could not save ${outcome} changes for ${filePath} — no server access and no file handle.`);
+        persistSucceeded = false;
         if (outcome === "accepted") {
-          alert("Warning: Changes accepted in memory only.\nPlease save manually with Cmd+S to persist changes.");
+          showEditorNotification(
+            "Warning: Changes accepted in memory only. Please save manually with Cmd+S to persist changes.",
+          );
         }
       }
+    }
+
+    if (outcome === "rejected" && !persistSucceeded) {
+      showEditorNotification(
+        "Warning: Failed to persist rejected changes to disk. Keeping diff open so you can retry or resolve manually.",
+      );
+      console.warn(
+        `⚠️ Reject persistence failed for ${filePath}. Keeping diff tab open to avoid silent disk/UI divergence.`,
+      );
+      return;
     }
 
     const newOriginal = {

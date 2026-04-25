@@ -2509,18 +2509,53 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
   }, [currentFileChanges]);
 
   const handleComposerUndoAll = useCallback(() => {
-    currentFileChanges.forEach((file) => {
-      eventBus.emit(Events.CLOSE_DIFF_TAB, {
-        filePath: file.filePath,
-        revert: true,
-        oldContent: file.oldContent,
-        fileExisted: file.fileExisted !== false,
-      });
-    });
+    if (currentFileChanges.length === 0) {
+      return;
+    }
 
-    setAreChangesAccepted(true);
-    setCurrentFileChanges([]);
-    eventBus.emit(Events.CHANGES_UNDONE);
+    const pendingFiles = [...currentFileChanges];
+    let completedCount = 0;
+    const failedPaths = new Set<string>();
+
+    pendingFiles.forEach((file) => {
+      eventBus.emit(
+        Events.CLOSE_DIFF_TAB,
+        createUndoCloseDiffPayload(file, (result) => {
+          completedCount += 1;
+
+          if (!result?.success) {
+            failedPaths.add(file.filePath);
+          }
+
+          if (completedCount !== pendingFiles.length) {
+            return;
+          }
+
+          setCurrentFileChanges((prev) => {
+            const next = prev.filter(
+              (change) => !pendingFiles.some(
+                (pending) => pending.filePath === change.filePath && !failedPaths.has(pending.filePath),
+              ),
+            );
+
+            if (failedPaths.size === 0) {
+              setAreChangesAccepted(true);
+              eventBus.emit(Events.CHANGES_UNDONE);
+              return [];
+            }
+
+            setAreChangesAccepted(next.length === 0);
+            eventBus.emit(Events.EDITOR_ALERT, {
+              message:
+                failedPaths.size === 1
+                  ? "One file failed to undo. It was kept in the pending list so you can retry."
+                  : `${failedPaths.size} files failed to undo. They were kept in the pending list so you can retry.`,
+            });
+            return next;
+          });
+        }),
+      );
+    });
   }, [currentFileChanges]);
 
   const handleComposerUndoFile = useCallback(
