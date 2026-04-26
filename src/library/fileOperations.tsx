@@ -343,6 +343,14 @@ export const writeFileViaServer = async (
 ): Promise<{ success: boolean; message?: string }> => {
   const tryWrite = async (root?: string) => {
     await initDesktopConnection();
+    const desktopHeaders = agentHeaders();
+    const desktopToken = desktopHeaders["X-Desktop-Token"];
+    if (!desktopToken) {
+      return {
+        success: false,
+        message: "Desktop auth token unavailable",
+      } as const;
+    }
 
     const body: Record<string, string> = { filePath, content };
     if (root) body.workspaceRoot = root;
@@ -351,7 +359,7 @@ export const writeFileViaServer = async (
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...agentHeaders(),
+        ...desktopHeaders,
       },
       body: JSON.stringify(body),
     });
@@ -390,6 +398,14 @@ export const deleteFileViaServer = async (
 ): Promise<{ success: boolean; message?: string }> => {
   const tryDelete = async (root?: string) => {
     await initDesktopConnection();
+    const desktopHeaders = agentHeaders();
+    const desktopToken = desktopHeaders["X-Desktop-Token"];
+    if (!desktopToken) {
+      return {
+        success: false,
+        message: "Desktop auth token unavailable",
+      } as const;
+    }
 
     const body: Record<string, string> = { filePath };
     if (root) body.workspaceRoot = root;
@@ -398,7 +414,7 @@ export const deleteFileViaServer = async (
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...agentHeaders(),
+        ...desktopHeaders,
       },
       body: JSON.stringify(body),
     });

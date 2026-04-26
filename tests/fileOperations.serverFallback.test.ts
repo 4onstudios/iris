@@ -1,7 +1,14 @@
+jest.mock("../src/library/agentApi", () => ({
+  initDesktopConnection: jest.fn(async () => {}),
+  agentHeaders: jest.fn(() => ({ "X-Desktop-Token": "test-token" })),
+  resolveApiUrl: jest.fn((path: string) => path),
+}));
+
 import {
   deleteFileViaServer,
   writeFileViaServer,
 } from "../src/library/fileOperations";
+import { agentHeaders } from "../src/library/agentApi";
 
 type MockResponse = {
   ok: boolean;
@@ -27,8 +34,11 @@ const makeResponse = (
 });
 
 const originalFetch = globalThis.fetch;
+const mockedAgentHeaders = agentHeaders as jest.MockedFunction<typeof agentHeaders>;
 
 afterEach(() => {
+  mockedAgentHeaders.mockReturnValue({ "X-Desktop-Token": "test-token" });
+
   if (originalFetch) {
     globalThis.fetch = originalFetch;
   } else {
@@ -109,5 +119,35 @@ describe("fileOperations server fallback", () => {
     expect(calls.length).toBe(2);
     expect(calls[0]?.workspaceRoot).toBe("/workspace/virtual-root");
     expect(Object.hasOwn(calls[1] || {}, "workspaceRoot")).toBe(false);
+  });
+
+  it("short-circuits writeFileViaServer when desktop auth token is unavailable", async () => {
+    mockedAgentHeaders.mockReturnValue({});
+
+    const mockFetch = jest.fn<ReturnType<MockFetch>, Parameters<MockFetch>>(
+      async () => makeResponse(true, 200),
+    );
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    const result = await writeFileViaServer("src/index.tsx", "content");
+
+    expect(result.success).toBe(false);
+    expect(result.message).toMatch(/token unavailable/i);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits deleteFileViaServer when desktop auth token is unavailable", async () => {
+    mockedAgentHeaders.mockReturnValue({});
+
+    const mockFetch = jest.fn<ReturnType<MockFetch>, Parameters<MockFetch>>(
+      async () => makeResponse(true, 200),
+    );
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+
+    const result = await deleteFileViaServer("src/index.tsx");
+
+    expect(result.success).toBe(false);
+    expect(result.message).toMatch(/token unavailable/i);
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

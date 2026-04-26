@@ -590,8 +590,9 @@ const App = (props: any) => {
         // Close the specific diff tab and keep activeTab valid.
         setOpenTabs((prev) => {
           const nextTabs = prev.filter((tab) => tab.path !== diffPath);
+          const currentlyActiveTab = activeTabRef.current;
 
-          if (activeTab === diffPath) {
+          if (currentlyActiveTab === diffPath) {
             if (!isNewFileRevert) {
               setActiveTab(filePath);
             } else {
@@ -634,7 +635,6 @@ const App = (props: any) => {
 
     return () => unsubscribe();
   }, [
-    activeTab,
     fileHandles,
     activeTabRef,
     fileContentsRef,
