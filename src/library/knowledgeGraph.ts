@@ -790,7 +790,7 @@ class KnowledgeGraph {
 
     // Get related nodes by relationships
     if (primaryNode) {
-      primaryNode.relationships.forEach(({ nodeId, type: relType }) => {
+      primaryNode.relationships.forEach(({ nodeId }) => {
         const relNode = this.nodes.get(nodeId);
         if (relNode && tokenCount + relNode.tokenCount <= maxTokens) {
           relevantNodes.push(relNode);

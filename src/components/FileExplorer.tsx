@@ -32,9 +32,6 @@ const FileExplorer = () => {
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef(null);
   const isTauriApp = isTauri();
-  const isSafari = /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
-  const supportsFileSystemAccess =
-    typeof window !== "undefined" && "showDirectoryPicker" in window;
 
   // Folders to ignore
   const IGNORE_FOLDERS = [
@@ -178,6 +175,7 @@ const FileExplorer = () => {
 
     const timer = setTimeout(loadPreviousFolder, 500);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleContextMenu = (e, path, isFolder) => {
@@ -766,6 +764,7 @@ const FileExplorer = () => {
     });
 
     return () => unsubscribe();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileStructure, isTauriApp]);
 
   const handleFolderSelect = async (
@@ -938,6 +937,7 @@ const FileExplorer = () => {
   };
 
   const loadFolderFromFiles = async (files) => {
+    void files;
     // Safari fallback implementation (unchanged)
     // ... (keep existing implementation)
   };
@@ -1188,7 +1188,6 @@ const FileExplorer = () => {
           ref={folderInputRef}
           type="file"
           webkitdirectory=""
-          directory=""
           multiple
           onChange={handleFolderSelect}
           style={{ display: "none" }}

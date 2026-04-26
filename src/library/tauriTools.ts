@@ -28,6 +28,7 @@ const initTauriImports = async () => {
 export const tauriTools = {
   async readFile(args) {
     const { filePath, encoding = "utf8", isWebMode = false } = args;
+    void encoding;
 
     // Web Mode Support
     if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
@@ -584,6 +585,7 @@ export const tauriTools = {
       maxResults = 100,
       isWebMode = false,
     } = args;
+    void filePattern;
 
     // Web Mode Support
     if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
@@ -1146,6 +1148,7 @@ export const tauriTools = {
   },
 
   async getSymbols(args) {
+    void args;
     // Simplified version - full implementation would need a parser
     return {
       success: false,
@@ -1155,6 +1158,7 @@ export const tauriTools = {
   },
 
   async runTerminalCommand(args) {
+    void args;
     // Terminal commands would require shell plugin
     return {
       success: false,
@@ -1163,6 +1167,7 @@ export const tauriTools = {
   },
 
   async applyDiff(args) {
+    void args;
     return {
       success: false,
       error: "applyDiff not implemented. Use editFile instead.",

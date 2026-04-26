@@ -92,10 +92,8 @@ type AgentGenerateResult = {
 };
 
 type GeneratedAgent = {
-  generate: (
-    prompt: string,
-    options?: Record<string, unknown>,
-  ) => Promise<AgentGenerateResult>;
+  // eslint-disable-next-line no-unused-vars
+  generate: (...args: [string, (Record<string, unknown> | undefined)?]) => Promise<AgentGenerateResult>;
 };
 
 type ExecutedToolResult = {
@@ -517,7 +515,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
               // Remove workspacePath so client uses its default (root)
               // The agent often hallucinates paths like "social-bot"
-              const { workspacePath, ...rest } = args;
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
               args = rest;
             }
 
@@ -539,7 +538,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             // Sanitize args for web workspace
             let args: Record<string, unknown> = call.args || {};
             if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-              const { workspacePath, ...rest } = args;
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
               args = rest;
             }
 
@@ -567,7 +567,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           // Sanitize args for web workspace
           let args: Record<string, unknown> = call.args || {};
           if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
-            const { workspacePath, ...rest } = args;
+            const rest = { ...args };
+            delete (rest as Record<string, unknown>).workspacePath;
             args = rest;
           }
 
@@ -711,46 +712,141 @@ router.post(
   },
 );
 
-// POST /api/agent/read-file - Read file content (for web workspace)
-router.post("/read-file", async (req: Request<{}, {}, ReadFileRequestBody>, res: Response) => {
+// POST /api/agent/write-file - Write file content (for revert/undo operations)
+router.post("/write-file", requireDesktopAuth, async (req: Request, res: Response) => {
   try {
-    const { filePath, workspaceRoot } = req.body;
+    const { filePath, content, workspaceRoot } = req.body as {
+      filePath?: string;
+      content?: string;
+      workspaceRoot?: string;
+    };
+
+    if (!filePath) {
+      return res.status(400).json({ error: "File path is required" });
+    }
+    if (content === undefined || content === null) {
+      return res.status(400).json({ error: "Content is required" });
+    }
+
+    const workspacePath = workspaceRoot || process.cwd();
+
+    // Resolve path and guard against traversal outside workspace
+    const absolutePath = path.isAbsolute(filePath)
+      ? filePath
+      : path.join(workspacePath, filePath);
+
+    const resolvedWorkspace = path.resolve(workspacePath);
+    const resolvedTarget = path.resolve(absolutePath);
+    if (
+      !resolvedTarget.startsWith(resolvedWorkspace + path.sep) &&
+      resolvedTarget !== resolvedWorkspace
+    ) {
+      return res.status(400).json({ error: "Path outside workspace" });
+    }
+
+    await fs.writeFile(resolvedTarget, content, "utf8");
+
+    res.json({ success: true, path: filePath });
+  } catch (error) {
+    const err = error as Error;
+    console.error("Write file error:", error);
+    res
+      .status(500)
+      .json({ success: false, error: err.message || "Failed to write file" });
+  }
+});
+
+// POST /api/agent/delete-file - Delete file (for undoing newly created files)
+router.post("/delete-file", requireDesktopAuth, async (req: Request, res: Response) => {
+  try {
+    const { filePath, workspaceRoot } = req.body as {
+      filePath?: string;
+      workspaceRoot?: string;
+    };
 
     if (!filePath) {
       return res.status(400).json({ error: "File path is required" });
     }
 
     const workspacePath = workspaceRoot || process.cwd();
-    const isWebWorkspace = workspacePath.startsWith("/workspace/");
 
-    if (isWebWorkspace) {
-      return res.status(400).json({
-        error:
-          "Cannot read files from web workspace. File content must be provided by the client.",
-      });
-    }
-
-    // Resolve file path relative to workspace
+    // Resolve path and guard against traversal outside workspace
     const absolutePath = path.isAbsolute(filePath)
       ? filePath
       : path.join(workspacePath, filePath);
 
-    const content = await fs.readFile(absolutePath, "utf8");
+    const resolvedWorkspace = path.resolve(workspacePath);
+    const resolvedTarget = path.resolve(absolutePath);
+    if (
+      !resolvedTarget.startsWith(resolvedWorkspace + path.sep) &&
+      resolvedTarget !== resolvedWorkspace
+    ) {
+      return res.status(400).json({ error: "Path outside workspace" });
+    }
 
-    res.json({
-      success: true,
-      content,
-      path: filePath,
-    });
+    try {
+      await fs.unlink(resolvedTarget);
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      // If already missing, treat as success for idempotent undo behavior.
+      if (err.code !== "ENOENT") {
+        throw error;
+      }
+    }
+
+    res.json({ success: true, path: filePath });
   } catch (error) {
     const err = error as Error;
-    console.error("Read file error:", error);
-    res.status(500).json({
-      success: false,
-      error: err.message || "Failed to read file",
-    });
+    console.error("Delete file error:", error);
+    res
+      .status(500)
+      .json({ success: false, error: err.message || "Failed to delete file" });
   }
 });
+
+// POST /api/agent/read-file - Read file content (for web workspace)
+router.post(
+  "/read-file",
+  async (req: Request<{}, {}, ReadFileRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+
+      if (!filePath) {
+        return res.status(400).json({ error: "File path is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const isWebWorkspace = workspacePath.startsWith("/workspace/");
+
+      if (isWebWorkspace) {
+        return res.status(400).json({
+          error:
+            "Cannot read files from web workspace. File content must be provided by the client.",
+        });
+      }
+
+      // Resolve file path relative to workspace
+      const absolutePath = path.isAbsolute(filePath)
+        ? filePath
+        : path.join(workspacePath, filePath);
+
+      const content = await fs.readFile(absolutePath, "utf8");
+
+      res.json({
+        success: true,
+        content,
+        path: filePath,
+      });
+    } catch (error) {
+      const err = error as Error;
+      console.error("Read file error:", error);
+      res.status(500).json({
+        success: false,
+        error: err.message || "Failed to read file",
+      });
+    }
+  },
+);
 
 // ── Desktop security helpers ────────────────────────────────────────────────
 

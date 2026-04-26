@@ -2,7 +2,6 @@ import React, { useState, useEffect } from "react";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useAgent } from "../contexts/AgentContext";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { eventBus } from "../library/eventBus";
 import {
   Search,
   AiAgent,
@@ -451,6 +450,7 @@ const GraphVisualization = ({ nodes, edges }) => (
         );
       })}
     </svg>
+    <p className="graph-note">Displaying {nodes.length} nodes and {edges.length} edges</p>
     {nodes.length > 20 && (
       <p className="graph-note">Showing first 20 nodes of {nodes.length}</p>
     )}

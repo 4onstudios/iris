@@ -7,7 +7,6 @@ import "./index.css";
 import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
-import Landing from "./routes/Landing";
 import App from "./routes/App";
 
 const rootElement = document.getElementById("root");

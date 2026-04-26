@@ -130,6 +130,7 @@ export const ObservabilityProvider = ({ children }) => {
       unsubscribeAgentError();
       unsubscribeContextUpdate();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Update cache hit rate periodically

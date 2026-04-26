@@ -16,18 +16,20 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
       case "read_file":
         return { action: "Read", file: baseName, detail: "" };
       case "writeFile":
-      case "create_file":
+      case "create_file": {
         const createdLines = result?.linesAdded
           ? `+${result.linesAdded} -0`
           : "";
         return { action: "Created", file: baseName, detail: createdLines };
+      }
       case "editFile":
-      case "replace_string_in_file":
+      case "replace_string_in_file": {
         const linesChanged =
           result?.linesAdded !== undefined || result?.linesRemoved !== undefined
             ? `+${result.linesAdded || 0} -${result.linesRemoved || 0}`
             : "";
         return { action: "Edited", file: baseName, detail: linesChanged };
+      }
       case "deleteFile":
         return { action: "Deleted", file: baseName, detail: "" };
       case "renameFile":
@@ -103,7 +105,7 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
 /**
  * Component to show multiple tool executions in sequence with collapsible sections
  */
-export const ToolStatusGroup = ({ tools, title = "Activity" }) => {
+export const ToolStatusGroup = ({ tools }) => {
   const [isExpanded, setIsExpanded] = useState(true);
 
   if (!tools || tools.length === 0) return null;

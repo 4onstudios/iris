@@ -51,6 +51,7 @@
     "heroku-postbuild": "cross-env NODE_OPTIONS=--import=tsx webpack --config ./webpack.config.ts",
     "build": "cross-env NODE_OPTIONS=--import=tsx webpack --config ./webpack.config.ts --mode production",
     "test": "jest --env=jsdom",
+    "test:undo": "jest --runTestsByPath tests/fileOperations.serverFallback.test.ts tests/undoPersistence.test.ts",
     "typecheck": "tsc --noEmit",
     "agent:service": "cross-env PORT=8080 NODE_ENV=production TAURI_BUNDLED=1 tsx server.ts",
     "agent:service:bundle": "npm run bundle:server && cross-env PORT=8080 NODE_ENV=production TAURI_BUNDLED=1 node src-tauri/resources/server-bundle.cjs",

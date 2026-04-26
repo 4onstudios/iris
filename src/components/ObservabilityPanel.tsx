@@ -6,7 +6,7 @@ import { AiAgent, BarChart, CheckMark, CircleOutline } from "./icons";
 import "../styles/ObservabilityPanel.css";
 
 const ObservabilityPanel = () => {
-  const { metrics, events, logs } = useObservability();
+  const { metrics } = useObservability();
   const { isRunning, currentTask, progress, steps } = useAgent();
   const [recentActivity, setRecentActivity] = useState([]);
   const [filter, setFilter] = useState("all"); // all, agent, cache, events

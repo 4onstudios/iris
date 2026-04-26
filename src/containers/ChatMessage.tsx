@@ -1,9 +1,9 @@
 import React, {
   useEffect,
   useRef,
-  useMemo,
   useState,
   useCallback,
+  useMemo,
 } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -19,11 +19,114 @@ import { clipboard } from "../library/tauri";
 
 import { Refresh, Files } from "../components/icons";
 
+// @ts-ignore CSS handled by bundler
 import "../styles/ChatMessage.css";
+// @ts-ignore CSS handled by bundler
 import "../styles/CodeReference.css";
 
+type CommandConfirmationPayload = {
+  type: "command_confirmation";
+  command: string;
+  onApprove: () => void;
+  onSkip: () => void;
+};
+
+type ToolArgs = {
+  filePath?: string;
+  startLine?: number;
+  endLine?: number;
+  [key: string]: unknown;
+};
+
+type ToolResultValue = {
+  success?: boolean;
+  diff?: string;
+  oldContent?: string;
+  newContent?: string;
+  content?: string;
+  filePath?: string;
+  fileExisted?: boolean;
+  linesAdded?: number;
+  linesRemoved?: number;
+  results?: unknown;
+  description?: string;
+  pattern?: string;
+  suggestedActions?: unknown;
+  files?: Array<{
+    path?: string;
+    content?: string;
+    newContent?: string;
+    diff?: string;
+    linesAdded?: number;
+    linesRemoved?: number;
+  }>;
+  codeReferences?: unknown[];
+  summary?: string;
+  [key: string]: unknown;
+};
+
+type WrappedToolResult = {
+  type?: string;
+  value?: ToolResultValue;
+};
+
+type ToolResultItem = {
+  name?: string;
+  tool?: string;
+  args?: ToolArgs;
+  result?: ToolResultValue | WrappedToolResult | null;
+};
+
+type FileChangeSummary = {
+  filePath: string;
+  diff: string;
+  linesAdded: number;
+  linesRemoved: number;
+  oldContent?: string;
+  newContent: string;
+  fileExisted: boolean;
+};
+
+type ChatMessageProps = {
+  isLoading?: boolean;
+  children?: React.ReactNode | CommandConfirmationPayload;
+  isUserSubmitted?: boolean;
+  isComplete?: boolean;
+  isLastMessage?: boolean;
+  onRegenerateResponse?: (() => void) | undefined;
+  toolResults?: ToolResultItem[];
+  codeReferences?: unknown[];
+  // eslint-disable-next-line no-unused-vars
+  onContinueAction?: ((...args: [string, unknown?]) => void) | undefined;
+  onFileClick?:
+    // eslint-disable-next-line no-unused-vars
+    | ((...args: [string, (number | string | null)?]) => void)
+    | undefined;
+};
+
+const getToolResultValue = (
+  rawResult?: ToolResultValue | WrappedToolResult | null,
+): ToolResultValue => {
+  if (!rawResult) {
+    return {};
+  }
+
+  const wrapped = rawResult as WrappedToolResult;
+  return wrapped.value ? wrapped.value : (rawResult as ToolResultValue);
+};
+
+const isCommandConfirmationPayload = (
+  value: unknown,
+): value is CommandConfirmationPayload => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  return (value as CommandConfirmationPayload).type === "command_confirmation";
+};
+
 // Hash function to generate stable keys from content
-const hashString = (str) => {
+const hashString = (str: string): string => {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     const char = str.charCodeAt(i);
@@ -36,7 +139,7 @@ const hashString = (str) => {
 // Global set to track opened diffs across all ChatMessage instances
 // We don't persist across sessions - cleared on app reload
 // diffKeys are content-based hashes, so same diff = same key
-const getGlobalOpenedDiffs = () => {
+const getGlobalOpenedDiffs = (): Set<string> => {
   if (!window._globalOpenedDiffs) {
     window._globalOpenedDiffs = new Set();
   }
@@ -61,19 +164,23 @@ const ChatMessage = ({
   codeReferences = [],
   onContinueAction = undefined,
   onFileClick = undefined,
-}) => {
-  const [responseCopyStatus, setResponseCopyStatus] = useState("idle");
-  const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState({});
+}: ChatMessageProps) => {
+  const [responseCopyStatus, setResponseCopyStatus] = useState<
+    "idle" | "success" | "error"
+  >("idle");
+  const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState<
+    Record<string, "success" | "error">
+  >({});
   // Track processed toolResults to avoid re-processing on re-renders
-  const processedResultsRef = useRef(null);
-  const copyButtonTimeoutsRef = useRef(new Map());
-  const copyResponseTimeoutRef = useRef(null);
+  const processedResultsRef = useRef<string | null>(null);
+  const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
+  const copyResponseTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
 
     return () => {
-      copyButtonTimeouts.forEach((timeoutId) => {
+      copyButtonTimeouts.forEach((timeoutId: number) => {
         window.clearTimeout(timeoutId);
       });
       copyButtonTimeouts.clear();
@@ -85,13 +192,7 @@ const ChatMessage = ({
     };
   }, []);
 
-  // Stabilize toolResults reference - only changes if actual content changes
-  const stableToolResults = useMemo(() => {
-    return toolResults || [];
-  }, [
-    toolResults?.length,
-    JSON.stringify(toolResults?.map((t) => t.name || t.tool)),
-  ]);
+  const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -99,10 +200,10 @@ const ChatMessage = ({
 
     // Create a signature for the current toolResults to detect actual changes
     const currentSignature = JSON.stringify(
-      stableToolResults.map((t) => ({
+      stableToolResults.map((t: ToolResultItem) => ({
         name: t.name || t.tool,
         filePath: t.args?.filePath,
-        hasDiff: !!(t.result?.value?.diff || t.result?.diff),
+        hasDiff: !!getToolResultValue(t.result).diff,
       })),
     );
 
@@ -113,57 +214,90 @@ const ChatMessage = ({
     processedResultsRef.current = currentSignature;
 
     const globalOpenedDiffs = getGlobalOpenedDiffs();
+    const perFileChanges = new Map<string, FileChangeSummary>();
 
-    stableToolResults.forEach((toolResult) => {
+    stableToolResults.forEach((toolResult: ToolResultItem) => {
       const rawResult = toolResult.result;
       const name = toolResult.name || toolResult.tool;
 
       // Handle wrapped result format: {type: "json", value: {...}}
-      const result = rawResult?.value || rawResult;
+      const result = getToolResultValue(rawResult);
 
-      // Check for editFile or writeFile with diff info
       if (
         (name === "editFile" || name === "writeFile") &&
         result?.success &&
         result.diff
       ) {
         const filePath =
-          toolResult.args?.filePath || result.filePath || "unknown";
+          result.filePath || toolResult.args?.filePath || "unknown";
 
-        // Generate stable key using content hash - same diff = same key
-        // This prevents reopening the same diff within a session
-        const diffKey = `${filePath}-${hashString(result.diff)}`;
+        const existing = perFileChanges.get(filePath);
+        perFileChanges.set(filePath, {
+          filePath,
+          // Preserve the earliest known baseline so undo restores the true
+          // pre-change state even after multiple edits in one response.
+          oldContent:
+            existing?.oldContent !== undefined
+              ? existing.oldContent
+              : result.oldContent,
+          newContent: result.newContent ?? result.content ?? "",
+          diff: result.diff,
+          linesAdded: (result.diff.match(/^\+(?!\+)/gm) || []).length,
+          linesRemoved: (result.diff.match(/^-(?!-)/gm) || []).length,
+          // If any step indicates a newly created file, keep that flag.
+          fileExisted:
+            existing?.fileExisted === false
+              ? false
+              : result.fileExisted !== false,
+        });
+      }
+    });
 
-        // Only emit once per unique diff (within current session)
-        if (!globalOpenedDiffs.has(diffKey)) {
-          const linesAdded = (result.diff.match(/^\+(?!\+)/gm) || []).length;
-          const linesRemoved = (result.diff.match(/^-(?!-)/gm) || []).length;
+    // Emit one diff tab per file with correct baseline/new content pairing.
+    perFileChanges.forEach((change) => {
+      const {
+        filePath,
+        oldContent,
+        newContent,
+        diff,
+        linesAdded,
+        linesRemoved,
+        fileExisted,
+      } = change;
 
-          console.log(
-            "📊 Agent made file changes, opening diff tab for:",
-            filePath,
-          );
+      const diffKey = `${filePath}-${hashString(diff)}`;
 
-          eventBus.emit(Events.OPEN_DIFF_TAB, {
-            filePath,
-            diffContent: result.diff,
-            linesAdded,
-            linesRemoved,
-            originalContent: result.oldContent || "",
-            modifiedContent: result.newContent || result.content || "",
-            diffKey, // Pass key so App.js can add it if diff is actually shown
-            onAccept: () => {
-              console.log("Changes accepted for:", filePath);
-              // Close the diff tab after accepting
-              eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
-            },
-            onReject: () => {
-              console.log("Changes rejected for:", filePath);
-              // Close the diff tab after rejecting
-              eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
-            },
-          });
-        }
+      // Only emit once per unique diff (within current session)
+      if (!globalOpenedDiffs.has(diffKey)) {
+        console.log("📊 Agent made file changes, opening diff tab for:", filePath);
+
+        eventBus.emit(Events.OPEN_DIFF_TAB, {
+          filePath,
+          diffContent: diff,
+          linesAdded,
+          linesRemoved,
+          originalContent: oldContent ?? "",
+          modifiedContent: newContent ?? "",
+          fileExisted,
+          diffKey,
+          onAccept: () => {
+            console.log("Changes accepted for:", filePath);
+            eventBus.emit(Events.CLOSE_DIFF_TAB, {
+              filePath,
+              accept: true,
+              newContent: newContent ?? "",
+            });
+          },
+          onReject: () => {
+            console.log("Changes rejected for:", filePath);
+            eventBus.emit(Events.CLOSE_DIFF_TAB, {
+              filePath,
+              revert: true,
+              oldContent,
+              fileExisted,
+            });
+          },
+        });
       }
     });
   }, [stableToolResults]);
@@ -171,7 +305,9 @@ const ChatMessage = ({
   /* Utilities */
 
   // Helper to detect and extract file path from code block header comment
-  const extractFilePathFromCode = (code) => {
+  const extractFilePathFromCode = (
+    code: string,
+  ): string | { path: string; startLine: number | null; endLine: number | null } | null => {
     // Match patterns like: // file: path/to/file.js or # file: path/to/file.py
     const fileMatch = code.match(
       /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*([^\n*]+)/m,
@@ -193,7 +329,7 @@ const ChatMessage = ({
     return null;
   };
 
-  const handleCopyCodeBlock = useCallback(async (blockId, text) => {
+  const handleCopyCodeBlock = useCallback(async (blockId: string, text: string) => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
     const existingTimeoutId = copyButtonTimeouts.get(blockId);
 
@@ -239,10 +375,7 @@ const ChatMessage = ({
 
   const renderMessage = () => {
     // Handle command confirmation messages
-    if (
-      typeof children === "object" &&
-      children?.type === "command_confirmation"
-    ) {
+    if (isCommandConfirmationPayload(children)) {
       const { command, onApprove, onSkip } = children;
       return (
         <div className="messageContent">
@@ -274,7 +407,7 @@ const ChatMessage = ({
           remarkPlugins={[remarkGfm, remarkBreaks]}
           components={{
             // Enhanced code block with file path detection
-            code({ node, inline, className, children, ...props }) {
+            code({ inline, className, children, ...props }: any) {
               const match = /language-(\w+)/.exec(className || "");
               const codeString = String(children).replace(/\n$/, "");
 
@@ -385,12 +518,12 @@ const ChatMessage = ({
               );
             },
             // Enhanced paragraph to detect file references
-            p({ children, ...props }) {
+            p({ children, ...props }: any) {
               return <p {...props}>{children}</p>;
             },
           }}
         >
-          {children}
+          {typeof children === "string" ? children : ""}
         </ReactMarkdown>
       </div>
     );
@@ -482,8 +615,8 @@ const ChatMessage = ({
 
     // Filter out tools that have completed and have results to show (diff, regex, etc.)
     // Only show status for in-progress tools or completed simple tools
-    const toolsToShow = toolResults.filter((toolResult) => {
-      const result = toolResult.result;
+    const toolsToShow = toolResults.filter((toolResult: ToolResultItem) => {
+      const result = getToolResultValue(toolResult.result);
       const name = toolResult.name || toolResult.tool;
 
       // Don't show status for tools that have rich UI components
@@ -516,15 +649,20 @@ const ChatMessage = ({
   const renderToolResults = () => {
     if (!toolResults || toolResults.length === 0) return null;
 
-    // Collect all file edits for the FileChangesSummary component
-    // Use a Map to keep only the latest change for each unique file path
-    const fileChangesMap = new Map();
-    const otherResults = [];
+    // Collect all file edits for the FileChangesSummary component.
+    // For files edited multiple times, keep the earliest oldContent baseline
+    // and latest newContent so Undo truly restores the pre-change file.
+    const fileChangesMap = new Map<string, FileChangeSummary>();
+    const otherResults: Array<{
+      toolResult: ToolResultItem;
+      result: ToolResultValue;
+      index: number;
+    }> = [];
 
-    toolResults.forEach((toolResult, index) => {
+    toolResults.forEach((toolResult: ToolResultItem, index: number) => {
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
-      const result = rawResult?.value || rawResult;
+      const result = getToolResultValue(rawResult);
       const toolName = toolResult.name || toolResult.tool;
 
       // Check for file edit/write results with diff information
@@ -539,16 +677,23 @@ const ChatMessage = ({
         const linesRemoved =
           result.linesRemoved ?? (result.diff.match(/^-[^-]/gm) || []).length;
         const filePath =
-          toolResult.args?.filePath || result.filePath || "unknown";
+          result.filePath || toolResult.args?.filePath || "unknown";
 
-        // Store in map - later entries overwrite earlier ones for same file
+        const existing = fileChangesMap.get(filePath);
         fileChangesMap.set(filePath, {
           filePath,
           diff: result.diff,
           linesAdded,
           linesRemoved,
-          oldContent: result.oldContent || "",
-          newContent: result.newContent || result.content || "",
+          oldContent:
+            existing?.oldContent !== undefined
+              ? existing.oldContent
+              : result.oldContent,
+          newContent: result.newContent ?? result.content ?? "",
+          fileExisted:
+            existing?.fileExisted === false
+              ? false
+              : result.fileExisted !== false,
         });
       } else {
         // Non-file-edit results - collect for separate rendering
@@ -556,7 +701,7 @@ const ChatMessage = ({
       }
     });
 
-    // Convert map to array - now contains only the latest change per file
+    // Convert map to array - one entry per file with preserved baseline
     const fileChanges = Array.from(fileChangesMap.values());
 
     return (
@@ -565,15 +710,25 @@ const ChatMessage = ({
         {fileChanges.length > 0 && (
           <FileChangesSummary
             fileChanges={fileChanges}
+            showActions={false}
             onKeepAll={() => {
               console.log(
                 "Keeping all changes:",
                 fileChanges.map((f) => f.filePath),
               );
+
+              // Single source of truth: keep all closes all diff tabs as accepted.
+              for (const file of fileChanges) {
+                eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                  filePath: file.filePath,
+                  accept: true,
+                  newContent: file.newContent,
+                });
+              }
+
               // Emit event to collapse the footer panel
               console.log("🔥 Emitting CHANGES_ACCEPTED event");
               eventBus.emit(Events.CHANGES_ACCEPTED);
-              // Changes are already applied, just close the diff tabs
             }}
             onUndoAll={async () => {
               console.log(
@@ -583,19 +738,18 @@ const ChatMessage = ({
 
               // Revert each file to its old content by emitting reject events
               for (const file of fileChanges) {
-                if (file.oldContent !== undefined) {
-                  console.log(
-                    `♻️ Reverting ${file.filePath} to original content`,
-                  );
+                console.log(
+                  `♻️ Reverting ${file.filePath} to original content`,
+                );
 
-                  // Emit event to revert this specific file
-                  // The diff viewer's reject handler will handle the actual revert + save
-                  eventBus.emit(Events.CLOSE_DIFF_TAB, {
-                    filePath: file.filePath,
-                    revert: true,
-                    oldContent: file.oldContent,
-                  });
-                }
+                // Emit event to revert this specific file
+                // The app-level handler performs the actual revert + save/delete.
+                eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                  filePath: file.filePath,
+                  revert: true,
+                  oldContent: file.oldContent,
+                  fileExisted: file.fileExisted !== false,
+                });
               }
 
               // Emit event to collapse the footer panel
@@ -619,8 +773,8 @@ const ChatMessage = ({
                 results={result.results}
                 description={result.description}
                 pattern={result.pattern}
-                suggestedActions={result.suggestedActions}
-                onContinue={(action) => {
+                suggestedActions={result.suggestedActions as any}
+                onContinue={(action: string) => {
                   if (onContinueAction) {
                     onContinueAction(`Continue with: ${action}`, result);
                   }
@@ -636,18 +790,18 @@ const ChatMessage = ({
 
           // Check for multiple file edits - use integrated CodeReferenceGroup
           if (result?.files && Array.isArray(result.files)) {
-            const references = result.files.map((file) => ({
+            const references = result.files.map((file: any) => ({
               filePath: file.path,
               code: file.newContent || file.content,
               diffContent: file.diff,
               linesAdded: file.linesAdded || 0,
               linesRemoved: file.linesRemoved || 0,
-              onAccept: (diff) => {
+              onAccept: (diff: unknown) => {
                 if (onContinueAction) {
                   onContinueAction("Accept changes", diff);
                 }
               },
-              onReject: (diff) => {
+              onReject: (diff: unknown) => {
                 if (onContinueAction) {
                   onContinueAction("Revert changes", diff);
                 }
@@ -679,12 +833,13 @@ const ChatMessage = ({
             (toolResult.name === "getCodeContext" ||
               toolResult.tool === "getCodeContext") &&
             result?.success &&
-            result.codeReferences?.length > 0
+            Array.isArray(result.codeReferences) &&
+            result.codeReferences.length > 0
           ) {
             return (
               <CodeReferenceGroup
                 key={index}
-                references={result.codeReferences}
+                references={result.codeReferences as any}
                 title={result.summary}
                 onFileClick={onFileClick}
               />
@@ -725,7 +880,7 @@ const ChatMessage = ({
 
     return (
       <CodeReferenceGroup
-        references={codeReferences}
+        references={codeReferences as any}
         title="Referenced Code"
         onFileClick={onFileClick}
       />

@@ -14,6 +14,7 @@ type ToolResult = Record<string, unknown> & {
   error?: string;
 };
 
+// eslint-disable-next-line no-unused-vars
 type ToolExecute = (params: ToolParams) => Promise<ToolResult>;
 
 type PermissionAwareTool = {

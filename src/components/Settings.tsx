@@ -677,7 +677,7 @@ const Settings = ({
                   {visibleSettings[activeTab]?.map(renderSetting)}
                   {visibleSettings[activeTab]?.length === 0 && (
                     <div className="settings-empty-state">
-                      No settings match "{searchQuery}".
+                      No settings match &quot;{searchQuery}&quot;.
                     </div>
                   )}
                 </div>

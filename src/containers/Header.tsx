@@ -11,7 +11,6 @@ import {
   Terminal,
   Settings,
   Search,
-  Activity,
 } from "../components/icons";
 
 // @ts-ignore CSS handled by bundler

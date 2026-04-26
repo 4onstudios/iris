@@ -95,7 +95,10 @@ const getXtermTheme = () => {
 const getTerminalFontFamily = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
   const fontFamily = rootStyles.getPropertyValue("--app-mono-font-family").trim();
-  return fontFamily || '"SF Mono", Monaco, "Cascadia Code", "Roboto Mono", Consolas, "Courier New", monospace';
+  return (
+    fontFamily ||
+    "\"SF Mono\", Monaco, \"Cascadia Code\", \"Roboto Mono\", Consolas, \"Courier New\", monospace"
+  );
 };
 
 const getTerminalFontSize = () => {
@@ -241,7 +244,7 @@ const TerminalPanel = forwardRef<any, any>(
 
     // Get all focusable elements within the modal
     const focusableElements = modal.querySelectorAll(
-      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+      "button, [href], input, select, textarea, [tabindex]:not([tabindex=\"-1\"])",
     );
     const firstFocusable = focusableElements[0];
     const lastFocusable = focusableElements[focusableElements.length - 1];

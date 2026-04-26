@@ -115,7 +115,7 @@ const RegexSearchResults = ({
                 <div className="matches-info">
                   {result.matches.map((match, i) => (
                     <div key={i} className="match-detail">
-                      <span className="match-text">"{match.text}"</span>
+                      <span className="match-text">&quot;{match.text}&quot;</span>
                       <span className="match-position">
                         at position {match.index}
                       </span>

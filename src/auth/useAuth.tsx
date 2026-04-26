@@ -19,14 +19,23 @@ type AuthContextValue = {
     sub?: string;
     [key: string]: unknown;
   };
+  // eslint-disable-next-line no-unused-vars
   buildAuthorizeUrl: (...args: unknown[]) => unknown;
+  // eslint-disable-next-line no-unused-vars
   buildLogoutUrl: (...args: unknown[]) => unknown;
+  // eslint-disable-next-line no-unused-vars
   getAccessTokenSilently: (...args: unknown[]) => Promise<string>;
+  // eslint-disable-next-line no-unused-vars
   getAccessTokenWithPopup: (...args: unknown[]) => unknown;
+  // eslint-disable-next-line no-unused-vars
   getIdTokenClaims: (...args: unknown[]) => unknown;
+  // eslint-disable-next-line no-unused-vars
   loginWithRedirect: (options?: RedirectOptions) => unknown;
+  // eslint-disable-next-line no-unused-vars
   loginWithPopup: (...args: unknown[]) => unknown;
+  // eslint-disable-next-line no-unused-vars
   logout: (options?: LogoutOptions) => unknown;
+  // eslint-disable-next-line no-unused-vars
   handleRedirectCallback: (...args: unknown[]) => unknown;
 };
 
@@ -35,7 +44,8 @@ export const initialAuthState = {
   isLoading: false,
 };
 
-const stub = (..._args: unknown[]) => {
+const stub = (...args: unknown[]) => {
+  void args;
   throw new Error("You forgot to wrap your component in <AuthProvider>.");
 };
 

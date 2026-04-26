@@ -66,7 +66,7 @@ async function webSearch(
     const results = await page.evaluate(
       (resultSelector: string, limit: number) => {
         return Array.from(document.querySelectorAll<HTMLAnchorElement>(resultSelector))
-          .slice(0, maxResults)
+          .slice(0, limit)
           .map((a) => ({
             title: a.textContent?.trim() ?? "",
             url: a.href,

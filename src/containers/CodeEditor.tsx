@@ -42,25 +42,33 @@ type RevealDirection = "up" | "down";
 type CodeEditorProps = {
   language: LanguageOption;
   code: string | string[];
+  // eslint-disable-next-line no-unused-vars
   onChange?: (editor: unknown, data: { isUserInput: boolean }, newCode: string) => void;
+  // eslint-disable-next-line no-unused-vars
   onSelectLanguage: (language: LanguageOption) => void;
   isRateLimited: boolean;
   diffs: DiffSessionHunk[];
+  // eslint-disable-next-line no-unused-vars
   onResolveAllDiffs?: (acceptAll?: boolean) => void;
   waitingForDiffResolution?: boolean;
   onCloseDiffAlert?: () => void;
+  // eslint-disable-next-line no-unused-vars
   onResolveDiff?: (hunk: DiffSessionHunk, ...args: any[]) => void;
+  // eslint-disable-next-line no-unused-vars
   onRejectDiff?: (hunk: DiffSessionHunk, ...args: any[]) => void;
   onSuggestChanges?: unknown;
   currentFile?: CurrentFile | null;
   onSaveFile?: () => Promise<void | boolean> | void | boolean;
+  // eslint-disable-next-line no-unused-vars
   onCursorMove?: (payload: CursorMovePayload) => void;
   isSidebarVisible?: boolean;
   currentDiffData?: unknown;
   onViewDiff?: () => void;
   activeHunkId?: string;
+  // eslint-disable-next-line no-unused-vars
   onActiveDiffChange?: (hunkId?: string) => void;
   previewRevealState?: Record<string, unknown>;
+  // eslint-disable-next-line no-unused-vars
   onRevealPreviewContext?: (blockId: string, direction: RevealDirection) => void;
 };
 
@@ -152,7 +160,9 @@ const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
 const createInlineWidget = (
   hunk: DiffSessionHunk,
   isActive: boolean,
+  // eslint-disable-next-line no-unused-vars
   onAccept: (hunk: DiffSessionHunk) => void,
+  // eslint-disable-next-line no-unused-vars
   onReject: (hunk: DiffSessionHunk) => void,
   onOpenDiff?: () => void,
 ) => {
@@ -207,7 +217,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, onSuggestChanges: _onSuggestChanges, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData: _currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = (_hunkId?: string) => {}, previewRevealState: _previewRevealState = {}, onRevealPreviewContext: _onRevealPreviewContext = (_blockId: string, _direction: RevealDirection) => {} }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {} }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -243,8 +253,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const onRejectDiffRef = useRef(onRejectDiff);
   const onSaveFileRef = useRef(onSaveFile);
   const onViewDiffRef = useRef(onViewDiff);
+  // eslint-disable-next-line no-unused-vars
   const navigateDiffRef = useRef<(direction: number) => boolean>(() => false);
   const resolveNearestDiffRef = useRef<
+    // eslint-disable-next-line no-unused-vars
     (action: "accept" | "reject") => boolean
   >(() => false);
   const initialContentRef = useRef<string | null>(null);
@@ -486,6 +498,30 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return () => {
       if (unsubscribe) unsubscribe();
       if (highlightTimeoutRef.current) window.clearTimeout(highlightTimeoutRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.EDITOR_ALERT, (payload) => {
+      if (typeof payload === "string") {
+        setAlertMessage(payload);
+        return;
+      }
+
+      const message =
+        payload &&
+        typeof payload === "object" &&
+        "message" in (payload as { message?: unknown })
+          ? (payload as { message?: unknown }).message
+          : undefined;
+
+      if (typeof message === "string" && message.length > 0) {
+        setAlertMessage(message);
+      }
+    });
+
+    return () => {
+      if (unsubscribe) unsubscribe();
     };
   }, []);
 

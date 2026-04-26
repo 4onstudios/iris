@@ -64,11 +64,13 @@ type ToolParams = Record<string, unknown>;
 type ToolResult = Record<string, unknown>;
 
 type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResult = ToolResult> = {
+  // eslint-disable-next-line no-unused-vars
   execute: (params: TParams) => Promise<TResult>;
   [key: string]: unknown;
 };
 
 type ToolWithContext<TInput, TOutput, TContext> = {
+  // eslint-disable-next-line no-unused-vars
   execute: (inputData: TInput, context: TContext) => Promise<TOutput>;
   [key: string]: unknown;
 };
@@ -229,6 +231,7 @@ export const createCodingAgent = async (
   // Helper to wrap tools with workspace path resolution AND error recovery
   const wrapTool = <TTool extends ToolLike<any, any>>(
     tool: TTool,
+    // eslint-disable-next-line no-unused-vars
     localExecute: (params: Parameters<TTool["execute"]>[0]) => ReturnType<TTool["execute"]>,
   ): TTool => {
     return {
@@ -238,6 +241,7 @@ export const createCodingAgent = async (
         (await executeToolWithRecovery(
           {
             ...tool,
+              // eslint-disable-next-line no-unused-vars
             execute: localExecute as (params: ToolParams) => Promise<ToolResult>,
           },
           params,

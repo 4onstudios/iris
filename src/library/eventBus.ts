@@ -3,6 +3,7 @@
  * Reusable event system for decoupled component communication
  */
 
+// eslint-disable-next-line no-unused-vars
 type EventListener = (data?: unknown) => void;
 
 class EventBus {
@@ -167,6 +168,7 @@ export const Events = {
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
+  EDITOR_ALERT: "editor:alert",
 
   // Agent events
   AGENT_START: "agent:start",

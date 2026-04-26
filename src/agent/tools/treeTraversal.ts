@@ -152,6 +152,7 @@ export function getNodesAtLevel<T extends TraversableNode<T>>(
  */
 export function findNode<T extends TraversableNode<T>>(
   root: T | null | undefined,
+  // eslint-disable-next-line no-unused-vars
   predicate: (node: T) => boolean,
 ): T | null {
   for (const node of walkBFS(root)) {
@@ -167,6 +168,7 @@ export function findNode<T extends TraversableNode<T>>(
  */
 export function findAllNodes<T extends TraversableNode<T>>(
   root: T | null | undefined,
+  // eslint-disable-next-line no-unused-vars
   predicate: (node: T) => boolean,
 ): T[] {
   const results: T[] = [];
@@ -185,7 +187,8 @@ export function countNodes<T extends TraversableNode<T>>(
   root: T | null | undefined,
 ): number {
   let count = 0;
-  for (const _ of walkBFS(root)) {
+  for (const node of walkBFS(root)) {
+    void node;
     count++;
   }
   return count;
