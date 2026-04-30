@@ -9,11 +9,49 @@ import {
   Files,
 } from "../components/icons";
 
-export const getFileConfig = (filename) => {
-  const lastDot = filename.lastIndexOf(".");
-  const ext = lastDot > 0 ? filename.slice(lastDot + 1).toLowerCase() : "";
+export type FileViewerType = "code" | "image" | "video" | "audio" | "pdf";
 
-  const configs = {
+type IconComponent = typeof Code;
+
+export type FileConfig = {
+  language: string;
+  icon: IconComponent;
+  color: string;
+  preview?: boolean;
+};
+
+const IMAGE_EXTENSIONS = new Set([
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "webp",
+  "bmp",
+  "ico",
+  "avif",
+]);
+const VIDEO_EXTENSIONS = new Set(["mp4", "webm", "ogg", "mov", "m4v"]);
+const AUDIO_EXTENSIONS = new Set([
+  "mp3",
+  "wav",
+  "ogg",
+  "aac",
+  "flac",
+  "m4a",
+]);
+const PDF_EXTENSIONS = new Set(["pdf"]);
+
+const getExtension = (filename?: string): string => {
+  if (!filename) return "";
+  const lastDot = filename.lastIndexOf(".");
+  return lastDot > 0 ? filename.slice(lastDot + 1).toLowerCase() : "";
+};
+
+export const getFileConfig = (filename?: string): FileConfig => {
+  const ext = getExtension(filename);
+
+  const configs: Record<string, FileConfig> = {
     // JavaScript/TypeScript
     js: { language: "javascript", icon: Code, color: "#f7df1e" },
     jsx: { language: "javascript", icon: Atom, color: "#61dafb" },
@@ -41,6 +79,22 @@ export const getFileConfig = (filename) => {
     jpeg: { language: "image", icon: Image, color: "#4caf50", preview: true },
     gif: { language: "image", icon: Image, color: "#4caf50", preview: true },
     svg: { language: "svg", icon: Palette, color: "#ff9800", preview: true },
+    webp: { language: "image", icon: Image, color: "#4caf50", preview: true },
+    bmp: { language: "image", icon: Image, color: "#4caf50", preview: true },
+    ico: { language: "image", icon: Image, color: "#4caf50", preview: true },
+    avif: { language: "image", icon: Image, color: "#4caf50", preview: true },
+
+    // Rich previews
+    pdf: { language: "pdf", icon: FileText, color: "#d32f2f", preview: true },
+    mp4: { language: "video", icon: Files, color: "#8e24aa", preview: true },
+    webm: { language: "video", icon: Files, color: "#8e24aa", preview: true },
+    mov: { language: "video", icon: Files, color: "#8e24aa", preview: true },
+    m4v: { language: "video", icon: Files, color: "#8e24aa", preview: true },
+    mp3: { language: "audio", icon: Files, color: "#00897b", preview: true },
+    wav: { language: "audio", icon: Files, color: "#00897b", preview: true },
+    aac: { language: "audio", icon: Files, color: "#00897b", preview: true },
+    flac: { language: "audio", icon: Files, color: "#00897b", preview: true },
+    m4a: { language: "audio", icon: Files, color: "#00897b", preview: true },
 
     // Other languages
     py: { language: "python", icon: Code, color: "#3776ab" },
@@ -60,12 +114,27 @@ export const getFileConfig = (filename) => {
   );
 };
 
-export const isTextFile = (filename) => {
+export const isTextFile = (filename?: string): boolean => {
   const config = getFileConfig(filename);
   return !config.preview && config.language !== "image";
 };
 
-export const isImageFile = (filename) => {
-  const config = getFileConfig(filename);
-  return config.language === "image" || config.language === "svg";
+export const isImageFile = (filename?: string): boolean => {
+  const ext = getExtension(filename);
+  return IMAGE_EXTENSIONS.has(ext);
+};
+
+export const resolveFileViewerType = (filename?: string): FileViewerType => {
+  const ext = getExtension(filename);
+
+  if (IMAGE_EXTENSIONS.has(ext)) return "image";
+  if (VIDEO_EXTENSIONS.has(ext)) return "video";
+  if (AUDIO_EXTENSIONS.has(ext)) return "audio";
+  if (PDF_EXTENSIONS.has(ext)) return "pdf";
+
+  return "code";
+};
+
+export const isBinaryPreviewFile = (filename?: string): boolean => {
+  return resolveFileViewerType(filename) !== "code";
 };

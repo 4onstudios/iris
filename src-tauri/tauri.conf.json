@@ -15,7 +15,16 @@
       "all": false,
       "fs": {
         "all": true,
-        "scope": ["**"]
+        "scope": [
+          "**",
+          "**/.*",
+          "$HOME/**",
+          "$HOME/**/.*",
+          "/Users/**",
+          "/Users/**/.*",
+          "/*/**",
+          "/*/**/.*"
+        ]
       },
       "dialog": {
         "all": true,

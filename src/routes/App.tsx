@@ -53,7 +53,11 @@ import {
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
-import { isImageFile } from "../library/fileTypes";
+import {
+  isBinaryPreviewFile,
+  isImageFile,
+  resolveFileViewerType,
+} from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
 import {
@@ -115,6 +119,11 @@ type AppState = {
   suggestedMessages: any[];
   waitingForDiffResolution: boolean;
   isRateLimited: boolean;
+};
+const registerBlobUrl = (url: string) => {
+  if (!url) return;
+  if (!window.blobUrls) window.blobUrls = new Set();
+  window.blobUrls.add(url);
 };
 
 const getErrorMessage = (err: unknown): string => {
@@ -862,8 +871,8 @@ const App = (props: any) => {
               const handle = { path: tab.path, isTauri: true };
 
               let content;
-              if (isImageFile(tab.name)) {
-                content = null;
+              if (isBinaryPreviewFile(tab.name)) {
+                content = `file://${tab.path}`;
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -1048,8 +1057,10 @@ const App = (props: any) => {
             const fileData = await handle.getFile();
             let content;
 
-            if (isImageFile(tab.name)) {
-              content = null; // Don't read images as text
+            if (isBinaryPreviewFile(tab.name)) {
+              const blobUrl = URL.createObjectURL(fileData);
+              registerBlobUrl(blobUrl);
+              content = blobUrl;
             } else {
               content = await fileData.text();
             }
@@ -1198,13 +1209,18 @@ const App = (props: any) => {
 
   const openFileInRightPane = async (file: any) => {
     const { name, path, content, handle } = file;
+    const fileType = getFileType(name);
 
     // Load content if not already cached
     let fileContent = fileContentsRef.current[path];
     if (fileContent === undefined) {
       if (handle?.isTauri) {
-        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-        fileContent = await readTextFile(handle.path);
+        if (isBinaryPreviewFile(name)) {
+          fileContent = `file://${handle.path}`;
+        } else {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          fileContent = await readTextFile(handle.path);
+        }
       } else if (content !== undefined) {
         fileContent = content;
       } else {
@@ -1218,7 +1234,7 @@ const App = (props: any) => {
       }
     }
 
-    const tab = { name, path, handle };
+    const tab = { ...file, name, path, handle, type: fileType };
     const existing = rightPaneTabsRef.current.find((t) => t.path === path);
     if (!existing) {
       const newTabs = [...rightPaneTabsRef.current, tab];
@@ -1230,7 +1246,8 @@ const App = (props: any) => {
     setRightPaneCurrentFile(tab);
     const lang = detectLanguageFromFilename(name);
     setRightPaneState({
-      code: (fileContent || "").split("\n"),
+      code:
+        fileType === "code" ? (fileContent || "").split("\n") : [""],
       language: lang,
       diffs: [],
     });
@@ -1509,8 +1526,8 @@ const App = (props: any) => {
 
           // Tauri mode
           if (handle.isTauri) {
-            if (isImageFile(name)) {
-              fileContent = null; // Don't read images as text
+            if (isBinaryPreviewFile(name)) {
+              fileContent = `file://${handle.path}`;
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
@@ -1532,8 +1549,10 @@ const App = (props: any) => {
 
             const fileData = await handle.getFile();
 
-            if (isImageFile(name)) {
-              fileContent = null; // Don't read images as text
+            if (isBinaryPreviewFile(name)) {
+              const blobUrl = URL.createObjectURL(fileData);
+              registerBlobUrl(blobUrl);
+              fileContent = blobUrl;
             } else {
               fileContent = await fileData.text();
             }
@@ -1664,14 +1683,14 @@ const App = (props: any) => {
 
     if (!fileContent) {
       if (handle && handle.isTauri) {
-        if (isImageFile(name)) {
-          fileContent = null; // Don't read images as text
+        if (isBinaryPreviewFile(name)) {
+          fileContent = `file://${handle.path}`;
         } else {
           const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
           fileContent = await readTextFile(handle.path);
         }
       } else {
-        if (isImageFile(name)) {
+        if (isBinaryPreviewFile(name)) {
           fileContent = null; // Don't read images as text
         } else {
           fileContent = await fetchFileContent(path);
@@ -2271,21 +2290,7 @@ const App = (props: any) => {
   };
 
   const getFileType = (filename?: string) => {
-    if (!filename) return "code";
-
-    const extension = (filename.split(".").pop() || "").toLowerCase();
-
-    const imageExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"];
-    const videoExtensions = ["mp4", "webm", "ogg", "mov"];
-    const audioExtensions = ["mp3", "wav", "ogg", "aac"];
-    const pdfExtensions = ["pdf"];
-
-    if (imageExtensions.includes(extension)) return "image";
-    if (videoExtensions.includes(extension)) return "video";
-    if (audioExtensions.includes(extension)) return "audio";
-    if (pdfExtensions.includes(extension)) return "pdf";
-
-    return "code";
+    return resolveFileViewerType(filename);
   };
 
   // Render image preview for image files
@@ -2617,8 +2622,8 @@ const App = (props: any) => {
 
           // Handle Tauri files
           if (tab.handle.isTauri) {
-            if (isImageFile(tab.name)) {
-              content = null;
+            if (isBinaryPreviewFile(tab.name)) {
+              content = `file://${tab.handle.path}`;
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               content = await readTextFile(tab.handle.path);
@@ -2634,8 +2639,10 @@ const App = (props: any) => {
 
             const fileData = await tab.handle.getFile();
 
-            if (isImageFile(tab.name)) {
-              content = null; // Don't read images as text
+            if (isBinaryPreviewFile(tab.name)) {
+              const blobUrl = URL.createObjectURL(fileData);
+              registerBlobUrl(blobUrl);
+              content = blobUrl;
             } else {
               content = await fileData.text();
             }
@@ -2677,8 +2684,8 @@ const App = (props: any) => {
               console.log("🔄 Attempting to re-read Tauri file...");
 
               let content;
-              if (isImageFile(tab.name)) {
-                content = null;
+              if (isBinaryPreviewFile(tab.name)) {
+                content = `file://${path}`;
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -2738,8 +2745,10 @@ const App = (props: any) => {
                 const fileData = await fileHandle.getFile();
                 let content;
 
-                if (isImageFile(tab.name)) {
-                  content = null; // Don't read images as text
+                if (isBinaryPreviewFile(tab.name)) {
+                  const blobUrl = URL.createObjectURL(fileData);
+                  registerBlobUrl(blobUrl);
+                  content = blobUrl;
                 } else {
                   content = await fileData.text();
                 }

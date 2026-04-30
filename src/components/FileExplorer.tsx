@@ -1,7 +1,8 @@
 import React, { useState, useContext, useRef, useEffect } from "react";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import "../styles/FileExplorer.css";
+// @ts-expect-error Bundler-resolved stylesheet import
+import fileExplorerCss from "../styles/FileExplorer.css";
 import {
   saveDirectoryHandle,
   loadDirectoryHandle,
@@ -9,28 +10,78 @@ import {
   saveFileHandle,
 } from "../library/fileSystemDB";
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
-import { getFileConfig, isImageFile } from "../library/fileTypes";
+import {
+  getFileConfig,
+  isBinaryPreviewFile,
+  isImageFile,
+  resolveFileViewerType,
+} from "../library/fileTypes";
+import { getFileOpenErrorMessage } from "../library/fileOpenErrors";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 
+type ExplorerNodeType = "file" | "folder";
+
+type ExplorerNode = {
+  name: string;
+  path: string;
+  type: ExplorerNodeType;
+  children?: ExplorerNode[];
+  _needsLoad?: boolean;
+  _handle?: FileSystemDirectoryHandle;
+};
+
+type ContextMenuState = {
+  x: number;
+  y: number;
+  path: string;
+  isFolder: boolean;
+};
+
+type TauriDirEntry = {
+  name: string;
+  path: string;
+  children?: unknown;
+};
+
+type CachedHandle = File | FileSystemDirectoryHandle | FileSystemFileHandle;
+
+const getErrorMessage = (err: unknown): string => {
+  if (err instanceof Error) return err.message;
+  return String(err);
+};
+
+const loadExpandedFoldersFromStorage = (): Set<string> => {
+  const saved = localStorage.getItem("expandedFolders");
+  if (!saved) return new Set<string>();
+
+  try {
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed)) return new Set<string>();
+    return new Set(parsed.filter((item): item is string => typeof item === "string"));
+  } catch {
+    return new Set<string>();
+  }
+};
+
 const FileExplorer = () => {
-  const [contextMenu, setContextMenu] = useState(null);
+  void fileExplorerCss;
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   // Load expanded folders from localStorage
-  const [expandedFolders, setExpandedFolders] = useState(() => {
-    const saved = localStorage.getItem("expandedFolders");
-    return saved ? new Set(JSON.parse(saved)) : new Set();
-  });
-  const [selectedFile, setSelectedFile] = useState(null);
-  const [fileStructure, setFileStructure] = useState(null);
-  const [directoryHandle, setDirectoryHandle] = useState(null);
-  const [directoryPath, setDirectoryPath] = useState(null);
-  const [fileHandleCache, setFileHandleCache] = useState({});
+  const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
+    loadExpandedFoldersFromStorage,
+  );
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [fileStructure, setFileStructure] = useState<ExplorerNode | null>(null);
+  const [directoryHandle, setDirectoryHandle] = useState<FileSystemDirectoryHandle | null>(null);
+  const [directoryPath, setDirectoryPath] = useState<string | null>(null);
+  const [fileHandleCache, setFileHandleCache] = useState<Record<string, CachedHandle>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
   const { openFile, closeAllTabs } = useContext(FileContext);
   const { updateWorkspace } = useWorkspace();
-  const folderInputRef = useRef(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const isTauriApp = isTauri();
 
   // Folders to ignore
@@ -70,9 +121,11 @@ const FileExplorer = () => {
 
   // Listen for file selection events from tab switching
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.FILE_SELECT, (filePath) => {
+    const unsubscribe = eventBus.subscribe(Events.FILE_SELECT, (filePath: unknown) => {
       console.log(`📍 FILE_SELECT event received: ${filePath}`);
-      setSelectedFile(filePath);
+      if (typeof filePath === "string") {
+        setSelectedFile(filePath);
+      }
     });
 
     return unsubscribe;
@@ -124,8 +177,7 @@ const FileExplorer = () => {
               children: [],
             });
             // Merge saved expanded folders with root
-            const saved = localStorage.getItem("expandedFolders");
-            const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+            const savedSet = loadExpandedFoldersFromStorage();
             savedSet.add(dirHandle.name);
             setExpandedFolders(savedSet);
             setIsLoading(true);
@@ -152,8 +204,7 @@ const FileExplorer = () => {
               children: [],
             });
             // Merge saved expanded folders with root
-            const saved = localStorage.getItem("expandedFolders");
-            const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+            const savedSet = loadExpandedFoldersFromStorage();
             savedSet.add(dirHandle.name);
             setExpandedFolders(savedSet);
             setIsLoading(true);
@@ -178,7 +229,11 @@ const FileExplorer = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleContextMenu = (e, path, isFolder) => {
+  const handleContextMenu = (
+    e: React.MouseEvent,
+    path: string,
+    isFolder: boolean,
+  ) => {
     e.preventDefault();
     setContextMenu({
       x: e.clientX,
@@ -188,7 +243,7 @@ const FileExplorer = () => {
     });
   };
 
-  const loadTauriFolder = async (folderPath) => {
+  const loadTauriFolder = async (folderPath: string) => {
     // console.group("📂 loadTauriFolder");
     // console.log("🎯 Target path:", folderPath);
 
@@ -203,12 +258,12 @@ const FileExplorer = () => {
       let fileCount = 0;
       let folderCount = 0;
 
-      const readDirectory = async (path, depth = 0) => {
+      const readDirectory = async (path: string, depth = 0): Promise<ExplorerNode[]> => {
         try {
-          const entries = await tauriFS.readDir(path);
+          const entries = (await tauriFS.readDir(path)) as TauriDirEntry[];
           // console.log(`✅ Found ${entries.length} entries`);
 
-          const children = [];
+          const children: ExplorerNode[] = [];
 
           for (const entry of entries) {
             // Skip ignored folders
@@ -276,7 +331,7 @@ const FileExplorer = () => {
 
           return sorted;
         } catch (err) {
-          const errorMessage = err?.message || String(err);
+          const errorMessage = getErrorMessage(err);
 
           if (
             errorMessage.includes("path not allowed on the configured scope")
@@ -304,7 +359,7 @@ const FileExplorer = () => {
       const rootStructure = {
         name: folderName,
         path: folderPath,
-        type: "folder",
+        type: "folder" as const,
         children,
       };
 
@@ -315,8 +370,7 @@ const FileExplorer = () => {
       window.tauriWorkspaceStructure = rootStructure;
 
       // Merge saved expanded folders with root
-      const saved = localStorage.getItem("expandedFolders");
-      const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+      const savedSet = loadExpandedFoldersFromStorage();
       savedSet.add(folderPath);
       setExpandedFolders(savedSet);
       setLoadingMessage(
@@ -338,14 +392,16 @@ const FileExplorer = () => {
       setTimeout(() => setIsLoading(false), 1200);
     } catch (err) {
       console.error("❌ Fatal error:", err);
-      console.error("Stack:", err.stack);
+      if (err instanceof Error) {
+        console.error("Stack:", err.stack);
+      }
       setLoadingMessage("❌ Error loading folder");
       setTimeout(() => setIsLoading(false), 2000);
       console.groupEnd();
     }
   };
 
-  const toggleFolder = async (path) => {
+  const toggleFolder = async (path: string) => {
     console.group("🔄 toggleFolder");
     console.log("📍 Path:", path);
 
@@ -368,7 +424,11 @@ const FileExplorer = () => {
     localStorage.setItem("expandedFolders", JSON.stringify([...newExpanded]));
 
     // Find folder
-    const findFolder = (node, targetPath) => {
+    const findFolder = (
+      node: ExplorerNode | null,
+      targetPath: string,
+    ): ExplorerNode | null => {
+      if (!node) return null;
       if (node.path === targetPath) return node;
       if (node.children) {
         for (const child of node.children) {
@@ -394,12 +454,12 @@ const FileExplorer = () => {
       console.log("🔄 Lazy loading...");
 
       try {
-        let entries = [];
+        let entries: ExplorerNode[] = [];
 
         if (isTauriApp) {
           console.log("🖥️ Using Tauri readDir");
 
-          const dirEntries = await tauriFS.readDir(path);
+          const dirEntries = (await tauriFS.readDir(path)) as TauriDirEntry[];
           console.log(`✅ Got ${dirEntries.length} entries`);
 
           for (const entry of dirEntries) {
@@ -461,7 +521,7 @@ const FileExplorer = () => {
         console.log(`✅ Loaded ${entries.length} items`);
 
         // Update tree
-        const updateFolderInTree = (node) => {
+        const updateFolderInTree = (node: ExplorerNode): ExplorerNode => {
           if (node.path === path) {
             return {
               ...node,
@@ -480,6 +540,7 @@ const FileExplorer = () => {
         };
 
         setFileStructure((prev) => {
+          if (!prev) return prev;
           const updated = updateFolderInTree(prev);
           window.workspaceStructure = updated;
           if (isTauriApp) window.tauriWorkspaceStructure = updated;
@@ -495,14 +556,14 @@ const FileExplorer = () => {
     console.groupEnd();
   };
 
-  const handleFileClick = async (file) => {
+  const handleFileClick = async (file: ExplorerNode) => {
     console.log("📄 handleFileClick", file.name, file.path);
 
     setSelectedFile(file.path);
 
     try {
-      let content;
-      let fileHandle;
+      let content: string | null = null;
+      let fileHandle: any;
 
       if (isTauriApp) {
         if (!file.path) {
@@ -512,16 +573,17 @@ const FileExplorer = () => {
         }
 
         try {
-          // Don't read image files as text
-          if (isImageFile(file.name)) {
-            content = null; // Images don't need text content
+          // Don't read previewable binary files as text
+          if (isBinaryPreviewFile(file.name)) {
+            content = null;
           } else {
-            content = await tauriFS.readFile(file.path);
-            console.log(`✅ Read ${content.length} chars from ${file.path}`);
-            console.log(`   First 80 chars: ${content.substring(0, 80)}`);
+            const textContent = await tauriFS.readFile(file.path);
+            content = textContent;
+            console.log(`✅ Read ${textContent.length} chars from ${file.path}`);
+            console.log(`   First 80 chars: ${textContent.substring(0, 80)}`);
             console.log(
-              `   Content identity: ${typeof content} (${
-                content.constructor.name
+              `   Content identity: ${typeof textContent} (${ 
+                textContent.constructor.name
               })`,
             );
           }
@@ -532,25 +594,28 @@ const FileExplorer = () => {
           };
         } catch (readErr) {
           console.error("❌ Read failed:", readErr);
-          alert(
-            `Error: ${readErr?.message || String(readErr) || "Unknown error"}`,
-          );
+          alert(getFileOpenErrorMessage(readErr, file.name));
           return;
         }
       } else if (fileHandleCache[file.path] instanceof File) {
         // Safari
         // Safari mode
-        if (isImageFile(file.name)) {
+        const cachedFile = fileHandleCache[file.path] as File;
+        if (isBinaryPreviewFile(file.name)) {
           content = null;
         } else {
-          content = await fileHandleCache[file.path].text();
-          console.log(`✅ Read ${content.length} chars`);
+          const textContent = await cachedFile.text();
+          content = textContent;
+          console.log(`✅ Read ${textContent.length} chars`);
         }
 
-        fileHandle = fileHandleCache[file.path];
+        fileHandle = cachedFile;
       } else if (directoryHandle) {
         // Web mode
-        const getFileHandleFromPath = async (rootHandle, filePath) => {
+        const getFileHandleFromPath = async (
+          rootHandle: FileSystemDirectoryHandle,
+          filePath: string,
+        ): Promise<FileSystemFileHandle> => {
           const parts = filePath.split("/");
           let currentHandle = rootHandle;
 
@@ -579,12 +644,13 @@ const FileExplorer = () => {
 
           const fileData = await fileHandle.getFile();
 
-          // Don't read image files as text
-          if (isImageFile(file.name)) {
+          // Don't read previewable binary files as text
+          if (isBinaryPreviewFile(file.name)) {
             content = null;
           } else {
-            content = await fileData.text();
-            console.log(`✅ Read ${content.length} chars`);
+            const textContent = await fileData.text();
+            content = textContent;
+            console.log(`✅ Read ${textContent.length} chars`);
           }
 
           await saveFileHandle(file.path, fileHandle);
@@ -623,12 +689,13 @@ const FileExplorer = () => {
                 );
                 const fileData = await fileHandle.getFile();
 
-                if (isImageFile(file.name)) {
+                if (isBinaryPreviewFile(file.name)) {
                   content = null;
                 } else {
-                  content = await fileData.text();
+                  const textContent = await fileData.text();
+                  content = textContent;
                   console.log(
-                    `✅ Read ${content.length} chars after restoration`,
+                    `✅ Read ${textContent.length} chars after restoration`,
                   );
                 }
 
@@ -656,35 +723,37 @@ const FileExplorer = () => {
       }
 
       const fileConfig = getFileConfig(file.name);
+      const fileViewerType = resolveFileViewerType(file.name);
 
-      // Handle image files differently
-      if (isImageFile(file.name)) {
-        let imageUrl;
+      // Handle previewable binary files differently
+      if (isBinaryPreviewFile(file.name)) {
+        let previewUrl;
 
         if (isTauriApp) {
-          // For Tauri, create a file URL
-          imageUrl = `file://${file.path}`;
+          previewUrl = `file://${file.path}`;
         } else {
           // For web, create blob URL from file handle
           const fileData = await fileHandle.getFile();
-          imageUrl = URL.createObjectURL(fileData);
+          previewUrl = URL.createObjectURL(fileData);
 
           // Store URL for cleanup
           if (!window.blobUrls) window.blobUrls = new Set();
-          window.blobUrls.add(imageUrl);
-          console.log(`📸 Created blob URL for ${file.name}:`, imageUrl);
+          window.blobUrls.add(previewUrl);
+          console.log(`📎 Created blob URL for ${file.name}:`, previewUrl);
         }
 
         openFile({
           name: file.name,
           path: file.path,
-          content: null,
+          content: previewUrl,
           handle: fileHandle,
           language: fileConfig.language,
           fileType: fileConfig,
-          isImage: true,
-          imageUrl: imageUrl,
-          blobUrl: isTauriApp ? null : imageUrl, // Store for cleanup
+          type: fileViewerType,
+          isImage: isImageFile(file.name),
+          imageUrl: isImageFile(file.name) ? previewUrl : null,
+          previewUrl,
+          blobUrl: isTauriApp ? null : previewUrl,
         });
       } else {
         openFile({
@@ -694,20 +763,14 @@ const FileExplorer = () => {
           handle: fileHandle,
           language: fileConfig.language,
           fileType: fileConfig,
+          type: fileViewerType,
         });
       }
 
       console.log("✅ Opened");
     } catch (err) {
       console.error("❌ Error:", err);
-      const errorMsg = err?.message || String(err) || "Unknown error";
-      if (errorMsg.includes("not found") || errorMsg.includes("handle")) {
-        alert(
-          `File not accessible: ${file.name}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`,
-        );
-      } else {
-        alert(`Error: ${errorMsg}`);
-      }
+      alert(getFileOpenErrorMessage(err, file.name));
     }
   };
 
@@ -727,7 +790,10 @@ const FileExplorer = () => {
   };
 
   useEffect(() => {
-    const findFileNodeByPath = (node, targetPath) => {
+    const findFileNodeByPath = (
+      node: ExplorerNode | null,
+      targetPath: string,
+    ): ExplorerNode | null => {
       if (!node) return null;
       if (node.type === "file" && node.path === targetPath) {
         return node;
@@ -758,7 +824,7 @@ const FileExplorer = () => {
         handleFileClick({
           name: fileName,
           path: targetPath,
-          type: "file",
+          type: "file" as const,
         });
       }
     });
@@ -789,7 +855,7 @@ const FileExplorer = () => {
         console.error("Error:", err);
         alert(
           "Error opening folder: " +
-            (err?.message || String(err) || "Unknown error"),
+            (getErrorMessage(err) || "Unknown error"),
         );
       }
       return;
@@ -835,9 +901,9 @@ const FileExplorer = () => {
       await saveDirectoryHandle(dirHandle);
       await loadFolderFromHandle(dirHandle);
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (!(err instanceof DOMException && err.name === "AbortError")) {
         console.error("Error:", err);
-        alert(`Error: ${err?.message || String(err) || "Unknown error"}`);
+        alert(`Error: ${getErrorMessage(err) || "Unknown error"}`);
         if (folderInputRef.current) {
           folderInputRef.current.click();
         }
@@ -845,7 +911,7 @@ const FileExplorer = () => {
     }
   };
 
-  const loadFolderFromHandle = async (dirHandle) => {
+  const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
     let fileCount = 0;
     let folderCount = 0;
 
@@ -858,8 +924,12 @@ const FileExplorer = () => {
 
     updateWorkspace(`/workspace/${dirHandle.name}`, dirHandle.name);
 
-    const readDirectory = async (handle, parentPath = "", depth = 0) => {
-      const entries = [];
+    const readDirectory = async (
+      handle: FileSystemDirectoryHandle,
+      parentPath = "",
+      depth = 0,
+    ): Promise<ExplorerNode[]> => {
+      const entries: ExplorerNode[] = [];
       const shouldDeepScan = depth < 2;
 
       for await (const entry of handle.values()) {
@@ -889,7 +959,7 @@ const FileExplorer = () => {
               type: "folder",
               children: [],
               _needsLoad: true,
-              _handle: entry,
+              _handle: entry as FileSystemDirectoryHandle,
             });
           }
         } else if (entry.kind === "file") {
@@ -915,7 +985,7 @@ const FileExplorer = () => {
     const rootStructure = {
       name: dirHandle.name,
       path: dirHandle.name,
-      type: "folder",
+      type: "folder" as const,
       children: rootItems,
     };
 
@@ -924,8 +994,7 @@ const FileExplorer = () => {
 
     setFileStructure(rootStructure);
     // Merge saved expanded folders with root
-    const saved = localStorage.getItem("expandedFolders");
-    const savedSet = saved ? new Set(JSON.parse(saved)) : new Set();
+    const savedSet = loadExpandedFoldersFromStorage();
     savedSet.add(rootStructure.path);
     setExpandedFolders(savedSet);
 
@@ -936,19 +1005,19 @@ const FileExplorer = () => {
     setTimeout(() => setIsLoading(false), 1200);
   };
 
-  const loadFolderFromFiles = async (files) => {
+  const loadFolderFromFiles = async (files: File[]) => {
     void files;
     // Safari fallback implementation (unchanged)
     // ... (keep existing implementation)
   };
 
-  const handleDragStart = (e, file) => {
+  const handleDragStart = (e: React.DragEvent<HTMLDivElement>, file: ExplorerNode) => {
     e.dataTransfer.effectAllowed = "copy";
     e.dataTransfer.setData("application/json", JSON.stringify(file));
     e.dataTransfer.setData("text/plain", file.path);
   };
 
-  const renderFileTree = (node, level = 0) => {
+  const renderFileTree = (node: ExplorerNode, level = 0): React.ReactNode => {
     if (node.type === "file") {
       // ✅ CRITICAL: Ensure we're passing the full node with path
       if (!node.path) {
@@ -1047,7 +1116,7 @@ const FileExplorer = () => {
     }
   };
 
-  const handleCreateNewFile = async (folderPath) => {
+  const handleCreateNewFile = async (folderPath: string) => {
     const fileName = prompt("Enter file name:");
     if (!fileName) return;
 
@@ -1060,8 +1129,14 @@ const FileExplorer = () => {
     } else {
       // Use Web File System API
       const dirHandle = fileHandleCache[folderPath];
-      if (dirHandle) {
-        await dirHandle.getFileHandle(fileName, { create: true });
+      if (
+        dirHandle &&
+        !(dirHandle instanceof File) &&
+        "getFileHandle" in dirHandle
+      ) {
+        await (dirHandle as FileSystemDirectoryHandle).getFileHandle(fileName, {
+          create: true,
+        });
       }
     }
 
@@ -1069,7 +1144,7 @@ const FileExplorer = () => {
     await refreshFileStructure();
   };
 
-  const handleCreateNewFolder = async (folderPath) => {
+  const handleCreateNewFolder = async (folderPath: string) => {
     const folderName = prompt("Enter folder name:");
     if (!folderName) return;
 
@@ -1080,15 +1155,22 @@ const FileExplorer = () => {
       await createDir(newFolderPath);
     } else {
       const dirHandle = fileHandleCache[folderPath];
-      if (dirHandle) {
-        await dirHandle.getDirectoryHandle(folderName, { create: true });
+      if (
+        dirHandle &&
+        !(dirHandle instanceof File) &&
+        "getDirectoryHandle" in dirHandle
+      ) {
+        await (dirHandle as FileSystemDirectoryHandle).getDirectoryHandle(
+          folderName,
+          { create: true },
+        );
       }
     }
 
     await refreshFileStructure();
   };
 
-  const handleDeleteFile = async (filePath) => {
+  const handleDeleteFile = async (filePath: string) => {
     if (!confirm(`Delete ${filePath}?`)) return;
 
     if (isTauriApp) {
@@ -1102,7 +1184,7 @@ const FileExplorer = () => {
     }
   };
 
-  const renderContextMenu = () => {
+  const renderContextMenu = (): React.ReactNode => {
     if (!contextMenu) return null;
 
     return (
