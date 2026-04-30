@@ -137,6 +137,17 @@ export const dialog = {
   },
 };
 
+export const tauriPath = {
+  homeDir: async () => {
+    if (!isTauri()) {
+      return null;
+    }
+
+    const { homeDir } = await tauriImport("@tauri-apps/api/path");
+    return await homeDir();
+  },
+};
+
 /**
  * Shell Operations (Tauri v1)
  */

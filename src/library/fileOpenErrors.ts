@@ -3,6 +3,14 @@ const normalizeError = (err: unknown): string => {
   return String(err || "Unknown error");
 };
 
+export const getWorkspaceBoundaryErrorMessage = (fileName: string): string => {
+  return `Cannot open ${fileName}.\n\nThis file is outside the selected workspace folder.`;
+};
+
+export const getWorkspaceSelectionErrorMessage = (): string => {
+  return "For desktop safety, Iris only opens folders inside your home directory.";
+};
+
 export const getFileOpenErrorMessage = (
   err: unknown,
   fileName: string,
@@ -10,7 +18,7 @@ export const getFileOpenErrorMessage = (
   const errorMessage = normalizeError(err);
 
   if (errorMessage.includes("path not allowed on the configured scope")) {
-    return `Cannot open ${fileName}.\n\nThis file is outside the app's allowed file scope. Reopen the project folder from the app and try again.`;
+    return getWorkspaceBoundaryErrorMessage(fileName);
   }
 
   if (errorMessage.includes("not found") || errorMessage.includes("handle")) {

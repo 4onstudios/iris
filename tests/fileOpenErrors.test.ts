@@ -1,4 +1,8 @@
-import { getFileOpenErrorMessage } from "../src/library/fileOpenErrors";
+import {
+  getFileOpenErrorMessage,
+  getWorkspaceBoundaryErrorMessage,
+  getWorkspaceSelectionErrorMessage,
+} from "../src/library/fileOpenErrors";
 
 describe("getFileOpenErrorMessage", () => {
   it("returns scope guidance for Tauri scope errors", () => {
@@ -7,8 +11,7 @@ describe("getFileOpenErrorMessage", () => {
       ".gitignore",
     );
 
-    expect(message).toContain("Cannot open .gitignore");
-    expect(message).toContain("outside the app's allowed file scope");
+    expect(message).toBe(getWorkspaceBoundaryErrorMessage(".gitignore"));
   });
 
   it("returns restore guidance for handle errors", () => {
@@ -42,5 +45,17 @@ describe("getFileOpenErrorMessage", () => {
   it("handles non-Error values", () => {
     const message = getFileOpenErrorMessage("custom-failure", "README.md");
     expect(message).toBe("Error: custom-failure");
+  });
+
+  it("returns workspace boundary guidance", () => {
+    expect(getWorkspaceBoundaryErrorMessage("README.md")).toContain(
+      "outside the selected workspace folder",
+    );
+  });
+
+  it("returns workspace selection guidance", () => {
+    expect(getWorkspaceSelectionErrorMessage()).toContain(
+      "inside your home directory",
+    );
   });
 });

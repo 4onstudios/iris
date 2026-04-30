@@ -16,10 +16,19 @@ import {
   isImageFile,
   resolveFileViewerType,
 } from "../library/fileTypes";
-import { getFileOpenErrorMessage } from "../library/fileOpenErrors";
+import {
+  getFileOpenErrorMessage,
+  getWorkspaceBoundaryErrorMessage,
+  getWorkspaceSelectionErrorMessage,
+} from "../library/fileOpenErrors";
+import { tauriPath } from "../library/tauri";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
+import {
+  isPathWithinHomeDirectory,
+  isPathWithinRoot,
+} from "../library/workspaceAccess";
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -84,6 +93,30 @@ const FileExplorer = () => {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const isTauriApp = isTauri();
 
+  const ensureTauriWorkspaceSelectionAllowed = async (
+    targetPath: string,
+  ): Promise<boolean> => {
+    const homePath = await tauriPath.homeDir();
+    if (!homePath) {
+      return true;
+    }
+
+    if (isPathWithinHomeDirectory(targetPath, homePath)) {
+      return true;
+    }
+
+    alert(getWorkspaceSelectionErrorMessage());
+    return false;
+  };
+
+  const isWithinActiveWorkspace = (targetPath: string): boolean => {
+    if (!directoryPath) {
+      return true;
+    }
+
+    return isPathWithinRoot(targetPath, directoryPath);
+  };
+
   // Folders to ignore
   const IGNORE_FOLDERS = [
     "node_modules",
@@ -139,7 +172,11 @@ const FileExplorer = () => {
 
         if (savedPath) {
           console.log("✅ Restoring Tauri folder:", savedPath);
-          await loadTauriFolder(savedPath);
+          if (await ensureTauriWorkspaceSelectionAllowed(savedPath)) {
+            await loadTauriFolder(savedPath);
+          } else {
+            localStorage.removeItem("tauriDirectoryPath");
+          }
         } else {
           console.log("❌ No saved Tauri folder");
         }
@@ -559,6 +596,11 @@ const FileExplorer = () => {
   const handleFileClick = async (file: ExplorerNode) => {
     console.log("📄 handleFileClick", file.name, file.path);
 
+    if (isTauriApp && file.path && !isWithinActiveWorkspace(file.path)) {
+      alert(getWorkspaceBoundaryErrorMessage(file.name));
+      return;
+    }
+
     setSelectedFile(file.path);
 
     try {
@@ -821,6 +863,11 @@ const FileExplorer = () => {
 
       if (isTauriApp) {
         const fileName = targetPath.split(/[\\/]/).pop() || targetPath;
+        if (!isWithinActiveWorkspace(targetPath)) {
+          alert(getWorkspaceBoundaryErrorMessage(fileName));
+          return;
+        }
+
         handleFileClick({
           name: fileName,
           path: targetPath,
@@ -845,6 +892,10 @@ const FileExplorer = () => {
         });
 
         if (selected && typeof selected === "string") {
+          if (!(await ensureTauriWorkspaceSelectionAllowed(selected))) {
+            return;
+          }
+
           // Close all open tabs when opening new folder
           if (closeAllTabs) {
             closeAllTabs();
