@@ -103,7 +103,7 @@
     "@types/react-syntax-highlighter": "^15.5.13",
     "@typescript-eslint/eslint-plugin": "^5.62.0",
     "@typescript-eslint/parser": "^5.62.0",
-    "ajv": "^6.12.6",
+    "ajv": "^6.15.0",
     "ajv-keywords": "^3.5.2",
     "babel-loader": "^9.1.2",
     "copy-webpack-plugin": "^7.0.0",
