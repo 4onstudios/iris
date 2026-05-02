@@ -14,6 +14,15 @@ describe("getFileOpenErrorMessage", () => {
     expect(message).toBe(getWorkspaceBoundaryErrorMessage(".gitignore"));
   });
 
+  it("returns scope guidance for Tauri scope errors with different casing", () => {
+    const message = getFileOpenErrorMessage(
+      new Error("Path Not Allowed On The Configured Scope: /Users/me/project/.gitignore"),
+      ".gitignore",
+    );
+
+    expect(message).toBe(getWorkspaceBoundaryErrorMessage(".gitignore"));
+  });
+
   it("returns restore guidance for handle errors", () => {
     const message = getFileOpenErrorMessage(
       new Error("file handle not found"),

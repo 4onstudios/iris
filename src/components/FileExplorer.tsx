@@ -767,22 +767,10 @@ const FileExplorer = () => {
 
       // Handle previewable binary files differently
       if (isBinaryPreviewFile(file.name)) {
-        let previewUrl;
+        let previewUrl: string | null = null;
 
         if (isTauriApp) {
           previewUrl = `file://${file.path}`;
-        } else {
-          // For web, create blob URL from file handle.
-          // In Safari, fileHandle may already be a File (from fileHandleCache);
-          // in Chrome/Firefox it's a FileSystemFileHandle and needs .getFile().
-          const fileData =
-            fileHandle instanceof File ? fileHandle : await fileHandle.getFile();
-          previewUrl = URL.createObjectURL(fileData);
-
-          // Store URL for cleanup
-          if (!window.blobUrls) window.blobUrls = new Set();
-          window.blobUrls.add(previewUrl);
-          console.log(`📎 Created blob URL for ${file.name}:`, previewUrl);
         }
 
         openFile({

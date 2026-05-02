@@ -26,7 +26,7 @@ export const getFileOpenErrorMessage = (
   const errorMessage = normalizeError(err);
   const normalizedMessage = errorMessage.toLowerCase();
 
-  if (errorMessage.includes("path not allowed on the configured scope")) {
+  if (normalizedMessage.includes("path not allowed on the configured scope")) {
     return getWorkspaceBoundaryErrorMessage(fileName);
   }
 

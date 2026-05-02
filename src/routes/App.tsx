@@ -126,6 +126,16 @@ const registerBlobUrl = (url: string) => {
   window.blobUrls.add(url);
 };
 
+const revokeBlobUrl = (url: string | null | undefined) => {
+  const blobUrl = toBlobObjectUrl(url);
+  if (!blobUrl) return;
+
+  URL.revokeObjectURL(blobUrl);
+  if (window.blobUrls) {
+    window.blobUrls.delete(blobUrl);
+  }
+};
+
 const toBlobObjectUrl = (value: unknown): string | null =>
   typeof value === "string" && value.startsWith("blob:") ? value : null;
 
@@ -1560,6 +1570,10 @@ const App = (props: any) => {
 
     // If file is already open, switch to it
     if (existingTab) {
+      const incomingBlobUrl =
+        toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(file.previewUrl);
+      const existingBlobUrl = toBlobObjectUrl(existingTab.blobUrl);
+
       // If tab exists but has no content (undefined/null, not empty string), reload it
       if (fileContents[path] === undefined && handle) {
         try {
@@ -1594,9 +1608,13 @@ const App = (props: any) => {
             const fileData = await handle.getFile();
 
             if (!isCodeFile) {
-              const blobUrl = URL.createObjectURL(fileData);
-              registerBlobUrl(blobUrl);
-              previewUrl = blobUrl;
+              if (incomingBlobUrl) {
+                previewUrl = incomingBlobUrl;
+              } else {
+                const blobUrl = URL.createObjectURL(fileData);
+                registerBlobUrl(blobUrl);
+                previewUrl = blobUrl;
+              }
             } else {
               fileContent = await fileData.text();
             }
@@ -1615,6 +1633,17 @@ const App = (props: any) => {
                   imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
                 }
               : {};
+
+          const nextBlobUrl =
+            !isCodeFile && !handle.isTauri ? toBlobObjectUrl(previewUrl) : null;
+
+          if (existingBlobUrl && existingBlobUrl !== nextBlobUrl) {
+            revokeBlobUrl(existingBlobUrl);
+          }
+
+          if ((isCodeFile || handle.isTauri) && incomingBlobUrl) {
+            revokeBlobUrl(incomingBlobUrl);
+          }
 
           // Update the tab with the handle
           const updatedTabs = openTabs.map((tab) =>
@@ -1680,6 +1709,11 @@ const App = (props: any) => {
       // Tab exists with content - just switch to it
       console.log(`🔄 Switching to existing tab: ${path}`);
       console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
+
+      // If caller supplied a fresh blob URL for an already-open tab, release it.
+      if (incomingBlobUrl && incomingBlobUrl !== existingTab.blobUrl) {
+        revokeBlobUrl(incomingBlobUrl);
+      }
 
       // CRITICAL DEBUG: Show what content is actually stored for this path
       if (fileContents[path]) {
@@ -1758,6 +1792,13 @@ const App = (props: any) => {
 
     if (!isCodeFile && !previewUrl && handle?.isTauri) {
       previewUrl = `file://${handle.path}`;
+    }
+
+    if (!isCodeFile && !previewUrl && handle && !handle.isTauri) {
+      const fileData = handle instanceof File ? handle : await handle.getFile();
+      const blobUrl = URL.createObjectURL(fileData);
+      registerBlobUrl(blobUrl);
+      previewUrl = blobUrl;
     }
 
     // Save file handle to IndexedDB for web persistence
@@ -2421,12 +2462,7 @@ const App = (props: any) => {
     // Revoke blob URL if it exists to prevent memory leaks
     if (toBlobObjectUrl(closingTab?.blobUrl)) {
       console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
-      URL.revokeObjectURL(closingTab.blobUrl);
-
-      // Remove from tracking set
-      if (window.blobUrls) {
-        window.blobUrls.delete(closingTab.blobUrl);
-      }
+      revokeBlobUrl(closingTab.blobUrl);
     }
 
     // Clean up diff tabs data
@@ -3718,12 +3754,7 @@ const App = (props: any) => {
               openTabs.forEach((tab) => {
                 if (toBlobObjectUrl(tab.blobUrl)) {
                   console.log(`🧹 Revoking blob URL for ${tab.name}`);
-                  URL.revokeObjectURL(tab.blobUrl);
-
-                  // Remove from tracking set
-                  if (window.blobUrls) {
-                    window.blobUrls.delete(tab.blobUrl);
-                  }
+                  revokeBlobUrl(tab.blobUrl);
                 }
               });
 
