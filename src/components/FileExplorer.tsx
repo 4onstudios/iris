@@ -772,8 +772,11 @@ const FileExplorer = () => {
         if (isTauriApp) {
           previewUrl = `file://${file.path}`;
         } else {
-          // For web, create blob URL from file handle
-          const fileData = await fileHandle.getFile();
+          // For web, create blob URL from file handle.
+          // In Safari, fileHandle may already be a File (from fileHandleCache);
+          // in Chrome/Firefox it's a FileSystemFileHandle and needs .getFile().
+          const fileData =
+            fileHandle instanceof File ? fileHandle : await fileHandle.getFile();
           previewUrl = URL.createObjectURL(fileData);
 
           // Store URL for cleanup

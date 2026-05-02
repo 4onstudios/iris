@@ -44,6 +44,11 @@ describe("workspaceAccess", () => {
         ),
       ).toBe(true);
     });
+
+    it("handles root '/' as rootPath without double-slash prefix", () => {
+      expect(isPathWithinRoot("/etc/passwd", "/")).toBe(true);
+      expect(isPathWithinRoot("/Users/me/file.ts", "/")).toBe(true);
+    });
   });
 
   describe("isPathWithinHomeDirectory", () => {

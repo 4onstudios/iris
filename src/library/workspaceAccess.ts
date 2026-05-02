@@ -37,6 +37,10 @@ export const isPathWithinRoot = (targetPath: string, rootPath: string): boolean 
     return normalizedTarget === ".";
   }
 
+  if (normalizedRoot === "/") {
+    return normalizedTarget.startsWith("/");
+  }
+
   return (
     normalizedTarget === normalizedRoot ||
     normalizedTarget.startsWith(`${normalizedRoot}/`)
