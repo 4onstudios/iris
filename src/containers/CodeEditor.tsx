@@ -136,6 +136,9 @@ const JSON_FILENAMES = new Set([
   ".eslintrc", ".prettierrc", ".stylelintrc", ".babelrc",
   ".browserslistrc", ".huskyrc", ".lintstagedrc",
 ]);
+const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
+  py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
+};
 
 const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
   if (!filename) return PLAINTEXT_LANGUAGE;
@@ -149,18 +152,15 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
     return JSON_LANGUAGE;
   }
 
-  const extension = filename.split(".").pop()?.toLowerCase();
-  const extensionMap: Record<string, string> = {
-    py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
-  };
+  const extension = basename.split(".").pop()?.toLowerCase();
 
-  const detectedValue = extension ? extensionMap[extension] : undefined;
+  const detectedValue = extension ? EXTENSION_LANGUAGE_MAP[extension] : undefined;
   if (detectedValue) {
     const language = LANGUAGES.find((lang) => lang.value === detectedValue);
     if (language) return language;
   }
 
-  if (["package.json", "tsconfig.json", ".eslintrc"].some((f) => filename.endsWith(f))) {
+  if (["package.json", "tsconfig.json", ".eslintrc"].some((f) => basename === f)) {
     return JSON_LANGUAGE;
   }
 

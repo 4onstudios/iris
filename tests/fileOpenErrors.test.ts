@@ -47,6 +47,15 @@ describe("getFileOpenErrorMessage", () => {
     expect(message).toBe("Error: custom-failure");
   });
 
+  it("handles plain objects with a message field", () => {
+    const message = getFileOpenErrorMessage(
+      { message: "permission denied" },
+      "README.md",
+    );
+
+    expect(message).toBe("Error: permission denied");
+  });
+
   it("returns workspace boundary guidance", () => {
     expect(getWorkspaceBoundaryErrorMessage("README.md")).toContain(
       "outside the selected workspace folder",
