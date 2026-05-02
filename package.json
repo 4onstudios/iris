@@ -124,7 +124,7 @@
     "style-loader": "^4.0.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "webpack": "^5.76.1",
+    "webpack": "^5.106.2",
     "webpack-cli": "^5.0.1",
     "webpack-dev-server": "^5.2.1",
     "webpack-manifest-plugin": "^5.0.0",
