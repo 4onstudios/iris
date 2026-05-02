@@ -24,12 +24,19 @@ export const getFileOpenErrorMessage = (
   fileName: string,
 ): string => {
   const errorMessage = normalizeError(err);
+  const normalizedMessage = errorMessage.toLowerCase();
 
   if (errorMessage.includes("path not allowed on the configured scope")) {
     return getWorkspaceBoundaryErrorMessage(fileName);
   }
 
-  if (errorMessage.includes("not found") || errorMessage.includes("handle")) {
+  const isHandleAccessError =
+    normalizedMessage.includes("not found") ||
+    /\bfile handle\b|\bhandle not found\b|\binvalid handle\b|\bstale handle\b/.test(
+      normalizedMessage,
+    );
+
+  if (isHandleAccessError) {
     return `File not accessible: ${fileName}\n\nThis usually happens after restarting the app. Please reopen the folder to refresh file access.`;
   }
 

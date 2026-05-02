@@ -126,6 +126,9 @@ const registerBlobUrl = (url: string) => {
   window.blobUrls.add(url);
 };
 
+const toBlobObjectUrl = (value: unknown): string | null =>
+  typeof value === "string" && value.startsWith("blob:") ? value : null;
+
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) {
     return err.message;
@@ -869,10 +872,12 @@ const App = (props: any) => {
             try {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
+              const isBinaryPreview = isBinaryPreviewFile(tab.name);
+              const previewUrl = isBinaryPreview ? `file://${tab.path}` : null;
 
               let content;
-              if (isBinaryPreviewFile(tab.name)) {
-                content = `file://${tab.path}`;
+              if (isBinaryPreview) {
+                content = "";
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -880,11 +885,11 @@ const App = (props: any) => {
                 content = await readTextFile(tab.path);
               }
 
-              restoredContents[tab.path] = content ?? "";
+              restoredContents[tab.path] = isBinaryPreview ? "" : (content ?? "");
               restoredHandles[tab.path] = handle;
 
               // Store original content for diff detection (VS Code style) - including empty files
-              if (content !== null && content !== undefined) {
+              if (!isBinaryPreview && content !== null && content !== undefined) {
                 restoredOriginals[tab.path] = {
                   content: content,
                   timestamp: Date.now(),
@@ -896,19 +901,28 @@ const App = (props: any) => {
                 );
               }
 
-              updatedTabs.push({ ...tab, handle });
+              const updatedTab = {
+                ...tab,
+                handle,
+                previewUrl,
+                blobUrl: null,
+                imageUrl: isImageFile(tab.name) ? previewUrl : null,
+                content: isBinaryPreview ? null : content,
+              };
+
+              updatedTabs.push(updatedTab);
 
               console.log("✅ Restored Tauri file:", tab.path);
 
               // If this is the active tab, set it in the editor
               if (tab.path === persistedData.activeTab) {
-                if (content !== null && content !== undefined) {
+                if (!isBinaryPreview && content !== null && content !== undefined) {
                   setState((prev) => ({
                     ...prev,
                     code: content.split("\n"),
                   }));
                 }
-                setCurrentFile({ ...tab, handle });
+                setCurrentFile(updatedTab);
                 setActiveTab(tab.path);
               }
             } catch (err) {
@@ -1018,6 +1032,7 @@ const App = (props: any) => {
         for (const tab of regularTabs) {
           try {
             let handle = savedHandles[tab.path];
+            const isBinaryPreview = isBinaryPreviewFile(tab.name);
 
             // If no saved handle, get it from directory (fallback)
             if (!handle) {
@@ -1056,20 +1071,23 @@ const App = (props: any) => {
             // Read file content (skip for images)
             const fileData = await handle.getFile();
             let content;
+            let previewUrl: string | null = null;
+            let blobUrl: string | null = null;
 
-            if (isBinaryPreviewFile(tab.name)) {
-              const blobUrl = URL.createObjectURL(fileData);
+            if (isBinaryPreview) {
+              blobUrl = URL.createObjectURL(fileData);
               registerBlobUrl(blobUrl);
-              content = blobUrl;
+              previewUrl = blobUrl;
+              content = "";
             } else {
               content = await fileData.text();
             }
 
-            restoredContents[tab.path] = content ?? "";
+            restoredContents[tab.path] = isBinaryPreview ? "" : (content ?? "");
             restoredHandles[tab.path] = handle;
 
             // Store original content for diff detection (VS Code style) - including empty files
-            if (content !== null && content !== undefined) {
+            if (!isBinaryPreview && content !== null && content !== undefined) {
               restoredOriginals[tab.path] = {
                 content: content,
                 timestamp: Date.now(),
@@ -1081,19 +1099,28 @@ const App = (props: any) => {
               );
             }
 
-            updatedTabs.push({ ...tab, handle });
+            const updatedTab = {
+              ...tab,
+              handle,
+              previewUrl,
+              blobUrl,
+              imageUrl: isImageFile(tab.name) ? previewUrl : null,
+              content: isBinaryPreview ? null : content,
+            };
+
+            updatedTabs.push(updatedTab);
 
             console.log("Restored file:", tab.path);
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
-              if (content !== null && content !== undefined) {
+              if (!isBinaryPreview && content !== null && content !== undefined) {
                 setState((prev) => ({
                   ...prev,
                   code: content.split("\n"),
                 }));
               }
-              setCurrentFile({ ...tab, handle });
+              setCurrentFile(updatedTab);
               setActiveTab(tab.path);
             }
           } catch (err) {
@@ -1243,7 +1270,7 @@ const App = (props: any) => {
       type: fileType,
       content: isCodeFile ? fileContent : null,
       previewUrl: isCodeFile ? file.previewUrl ?? null : (file.previewUrl ?? null),
-      blobUrl: isCodeFile ? file.blobUrl ?? null : (file.blobUrl ?? file.previewUrl ?? null),
+      blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(file.previewUrl),
       imageUrl:
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
@@ -1788,7 +1815,7 @@ const App = (props: any) => {
       handle,
       content: isCodeFile ? fileContent : null,
       previewUrl: previewUrl ?? file.previewUrl ?? null,
-      blobUrl: isCodeFile ? file.blobUrl ?? null : (file.blobUrl ?? previewUrl ?? null),
+      blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(previewUrl),
       imageUrl:
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
@@ -2392,7 +2419,7 @@ const App = (props: any) => {
     const closingTab = openTabs.find((tab) => tab.path === path);
 
     // Revoke blob URL if it exists to prevent memory leaks
-    if (closingTab?.blobUrl) {
+    if (toBlobObjectUrl(closingTab?.blobUrl)) {
       console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
       URL.revokeObjectURL(closingTab.blobUrl);
 
@@ -3689,7 +3716,7 @@ const App = (props: any) => {
             closeAllTabs: () => {
               // Clean up all blob URLs before clearing tabs
               openTabs.forEach((tab) => {
-                if (tab.blobUrl) {
+                if (toBlobObjectUrl(tab.blobUrl)) {
                   console.log(`🧹 Revoking blob URL for ${tab.name}`);
                   URL.revokeObjectURL(tab.blobUrl);
 

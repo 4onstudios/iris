@@ -88,10 +88,6 @@ pub fn search_files(
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            // Skip hidden entries (starting with .)
-            if name.starts_with('.') {
-                return false;
-            }
             // Only apply directory exclusions to directories, not files
             if e.file_type().is_dir() {
                 return name != "node_modules"
@@ -99,7 +95,7 @@ pub fn search_files(
                     && name != "build"
                     && name != "out";
             }
-            // Allow all non-hidden files to pass through
+            // Allow all files, including hidden files and files under hidden directories.
             true
         })
         .filter_map(|e| e.ok())
