@@ -118,12 +118,18 @@ const LANGUAGES: LanguageOption[] = [
   { label: "Plain Text", value: "plaintext", compilerId: null, mode: null },
 ];
 
-// Module-level constants so detectLanguageFromFilename allocates nothing per call.
+// Precomputed lookups keep detectLanguageFromFilename fast without per-call scans.
+const LANGUAGE_BY_VALUE = new Map<string, LanguageOption>();
+for (const language of LANGUAGES) {
+  if (!LANGUAGE_BY_VALUE.has(language.value)) {
+    LANGUAGE_BY_VALUE.set(language.value, language);
+  }
+}
 const PLAINTEXT_LANGUAGE: LanguageOption =
-  LANGUAGES.find((lang) => lang.value === "plaintext") ??
+  LANGUAGE_BY_VALUE.get("plaintext") ??
   { label: "Plain Text", value: "plaintext", compilerId: null, mode: null };
 const JSON_LANGUAGE: LanguageOption =
-  LANGUAGES.find((lang) => lang.value === "json") ?? LANGUAGES[0];
+  LANGUAGE_BY_VALUE.get("json") ?? LANGUAGES[0];
 
 const PLAINTEXT_FILENAMES = new Set([
   ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore",
@@ -143,7 +149,8 @@ const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
 const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
   if (!filename) return PLAINTEXT_LANGUAGE;
 
-  const basename = filename.split("/").pop() || filename;
+  const lastSlashIndex = filename.lastIndexOf("/");
+  const basename = lastSlashIndex >= 0 ? filename.slice(lastSlashIndex + 1) : filename;
 
   if (PLAINTEXT_FILENAMES.has(basename)) {
     return PLAINTEXT_LANGUAGE;
@@ -152,11 +159,13 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
     return JSON_LANGUAGE;
   }
 
-  const extension = basename.split(".").pop()?.toLowerCase();
+  const lastDotIndex = basename.lastIndexOf(".");
+  const extension =
+    lastDotIndex > 0 ? basename.slice(lastDotIndex + 1).toLowerCase() : undefined;
 
   const detectedValue = extension ? EXTENSION_LANGUAGE_MAP[extension] : undefined;
   if (detectedValue) {
-    const language = LANGUAGES.find((lang) => lang.value === detectedValue);
+    const language = LANGUAGE_BY_VALUE.get(detectedValue);
     if (language) return language;
   }
 
