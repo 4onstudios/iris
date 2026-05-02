@@ -178,6 +178,12 @@ describe("getFileConfig", () => {
     expect(config.preview).toBe(true);
   });
 
+  it("returns video language and preview:true for ogg", () => {
+    const config = getFileConfig("clip.ogg");
+    expect(config.language).toBe("video");
+    expect(config.preview).toBe(true);
+  });
+
   it("returns audio language and preview:true for mp3", () => {
     const config = getFileConfig("song.mp3");
     expect(config.language).toBe("audio");
@@ -208,6 +214,7 @@ describe("isTextFile", () => {
     expect(isTextFile("photo.png")).toBe(false);
     expect(isTextFile("doc.pdf")).toBe(false);
     expect(isTextFile("clip.mp4")).toBe(false);
+    expect(isTextFile("clip.ogg")).toBe(false);
     expect(isTextFile("song.mp3")).toBe(false);
   });
 });

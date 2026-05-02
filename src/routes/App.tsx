@@ -2672,10 +2672,51 @@ const App = (props: any) => {
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(tab.name);
+      const isBinaryPreview = isBinaryPreviewFile(tab.name);
+      const applyBinaryPreviewTabState = (
+        previewUrl: string,
+        handleOverride?: any,
+      ) => {
+        const effectiveHandle = handleOverride ?? tab.handle;
+        const updatedTab = {
+          ...tab,
+          ...(handleOverride ? { handle: handleOverride } : {}),
+          content: null,
+          previewUrl,
+          blobUrl: effectiveHandle?.isTauri ? null : toBlobObjectUrl(previewUrl),
+          imageUrl: isImageFile(tab.name) ? previewUrl : null,
+        };
+
+        setOpenTabs((prev) =>
+          prev.map((t) => (t.path === path ? updatedTab : t)),
+        );
+
+        setFileContents((prev) => {
+          if (!Object.prototype.hasOwnProperty.call(prev, path)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[path];
+          fileContentsRef.current = next;
+          return next;
+        });
+
+        if (activeTabRef.current === path) {
+          setCurrentFile(updatedTab);
+          currentFileRef.current = updatedTab;
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
+        }
+      };
       console.log(`🔤 Detected language: ${detectedLanguage}`);
 
       // If we already have content, use it
-      if (fileContentsRef.current[path]) {
+      if (
+        !isBinaryPreview &&
+        Object.prototype.hasOwnProperty.call(fileContentsRef.current, path)
+      ) {
         console.log(`✅ Using cached content for: ${path}`);
         console.log(
           `📊 Content length: ${fileContentsRef.current[path].length} chars`,
@@ -2735,7 +2776,7 @@ const App = (props: any) => {
 
           // Handle Tauri files
           if (tab.handle.isTauri) {
-            if (isBinaryPreviewFile(tab.name)) {
+            if (isBinaryPreview) {
               content = `file://${tab.handle.path}`;
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
@@ -2752,25 +2793,35 @@ const App = (props: any) => {
 
             const fileData = await tab.handle.getFile();
 
-            if (isBinaryPreviewFile(tab.name)) {
+            if (isBinaryPreview) {
+              const existingBlobUrl =
+                toBlobObjectUrl(tab.blobUrl) ?? toBlobObjectUrl(tab.previewUrl);
               const blobUrl = URL.createObjectURL(fileData);
               registerBlobUrl(blobUrl);
+              if (existingBlobUrl && existingBlobUrl !== blobUrl) {
+                revokeBlobUrl(existingBlobUrl);
+              }
               content = blobUrl;
             } else {
               content = await fileData.text();
             }
           }
 
-          // Update file contents
-          setFileContents((prev) => ({
-            ...prev,
-            [path]: content,
-          }));
+          if (isBinaryPreview) {
+            const previewUrl = content as string;
+            applyBinaryPreviewTabState(previewUrl);
+          } else {
+            // Update file contents (text-only cache)
+            setFileContents((prev) => ({
+              ...prev,
+              [path]: content,
+            }));
+          }
 
           if (content !== null && content !== undefined) {
             // Only update editor if this path is still the current tab
             // Use activeTabRef to check the most current value
-            if (activeTabRef.current === path) {
+            if (!isBinaryPreview && activeTabRef.current === path) {
               // Set flag to prevent auto-save trigger from tab switch
               isSwitchingTabRef.current = true;
 
@@ -2797,7 +2848,7 @@ const App = (props: any) => {
               console.log("🔄 Attempting to re-read Tauri file...");
 
               let content;
-              if (isBinaryPreviewFile(tab.name)) {
+              if (isBinaryPreview) {
                 content = `file://${path}`;
               } else {
                 const { readTextFile } = await tauriImport(
@@ -2808,23 +2859,30 @@ const App = (props: any) => {
 
               const handle = { path, isTauri: true };
 
-              // Update tab with handle
-              const updatedTabs = openTabs.map((t) =>
-                t.path === path ? { ...t, handle } : t,
-              );
-              setOpenTabs(updatedTabs);
               setFileHandles((prev) => ({ ...prev, [path]: handle }));
-              setFileContents((prev) => ({ ...prev, [path]: content }));
 
-              if (content && activeTabRef.current === path) {
-                // Set flag to prevent auto-save trigger from tab switch
-                isSwitchingTabRef.current = true;
+              if (isBinaryPreview) {
+                const previewUrl = content as string;
+                applyBinaryPreviewTabState(previewUrl, handle);
+              } else {
+                // Update tab with handle
+                const updatedTabs = openTabs.map((t) =>
+                  t.path === path ? { ...t, handle } : t,
+                );
+                setOpenTabs(updatedTabs);
 
-                setState((prevState) => ({
-                  ...prevState,
-                  language: detectedLanguage,
-                  code: content.split("\n"),
-                }));
+                setFileContents((prev) => ({ ...prev, [path]: content }));
+
+                if (content && activeTabRef.current === path) {
+                  // Set flag to prevent auto-save trigger from tab switch
+                  isSwitchingTabRef.current = true;
+
+                  setState((prevState) => ({
+                    ...prevState,
+                    language: detectedLanguage,
+                    code: content.split("\n"),
+                  }));
+                }
               }
 
               console.log("✅ Successfully re-read Tauri file!");
@@ -2858,36 +2916,47 @@ const App = (props: any) => {
                 const fileData = await fileHandle.getFile();
                 let content;
 
-                if (isBinaryPreviewFile(tab.name)) {
+                if (isBinaryPreview) {
+                  const existingBlobUrl =
+                    toBlobObjectUrl(tab.blobUrl) ?? toBlobObjectUrl(tab.previewUrl);
                   const blobUrl = URL.createObjectURL(fileData);
                   registerBlobUrl(blobUrl);
+                  if (existingBlobUrl && existingBlobUrl !== blobUrl) {
+                    revokeBlobUrl(existingBlobUrl);
+                  }
                   content = blobUrl;
                 } else {
                   content = await fileData.text();
                 }
 
                 // Update tab with new handle
-                const updatedTabs = openTabs.map((t) =>
-                  t.path === path ? { ...t, handle: fileHandle } : t,
-                );
-                setOpenTabs(updatedTabs);
-
                 // Save handle
                 await saveFileHandle(path, fileHandle);
                 setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
 
-                // Set content
-                setFileContents((prev) => ({ ...prev, [path]: content ?? "" }));
+                if (isBinaryPreview) {
+                  const previewUrl = content as string;
+                  applyBinaryPreviewTabState(previewUrl, fileHandle);
+                } else {
+                  // Update tab with new handle
+                  const updatedTabs = openTabs.map((t) =>
+                    t.path === path ? { ...t, handle: fileHandle } : t,
+                  );
+                  setOpenTabs(updatedTabs);
 
-                if (content && activeTabRef.current === path) {
-                  // Set flag to prevent auto-save trigger from tab switch
-                  isSwitchingTabRef.current = true;
+                  // Set content
+                  setFileContents((prev) => ({ ...prev, [path]: content ?? "" }));
 
-                  setState((prevState) => ({
-                    ...prevState,
-                    language: detectedLanguage,
-                    code: content.split("\n"),
-                  }));
+                  if (content && activeTabRef.current === path) {
+                    // Set flag to prevent auto-save trigger from tab switch
+                    isSwitchingTabRef.current = true;
+
+                    setState((prevState) => ({
+                      ...prevState,
+                      language: detectedLanguage,
+                      code: content.split("\n"),
+                    }));
+                  }
                 }
 
                 console.log("✅ Successfully re-fetched and loaded file!");
