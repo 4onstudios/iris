@@ -1561,9 +1561,20 @@ const App = (props: any) => {
             await saveFileHandle(path, handle);
           }
 
+          // Build preview-URL patch so web blob URLs are always fresh on the tab.
+          const binaryUrlPatch =
+            isBinaryPreviewFile(name) && fileContent
+              ? {
+                  content: fileContent,
+                  previewUrl: fileContent,
+                  blobUrl: handle.isTauri ? null : fileContent,
+                  imageUrl: isImageFile(name) ? fileContent : (existingTab.imageUrl ?? null),
+                }
+              : {};
+
           // Update the tab with the handle
           const updatedTabs = openTabs.map((tab) =>
-            tab.path === path ? { ...tab, handle } : tab,
+            tab.path === path ? { ...tab, handle, ...binaryUrlPatch } : tab,
           );
           setOpenTabs(updatedTabs);
 
@@ -1592,7 +1603,7 @@ const App = (props: any) => {
           }
 
           const fileType = getFileType(name);
-          const updatedTab = { ...existingTab, handle, type: fileType };
+          const updatedTab = { ...existingTab, handle, type: fileType, ...binaryUrlPatch };
 
           setCurrentFile(updatedTab);
           setActiveTab(path);
@@ -1742,8 +1753,10 @@ const App = (props: any) => {
         });
     }
 
-    // Add to open tabs
-    const newTab = { name, path, type: fileType, handle };
+    // Add to open tabs — spread all file fields so preview URLs (previewUrl,
+    // imageUrl, blobUrl, isImage, content) survive on the tab object and are
+    // available to CodeEditor via currentFile.
+    const newTab = { ...file, name, path, type: fileType, handle };
 
     setOpenTabs([...openTabs, newTab]);
     setActiveTab(path);

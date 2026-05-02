@@ -1,8 +1,7 @@
 import React, { useState, useContext, useRef, useEffect } from "react";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-// @ts-expect-error Bundler-resolved stylesheet import
-import fileExplorerCss from "../styles/FileExplorer.css";
+import "../styles/FileExplorer.css";
 import {
   saveDirectoryHandle,
   loadDirectoryHandle,
@@ -75,7 +74,6 @@ const loadExpandedFoldersFromStorage = (): Set<string> => {
 };
 
 const FileExplorer = () => {
-  void fileExplorerCss;
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   // Load expanded folders from localStorage
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(

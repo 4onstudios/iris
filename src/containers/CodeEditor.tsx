@@ -118,30 +118,35 @@ const LANGUAGES: LanguageOption[] = [
   { label: "Plain Text", value: "plaintext", compilerId: null, mode: null },
 ];
 
-const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
-  const PLAINTEXT = LANGUAGES.find((lang) => lang.value === "plaintext") || { label: "Plain Text", value: "plaintext", compilerId: null, mode: null };
-  if (!filename) return PLAINTEXT;
+// Module-level constants so detectLanguageFromFilename allocates nothing per call.
+const PLAINTEXT_LANGUAGE: LanguageOption =
+  LANGUAGES.find((lang) => lang.value === "plaintext") ??
+  { label: "Plain Text", value: "plaintext", compilerId: null, mode: null };
+const JSON_LANGUAGE: LanguageOption =
+  LANGUAGES.find((lang) => lang.value === "json") ?? LANGUAGES[0];
 
-  // Match dotfiles and other known full filenames before checking extension
-  const PLAINTEXT_FILENAMES = new Set([
-    ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore",
-    ".npmignore", ".eslintignore", ".prettierignore", ".stylelintignore",
-    ".env", ".env.local", ".env.development", ".env.production", ".env.test",
-    ".npmrc", ".yarnrc", ".nvmrc", ".node-version", ".editorconfig",
-    ".htaccess", "Makefile", "Dockerfile", "Procfile", "Vagrantfile",
-  ]);
-  const JSON_FILENAMES = new Set([
-    ".eslintrc", ".prettierrc", ".stylelintrc", ".babelrc",
-    ".browserslistrc", ".huskyrc", ".lintstagedrc",
-  ]);
+const PLAINTEXT_FILENAMES = new Set([
+  ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore",
+  ".npmignore", ".eslintignore", ".prettierignore", ".stylelintignore",
+  ".env", ".env.local", ".env.development", ".env.production", ".env.test",
+  ".npmrc", ".yarnrc", ".nvmrc", ".node-version", ".editorconfig",
+  ".htaccess", "Makefile", "Dockerfile", "Procfile", "Vagrantfile",
+]);
+const JSON_FILENAMES = new Set([
+  ".eslintrc", ".prettierrc", ".stylelintrc", ".babelrc",
+  ".browserslistrc", ".huskyrc", ".lintstagedrc",
+]);
+
+const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
+  if (!filename) return PLAINTEXT_LANGUAGE;
 
   const basename = filename.split("/").pop() || filename;
 
   if (PLAINTEXT_FILENAMES.has(basename)) {
-    return PLAINTEXT;
+    return PLAINTEXT_LANGUAGE;
   }
   if (JSON_FILENAMES.has(basename)) {
-    return LANGUAGES.find((lang) => lang.value === "json") || LANGUAGES[0];
+    return JSON_LANGUAGE;
   }
 
   const extension = filename.split(".").pop()?.toLowerCase();
@@ -156,10 +161,10 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
   }
 
   if (["package.json", "tsconfig.json", ".eslintrc"].some((f) => filename.endsWith(f))) {
-    return LANGUAGES.find((lang) => lang.value === "json") || LANGUAGES[0];
+    return JSON_LANGUAGE;
   }
 
-  return PLAINTEXT;
+  return PLAINTEXT_LANGUAGE;
 };
 
 export { detectLanguageFromFilename, LANGUAGES };
