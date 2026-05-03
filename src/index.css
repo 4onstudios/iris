@@ -20,7 +20,8 @@
   --app-chat-font-size: calc(10px * var(--app-ui-zoom));
   --app-chat-terminal-font-size: calc(10px * var(--app-ui-zoom));
   --app-sidebar-font-size: var(--app-ui-body-font-size);
-  --app-code-font-size: calc(11px * var(--app-editor-zoom));
+  --app-code-font-size-base: 11;
+  --app-code-font-size: calc(var(--app-code-font-size-base) * 1px * var(--app-editor-zoom));
   --app-code-large-font-size: calc(15px * var(--app-editor-zoom));
   --app-code-small-font-size: calc(10px * var(--app-editor-zoom));
   --app-input-padding-y: calc(14px * var(--app-ui-zoom));

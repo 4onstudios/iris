@@ -90,6 +90,21 @@ const MONACO_THEME_IDS = {
   quietLight: "quiet-light",
 } as const;
 
+const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
+
+const getCodeFontSizeBasePx = (): number => {
+  const raw = getComputedStyle(document.documentElement)
+    .getPropertyValue("--app-code-font-size-base")
+    .trim();
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0
+    ? parsed
+    : DEFAULT_CODE_FONT_SIZE_BASE_PX;
+};
+
+const getCodeEditorFontSizePx = (editorZoom = 0): number =>
+  Math.round(getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom));
+
 const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
@@ -178,7 +193,7 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
   return PLAINTEXT_LANGUAGE;
 };
 
-export { detectLanguageFromFilename, LANGUAGES };
+export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
 
 const mapLanguageToMonaco = (value?: string | null): string => {
   const map: Record<string, string> = {
@@ -483,7 +498,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => { editorRef.current?.updateOptions({ cursorStyle: overtypeMode ? "block" : "line" }); }, [overtypeMode]);
   useEffect(() => {
     if (editorZoom === undefined) return;
-    const fontSize = Math.round(11 * editorZoomLevelToScale(editorZoom));
+    const fontSize = getCodeEditorFontSizePx(editorZoom);
     editorRef.current?.updateOptions({ fontSize });
   }, [editorZoom]);
   useEffect(() => {
@@ -795,7 +810,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
             <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={{ automaticLayout: true, fontFamily: "Menlo, Monaco, Courier New, monospace", fontSize: Math.round(11 * editorZoomLevelToScale(editorZoom ?? 0)), lineNumbers: "on", minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" }, scrollBeyondLastLine: true, renderLineHighlight: "all", wordWrap, contextmenu: true, bracketPairColorization: { enabled: true }, folding: true, guides: { indentation: true, bracketPairs: true }, rulers: showRuler ? [80] : [], readOnly: Boolean(isRateLimited), stickyScroll: { enabled: true, defaultModel: "outlineModel" }, smoothScrolling: true, linkedEditing: true, dragAndDrop: true, lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode }, cursorBlinking: "blink", cursorSmoothCaretAnimation: "on", fontLigatures: true, formatOnPaste: true, snippetSuggestions: "top", tabCompletion: "on", quickSuggestions: { other: true, comments: false, strings: false }, inlayHints: { enabled: "on" }, autoIndent: "full", accessibilitySupport: "auto", renderFinalNewline: "on", occurrencesHighlight: "singleFile", selectionHighlight: true, matchBrackets: "always", multiCursorModifier: "alt", multiCursorMergeOverlapping: true, columnSelection, renderWhitespace, cursorStyle: overtypeMode ? "block" : "line", tabSize, insertSpaces }} />
+              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={{ automaticLayout: true, fontFamily: "Menlo, Monaco, Courier New, monospace", fontSize: getCodeEditorFontSizePx(editorZoom ?? 0), lineNumbers: "on", minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" }, scrollBeyondLastLine: true, renderLineHighlight: "all", wordWrap, contextmenu: true, bracketPairColorization: { enabled: true }, folding: true, guides: { indentation: true, bracketPairs: true }, rulers: showRuler ? [80] : [], readOnly: Boolean(isRateLimited), stickyScroll: { enabled: true, defaultModel: "outlineModel" }, smoothScrolling: true, linkedEditing: true, dragAndDrop: true, lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode }, cursorBlinking: "blink", cursorSmoothCaretAnimation: "on", fontLigatures: true, formatOnPaste: true, snippetSuggestions: "top", tabCompletion: "on", quickSuggestions: { other: true, comments: false, strings: false }, inlayHints: { enabled: "on" }, autoIndent: "full", accessibilitySupport: "auto", renderFinalNewline: "on", occurrencesHighlight: "singleFile", selectionHighlight: true, matchBrackets: "always", multiCursorModifier: "alt", multiCursorMergeOverlapping: true, columnSelection, renderWhitespace, cursorStyle: overtypeMode ? "block" : "line", tabSize, insertSpaces }} />
               <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
             </div>
           </div>
