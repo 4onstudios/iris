@@ -15,6 +15,7 @@ import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem } from "../library/tauri";
+import { uiZoomLevelToScale } from "../library/appZoom";
 import { Folder, Warning, Zap, Edit } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
@@ -101,15 +102,13 @@ const getTerminalFontFamily = () => {
   );
 };
 
-const getTerminalFontSize = () => {
-  const rootStyles = window.getComputedStyle(document.documentElement);
-  const rawFontSize = rootStyles.getPropertyValue("--app-chat-terminal-font-size").trim();
-  const parsedFontSize = Number.parseFloat(rawFontSize);
-  return Number.isFinite(parsedFontSize) ? parsedFontSize : 11;
+const getTerminalFontSize = (uiZoom = 0) => {
+  const fontSize = Math.round(10 * uiZoomLevelToScale(uiZoom));
+  return Number.isFinite(fontSize) ? fontSize : 10;
 };
 
 const TerminalPanel = forwardRef<any, any>(
-  ({ isOpen = false, onClose = undefined, onToggle = undefined }, ref) => {
+  ({ isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }, ref) => {
   const { mode: themeMode } = useTheme();
   const [history, setHistory] = useState([]);
   const [currentInput, setCurrentInput] = useState("");
@@ -142,9 +141,9 @@ const TerminalPanel = forwardRef<any, any>(
     }
 
     xtermRef.current.options.fontFamily = getTerminalFontFamily();
-    xtermRef.current.options.fontSize = getTerminalFontSize();
+    xtermRef.current.options.fontSize = getTerminalFontSize(uiZoom);
     fitAddonRef.current?.fit();
-  }, []);
+  }, [uiZoom]);
 
   // Dismiss security warning helper
   const dismissSecurityWarning = useCallback(() => {
@@ -898,6 +897,11 @@ const TerminalPanel = forwardRef<any, any>(
       observer.disconnect();
     };
   }, [applyTerminalTypography]);
+
+  // Apply terminal typography when UI zoom changes
+  useEffect(() => {
+    applyTerminalTypography();
+  }, [uiZoom, applyTerminalTypography]);
 
   const executeCommand = (command) => {
     if (!command.trim()) return;

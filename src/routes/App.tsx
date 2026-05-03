@@ -3641,15 +3641,13 @@ const App = (props: any) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
       if (isModifierPressed) {
-        // Zoom in:  Cmd/Ctrl + Shift + = (produces "+")
+        // Zoom in:  Cmd/Ctrl + = or Cmd/Ctrl + + (Shift+=), matching VS Code
         const isZoomInShortcut =
-          (e.shiftKey &&
-            (e.key === "+" || e.key === "=" || e.code === "Equal")) ||
+          (e.key === "+" || e.key === "=" || e.code === "Equal") ||
           e.code === "NumpadAdd";
-        // Zoom out: Cmd/Ctrl + Shift + - (produces "_")
+        // Zoom out: Cmd/Ctrl + - or Cmd/Ctrl + _ (Shift+-), matching VS Code
         const isZoomOutShortcut =
-          (e.shiftKey &&
-            (e.key === "_" || e.key === "-" || e.code === "Minus")) ||
+          (e.key === "-" || e.key === "_" || e.code === "Minus") ||
           e.code === "NumpadSubtract";
         // Reset:    Cmd/Ctrl + 0
         const isZoomResetShortcut =
@@ -3758,8 +3756,8 @@ const App = (props: any) => {
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [
     isSettingsOpen,
     isSplitView,
@@ -4008,6 +4006,7 @@ const App = (props: any) => {
                         currentDiffData={currentDiffData}
                         onViewDiff={viewCurrentDiff}
                         activeHunkId={activeDiffHunkIds[currentFile?.path]}
+                        editorZoom={editorZoom}
                         onActiveDiffChange={(hunkId) =>
                           handleSetActiveDiffHunk(currentFile?.path, hunkId)
                         }
@@ -4103,6 +4102,7 @@ const App = (props: any) => {
                           currentDiffData={null}
                           onViewDiff={() => {}}
                           activeHunkId={undefined}
+                          editorZoom={editorZoom}
                           onActiveDiffChange={() => {}}
                           previewRevealState={{}}
                           onRevealPreviewContext={() => {}}
@@ -4153,6 +4153,7 @@ const App = (props: any) => {
                         isOpen={isTerminalOpen}
                         onClose={() => setIsTerminalOpen(false)}
                         onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                        uiZoom={uiZoom}
                       />
                     </Suspense>
                   </div>

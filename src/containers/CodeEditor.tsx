@@ -13,6 +13,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
+import { editorZoomLevelToScale } from "../library/appZoom";
 import { CheckMark } from "../components/icons";
 
 type LanguageOption = {
@@ -70,6 +71,7 @@ type CodeEditorProps = {
   previewRevealState?: Record<string, unknown>;
   // eslint-disable-next-line no-unused-vars
   onRevealPreviewContext?: (blockId: string, direction: RevealDirection) => void;
+  editorZoom?: number;
 };
 
 const SEARCH_HIGHLIGHT_DURATION =
@@ -256,7 +258,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {} }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -479,6 +481,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => { editorRef.current?.updateOptions({ renderWhitespace }); }, [renderWhitespace]);
   useEffect(() => { editorRef.current?.updateOptions({ columnSelection }); }, [columnSelection]);
   useEffect(() => { editorRef.current?.updateOptions({ cursorStyle: overtypeMode ? "block" : "line" }); }, [overtypeMode]);
+  useEffect(() => {
+    if (editorZoom === undefined) return;
+    const fontSize = Math.round(11 * editorZoomLevelToScale(editorZoom));
+    editorRef.current?.updateOptions({ fontSize });
+  }, [editorZoom]);
   useEffect(() => {
     const model = editorRef.current?.getModel();
     if (model) model.updateOptions({ tabSize, insertSpaces });
