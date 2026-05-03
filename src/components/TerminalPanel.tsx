@@ -898,11 +898,6 @@ const TerminalPanel = forwardRef<any, any>(
     };
   }, [applyTerminalTypography]);
 
-  // Apply terminal typography when UI zoom changes
-  useEffect(() => {
-    applyTerminalTypography();
-  }, [uiZoom, applyTerminalTypography]);
-
   const executeCommand = (command) => {
     if (!command.trim()) return;
 

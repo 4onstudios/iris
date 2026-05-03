@@ -21,6 +21,30 @@ export const APP_EDITOR_ZOOM_CONFIG = {
   defaultValue: 0,
 };
 
+type ZoomShortcutKeyboardEvent = {
+  key?: string;
+  code?: string;
+  shiftKey?: boolean;
+};
+
+export const isZoomInShortcut = (event: ZoomShortcutKeyboardEvent) =>
+  event.key === "+" ||
+  event.key === "=" ||
+  event.code === "Equal" ||
+  event.code === "NumpadAdd";
+
+export const isZoomOutShortcut = (event: ZoomShortcutKeyboardEvent) =>
+  event.key === "-" ||
+  event.key === "_" ||
+  event.code === "Minus" ||
+  event.code === "NumpadSubtract";
+
+export const isZoomResetShortcut = (event: ZoomShortcutKeyboardEvent) =>
+  !event.shiftKey &&
+  (event.key === "0" ||
+    event.code === "Digit0" ||
+    event.code === "Numpad0");
+
 export const uiZoomLevelToScale = (value) =>
   Number((1.2 ** clampUiZoomLevel(value)).toFixed(4));
 

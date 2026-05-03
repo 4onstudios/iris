@@ -72,6 +72,9 @@ import {
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
+  isZoomInShortcut,
+  isZoomOutShortcut,
+  isZoomResetShortcut,
   stepEditorZoomLevel,
   stepUiZoomLevel,
   uiZoomLevelToScale,
@@ -3641,22 +3644,9 @@ const App = (props: any) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
       if (isModifierPressed) {
-        // Zoom in:  Cmd/Ctrl + = or Cmd/Ctrl + + (Shift+=), matching VS Code
-        const isZoomInShortcut =
-          (e.key === "+" || e.key === "=" || e.code === "Equal") ||
-          e.code === "NumpadAdd";
-        // Zoom out: Cmd/Ctrl + - or Cmd/Ctrl + _ (Shift+-), matching VS Code
-        const isZoomOutShortcut =
-          (e.key === "-" || e.key === "_" || e.code === "Minus") ||
-          e.code === "NumpadSubtract";
-        // Reset:    Cmd/Ctrl + 0
-        const isZoomResetShortcut =
-          !e.shiftKey &&
-          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
-
         const isEditorOnlyZoom = e.altKey;
 
-        if (isZoomInShortcut) {
+        if (isZoomInShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom((prev) =>
@@ -3673,7 +3663,7 @@ const App = (props: any) => {
           return;
         }
 
-        if (isZoomOutShortcut) {
+        if (isZoomOutShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom((prev) =>
@@ -3690,7 +3680,7 @@ const App = (props: any) => {
           return;
         }
 
-        if (isZoomResetShortcut) {
+        if (isZoomResetShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
