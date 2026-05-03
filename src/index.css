@@ -18,7 +18,8 @@
   --app-tab-badge-font-size: var(--app-chat-font-size);
   --app-sidebar-title-font-size: var(--app-ui-title-font-size);
   --app-chat-font-size: calc(10px * var(--app-ui-zoom));
-  --app-chat-terminal-font-size: calc(10px * var(--app-ui-zoom));
+  --app-chat-terminal-font-size-base: 10;
+  --app-chat-terminal-font-size: calc(var(--app-chat-terminal-font-size-base) * 1px * var(--app-ui-zoom));
   --app-sidebar-font-size: var(--app-ui-body-font-size);
   --app-code-font-size-base: 11;
   --app-code-font-size: calc(var(--app-code-font-size-base) * 1px * var(--app-editor-zoom));

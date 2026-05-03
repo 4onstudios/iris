@@ -102,9 +102,22 @@ const getTerminalFontFamily = () => {
   );
 };
 
+const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
+
+const getTerminalFontSizeBasePx = () => {
+  const rootStyles = window.getComputedStyle(document.documentElement);
+  const rawValue = rootStyles
+    .getPropertyValue("--app-chat-terminal-font-size-base")
+    .trim();
+  const parsedValue = Number.parseFloat(rawValue);
+  return Number.isFinite(parsedValue) && parsedValue > 0
+    ? parsedValue
+    : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
+};
+
 const getTerminalFontSize = (uiZoom = 0) => {
-  const fontSize = Math.round(10 * uiZoomLevelToScale(uiZoom));
-  return Number.isFinite(fontSize) ? fontSize : 10;
+  const fontSize = Math.round(getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom));
+  return Number.isFinite(fontSize) ? fontSize : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
 };
 
 const TerminalPanel = forwardRef<any, any>(
@@ -675,7 +688,7 @@ const TerminalPanel = forwardRef<any, any>(
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: getTerminalFontSize(),
+      fontSize: getTerminalFontSize(uiZoom),
       fontFamily: getTerminalFontFamily(),
       theme: getXtermTheme(),
       allowProposedApi: true,
@@ -1206,3 +1219,4 @@ const TerminalPanel = forwardRef<any, any>(
 );
 
 export default TerminalPanel;
+export { getTerminalFontSize };
