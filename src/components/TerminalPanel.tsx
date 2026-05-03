@@ -103,9 +103,9 @@ const getTerminalFontFamily = () => {
 
 const getTerminalFontSize = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
-  const rawFontSize = rootStyles.getPropertyValue("--app-code-font-size").trim();
+  const rawFontSize = rootStyles.getPropertyValue("--app-chat-terminal-font-size").trim();
   const parsedFontSize = Number.parseFloat(rawFontSize);
-  return Number.isFinite(parsedFontSize) ? parsedFontSize : 14;
+  return Number.isFinite(parsedFontSize) ? parsedFontSize : 11;
 };
 
 const TerminalPanel = forwardRef<any, any>(
