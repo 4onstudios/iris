@@ -8,7 +8,7 @@ const normalizeError = (err: unknown): string => {
   ) {
     return (err as { message: string }).message;
   }
-  return String(err || "Unknown error");
+  return err == null ? "Unknown error" : String(err);
 };
 
 export const getWorkspaceBoundaryErrorMessage = (fileName: string): string => {
