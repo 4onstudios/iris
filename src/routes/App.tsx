@@ -72,6 +72,9 @@ import {
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
+  isZoomInShortcut,
+  isZoomOutShortcut,
+  isZoomResetShortcut,
   stepEditorZoomLevel,
   stepUiZoomLevel,
   uiZoomLevelToScale,
@@ -3641,24 +3644,9 @@ const App = (props: any) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
       if (isModifierPressed) {
-        // Zoom in:  Cmd/Ctrl + Shift + = (produces "+")
-        const isZoomInShortcut =
-          (e.shiftKey &&
-            (e.key === "+" || e.key === "=" || e.code === "Equal")) ||
-          e.code === "NumpadAdd";
-        // Zoom out: Cmd/Ctrl + Shift + - (produces "_")
-        const isZoomOutShortcut =
-          (e.shiftKey &&
-            (e.key === "_" || e.key === "-" || e.code === "Minus")) ||
-          e.code === "NumpadSubtract";
-        // Reset:    Cmd/Ctrl + 0
-        const isZoomResetShortcut =
-          !e.shiftKey &&
-          (e.key === "0" || e.code === "Digit0" || e.code === "Numpad0");
-
         const isEditorOnlyZoom = e.altKey;
 
-        if (isZoomInShortcut) {
+        if (isZoomInShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom((prev) =>
@@ -3675,7 +3663,7 @@ const App = (props: any) => {
           return;
         }
 
-        if (isZoomOutShortcut) {
+        if (isZoomOutShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom((prev) =>
@@ -3692,7 +3680,7 @@ const App = (props: any) => {
           return;
         }
 
-        if (isZoomResetShortcut) {
+        if (isZoomResetShortcut(e)) {
           e.preventDefault();
           if (isEditorOnlyZoom) {
             setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
@@ -3758,8 +3746,8 @@ const App = (props: any) => {
       }
     };
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, { capture: true });
+    return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
   }, [
     isSettingsOpen,
     isSplitView,
@@ -4008,6 +3996,7 @@ const App = (props: any) => {
                         currentDiffData={currentDiffData}
                         onViewDiff={viewCurrentDiff}
                         activeHunkId={activeDiffHunkIds[currentFile?.path]}
+                        editorZoom={editorZoom}
                         onActiveDiffChange={(hunkId) =>
                           handleSetActiveDiffHunk(currentFile?.path, hunkId)
                         }
@@ -4103,6 +4092,7 @@ const App = (props: any) => {
                           currentDiffData={null}
                           onViewDiff={() => {}}
                           activeHunkId={undefined}
+                          editorZoom={editorZoom}
                           onActiveDiffChange={() => {}}
                           previewRevealState={{}}
                           onRevealPreviewContext={() => {}}
@@ -4153,6 +4143,7 @@ const App = (props: any) => {
                         isOpen={isTerminalOpen}
                         onClose={() => setIsTerminalOpen(false)}
                         onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                        uiZoom={uiZoom}
                       />
                     </Suspense>
                   </div>

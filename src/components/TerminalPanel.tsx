@@ -15,6 +15,7 @@ import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem } from "../library/tauri";
+import { uiZoomLevelToScale } from "../library/appZoom";
 import { Folder, Warning, Zap, Edit } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
@@ -101,15 +102,26 @@ const getTerminalFontFamily = () => {
   );
 };
 
-const getTerminalFontSize = () => {
+const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
+
+const getTerminalFontSizeBasePx = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
-  const rawFontSize = rootStyles.getPropertyValue("--app-code-font-size").trim();
-  const parsedFontSize = Number.parseFloat(rawFontSize);
-  return Number.isFinite(parsedFontSize) ? parsedFontSize : 14;
+  const rawValue = rootStyles
+    .getPropertyValue("--app-chat-terminal-font-size-base")
+    .trim();
+  const parsedValue = Number.parseFloat(rawValue);
+  return Number.isFinite(parsedValue) && parsedValue > 0
+    ? parsedValue
+    : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
+};
+
+const getTerminalFontSize = (uiZoom = 0) => {
+  const fontSize = Math.round(getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom));
+  return Number.isFinite(fontSize) ? fontSize : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
 };
 
 const TerminalPanel = forwardRef<any, any>(
-  ({ isOpen = false, onClose = undefined, onToggle = undefined }, ref) => {
+  ({ isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }, ref) => {
   const { mode: themeMode } = useTheme();
   const [history, setHistory] = useState([]);
   const [currentInput, setCurrentInput] = useState("");
@@ -142,9 +154,9 @@ const TerminalPanel = forwardRef<any, any>(
     }
 
     xtermRef.current.options.fontFamily = getTerminalFontFamily();
-    xtermRef.current.options.fontSize = getTerminalFontSize();
+    xtermRef.current.options.fontSize = getTerminalFontSize(uiZoom);
     fitAddonRef.current?.fit();
-  }, []);
+  }, [uiZoom]);
 
   // Dismiss security warning helper
   const dismissSecurityWarning = useCallback(() => {
@@ -676,7 +688,7 @@ const TerminalPanel = forwardRef<any, any>(
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: getTerminalFontSize(),
+      fontSize: getTerminalFontSize(uiZoom),
       fontFamily: getTerminalFontFamily(),
       theme: getXtermTheme(),
       allowProposedApi: true,
@@ -1207,3 +1219,4 @@ const TerminalPanel = forwardRef<any, any>(
 );
 
 export default TerminalPanel;
+export { getTerminalFontSize };
