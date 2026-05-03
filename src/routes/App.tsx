@@ -79,12 +79,17 @@ import {
   stepUiZoomLevel,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import {
+  getWorkspaceSummaryFromRoot,
+  shouldShowEmptyWorkspaceState,
+} from "../library/workspaceSummary";
 
 // @ts-ignore CSS handled by bundler
 import "../styles/App.css";
 // @ts-ignore CSS handled by bundler
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
+import { FolderOpen } from "../components/icons";
 
 // Create context for file operations
 export const FileContext = createContext<any>(null);
@@ -105,6 +110,11 @@ type AppTab = {
   handle?: any;
   [key: string]: any;
 };
+
+const getWorkspaceSummary = () =>
+  getWorkspaceSummaryFromRoot(
+    (window.workspaceStructure || window.tauriWorkspaceStructure) || null,
+  );
 
 type AppState = {
   language: {
@@ -255,6 +265,9 @@ const App = (props: any) => {
   const [activeDiffHunkIds, setActiveDiffHunkIds] = useState<
     Record<string, string | undefined>
   >({});
+  const [workspaceSummary, setWorkspaceSummary] = useState(() =>
+    getWorkspaceSummary(),
+  );
 
   // Track original file contents
   const [originalContents, setOriginalContents] = useState<Record<string, any>>(
@@ -405,6 +418,18 @@ const App = (props: any) => {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  useEffect(() => {
+    const refreshWorkspaceSummary = () => {
+      setWorkspaceSummary(getWorkspaceSummary());
+    };
+
+    refreshWorkspaceSummary();
+    window.addEventListener("workspaceChanged", refreshWorkspaceSummary);
+    return () => {
+      window.removeEventListener("workspaceChanged", refreshWorkspaceSummary);
+    };
+  }, []);
 
   useEffect(() => {
     const selectedPath =
@@ -3637,6 +3662,13 @@ const App = (props: any) => {
     isRateLimited,
   } = state;
 
+  const showEmptyWorkspaceState =
+    shouldShowEmptyWorkspaceState({
+      summary: workspaceSummary,
+      currentFile,
+      activeTab,
+    });
+
   // Keyboard shortcuts
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -3959,6 +3991,30 @@ const App = (props: any) => {
                       />
                     ) : currentFile && currentFile.isImage ? (
                       renderImagePreview(currentFile)
+                    ) : showEmptyWorkspaceState ? (
+                      <div className="workspace-empty-state" role="status" aria-live="polite">
+                        <div className="workspace-empty-logo" aria-hidden="true">
+                          <FolderOpen width={160} height={160} />
+                        </div>
+                        <div className="workspace-empty-hints">
+                          <div className="workspace-empty-title">Empty folder opened</div>
+                          <div className="workspace-empty-subtitle">Create your first file to start editing in Iris.</div>
+                          <div className="workspace-empty-shortcuts">
+                            <div className="workspace-empty-shortcut-row">
+                              <span>Open Chat</span>
+                              <span className="workspace-empty-kbd">Cmd/Ctrl+J</span>
+                            </div>
+                            <div className="workspace-empty-shortcut-row">
+                              <span>Quick Open</span>
+                              <span className="workspace-empty-kbd">Cmd/Ctrl+P</span>
+                            </div>
+                            <div className="workspace-empty-shortcut-row">
+                              <span>Toggle Terminal</span>
+                              <span className="workspace-empty-kbd">Cmd/Ctrl+`</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
                     ) : (
                       <CodeEditor
                         code={code}
