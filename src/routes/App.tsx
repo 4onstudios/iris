@@ -53,7 +53,11 @@ import {
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
-import { isImageFile } from "../library/fileTypes";
+import {
+  isBinaryPreviewFile,
+  isImageFile,
+  resolveFileViewerType,
+} from "../library/fileTypes";
 import { useKnowledgeGraph } from "../library/useKnowledgeGraph";
 import { globalOpenedDiffs } from "../containers/ChatMessage";
 import {
@@ -116,6 +120,24 @@ type AppState = {
   waitingForDiffResolution: boolean;
   isRateLimited: boolean;
 };
+const registerBlobUrl = (url: string) => {
+  if (!url) return;
+  if (!window.blobUrls) window.blobUrls = new Set();
+  window.blobUrls.add(url);
+};
+
+const revokeBlobUrl = (url: string | null | undefined) => {
+  const blobUrl = toBlobObjectUrl(url);
+  if (!blobUrl) return;
+
+  URL.revokeObjectURL(blobUrl);
+  if (window.blobUrls) {
+    window.blobUrls.delete(blobUrl);
+  }
+};
+
+const toBlobObjectUrl = (value: unknown): string | null =>
+  typeof value === "string" && value.startsWith("blob:") ? value : null;
 
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) {
@@ -860,10 +882,12 @@ const App = (props: any) => {
             try {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
+              const isBinaryPreview = isBinaryPreviewFile(tab.name);
+              const previewUrl = isBinaryPreview ? `file://${tab.path}` : null;
 
               let content;
-              if (isImageFile(tab.name)) {
-                content = null;
+              if (isBinaryPreview) {
+                content = "";
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -871,11 +895,11 @@ const App = (props: any) => {
                 content = await readTextFile(tab.path);
               }
 
-              restoredContents[tab.path] = content ?? "";
+              restoredContents[tab.path] = isBinaryPreview ? "" : (content ?? "");
               restoredHandles[tab.path] = handle;
 
               // Store original content for diff detection (VS Code style) - including empty files
-              if (content !== null && content !== undefined) {
+              if (!isBinaryPreview && content !== null && content !== undefined) {
                 restoredOriginals[tab.path] = {
                   content: content,
                   timestamp: Date.now(),
@@ -887,19 +911,28 @@ const App = (props: any) => {
                 );
               }
 
-              updatedTabs.push({ ...tab, handle });
+              const updatedTab = {
+                ...tab,
+                handle,
+                previewUrl,
+                blobUrl: null,
+                imageUrl: isImageFile(tab.name) ? previewUrl : null,
+                content: isBinaryPreview ? null : content,
+              };
+
+              updatedTabs.push(updatedTab);
 
               console.log("✅ Restored Tauri file:", tab.path);
 
               // If this is the active tab, set it in the editor
               if (tab.path === persistedData.activeTab) {
-                if (content !== null && content !== undefined) {
+                if (!isBinaryPreview && content !== null && content !== undefined) {
                   setState((prev) => ({
                     ...prev,
                     code: content.split("\n"),
                   }));
                 }
-                setCurrentFile({ ...tab, handle });
+                setCurrentFile(updatedTab);
                 setActiveTab(tab.path);
               }
             } catch (err) {
@@ -1009,6 +1042,7 @@ const App = (props: any) => {
         for (const tab of regularTabs) {
           try {
             let handle = savedHandles[tab.path];
+            const isBinaryPreview = isBinaryPreviewFile(tab.name);
 
             // If no saved handle, get it from directory (fallback)
             if (!handle) {
@@ -1047,18 +1081,23 @@ const App = (props: any) => {
             // Read file content (skip for images)
             const fileData = await handle.getFile();
             let content;
+            let previewUrl: string | null = null;
+            let blobUrl: string | null = null;
 
-            if (isImageFile(tab.name)) {
-              content = null; // Don't read images as text
+            if (isBinaryPreview) {
+              blobUrl = URL.createObjectURL(fileData);
+              registerBlobUrl(blobUrl);
+              previewUrl = blobUrl;
+              content = "";
             } else {
               content = await fileData.text();
             }
 
-            restoredContents[tab.path] = content ?? "";
+            restoredContents[tab.path] = isBinaryPreview ? "" : (content ?? "");
             restoredHandles[tab.path] = handle;
 
             // Store original content for diff detection (VS Code style) - including empty files
-            if (content !== null && content !== undefined) {
+            if (!isBinaryPreview && content !== null && content !== undefined) {
               restoredOriginals[tab.path] = {
                 content: content,
                 timestamp: Date.now(),
@@ -1070,19 +1109,28 @@ const App = (props: any) => {
               );
             }
 
-            updatedTabs.push({ ...tab, handle });
+            const updatedTab = {
+              ...tab,
+              handle,
+              previewUrl,
+              blobUrl,
+              imageUrl: isImageFile(tab.name) ? previewUrl : null,
+              content: isBinaryPreview ? null : content,
+            };
+
+            updatedTabs.push(updatedTab);
 
             console.log("Restored file:", tab.path);
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
-              if (content !== null && content !== undefined) {
+              if (!isBinaryPreview && content !== null && content !== undefined) {
                 setState((prev) => ({
                   ...prev,
                   code: content.split("\n"),
                 }));
               }
-              setCurrentFile({ ...tab, handle });
+              setCurrentFile(updatedTab);
               setActiveTab(tab.path);
             }
           } catch (err) {
@@ -1198,14 +1246,20 @@ const App = (props: any) => {
 
   const openFileInRightPane = async (file: any) => {
     const { name, path, content, handle } = file;
+    const fileType = getFileType(name);
+    const isCodeFile = fileType === "code";
 
     // Load content if not already cached
     let fileContent = fileContentsRef.current[path];
     if (fileContent === undefined) {
       if (handle?.isTauri) {
-        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-        fileContent = await readTextFile(handle.path);
-      } else if (content !== undefined) {
+        if (isCodeFile) {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          fileContent = await readTextFile(handle.path);
+        } else {
+          fileContent = "";
+        }
+      } else if (isCodeFile && content !== undefined) {
         fileContent = content;
       } else {
         fileContent = "";
@@ -1218,7 +1272,20 @@ const App = (props: any) => {
       }
     }
 
-    const tab = { name, path, handle };
+    const tab = {
+      ...file,
+      name,
+      path,
+      handle,
+      type: fileType,
+      content: isCodeFile ? fileContent : null,
+      previewUrl: isCodeFile ? file.previewUrl ?? null : (file.previewUrl ?? null),
+      blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(file.previewUrl),
+      imageUrl:
+        isCodeFile || !isImageFile(name)
+          ? file.imageUrl ?? null
+          : (file.imageUrl ?? file.previewUrl ?? null),
+    };
     const existing = rightPaneTabsRef.current.find((t) => t.path === path);
     if (!existing) {
       const newTabs = [...rightPaneTabsRef.current, tab];
@@ -1230,7 +1297,8 @@ const App = (props: any) => {
     setRightPaneCurrentFile(tab);
     const lang = detectLanguageFromFilename(name);
     setRightPaneState({
-      code: (fileContent || "").split("\n"),
+      code:
+        fileType === "code" ? (fileContent || "").split("\n") : [""],
       language: lang,
       diffs: [],
     });
@@ -1502,18 +1570,25 @@ const App = (props: any) => {
 
     // If file is already open, switch to it
     if (existingTab) {
+      const incomingBlobUrl =
+        toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(file.previewUrl);
+      const existingBlobUrl = toBlobObjectUrl(existingTab.blobUrl);
+
       // If tab exists but has no content (undefined/null, not empty string), reload it
       if (fileContents[path] === undefined && handle) {
         try {
-          let fileContent;
+          const fileType = getFileType(name);
+          const isCodeFile = fileType === "code";
+          let fileContent = "";
+          let previewUrl: string | null = null;
 
           // Tauri mode
           if (handle.isTauri) {
-            if (isImageFile(name)) {
-              fileContent = null; // Don't read images as text
-            } else {
+            if (isCodeFile) {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
+            } else {
+              previewUrl = `file://${handle.path}`;
             }
           } else {
             // Web mode
@@ -1532,8 +1607,14 @@ const App = (props: any) => {
 
             const fileData = await handle.getFile();
 
-            if (isImageFile(name)) {
-              fileContent = null; // Don't read images as text
+            if (!isCodeFile) {
+              if (incomingBlobUrl) {
+                previewUrl = incomingBlobUrl;
+              } else {
+                const blobUrl = URL.createObjectURL(fileData);
+                registerBlobUrl(blobUrl);
+                previewUrl = blobUrl;
+              }
             } else {
               fileContent = await fileData.text();
             }
@@ -1542,9 +1623,31 @@ const App = (props: any) => {
             await saveFileHandle(path, handle);
           }
 
+          // Build preview-URL patch so web blob URLs are always fresh on the tab.
+          const binaryUrlPatch =
+            !isCodeFile && previewUrl
+              ? {
+                  content: null,
+                  previewUrl,
+                  blobUrl: handle.isTauri ? null : previewUrl,
+                  imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
+                }
+              : {};
+
+          const nextBlobUrl =
+            !isCodeFile && !handle.isTauri ? toBlobObjectUrl(previewUrl) : null;
+
+          if (existingBlobUrl && existingBlobUrl !== nextBlobUrl) {
+            revokeBlobUrl(existingBlobUrl);
+          }
+
+          if ((isCodeFile || handle.isTauri) && incomingBlobUrl) {
+            revokeBlobUrl(incomingBlobUrl);
+          }
+
           // Update the tab with the handle
           const updatedTabs = openTabs.map((tab) =>
-            tab.path === path ? { ...tab, handle } : tab,
+            tab.path === path ? { ...tab, handle, ...binaryUrlPatch } : tab,
           );
           setOpenTabs(updatedTabs);
 
@@ -1552,11 +1655,11 @@ const App = (props: any) => {
 
           setFileContents((prev) => {
             console.log(`🔄 Reloading tab content for ${path}`);
-            return { ...prev, [path]: fileContent };
+            return { ...prev, [path]: isCodeFile ? fileContent : "" };
           });
 
           // Store original content (including empty files)
-          if (fileContent !== null && fileContent !== undefined) {
+          if (isCodeFile) {
             const newOriginal = {
               content: fileContent,
               timestamp: Date.now(),
@@ -1572,8 +1675,7 @@ const App = (props: any) => {
             };
           }
 
-          const fileType = getFileType(name);
-          const updatedTab = { ...existingTab, handle, type: fileType };
+          const updatedTab = { ...existingTab, handle, type: fileType, ...binaryUrlPatch };
 
           setCurrentFile(updatedTab);
           setActiveTab(path);
@@ -1585,7 +1687,7 @@ const App = (props: any) => {
             language: detectedLanguage,
           }));
 
-          if (fileContent !== null && fileContent !== undefined) {
+          if (isCodeFile) {
             setState((prevState) => ({
               ...prevState,
               code: fileContent.split("\n"),
@@ -1608,6 +1710,11 @@ const App = (props: any) => {
       console.log(`🔄 Switching to existing tab: ${path}`);
       console.log(`📝 Content exists for path: ${!!fileContents[path]}`);
 
+      // If caller supplied a fresh blob URL for an already-open tab, release it.
+      if (incomingBlobUrl && incomingBlobUrl !== existingTab.blobUrl) {
+        revokeBlobUrl(incomingBlobUrl);
+      }
+
       // CRITICAL DEBUG: Show what content is actually stored for this path
       if (fileContents[path]) {
         const storedContent = fileContents[path];
@@ -1626,7 +1733,12 @@ const App = (props: any) => {
         );
       }
 
-      setCurrentFile(existingTab);
+      const existingFileType = getFileType(name);
+      setCurrentFile(
+        existingFileType === "code"
+          ? existingTab
+          : { ...existingTab, content: null },
+      );
       setActiveTab(path);
 
       // Auto-detect language from filename
@@ -1658,25 +1770,35 @@ const App = (props: any) => {
 
     // Creating new tab
     const fileType = getFileType(name);
+    const isCodeFile = fileType === "code";
 
     // Use provided content or fetch it
-    let fileContent = content;
+    let fileContent = isCodeFile && typeof content === "string" ? content : "";
+    let previewUrl: string | null =
+      !isCodeFile && typeof file.previewUrl === "string"
+        ? file.previewUrl
+        : !isCodeFile && typeof content === "string"
+          ? content
+          : null;
 
-    if (!fileContent) {
+    if (!fileContent && isCodeFile) {
       if (handle && handle.isTauri) {
-        if (isImageFile(name)) {
-          fileContent = null; // Don't read images as text
-        } else {
-          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-          fileContent = await readTextFile(handle.path);
-        }
+        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+        fileContent = await readTextFile(handle.path);
       } else {
-        if (isImageFile(name)) {
-          fileContent = null; // Don't read images as text
-        } else {
-          fileContent = await fetchFileContent(path);
-        }
+        fileContent = await fetchFileContent(path);
       }
+    }
+
+    if (!isCodeFile && !previewUrl && handle?.isTauri) {
+      previewUrl = `file://${handle.path}`;
+    }
+
+    if (!isCodeFile && !previewUrl && handle && !handle.isTauri) {
+      const fileData = handle instanceof File ? handle : await handle.getFile();
+      const blobUrl = URL.createObjectURL(fileData);
+      registerBlobUrl(blobUrl);
+      previewUrl = blobUrl;
     }
 
     // Save file handle to IndexedDB for web persistence
@@ -1686,10 +1808,10 @@ const App = (props: any) => {
     }
 
     // Track file open event
-    trackFileOpen({ name, path, content: fileContent });
+    trackFileOpen({ name, path, content: isCodeFile ? fileContent : "" });
 
     // Store original content with timestamp (including empty files)
-    if (fileContent !== null && fileContent !== undefined) {
+    if (isCodeFile) {
       // Session-only diffs: Always use the current file content as the original baseline
       const newOriginal = {
         content: fileContent,
@@ -1723,8 +1845,23 @@ const App = (props: any) => {
         });
     }
 
-    // Add to open tabs
-    const newTab = { name, path, type: fileType, handle };
+    // Add to open tabs — spread all file fields so preview URLs (previewUrl,
+    // imageUrl, blobUrl, isImage, content) survive on the tab object and are
+    // available to CodeEditor via currentFile.
+    const newTab = {
+      ...file,
+      name,
+      path,
+      type: fileType,
+      handle,
+      content: isCodeFile ? fileContent : null,
+      previewUrl: previewUrl ?? file.previewUrl ?? null,
+      blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(previewUrl),
+      imageUrl:
+        isCodeFile || !isImageFile(name)
+          ? file.imageUrl ?? null
+          : (file.imageUrl ?? previewUrl ?? null),
+    };
 
     setOpenTabs([...openTabs, newTab]);
     setActiveTab(path);
@@ -1747,7 +1884,7 @@ const App = (props: any) => {
       return newContents;
     });
 
-    if (fileContent !== null && fileContent !== undefined) {
+    if (isCodeFile) {
       setState((prevState) => ({
         ...prevState,
         code: fileContent.split("\n"),
@@ -2271,21 +2408,7 @@ const App = (props: any) => {
   };
 
   const getFileType = (filename?: string) => {
-    if (!filename) return "code";
-
-    const extension = (filename.split(".").pop() || "").toLowerCase();
-
-    const imageExtensions = ["png", "jpg", "jpeg", "gif", "svg", "webp", "bmp"];
-    const videoExtensions = ["mp4", "webm", "ogg", "mov"];
-    const audioExtensions = ["mp3", "wav", "ogg", "aac"];
-    const pdfExtensions = ["pdf"];
-
-    if (imageExtensions.includes(extension)) return "image";
-    if (videoExtensions.includes(extension)) return "video";
-    if (audioExtensions.includes(extension)) return "audio";
-    if (pdfExtensions.includes(extension)) return "pdf";
-
-    return "code";
+    return resolveFileViewerType(filename);
   };
 
   // Render image preview for image files
@@ -2337,14 +2460,9 @@ const App = (props: any) => {
     const closingTab = openTabs.find((tab) => tab.path === path);
 
     // Revoke blob URL if it exists to prevent memory leaks
-    if (closingTab?.blobUrl) {
+    if (toBlobObjectUrl(closingTab?.blobUrl)) {
       console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
-      URL.revokeObjectURL(closingTab.blobUrl);
-
-      // Remove from tracking set
-      if (window.blobUrls) {
-        window.blobUrls.delete(closingTab.blobUrl);
-      }
+      revokeBlobUrl(closingTab.blobUrl);
     }
 
     // Clean up diff tabs data
@@ -2554,10 +2672,51 @@ const App = (props: any) => {
 
       // Auto-detect language from filename
       const detectedLanguage = detectLanguageFromFilename(tab.name);
+      const isBinaryPreview = isBinaryPreviewFile(tab.name);
+      const applyBinaryPreviewTabState = (
+        previewUrl: string,
+        handleOverride?: any,
+      ) => {
+        const effectiveHandle = handleOverride ?? tab.handle;
+        const updatedTab = {
+          ...tab,
+          ...(handleOverride ? { handle: handleOverride } : {}),
+          content: null,
+          previewUrl,
+          blobUrl: effectiveHandle?.isTauri ? null : toBlobObjectUrl(previewUrl),
+          imageUrl: isImageFile(tab.name) ? previewUrl : null,
+        };
+
+        setOpenTabs((prev) =>
+          prev.map((t) => (t.path === path ? updatedTab : t)),
+        );
+
+        setFileContents((prev) => {
+          if (!Object.prototype.hasOwnProperty.call(prev, path)) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[path];
+          fileContentsRef.current = next;
+          return next;
+        });
+
+        if (activeTabRef.current === path) {
+          setCurrentFile(updatedTab);
+          currentFileRef.current = updatedTab;
+          setState((prevState) => ({
+            ...prevState,
+            language: detectedLanguage,
+          }));
+        }
+      };
       console.log(`🔤 Detected language: ${detectedLanguage}`);
 
       // If we already have content, use it
-      if (fileContentsRef.current[path]) {
+      if (
+        !isBinaryPreview &&
+        Object.prototype.hasOwnProperty.call(fileContentsRef.current, path)
+      ) {
         console.log(`✅ Using cached content for: ${path}`);
         console.log(
           `📊 Content length: ${fileContentsRef.current[path].length} chars`,
@@ -2617,8 +2776,8 @@ const App = (props: any) => {
 
           // Handle Tauri files
           if (tab.handle.isTauri) {
-            if (isImageFile(tab.name)) {
-              content = null;
+            if (isBinaryPreview) {
+              content = `file://${tab.handle.path}`;
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               content = await readTextFile(tab.handle.path);
@@ -2634,23 +2793,35 @@ const App = (props: any) => {
 
             const fileData = await tab.handle.getFile();
 
-            if (isImageFile(tab.name)) {
-              content = null; // Don't read images as text
+            if (isBinaryPreview) {
+              const existingBlobUrl =
+                toBlobObjectUrl(tab.blobUrl) ?? toBlobObjectUrl(tab.previewUrl);
+              const blobUrl = URL.createObjectURL(fileData);
+              registerBlobUrl(blobUrl);
+              if (existingBlobUrl && existingBlobUrl !== blobUrl) {
+                revokeBlobUrl(existingBlobUrl);
+              }
+              content = blobUrl;
             } else {
               content = await fileData.text();
             }
           }
 
-          // Update file contents
-          setFileContents((prev) => ({
-            ...prev,
-            [path]: content,
-          }));
+          if (isBinaryPreview) {
+            const previewUrl = content as string;
+            applyBinaryPreviewTabState(previewUrl);
+          } else {
+            // Update file contents (text-only cache)
+            setFileContents((prev) => ({
+              ...prev,
+              [path]: content,
+            }));
+          }
 
           if (content !== null && content !== undefined) {
             // Only update editor if this path is still the current tab
             // Use activeTabRef to check the most current value
-            if (activeTabRef.current === path) {
+            if (!isBinaryPreview && activeTabRef.current === path) {
               // Set flag to prevent auto-save trigger from tab switch
               isSwitchingTabRef.current = true;
 
@@ -2677,8 +2848,8 @@ const App = (props: any) => {
               console.log("🔄 Attempting to re-read Tauri file...");
 
               let content;
-              if (isImageFile(tab.name)) {
-                content = null;
+              if (isBinaryPreview) {
+                content = `file://${path}`;
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -2688,23 +2859,30 @@ const App = (props: any) => {
 
               const handle = { path, isTauri: true };
 
-              // Update tab with handle
-              const updatedTabs = openTabs.map((t) =>
-                t.path === path ? { ...t, handle } : t,
-              );
-              setOpenTabs(updatedTabs);
               setFileHandles((prev) => ({ ...prev, [path]: handle }));
-              setFileContents((prev) => ({ ...prev, [path]: content }));
 
-              if (content && activeTabRef.current === path) {
-                // Set flag to prevent auto-save trigger from tab switch
-                isSwitchingTabRef.current = true;
+              if (isBinaryPreview) {
+                const previewUrl = content as string;
+                applyBinaryPreviewTabState(previewUrl, handle);
+              } else {
+                // Update tab with handle
+                const updatedTabs = openTabs.map((t) =>
+                  t.path === path ? { ...t, handle } : t,
+                );
+                setOpenTabs(updatedTabs);
 
-                setState((prevState) => ({
-                  ...prevState,
-                  language: detectedLanguage,
-                  code: content.split("\n"),
-                }));
+                setFileContents((prev) => ({ ...prev, [path]: content }));
+
+                if (content && activeTabRef.current === path) {
+                  // Set flag to prevent auto-save trigger from tab switch
+                  isSwitchingTabRef.current = true;
+
+                  setState((prevState) => ({
+                    ...prevState,
+                    language: detectedLanguage,
+                    code: content.split("\n"),
+                  }));
+                }
               }
 
               console.log("✅ Successfully re-read Tauri file!");
@@ -2738,34 +2916,47 @@ const App = (props: any) => {
                 const fileData = await fileHandle.getFile();
                 let content;
 
-                if (isImageFile(tab.name)) {
-                  content = null; // Don't read images as text
+                if (isBinaryPreview) {
+                  const existingBlobUrl =
+                    toBlobObjectUrl(tab.blobUrl) ?? toBlobObjectUrl(tab.previewUrl);
+                  const blobUrl = URL.createObjectURL(fileData);
+                  registerBlobUrl(blobUrl);
+                  if (existingBlobUrl && existingBlobUrl !== blobUrl) {
+                    revokeBlobUrl(existingBlobUrl);
+                  }
+                  content = blobUrl;
                 } else {
                   content = await fileData.text();
                 }
 
                 // Update tab with new handle
-                const updatedTabs = openTabs.map((t) =>
-                  t.path === path ? { ...t, handle: fileHandle } : t,
-                );
-                setOpenTabs(updatedTabs);
-
                 // Save handle
                 await saveFileHandle(path, fileHandle);
                 setFileHandles((prev) => ({ ...prev, [path]: fileHandle }));
 
-                // Set content
-                setFileContents((prev) => ({ ...prev, [path]: content ?? "" }));
+                if (isBinaryPreview) {
+                  const previewUrl = content as string;
+                  applyBinaryPreviewTabState(previewUrl, fileHandle);
+                } else {
+                  // Update tab with new handle
+                  const updatedTabs = openTabs.map((t) =>
+                    t.path === path ? { ...t, handle: fileHandle } : t,
+                  );
+                  setOpenTabs(updatedTabs);
 
-                if (content && activeTabRef.current === path) {
-                  // Set flag to prevent auto-save trigger from tab switch
-                  isSwitchingTabRef.current = true;
+                  // Set content
+                  setFileContents((prev) => ({ ...prev, [path]: content ?? "" }));
 
-                  setState((prevState) => ({
-                    ...prevState,
-                    language: detectedLanguage,
-                    code: content.split("\n"),
-                  }));
+                  if (content && activeTabRef.current === path) {
+                    // Set flag to prevent auto-save trigger from tab switch
+                    isSwitchingTabRef.current = true;
+
+                    setState((prevState) => ({
+                      ...prevState,
+                      language: detectedLanguage,
+                      code: content.split("\n"),
+                    }));
+                  }
                 }
 
                 console.log("✅ Successfully re-fetched and loaded file!");
@@ -3206,6 +3397,11 @@ const App = (props: any) => {
       return;
     }
 
+    if (currentFile.type && currentFile.type !== "code") {
+      alert("This file type is preview-only and cannot be saved from the code editor.");
+      return false;
+    }
+
     // CRITICAL: Verify activeTab matches BEFORE reading content
     // This prevents reading stale content if there's a race condition
     if (currentFile.path !== activeTabRef.current) {
@@ -3625,14 +3821,9 @@ const App = (props: any) => {
             closeAllTabs: () => {
               // Clean up all blob URLs before clearing tabs
               openTabs.forEach((tab) => {
-                if (tab.blobUrl) {
+                if (toBlobObjectUrl(tab.blobUrl)) {
                   console.log(`🧹 Revoking blob URL for ${tab.name}`);
-                  URL.revokeObjectURL(tab.blobUrl);
-
-                  // Remove from tracking set
-                  if (window.blobUrls) {
-                    window.blobUrls.delete(tab.blobUrl);
-                  }
+                  revokeBlobUrl(tab.blobUrl);
                 }
               });
 

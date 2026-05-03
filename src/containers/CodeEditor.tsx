@@ -115,26 +115,65 @@ const LANGUAGES: LanguageOption[] = [
   { label: "CSS", value: "css", compilerId: null, mode: null },
   { label: "JSON", value: "json", compilerId: null, mode: null },
   { label: "Markdown", value: "markdown", compilerId: null, mode: null },
+  { label: "Plain Text", value: "plaintext", compilerId: null, mode: null },
 ];
 
-const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
-  if (!filename) return LANGUAGES[0];
-  const extension = filename.split(".").pop()?.toLowerCase();
-  const extensionMap: Record<string, string> = {
-    py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
-  };
+// Precomputed lookups keep detectLanguageFromFilename fast without per-call scans.
+const LANGUAGE_BY_VALUE = new Map<string, LanguageOption>();
+for (const language of LANGUAGES) {
+  if (!LANGUAGE_BY_VALUE.has(language.value)) {
+    LANGUAGE_BY_VALUE.set(language.value, language);
+  }
+}
+const PLAINTEXT_LANGUAGE: LanguageOption =
+  LANGUAGE_BY_VALUE.get("plaintext") ??
+  { label: "Plain Text", value: "plaintext", compilerId: null, mode: null };
+const JSON_LANGUAGE: LanguageOption =
+  LANGUAGE_BY_VALUE.get("json") ?? LANGUAGES[0];
 
-  const detectedValue = extension ? extensionMap[extension] : undefined;
+const PLAINTEXT_FILENAMES = new Set([
+  ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore",
+  ".npmignore", ".eslintignore", ".prettierignore", ".stylelintignore",
+  ".env", ".env.local", ".env.development", ".env.production", ".env.test",
+  ".npmrc", ".yarnrc", ".nvmrc", ".node-version", ".editorconfig",
+  ".htaccess", "Makefile", "Dockerfile", "Procfile", "Vagrantfile",
+]);
+const JSON_FILENAMES = new Set([
+  ".eslintrc", ".prettierrc", ".stylelintrc", ".babelrc",
+  ".browserslistrc", ".huskyrc", ".lintstagedrc",
+]);
+const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
+  py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
+};
+
+const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
+  if (!filename) return PLAINTEXT_LANGUAGE;
+
+  const lastSlashIndex = filename.lastIndexOf("/");
+  const basename = lastSlashIndex >= 0 ? filename.slice(lastSlashIndex + 1) : filename;
+
+  if (PLAINTEXT_FILENAMES.has(basename)) {
+    return PLAINTEXT_LANGUAGE;
+  }
+  if (JSON_FILENAMES.has(basename)) {
+    return JSON_LANGUAGE;
+  }
+
+  const lastDotIndex = basename.lastIndexOf(".");
+  const extension =
+    lastDotIndex > 0 ? basename.slice(lastDotIndex + 1).toLowerCase() : undefined;
+
+  const detectedValue = extension ? EXTENSION_LANGUAGE_MAP[extension] : undefined;
   if (detectedValue) {
-    const language = LANGUAGES.find((lang) => lang.value === detectedValue);
+    const language = LANGUAGE_BY_VALUE.get(detectedValue);
     if (language) return language;
   }
 
-  if (["package.json", "tsconfig.json", ".eslintrc"].some((f) => filename.endsWith(f))) {
-    return LANGUAGES.find((lang) => lang.value === "json") || LANGUAGES[0];
+  if (["package.json", "tsconfig.json", ".eslintrc"].some((f) => basename === f)) {
+    return JSON_LANGUAGE;
   }
 
-  return LANGUAGES[0];
+  return PLAINTEXT_LANGUAGE;
 };
 
 export { detectLanguageFromFilename, LANGUAGES };
@@ -708,14 +747,24 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
+  const previewSrc =
+    currentFile?.content ||
+    currentFile?.previewUrl ||
+    currentFile?.imageUrl ||
+    currentFile?.blobUrl ||
+    currentFile?.path;
+
   if (currentFile?.type === "image") {
-    return <div className="file-viewer"><div className="image-viewer"><img src={currentFile.content || currentFile.path} alt={currentFile.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} /><div className="image-info"><p>{currentFile.name}</p><p>Image file</p></div></div></div>;
+    return <div className="file-viewer"><div className="image-viewer"><img src={previewSrc} alt={currentFile.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} /><div className="image-info"><p>{currentFile.name}</p><p>Image file</p></div></div></div>;
   }
   if (currentFile?.type === "video") {
-    return <div className="file-viewer"><div className="video-viewer"><video controls style={{ maxWidth: "100%", maxHeight: "100%" }}><source src={currentFile.content || currentFile.path} />Your browser does not support video playback.</video></div></div>;
+    return <div className="file-viewer"><div className="video-viewer"><video controls style={{ maxWidth: "100%", maxHeight: "100%" }}><source src={previewSrc} />Your browser does not support video playback.</video></div></div>;
+  }
+  if (currentFile?.type === "audio") {
+    return <div className="file-viewer"><div className="video-viewer"><audio controls style={{ width: "100%" }}><source src={previewSrc} />Your browser does not support audio playback.</audio></div></div>;
   }
   if (currentFile?.type === "pdf") {
-    return <div className="file-viewer"><iframe src={currentFile.content || currentFile.path} style={{ width: "100%", height: "100%", border: "none" }} title={currentFile.name} /></div>;
+    return <div className="file-viewer"><iframe src={previewSrc} style={{ width: "100%", height: "100%", border: "none" }} title={currentFile.name} /></div>;
   }
 
   return (

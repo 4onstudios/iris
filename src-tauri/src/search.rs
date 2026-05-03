@@ -7,6 +7,29 @@ use walkdir::WalkDir;
 // Maximum file size to read (10MB) - prevents memory exhaustion attacks
 const MAX_FILE_SIZE: u64 = 10 * 1024 * 1024;
 
+// Directory names excluded from recursive search traversal.
+// Keep dotfile support for files, but skip large/noisy directory trees.
+const EXCLUDED_SEARCH_DIRS: &[&str] = &[
+    "node_modules",
+    ".git",
+    ".idea",
+    ".vscode",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    "out",
+    "coverage",
+    ".cache",
+    "tmp",
+    "temp",
+    "logs",
+    ".expo",
+    "android",
+    "ios",
+];
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchMatch {
     #[serde(rename = "lineNumber")]
@@ -88,18 +111,11 @@ pub fn search_files(
         .into_iter()
         .filter_entry(|e| {
             let name = e.file_name().to_string_lossy();
-            // Skip hidden entries (starting with .)
-            if name.starts_with('.') {
-                return false;
-            }
             // Only apply directory exclusions to directories, not files
             if e.file_type().is_dir() {
-                return name != "node_modules"
-                    && name != "dist"
-                    && name != "build"
-                    && name != "out";
+                return !EXCLUDED_SEARCH_DIRS.iter().any(|dir| *dir == name);
             }
-            // Allow all non-hidden files to pass through
+            // Allow files (including dotfiles); only selected directory names are skipped.
             true
         })
         .filter_map(|e| e.ok())

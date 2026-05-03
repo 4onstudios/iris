@@ -46,9 +46,9 @@
 │   Native File System (Rust)    │      │    Browser File System API     │
 │                                │      │    + IndexedDB Caching         │
 │  • Direct file access          │      │                                │
-│  • No permissions needed       │      │  • Permission prompts          │
-│  • Fast operations             │      │  • Handle persistence          │
-│  • Absolute paths              │      │  • Web-based storage           │
+│  • Home-directory scope only   │      │  • Permission prompts          │
+│  • Dotfiles supported in $HOME │      │  • Handle persistence          │
+│  • Fast operations             │      │  • Web-based storage           │
 └────────────────────────────────┘      └────────────────────────────────┘
                 │                                        │
                 └────────────────┬───────────────────────┘
