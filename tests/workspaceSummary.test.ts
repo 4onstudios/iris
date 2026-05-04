@@ -1,4 +1,5 @@
 import {
+  collectWorkspaceFilePaths,
   countWorkspaceFiles,
   getWorkspaceSummaryFromRoot,
   shouldShowEmptyWorkspaceState,
@@ -57,5 +58,24 @@ describe("workspaceSummary", () => {
     });
 
     expect(show).toBe(false);
+  });
+
+  it("collects file paths from nested workspace tree", () => {
+    const paths = collectWorkspaceFilePaths({
+      type: "folder",
+      children: [
+        { type: "file", path: "/repo/README.md" },
+        {
+          type: "folder",
+          children: [{ type: "file", path: "/repo/src/index.ts" }],
+        },
+      ],
+    });
+
+    expect(paths).toEqual(new Set(["/repo/README.md", "/repo/src/index.ts"]));
+  });
+
+  it("returns empty set when root has no files", () => {
+    expect(collectWorkspaceFilePaths({ type: "folder", children: [] }).size).toBe(0);
   });
 });

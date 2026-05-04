@@ -78,6 +78,25 @@
     border-color: var(--color-text-secondary);
 }
 
+.chatbot-hide-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 4px;
+    border: 1px solid var(--color-border-light);
+    background: transparent;
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.chatbot-hide-button:hover {
+    background: var(--color-bg-secondary);
+    color: var(--color-text-primary);
+}
+
 .chatbot-header-text p {
     margin: 4px 0 0;
     font-size: 12px;

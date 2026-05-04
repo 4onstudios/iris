@@ -1,5 +1,6 @@
 export type WorkspaceNode = {
   type?: string;
+  path?: string;
   children?: WorkspaceNode[];
 };
 
@@ -24,6 +25,28 @@ export const getWorkspaceSummaryFromRoot = (
   hasRoot: Boolean(root),
   fileCount: countWorkspaceFiles(root),
 });
+
+export const collectWorkspaceFilePaths = (
+  root?: WorkspaceNode | null,
+): Set<string> => {
+  const paths = new Set<string>();
+
+  const walk = (node?: WorkspaceNode | null) => {
+    if (!node) return;
+
+    if (node.type === "file" && typeof node.path === "string" && node.path) {
+      paths.add(node.path);
+      return;
+    }
+
+    if (Array.isArray(node.children)) {
+      node.children.forEach(walk);
+    }
+  };
+
+  walk(root);
+  return paths;
+};
 
 export const shouldShowEmptyWorkspaceState = ({
   summary,

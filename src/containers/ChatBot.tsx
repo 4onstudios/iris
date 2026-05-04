@@ -57,6 +57,7 @@ type ChatBotProps = {
   isExpanded: boolean;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  onToggleVisibility?: () => void;
 };
 
 /**
@@ -306,7 +307,7 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   return rawResult;
 };
 
-const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps) => {
+const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onToggleVisibility }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
   // // Debug: Log whenever currentFile changes (dev only)
@@ -2632,6 +2633,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
               title="Clear conversation history"
             >
               Clear
+            </button>
+          )}
+          {onToggleVisibility && (
+            <button
+              className="chatbot-hide-button"
+              onClick={onToggleVisibility}
+              title="Hide chat panel"
+              aria-label="Hide chat panel"
+            >
+              <Close width={14} height={14} />
             </button>
           )}
         </div>
