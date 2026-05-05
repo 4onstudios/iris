@@ -24,6 +24,7 @@ import {
   loadAllFileHandles,
   saveFileHandle,
   loadDirectoryHandle,
+  clearOpenTabsState,
 } from "../library/fileSystemDB";
 import {
   saveFileWithFeedback,
@@ -374,6 +375,7 @@ const App = (props: any) => {
     rootPath: string | null;
     directoryHandle: FileSystemDirectoryHandle | null;
   }>({ rootPath: null, directoryHandle: null });
+  const workspaceChangeVersionRef = useRef(0);
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -470,6 +472,9 @@ const App = (props: any) => {
       };
 
       if (hasWorkspaceChanged) {
+        workspaceChangeVersionRef.current += 1;
+        setIsRestoringFiles(false);
+        clearOpenTabsState();
         cleanupBlobUrlsForTabs(openTabsRef.current, "workspace change");
         cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "workspace change");
         setOpenTabs([]);
@@ -967,11 +972,22 @@ const App = (props: any) => {
 
   /* Restore file handles and contents on mount */
   useEffect(() => {
+    let isRestoreCancelled = false;
+
     const restoreSession = async () => {
+      const restoreVersion = workspaceChangeVersionRef.current;
+      const shouldSkipRestore = () =>
+        isRestoreCancelled ||
+        restoreVersion !== workspaceChangeVersionRef.current;
+
       // Filter out diff tabs - they are session-only and shouldn't be restored
       const regularTabs = persistedData.openTabs.filter(
         (tab) => !tab.path?.startsWith("diff://"),
       );
+
+      if (shouldSkipRestore()) {
+        return;
+      }
 
       if (regularTabs.length === 0) {
         setIsRestoringFiles(false);
@@ -996,6 +1012,10 @@ const App = (props: any) => {
           const failedTabs: AppTab[] = [];
 
           for (const tab of regularTabs) {
+            if (shouldSkipRestore()) {
+              return;
+            }
+
             try {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
@@ -1043,6 +1063,10 @@ const App = (props: any) => {
 
               // If this is the active tab, set it in the editor
               if (tab.path === persistedData.activeTab) {
+                if (shouldSkipRestore()) {
+                  return;
+                }
+
                 if (!isBinaryPreview && content !== null && content !== undefined) {
                   setState((prev) => ({
                     ...prev,
@@ -1056,6 +1080,10 @@ const App = (props: any) => {
               console.error("❌ Error restoring Tauri file:", tab.path, err);
               failedTabs.push(tab);
             }
+          }
+
+          if (shouldSkipRestore()) {
+            return;
           }
 
           setFileContents(restoredContents);
@@ -1084,11 +1112,19 @@ const App = (props: any) => {
         // Web mode - existing logic
         let directoryHandle = await loadDirectoryHandle();
 
+        if (shouldSkipRestore()) {
+          return;
+        }
+
         // If no directory, wait a bit and retry (FileExplorer might be loading it)
         if (!directoryHandle) {
           console.log("⏳ Waiting for directory handle...");
           await new Promise((resolve) => setTimeout(resolve, 1000));
           directoryHandle = await loadDirectoryHandle();
+
+          if (shouldSkipRestore()) {
+            return;
+          }
         }
 
         if (!directoryHandle) {
@@ -1109,10 +1145,16 @@ const App = (props: any) => {
         let permission = await directoryHandle.queryPermission({
           mode: "readwrite",
         });
+        if (shouldSkipRestore()) {
+          return;
+        }
         if (permission !== "granted") {
           permission = await directoryHandle.requestPermission({
             mode: "readwrite",
           });
+          if (shouldSkipRestore()) {
+            return;
+          }
           if (permission !== "granted") {
             console.warn("Permission denied for directory");
             setOpenTabs(regularTabs);
@@ -1157,6 +1199,10 @@ const App = (props: any) => {
         };
 
         for (const tab of regularTabs) {
+          if (shouldSkipRestore()) {
+            return;
+          }
+
           try {
             let handle = savedHandles[tab.path];
             const isBinaryPreview = isBinaryPreviewFile(tab.name);
@@ -1171,6 +1217,9 @@ const App = (props: any) => {
               handle = await getFileHandleFromPath(directoryHandle, tab.path);
               // Save it for next time
               await saveFileHandle(tab.path, handle);
+              if (shouldSkipRestore()) {
+                return;
+              }
             }
 
             // Verify handle is still valid
@@ -1180,6 +1229,9 @@ const App = (props: any) => {
               console.log("⚠️ Handle invalid, re-fetching:", tab.path);
               handle = await getFileHandleFromPath(directoryHandle, tab.path);
               await saveFileHandle(tab.path, handle);
+              if (shouldSkipRestore()) {
+                return;
+              }
             }
 
             // Request permission
@@ -1188,6 +1240,9 @@ const App = (props: any) => {
               const newPermission = await handle.requestPermission({
                 mode: "read",
               });
+              if (shouldSkipRestore()) {
+                return;
+              }
               if (newPermission !== "granted") {
                 console.warn("Permission denied for:", tab.path);
                 failedTabs.push(tab);
@@ -1197,6 +1252,9 @@ const App = (props: any) => {
 
             // Read file content (skip for images)
             const fileData = await handle.getFile();
+            if (shouldSkipRestore()) {
+              return;
+            }
             let content;
             let previewUrl: string | null = null;
             let blobUrl: string | null = null;
@@ -1241,6 +1299,10 @@ const App = (props: any) => {
 
             // If this is the active tab, set it in the editor
             if (tab.path === persistedData.activeTab) {
+              if (shouldSkipRestore()) {
+                return;
+              }
+
               if (!isBinaryPreview && content !== null && content !== undefined) {
                 setState((prev) => ({
                   ...prev,
@@ -1254,6 +1316,10 @@ const App = (props: any) => {
             console.error("Error restoring file:", tab.path, err);
             failedTabs.push(tab);
           }
+        }
+
+        if (shouldSkipRestore()) {
+          return;
         }
 
         setFileContents(restoredContents);
@@ -1282,8 +1348,10 @@ const App = (props: any) => {
           console.error("Error stack:", err.stack);
         }
         // Still show tabs so user can manually reopen them (but only regular tabs, not diffs)
-        setOpenTabs(regularTabs);
-        setActiveTab(persistedData.activeTab);
+        if (!shouldSkipRestore()) {
+          setOpenTabs(regularTabs);
+          setActiveTab(persistedData.activeTab);
+        }
       } finally {
         console.log(
           "✅ Restoration complete, setting isRestoringFiles to false",
@@ -1294,7 +1362,10 @@ const App = (props: any) => {
 
     // Small delay to let FileExplorer restore the folder first
     const timer = setTimeout(restoreSession, 500);
-    return () => clearTimeout(timer);
+    return () => {
+      isRestoreCancelled = true;
+      clearTimeout(timer);
+    };
     // Intentionally run once on mount to restore persisted session state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
