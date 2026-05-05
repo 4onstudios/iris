@@ -80,7 +80,6 @@ import {
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import {
-  collectWorkspaceFilePaths,
   getWorkspaceSummaryFromRoot,
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
@@ -357,7 +356,10 @@ const App = (props: any) => {
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
   const diffResolutionInFlightRef = useRef<Record<string, boolean>>({}); // Prevent duplicate concurrent diff resolve/revert
   const fileWatcherIntervalRef = useRef<NodeJS.Timeout | null>(null); // File system watcher interval
-  const workspaceRootPathRef = useRef<string | null>(null);
+  const workspaceIdentityRef = useRef<{
+    rootPath: string | null;
+    directoryHandle: FileSystemDirectoryHandle | null;
+  }>({ rootPath: null, directoryHandle: null });
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -430,75 +432,25 @@ const App = (props: any) => {
         } | null;
       const summary = getWorkspaceSummary();
       setWorkspaceSummary(summary);
-      const workspaceFilePaths = collectWorkspaceFilePaths(root || null);
-
-      const isPathInWorkspace = (path?: string | null) => {
-        if (!path || path.startsWith("diff://")) {
-          return false;
-        }
-        return workspaceFilePaths.has(path);
-      };
-
-      const isTabInWorkspace = (tabPath?: string | null) => {
-        if (!tabPath) return false;
-        if (tabPath.startsWith("diff://")) {
-          const sourcePath = tabPath.replace(/^diff:\/\//, "");
-          return workspaceFilePaths.has(sourcePath);
-        }
-        return workspaceFilePaths.has(tabPath);
-      };
-
-      setOpenTabs((prevTabs) =>
-        prevTabs.filter((tab) => isTabInWorkspace(tab.path)),
-      );
-      setActiveTab((prevTab) =>
-        prevTab && isTabInWorkspace(prevTab) ? prevTab : null,
-      );
-      setCurrentFile((prevFile) =>
-        prevFile?.path && isPathInWorkspace(prevFile.path) ? prevFile : null,
-      );
-
-      setRightPaneTabs((prevTabs) =>
-        prevTabs.filter((tab) => isTabInWorkspace(tab.path)),
-      );
-      setRightPaneActiveTab((prevTab) =>
-        prevTab && isTabInWorkspace(prevTab) ? prevTab : null,
-      );
-      setRightPaneCurrentFile((prevFile) =>
-        prevFile?.path && isPathInWorkspace(prevFile.path) ? prevFile : null,
-      );
-
-      setFileContents((prevContents) => {
-        const nextContents: Record<string, string> = {};
-        Object.entries(prevContents).forEach(([filePath, content]) => {
-          if (workspaceFilePaths.has(filePath)) {
-            nextContents[filePath] = content;
-          }
-        });
-        return nextContents;
-      });
-
-      setOriginalContents((prevContents) => {
-        const nextContents: Record<string, any> = {};
-        Object.entries(prevContents).forEach(([filePath, content]) => {
-          if (workspaceFilePaths.has(filePath)) {
-            nextContents[filePath] = content;
-          }
-        });
-        return nextContents;
-      });
 
       const nextWorkspaceRoot =
         root && typeof root.path === "string" ? root.path : null;
-      const previousWorkspaceRoot = workspaceRootPathRef.current;
+      const nextDirectoryHandle =
+        (window.directoryHandle as FileSystemDirectoryHandle | undefined) ||
+        null;
+      const previousIdentity = workspaceIdentityRef.current;
       const hasWorkspaceChanged =
-        previousWorkspaceRoot !== null &&
-        nextWorkspaceRoot !== null &&
-        previousWorkspaceRoot !== nextWorkspaceRoot;
+        (previousIdentity.rootPath !== null &&
+          nextWorkspaceRoot !== null &&
+          previousIdentity.rootPath !== nextWorkspaceRoot) ||
+        (previousIdentity.directoryHandle !== null &&
+          nextDirectoryHandle !== null &&
+          previousIdentity.directoryHandle !== nextDirectoryHandle);
 
-      if (nextWorkspaceRoot !== null) {
-        workspaceRootPathRef.current = nextWorkspaceRoot;
-      }
+      workspaceIdentityRef.current = {
+        rootPath: nextWorkspaceRoot,
+        directoryHandle: nextDirectoryHandle,
+      };
 
       if (hasWorkspaceChanged) {
         setOpenTabs([]);
@@ -521,7 +473,10 @@ const App = (props: any) => {
       // Default chat behavior per workspace: hide only when opening an empty folder.
       // Keep manual toggles intact unless this is the first/root-switch workspace load.
       const isNewWorkspaceContext =
-        nextWorkspaceRoot !== null && previousWorkspaceRoot !== nextWorkspaceRoot;
+        (nextWorkspaceRoot !== null &&
+          previousIdentity.rootPath !== nextWorkspaceRoot) ||
+        (nextDirectoryHandle !== null &&
+          previousIdentity.directoryHandle !== nextDirectoryHandle);
       if (isNewWorkspaceContext) {
         setIsChatBotVisible(!summary.isDefinitelyEmpty);
       }
