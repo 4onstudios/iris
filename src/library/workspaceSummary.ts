@@ -7,6 +7,7 @@ export type WorkspaceNode = {
 export type WorkspaceSummary = {
   hasRoot: boolean;
   fileCount: number;
+  isDefinitelyEmpty: boolean;
 };
 
 export const countWorkspaceFiles = (node?: WorkspaceNode | null): number => {
@@ -24,6 +25,7 @@ export const getWorkspaceSummaryFromRoot = (
 ): WorkspaceSummary => ({
   hasRoot: Boolean(root),
   fileCount: countWorkspaceFiles(root),
+  isDefinitelyEmpty: Boolean(root) && Array.isArray(root.children) && root.children.length === 0,
 });
 
 export const collectWorkspaceFilePaths = (
@@ -57,4 +59,4 @@ export const shouldShowEmptyWorkspaceState = ({
   currentFile?: unknown;
   activeTab?: string | null;
 }): boolean =>
-  summary.hasRoot && summary.fileCount === 0 && !currentFile && !activeTab;
+  summary.hasRoot && summary.isDefinitelyEmpty && !currentFile && !activeTab;

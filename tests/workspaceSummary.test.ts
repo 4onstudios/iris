@@ -6,6 +6,22 @@ import {
 } from "../src/library/workspaceSummary";
 
 describe("workspaceSummary", () => {
+  it("returns hasRoot false for undefined root", () => {
+    expect(getWorkspaceSummaryFromRoot(undefined)).toEqual({
+      hasRoot: false,
+      fileCount: 0,
+      isDefinitelyEmpty: false,
+    });
+  });
+
+  it("returns hasRoot false for null root", () => {
+    expect(getWorkspaceSummaryFromRoot(null)).toEqual({
+      hasRoot: false,
+      fileCount: 0,
+      isDefinitelyEmpty: false,
+    });
+  });
+
   it("counts files recursively in workspace tree", () => {
     const root = {
       type: "folder",
@@ -27,12 +43,16 @@ describe("workspaceSummary", () => {
       children: [],
     });
 
-    expect(summary).toEqual({ hasRoot: true, fileCount: 0 });
+    expect(summary).toEqual({
+      hasRoot: true,
+      fileCount: 0,
+      isDefinitelyEmpty: true,
+    });
   });
 
   it("shows empty workspace state when root exists, no files, and no active tab/file", () => {
     const show = shouldShowEmptyWorkspaceState({
-      summary: { hasRoot: true, fileCount: 0 },
+      summary: { hasRoot: true, fileCount: 0, isDefinitelyEmpty: true },
       currentFile: null,
       activeTab: null,
     });
@@ -42,7 +62,7 @@ describe("workspaceSummary", () => {
 
   it("does not show empty workspace state when a file is active", () => {
     const show = shouldShowEmptyWorkspaceState({
-      summary: { hasRoot: true, fileCount: 0 },
+      summary: { hasRoot: true, fileCount: 0, isDefinitelyEmpty: true },
       currentFile: { path: "README.md" },
       activeTab: "README.md",
     });
@@ -52,7 +72,7 @@ describe("workspaceSummary", () => {
 
   it("does not show empty workspace state when workspace has files", () => {
     const show = shouldShowEmptyWorkspaceState({
-      summary: { hasRoot: true, fileCount: 2 },
+      summary: { hasRoot: true, fileCount: 2, isDefinitelyEmpty: false },
       currentFile: null,
       activeTab: null,
     });
@@ -77,5 +97,44 @@ describe("workspaceSummary", () => {
 
   it("returns empty set when root has no files", () => {
     expect(collectWorkspaceFilePaths({ type: "folder", children: [] }).size).toBe(0);
+  });
+
+  it("does not mark workspace as definitely empty when only lazy/unknown folder nodes exist", () => {
+    const summary = getWorkspaceSummaryFromRoot({
+      type: "folder",
+      children: [{ type: "folder", children: [] }],
+    });
+
+    expect(summary.fileCount).toBe(0);
+    expect(summary.isDefinitelyEmpty).toBe(false);
+
+    const show = shouldShowEmptyWorkspaceState({
+      summary,
+      currentFile: null,
+      activeTab: null,
+    });
+
+    expect(show).toBe(false);
+  });
+
+  it("does not show empty workspace state for folder-only partially scanned trees", () => {
+    const summary = getWorkspaceSummaryFromRoot({
+      type: "folder",
+      children: [
+        { type: "folder", children: [] },
+        { type: "folder", children: [] },
+      ],
+    });
+
+    expect(summary.fileCount).toBe(0);
+    expect(summary.isDefinitelyEmpty).toBe(false);
+
+    expect(
+      shouldShowEmptyWorkspaceState({
+        summary,
+        currentFile: null,
+        activeTab: null,
+      }),
+    ).toBe(false);
   });
 });

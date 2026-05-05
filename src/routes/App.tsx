@@ -523,7 +523,7 @@ const App = (props: any) => {
       const isNewWorkspaceContext =
         nextWorkspaceRoot !== null && previousWorkspaceRoot !== nextWorkspaceRoot;
       if (isNewWorkspaceContext) {
-        setIsChatBotVisible(summary.fileCount > 0);
+        setIsChatBotVisible(!summary.isDefinitelyEmpty);
       }
     };
 
@@ -4320,7 +4320,7 @@ const App = (props: any) => {
                   >
                     <ChatBot
                       isExpanded={isChatBotVisible}
-                      onToggleVisibility={() => setIsChatBotVisible(false)}
+                      onHide={() => setIsChatBotVisible(false)}
                       terminalRef={terminalRef}
                       onOpenTerminal={() => {
                         console.log(
