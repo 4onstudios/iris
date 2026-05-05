@@ -457,12 +457,26 @@ const App = (props: any) => {
         setActiveTab(null);
         setCurrentFile(null);
         setFileContents({});
+        setFileHandles({});
         setOriginalContents({});
         setRightPaneTabs([]);
         setRightPaneActiveTab(null);
         setRightPaneCurrentFile(null);
+        setRightPaneState({
+          language: DEFAULT_LANGUAGE,
+          code: [""],
+          diffs: [],
+        });
         setDiffTabs({});
+        setDiffStatus({});
+        setDiffRevealState({});
+        setActiveDiffHunkIds({});
         setCurrentDiffData(null);
+        setPendingFileLoadedPath(null);
+        globalOpenedDiffs.clear();
+        diffSessionVersionRef.current = {};
+        savingInProgressRef.current = {};
+        diffResolutionInFlightRef.current = {};
         setState((prevState) => ({
           ...prevState,
           code: ["# Paste your code here"],
