@@ -439,13 +439,12 @@ const App = (props: any) => {
         (window.directoryHandle as FileSystemDirectoryHandle | undefined) ||
         null;
       const previousIdentity = workspaceIdentityRef.current;
+      const hasRootPathIdentityChanged =
+        previousIdentity.rootPath !== nextWorkspaceRoot;
+      const hasDirectoryHandleIdentityChanged =
+        previousIdentity.directoryHandle !== nextDirectoryHandle;
       const hasWorkspaceChanged =
-        (previousIdentity.rootPath !== null &&
-          nextWorkspaceRoot !== null &&
-          previousIdentity.rootPath !== nextWorkspaceRoot) ||
-        (previousIdentity.directoryHandle !== null &&
-          nextDirectoryHandle !== null &&
-          previousIdentity.directoryHandle !== nextDirectoryHandle);
+        hasRootPathIdentityChanged || hasDirectoryHandleIdentityChanged;
 
       workspaceIdentityRef.current = {
         rootPath: nextWorkspaceRoot,
@@ -487,10 +486,8 @@ const App = (props: any) => {
       // Default chat behavior per workspace: hide only when opening an empty folder.
       // Keep manual toggles intact unless this is the first/root-switch workspace load.
       const isNewWorkspaceContext =
-        (nextWorkspaceRoot !== null &&
-          previousIdentity.rootPath !== nextWorkspaceRoot) ||
-        (nextDirectoryHandle !== null &&
-          previousIdentity.directoryHandle !== nextDirectoryHandle);
+        (nextWorkspaceRoot !== null && hasRootPathIdentityChanged) ||
+        (nextDirectoryHandle !== null && hasDirectoryHandleIdentityChanged);
       if (isNewWorkspaceContext) {
         setIsChatBotVisible(!summary.isDefinitelyEmpty);
       }
