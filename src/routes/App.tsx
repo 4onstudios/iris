@@ -149,6 +149,19 @@ const revokeBlobUrl = (url: string | null | undefined) => {
   }
 };
 
+const cleanupBlobUrlsForTabs = (tabs: AppTab[], source: string) => {
+  tabs.forEach((tab) => {
+    if (!toBlobObjectUrl(tab.blobUrl)) {
+      return;
+    }
+
+    console.log(
+      `🧹 Revoking blob URL for ${tab.name || tab.path} (${source})`,
+    );
+    revokeBlobUrl(tab.blobUrl);
+  });
+};
+
 const toBlobObjectUrl = (value: unknown): string | null =>
   typeof value === "string" && value.startsWith("blob:") ? value : null;
 
@@ -351,6 +364,7 @@ const App = (props: any) => {
   const fileContentsRef = useRef<Record<string, string>>(fileContents);
   const originalContentsRef = useRef<Record<string, any>>(originalContents);
   const currentFileRef = useRef<any>(currentFile);
+  const openTabsRef = useRef<AppTab[]>(openTabs);
   const activeTabRef = useRef<string | null>(activeTab);
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
@@ -369,6 +383,10 @@ const App = (props: any) => {
   useEffect(() => {
     originalContentsRef.current = originalContents;
   }, [originalContents]);
+
+  useEffect(() => {
+    openTabsRef.current = openTabs;
+  }, [openTabs]);
 
   // Keep split view refs in sync
   useEffect(() => {
@@ -452,6 +470,8 @@ const App = (props: any) => {
       };
 
       if (hasWorkspaceChanged) {
+        cleanupBlobUrlsForTabs(openTabsRef.current, "workspace change");
+        cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "workspace change");
         setOpenTabs([]);
         setActiveTab(null);
         setCurrentFile(null);
@@ -3908,13 +3928,7 @@ const App = (props: any) => {
             currentFile,
             saveCurrentFile,
             closeAllTabs: () => {
-              // Clean up all blob URLs before clearing tabs
-              openTabs.forEach((tab) => {
-                if (toBlobObjectUrl(tab.blobUrl)) {
-                  console.log(`🧹 Revoking blob URL for ${tab.name}`);
-                  revokeBlobUrl(tab.blobUrl);
-                }
-              });
+              cleanupBlobUrlsForTabs(openTabs, "closeAllTabs");
 
               setOpenTabs([]);
               setActiveTab(null);
