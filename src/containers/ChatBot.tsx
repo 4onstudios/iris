@@ -57,6 +57,7 @@ type ChatBotProps = {
   isExpanded: boolean;
   terminalRef?: any;
   onOpenTerminal?: () => void;
+  onHide?: () => void;
 };
 
 /**
@@ -306,7 +307,7 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   return rawResult;
 };
 
-const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps) => {
+const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
 
   // // Debug: Log whenever currentFile changes (dev only)
@@ -2625,15 +2626,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal }: ChatBotProps
             <h3>Agent Chat</h3>
             <p>Focused edits and codebase work from the chat pane.</p>
           </div>
-          {messages.length > 0 && (
-            <button
-              className="clear-chat-button"
-              onClick={onClearChat}
-              title="Clear conversation history"
-            >
-              Clear
-            </button>
-          )}
+          <div className="chatbot-header-actions">
+            {messages.length > 0 && (
+              <button
+                className="clear-chat-button"
+                onClick={onClearChat}
+                title="Clear conversation history"
+              >
+                Clear
+              </button>
+            )}
+            {onHide && (
+              <button
+                className="chatbot-hide-button"
+                onClick={onHide}
+                title="Hide chat panel"
+                aria-label="Hide chat panel"
+              >
+                <Close width={14} height={14} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

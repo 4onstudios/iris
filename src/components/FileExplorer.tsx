@@ -1032,6 +1032,13 @@ const FileExplorer = () => {
     window.workspaceStructure = rootStructure;
     window.directoryHandle = dirHandle;
 
+    // Keep App-level workspace state in sync for web mode (same as Tauri flow).
+    window.dispatchEvent(
+      new CustomEvent("workspaceChanged", {
+        detail: { path: rootStructure.path },
+      }),
+    );
+
     setFileStructure(rootStructure);
     // Merge saved expanded folders with root
     const savedSet = loadExpandedFoldersFromStorage();

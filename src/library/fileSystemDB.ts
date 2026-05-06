@@ -208,6 +208,11 @@ export const loadOpenTabs = (): OpenTabsState => {
   };
 };
 
+export const clearOpenTabsState = () => {
+  localStorage.removeItem("openTabs");
+  localStorage.removeItem("activeTab");
+};
+
 // Clear only file handles (keep directory)
 export const clearFileHandles = async () => {
   try {
