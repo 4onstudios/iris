@@ -9,6 +9,7 @@ import {
   getStoredEditorTheme,
   normalizeEditorTheme,
 } from "../library/editorTheme";
+import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
@@ -81,14 +82,17 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const MONACO_THEME_IDS = {
-  irisDark: "iris-dark",
-  irisLight: "iris-light",
-  oneDark: "one-dark",
-  githubDark: "github-dark",
-  tokyoNight: "tokyo-night",
-  quietLight: "quiet-light",
-} as const;
+const LIGHT_MONACO_THEMES = new Set([
+  THEME_MODES.light,
+  THEME_MODES.quietLight,
+  THEME_MODES.prismLight,
+  THEME_MODES.coy,
+  THEME_MODES.solarizedLight,
+  THEME_MODES.tomorrow,
+]);
+
+const getMonacoThemeId = (themeMode: string) =>
+  `iris-${normalizeThemeMode(themeMode)}`;
 
 const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
 
@@ -204,13 +208,31 @@ const mapLanguageToMonaco = (value?: string | null): string => {
 };
 
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
-  if (resolvedTheme === EDITOR_THEMES.oneDark) return MONACO_THEME_IDS.oneDark;
-  if (resolvedTheme === EDITOR_THEMES.githubDark) return MONACO_THEME_IDS.githubDark;
-  if (resolvedTheme === EDITOR_THEMES.tokyoNight) return MONACO_THEME_IDS.tokyoNight;
-  if (resolvedTheme === EDITOR_THEMES.quietLight) return MONACO_THEME_IDS.quietLight;
-  return appThemeMode === "light" || appThemeMode === "quiet-light"
-    ? MONACO_THEME_IDS.irisLight
-    : MONACO_THEME_IDS.irisDark;
+  if (resolvedTheme === EDITOR_THEMES.iris) {
+    return getMonacoThemeId(appThemeMode);
+  }
+
+  return getMonacoThemeId(resolvedTheme);
+};
+
+const defineMonacoThemes = (monaco: Monaco) => {
+  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
+    const normalizedThemeMode = normalizeThemeMode(themeMode);
+    const theme = getTheme(normalizedThemeMode);
+    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
+
+    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
+      base: isLightTheme ? "vs" : "vs-dark",
+      inherit: true,
+      rules: [],
+      colors: {
+        "editor.background": theme.bg.primary,
+        "editor.foreground": theme.text.primary,
+        "editorGutter.background": theme.bg.secondary,
+        "minimap.background": theme.bg.primary,
+      },
+    });
+  });
 };
 
 const createInlineWidget = (
@@ -509,12 +531,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => {
     if (!monaco) return;
 
-    monaco.editor.defineTheme(MONACO_THEME_IDS.irisDark, { base: "vs-dark", inherit: true, rules: [], colors: { "editor.background": "#1E1E1E", "editor.foreground": "#E0E0E0", "editorGutter.background": "#1E1E1E", "minimap.background": "#1E1E1E" } });
-    monaco.editor.defineTheme(MONACO_THEME_IDS.irisLight, { base: "vs", inherit: true, rules: [], colors: { "editor.background": "#FFFFFF", "editor.foreground": "#1E1E1E", "editorGutter.background": "#FFFFFF", "minimap.background": "#FFFFFF" } });
-    monaco.editor.defineTheme(MONACO_THEME_IDS.oneDark, { base: "vs-dark", inherit: true, rules: [], colors: { "editor.background": "#282C34", "editor.foreground": "#ABB2BF", "editorGutter.background": "#282C34" } });
-    monaco.editor.defineTheme(MONACO_THEME_IDS.githubDark, { base: "vs-dark", inherit: true, rules: [], colors: { "editor.background": "#0d1117", "editor.foreground": "#e6edf3", "editorGutter.background": "#161b22" } });
-    monaco.editor.defineTheme(MONACO_THEME_IDS.tokyoNight, { base: "vs-dark", inherit: true, rules: [], colors: { "editor.background": "#1a1b26", "editor.foreground": "#c0caf5", "editorGutter.background": "#16161e" } });
-    monaco.editor.defineTheme(MONACO_THEME_IDS.quietLight, { base: "vs", inherit: true, rules: [], colors: { "editor.background": "#fafaf7", "editor.foreground": "#1f2937", "editorGutter.background": "#f1efea" } });
+    defineMonacoThemes(monaco);
 
     monaco.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
   }, [appThemeMode, monaco]);
