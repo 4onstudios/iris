@@ -9,8 +9,39 @@ import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-import axios from "axios";
+// @ts-ignore CSS handled by bundler
 import "../styles/Settings.css";
+
+type AppSettings = {
+  autoSave: boolean;
+  autoSaveDelay: number;
+  agentMaxSteps: number;
+};
+
+type ThemeOption = { value: string; label: string };
+type ThemeGroup = { group: string; options: ThemeOption[] };
+
+type SettingItem = {
+  id: string;
+  label: string;
+  description: string;
+  type: "toggle" | "number" | "select";
+  value: unknown;
+  options?: Array<ThemeGroup | ThemeOption>;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+};
+
+type SettingsProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  uiZoom?: number;
+  editorZoom?: number;
+  onUiZoomChange?: (value: number) => void;
+  onEditorZoomChange?: (value: number) => void;
+};
 
 // Settings keys
 const SETTINGS_KEYS = {
@@ -163,7 +194,7 @@ const loadSettings = () => {
   }
 };
 
-const saveSettings = (settings) => {
+const saveSettings = (settings: AppSettings) => {
   try {
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE,
@@ -185,14 +216,14 @@ const saveSettings = (settings) => {
 // Export settings API for use in other components
 export const getSettings = loadSettings;
 
-export const getSetting = (key) => {
+export const getSetting = (key: keyof AppSettings) => {
   const settings = loadSettings();
   return settings[key];
 };
 
-export const updateSetting = (key, value) => {
+export const updateSetting = (key: keyof AppSettings, value: AppSettings[keyof AppSettings]) => {
   const settings = loadSettings();
-  settings[key] = value;
+  settings[key] = value as never;
   saveSettings(settings);
   // Dispatch event for components to listen
   window.dispatchEvent(
@@ -232,7 +263,11 @@ export const syncApiKeysToBackend = async () => {
     API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
   );
   try {
-    await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
+    await fetch(resolveApiUrl("/api/agent/keys"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...agentHeaders() },
+      body: JSON.stringify({ keys: payload }),
+    });
   } catch (err) {
     console.warn("Failed to sync API keys to backend:", err);
   }
@@ -245,7 +280,7 @@ const Settings = ({
   editorZoom = APP_EDITOR_ZOOM_CONFIG.defaultValue,
   onUiZoomChange,
   onEditorZoomChange,
-}) => {
+}: SettingsProps) => {
   const { mode, setMode } = useTheme();
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
@@ -263,14 +298,15 @@ const Settings = ({
         setApiKeys(loadApiKeys());
         // Ensure the desktop connection details are available before calling authenticated endpoints
         initDesktopConnection()
-          .then(() => axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
-          .then((res) => setBackendKeyStatus(res.data?.keys || {}))
+          .then(() => fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
+          .then((res) => res.json())
+          .then((data) => setBackendKeyStatus(data?.keys || {}))
           .catch(() => {});
       }
     }
   }, [isOpen]);
 
-  const handleSettingChange = (key, value) => {
+  const handleSettingChange = (key: string, value: unknown) => {
     if (key === "colorTheme") {
       setMode(value);
       window.dispatchEvent(
@@ -282,7 +318,7 @@ const Settings = ({
     }
 
     if (key === "uiZoom") {
-      onUiZoomChange?.(value);
+      onUiZoomChange?.(value as number);
       window.dispatchEvent(
         new CustomEvent("settingsChanged", {
           detail: { key, value, settings: { ...settings, uiZoom: value } },
@@ -292,7 +328,7 @@ const Settings = ({
     }
 
     if (key === "editorZoom") {
-      onEditorZoomChange?.(value);
+      onEditorZoomChange?.(value as number);
       window.dispatchEvent(
         new CustomEvent("settingsChanged", {
           detail: {
@@ -359,7 +395,7 @@ const Settings = ({
       : []),
   ];
 
-  const filteredSettings = {
+  const filteredSettings: Record<string, SettingItem[]> = {
     editor: [
       {
         id: "colorTheme",
@@ -440,7 +476,7 @@ const Settings = ({
     ]),
   );
 
-  const parseNumberSettingValue = (setting, rawValue) => {
+  const parseNumberSettingValue = (setting: SettingItem, rawValue: string) => {
     const parsedValue = Number.parseFloat(rawValue);
     if (!Number.isFinite(parsedValue)) {
       return setting.value;
@@ -451,13 +487,13 @@ const Settings = ({
     const normalizedValue = allowsFloat ? parsedValue : Math.trunc(parsedValue);
 
     if (Number.isFinite(setting.min) && Number.isFinite(setting.max)) {
-      return Math.min(setting.max, Math.max(setting.min, normalizedValue));
+      return Math.min(setting.max!, Math.max(setting.min!, normalizedValue));
     }
 
     return normalizedValue;
   };
 
-  const renderSetting = (setting) => {
+  const renderSetting = (setting: SettingItem) => {
     switch (setting.type) {
       case "toggle":
         return (
@@ -469,7 +505,7 @@ const Settings = ({
             <label className="toggle-switch">
               <input
                 type="checkbox"
-                checked={setting.value}
+                checked={setting.value as boolean}
                 onChange={(e) =>
                   handleSettingChange(setting.id, e.target.checked)
                 }
@@ -490,7 +526,7 @@ const Settings = ({
             <div className="setting-input-group">
               <input
                 type="number"
-                value={setting.value}
+                value={setting.value as string | number}
                 onChange={(e) =>
                   handleSettingChange(
                     setting.id,
@@ -525,26 +561,26 @@ const Settings = ({
             </div>
             <div className="setting-input-group">
               <select
-                value={setting.value}
+                value={setting.value as string | number}
                 onChange={(e) => handleSettingChange(setting.id, e.target.value)}
                 disabled={setting.disabled}
                 className="setting-select-input"
               >
-                {setting.options.map((item) =>
-                  item.group ? (
-                    <React.Fragment key={item.group}>
-                      <option disabled value={`__group__${item.group}`}>
-                        {item.group}
+                {(setting.options as Array<ThemeGroup | ThemeOption>).map((item) =>
+                  'group' in item ? (
+                    <React.Fragment key={(item as ThemeGroup).group}>
+                      <option disabled value={`__group__${(item as ThemeGroup).group}`}>
+                        {(item as ThemeGroup).group}
                       </option>
-                      {item.options.map((option) => (
+                      {(item as ThemeGroup).options.map((option) => (
                         <option key={option.value} value={option.value}>
                           {`  ${option.label}`}
                         </option>
                       ))}
                     </React.Fragment>
                   ) : (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
+                    <option key={(item as ThemeOption).value} value={(item as ThemeOption).value}>
+                      {(item as ThemeOption).label}
                     </option>
                   ),
                 )}
@@ -576,11 +612,16 @@ const Settings = ({
       const payload = Object.fromEntries(
         API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      await axios.post(resolveApiUrl("/api/agent/keys"), { keys: payload }, { headers: agentHeaders() });
+      await fetch(resolveApiUrl("/api/agent/keys"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...agentHeaders() },
+        body: JSON.stringify({ keys: payload }),
+      });
       setKeySyncStatus("saved");
       // Refresh backend status
-      const res = await axios.get(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });
-      setBackendKeyStatus(res.data?.keys || {});
+      const res = await fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });
+      const resData = await res.json();
+      setBackendKeyStatus(resData?.keys || {});
       setTimeout(() => setKeySyncStatus("idle"), 2000);
     } catch {
       setKeySyncStatus("error");

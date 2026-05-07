@@ -3,7 +3,7 @@ import React, { useState, useRef, useEffect, useCallback } from "react";
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
-import axios from "axios";
+
 import ModelSelector from "../components/ModelSelector";
 import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -917,9 +917,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           console.warn("Could not load agentMaxSteps setting:", err);
         }
 
-        const response = await axios.post(
-          apiUrl,
-          {
+        const _agentRes = await fetch(apiUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...agentHeaders() },
+          body: JSON.stringify({
             message:
               conversationMessages[conversationMessages.length - 1].content,
             conversationHistory: conversationMessages,
@@ -930,13 +931,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
-          },
-          {
-            signal: abortSignal,
-            timeout: 5 * 60 * 1000, // 5 minutes timeout for long-running operations
-            headers: agentHeaders(),
-          },
-        );
+          }),
+          signal: abortSignal,
+        });
+        if (!_agentRes.ok) throw new Error(`HTTP error ${_agentRes.status}`);
+        const response = { status: _agentRes.status, data: await _agentRes.json() };
 
         if (isDevelopment) {
           console.log("📥 Raw API Response:", {
@@ -1070,15 +1069,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       }
                     } else {
                       // Not in Tauri mode - use backend
-                      const execResponse = await axios.post(
+                      const _execRes = await fetch(
                         resolveApiUrl("/api/agent/command-confirmation"),
                         {
-                          confirmationId: confirmation.confirmationId,
-                          approved: true,
-                          toolArgs: confirmation.toolArgs,
+                          method: "POST",
+                          headers: { "Content-Type": "application/json", ...agentHeaders() },
+                          body: JSON.stringify({
+                            confirmationId: confirmation.confirmationId,
+                            approved: true,
+                            toolArgs: confirmation.toolArgs,
+                          }),
                         },
-                        { headers: agentHeaders() },
                       );
+                      if (!_execRes.ok) throw new Error(`HTTP error ${_execRes.status}`);
+                      const execResponse = { data: await _execRes.json() };
 
                       // Add result to chat
                       const output =
@@ -2113,7 +2117,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         console.error("Error type:", err.name);
         console.error("Error message:", err.message);
 
-        if (axios.isCancel(error) || err.name === "CanceledError") {
+        if (err.name === "AbortError" || err.name === "CanceledError") {
           console.warn("🛑 Request was cancelled by user");
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),

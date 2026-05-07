@@ -1,5 +1,3 @@
-import axios from "axios";
-
 import { responseHandler, type ChatResponseMessage } from "./utils";
 import { createSafeLLM } from "../library/safetyMiddleware";
 
@@ -44,8 +42,6 @@ type SafetyError = Error & {
 
 const apiKey = process.env.OPENAI_API_KEY;
 
-axios.defaults.headers.post["Content-Type"] = "application/json";
-
 // Raw LLM handler (internal use only - always use safeChatGPT instead)
 const rawChatGPT = async (
   messageList: ChatMessage[],
@@ -57,19 +53,18 @@ const rawChatGPT = async (
     : "https://api.openai.com/v1/chat/completions";
 
   try {
-    const completion = await axios<OpenAIChatCompletionResponse>({
-      url: endpoint,
-      method: "post",
+    const res = await fetch(endpoint, {
+      method: "POST",
       headers: {
+        "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      data: {
-        model,
-        messages: messageList,
-      },
+      body: JSON.stringify({ model, messages: messageList }),
     });
 
-    const content = completion.data.choices?.[0]?.message?.content ?? "";
+    if (!res.ok) throw new Error(res.statusText);
+    const completion: OpenAIChatCompletionResponse = await res.json();
+    const content = completion.choices?.[0]?.message?.content ?? "";
 
     return {
       status: "success",
@@ -157,22 +152,21 @@ export const codeEditOpenAI = async (
     : "https://api.openai.com/v1/edits";
 
   try {
-    const result = await axios<OpenAIEditResponse>({
-      url: endpoint,
-      method: "post",
+    const res = await fetch(endpoint, {
+      method: "POST",
       headers: {
+        "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      data: {
-        model: editModel,
-        input,
-        instruction,
-      },
+      body: JSON.stringify({ model: editModel, input, instruction }),
     });
+
+    if (!res.ok) throw new Error(res.statusText);
+    const result: OpenAIEditResponse = await res.json();
 
     return {
       status: "success",
-      data: responseHandler(result.data.choices?.[0]?.text ?? ""),
+      data: responseHandler(result.choices?.[0]?.text ?? ""),
     };
   } catch (error) {
     return {
