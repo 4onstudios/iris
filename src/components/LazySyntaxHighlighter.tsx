@@ -1,19 +1,18 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { useTheme } from "../contexts/ThemeContext";
 import {
+  type EditorThemeId,
   EDITOR_THEMES,
   getStoredEditorTheme,
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
 import { getTheme, THEME_MODES } from "../library/theme";
-
-type LoadedHighlighter = {
-  SyntaxHighlighter: React.ComponentType<any>;
-};
+import * as prismStyles from "react-syntax-highlighter/dist/esm/styles/prism";
 
 type LazySyntaxHighlighterProps = {
-  children: React.ReactNode;
+  children: string | string[];
   language?: string;
   className?: string;
   PreTag?: React.ElementType;
@@ -23,16 +22,24 @@ type LazySyntaxHighlighterProps = {
   [key: string]: any;
 };
 
-let highlighterPromise: Promise<LoadedHighlighter> | null = null;
-
-const loadHighlighter = async (): Promise<LoadedHighlighter> => {
-  if (!highlighterPromise) {
-    highlighterPromise = import("react-syntax-highlighter").then((highlighterModule) => ({
-      SyntaxHighlighter: highlighterModule.Prism,
-    }));
-  }
-
-  return highlighterPromise;
+// Map theme IDs to Prism style imports
+const getPrismStyleForTheme = (themeId: string) => {
+  const styleMap: Record<string, any> = {
+    [EDITOR_THEMES.prismDark]: prismStyles.dark,
+    [EDITOR_THEMES.prismLight]: prismStyles.prism,
+    [EDITOR_THEMES.coy]: prismStyles.coy,
+    [EDITOR_THEMES.funky]: prismStyles.funky,
+    [EDITOR_THEMES.okaidia]: prismStyles.okaidia,
+    [EDITOR_THEMES.solarizedLight]: prismStyles.solarizedlight,
+    [EDITOR_THEMES.tomorrow]: prismStyles.tomorrow,
+    [EDITOR_THEMES.twilight]: prismStyles.twilight,
+    [EDITOR_THEMES.atomDark]: prismStyles.atomDark,
+    [EDITOR_THEMES.dracula]: prismStyles.dracula,
+    [EDITOR_THEMES.hopscotch]: prismStyles.hopscotch,
+    [EDITOR_THEMES.pojoaque]: prismStyles.pojoaque,
+    [EDITOR_THEMES.xonokai]: prismStyles.xonokai,
+  };
+  return styleMap[themeId];
 };
 
 const LazySyntaxHighlighter = ({
@@ -42,11 +49,9 @@ const LazySyntaxHighlighter = ({
   ...restProps
 }: LazySyntaxHighlighterProps) => {
   const { mode } = useTheme();
-  const [editorThemeId, setEditorThemeId] = useState(() =>
+  const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() =>
     getStoredEditorTheme(),
   );
-  const [loadedHighlighter, setLoadedHighlighter] =
-    useState<LoadedHighlighter | null>(null);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -62,20 +67,6 @@ const LazySyntaxHighlighter = ({
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, []);
-
-  useEffect(() => {
-    let isMounted = true;
-
-    loadHighlighter().then((module) => {
-      if (isMounted) {
-        setLoadedHighlighter(module);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
   const resolvedEditorTheme = resolveEditorTheme(editorThemeId, mode);
@@ -102,15 +93,18 @@ const LazySyntaxHighlighter = ({
 
   const codeTheme = getTheme(themeModeForCode);
 
-  const style = useMemo(
+  // Check if this is a Prism theme
+  const prismStyle = getPrismStyleForTheme(resolvedEditorTheme);
+
+  const syntaxThemeStyle = useMemo(
     () => ({
-      "code[class*='language-']": {
+      "code[class*=\"language-\"]": {
         color: codeTheme.text.primary,
         background: "none",
         fontFamily: "Menlo, Monaco, 'Courier New', monospace",
         textAlign: "left",
       },
-      "pre[class*='language-']": {
+      "pre[class*=\"language-\"]": {
         color: codeTheme.text.primary,
         background: codeTheme.bg.input,
         margin: 0,
@@ -212,29 +206,28 @@ const LazySyntaxHighlighter = ({
     [codeTheme],
   );
 
+  // Use Prism style if available, otherwise use custom style
+  const finalStyle = prismStyle || syntaxThemeStyle;
+
   const mergedCustomStyle = useMemo(
-    () => ({
-      ...(customStyle || {}),
-      background: codeTheme.bg.input,
-      color: codeTheme.text.primary,
-    }),
-    [codeTheme.bg.input, codeTheme.text.primary, customStyle],
+    () => {
+      // If using a Prism style, don't add custom background/color override
+      if (prismStyle) {
+        return customStyle || {};
+      }
+      return {
+        ...(customStyle || {}),
+        background: codeTheme.bg.input,
+        color: codeTheme.text.primary,
+      };
+    },
+    [codeTheme.bg.input, codeTheme.text.primary, customStyle, prismStyle],
   );
-
-  if (!loadedHighlighter) {
-    return (
-      <pre className={className} style={customStyle}>
-        <code>{children}</code>
-      </pre>
-    );
-  }
-
-  const { SyntaxHighlighter } = loadedHighlighter;
 
   return (
     <SyntaxHighlighter
       {...restProps}
-      style={style}
+      style={finalStyle}
       className={className}
       customStyle={mergedCustomStyle}
       useInlineStyles={true}

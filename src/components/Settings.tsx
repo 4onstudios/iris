@@ -5,12 +5,6 @@ import {
   APP_UI_ZOOM_CONFIG,
   uiZoomLevelToScale,
 } from "../library/appZoom";
-import {
-  DEFAULT_EDITOR_THEME,
-  EDITOR_THEME_OPTIONS,
-  EDITOR_THEME_STORAGE_KEY,
-  normalizeEditorTheme,
-} from "../library/editorTheme";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
@@ -23,7 +17,6 @@ const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
-  EDITOR_THEME: EDITOR_THEME_STORAGE_KEY,
 };
 
 // API key definitions
@@ -51,28 +44,90 @@ const API_KEY_PROVIDERS = [
 const API_KEYS_STORAGE_KEY = "settings.apiKeys";
 const COLOR_THEME_OPTIONS = [
   {
-    value: THEME_MODES.dark,
-    label: "Dark",
+    group: "Dark Themes",
+    options: [
+      {
+        value: THEME_MODES.dark,
+        label: "Dark",
+      },
+      {
+        value: THEME_MODES.prismDark,
+        label: "Prism Dark",
+      },
+      {
+        value: THEME_MODES.githubDark,
+        label: "GitHub Dark",
+      },
+      {
+        value: THEME_MODES.oneDark,
+        label: "One Dark",
+      },
+      {
+        value: THEME_MODES.atomDark,
+        label: "Atom Dark",
+      },
+      {
+        value: THEME_MODES.dracula,
+        label: "Dracula",
+      },
+      {
+        value: THEME_MODES.okaidia,
+        label: "Okaidia",
+      },
+      {
+        value: THEME_MODES.funky,
+        label: "Funky",
+      },
+      {
+        value: THEME_MODES.hopscotch,
+        label: "Hopscotch",
+      },
+      {
+        value: THEME_MODES.pojoaque,
+        label: "Pojoaque",
+      },
+      {
+        value: THEME_MODES.tokyoNight,
+        label: "Tokyo Night",
+      },
+      {
+        value: THEME_MODES.twilight,
+        label: "Twilight",
+      },
+      {
+        value: THEME_MODES.xonokai,
+        label: "Xonokai",
+      },
+    ],
   },
   {
-    value: THEME_MODES.githubDark,
-    label: "GitHub Dark",
-  },
-  {
-    value: THEME_MODES.oneDark,
-    label: "One Dark",
-  },
-  {
-    value: THEME_MODES.tokyoNight,
-    label: "Tokyo Night",
-  },
-  {
-    value: THEME_MODES.light,
-    label: "Light",
-  },
-  {
-    value: THEME_MODES.quietLight,
-    label: "Quiet Light",
+    group: "Light Themes",
+    options: [
+      {
+        value: THEME_MODES.light,
+        label: "Light",
+      },
+      {
+        value: THEME_MODES.quietLight,
+        label: "Quiet Light",
+      },
+      {
+        value: THEME_MODES.prismLight,
+        label: "Prism Light",
+      },
+      {
+        value: THEME_MODES.coy,
+        label: "Coy",
+      },
+      {
+        value: THEME_MODES.solarizedLight,
+        label: "Solarized Light",
+      },
+      {
+        value: THEME_MODES.tomorrow,
+        label: "Tomorrow",
+      },
+    ],
   },
 ];
 
@@ -81,7 +136,6 @@ const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
-  editorTheme: DEFAULT_EDITOR_THEME,
 };
 
 // Settings storage
@@ -90,7 +144,6 @@ const loadSettings = () => {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
-    const editorTheme = localStorage.getItem(SETTINGS_KEYS.EDITOR_THEME);
 
     return {
       autoSave:
@@ -103,7 +156,6 @@ const loadSettings = () => {
         agentMaxSteps !== null
           ? parseInt(agentMaxSteps)
           : DEFAULT_SETTINGS.agentMaxSteps,
-      editorTheme: normalizeEditorTheme(editorTheme),
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -125,7 +177,6 @@ const saveSettings = (settings) => {
       SETTINGS_KEYS.AGENT_MAX_STEPS,
       settings.agentMaxSteps.toString(),
     );
-    localStorage.setItem(SETTINGS_KEYS.EDITOR_THEME, settings.editorTheme);
   } catch (err) {
     console.error("Error saving settings:", err);
   }
@@ -343,15 +394,6 @@ const Settings = ({
         step: APP_EDITOR_ZOOM_CONFIG.step,
       },
       {
-        id: "editorTheme",
-        label: "Editor Color Theme",
-        description:
-          "Choose the editor color theme. By default it follows the selected app Color Theme, but you can override it here.",
-        type: "select",
-        value: settings.editorTheme,
-        options: EDITOR_THEME_OPTIONS,
-      },
-      {
         id: "autoSave",
         label: "Auto Save",
         description: "Automatically save files after a delay",
@@ -488,11 +530,24 @@ const Settings = ({
                 disabled={setting.disabled}
                 className="setting-select-input"
               >
-                {setting.options.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
+                {setting.options.map((item) =>
+                  item.group ? (
+                    <React.Fragment key={item.group}>
+                      <option disabled value={`__group__${item.group}`}>
+                        {item.group}
+                      </option>
+                      {item.options.map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {`  ${option.label}`}
+                        </option>
+                      ))}
+                    </React.Fragment>
+                  ) : (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ),
+                )}
               </select>
             </div>
           </div>

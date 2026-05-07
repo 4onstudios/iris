@@ -12,15 +12,19 @@ import {
 
 import type { DiffSessionHunk } from "../library/diffSession";
 import { useTheme } from "../contexts/ThemeContext";
+import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 
-const MONACO_THEME_IDS = {
-  irisDark: "iris-dark",
-  irisLight: "iris-light",
-  oneDark: "one-dark",
-  githubDark: "github-dark",
-  tokyoNight: "tokyo-night",
-  quietLight: "quiet-light",
-};
+const LIGHT_MONACO_THEMES = new Set([
+  THEME_MODES.light,
+  THEME_MODES.quietLight,
+  THEME_MODES.prismLight,
+  THEME_MODES.coy,
+  THEME_MODES.solarizedLight,
+  THEME_MODES.tomorrow,
+]);
+
+const getMonacoThemeId = (themeMode: string) =>
+  `iris-${normalizeThemeMode(themeMode)}`;
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
@@ -81,97 +85,34 @@ const mapLanguageFromPath = (filePath = "") => {
 };
 
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
-  if (resolvedTheme === EDITOR_THEMES.oneDark) return MONACO_THEME_IDS.oneDark;
-  if (resolvedTheme === EDITOR_THEMES.githubDark)
-    return MONACO_THEME_IDS.githubDark;
-  if (resolvedTheme === EDITOR_THEMES.tokyoNight)
-    return MONACO_THEME_IDS.tokyoNight;
-  if (resolvedTheme === EDITOR_THEMES.quietLight)
-    return MONACO_THEME_IDS.quietLight;
+  if (resolvedTheme === EDITOR_THEMES.iris) {
+    return getMonacoThemeId(appThemeMode);
+  }
 
-  const isLight = appThemeMode === "light" || appThemeMode === "quiet-light";
-  return isLight ? MONACO_THEME_IDS.irisLight : MONACO_THEME_IDS.irisDark;
+  return getMonacoThemeId(resolvedTheme);
 };
 
 const defineMonacoThemes = (monaco: Monaco): void => {
-  monaco.editor.defineTheme(MONACO_THEME_IDS.irisDark, {
-    base: "vs-dark",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#1E1E1E",
-      "editor.foreground": "#E0E0E0",
-      "editorGutter.background": "#1E1E1E",
-      "diffEditor.insertedTextBackground": "#2ea04333",
-      "diffEditor.removedTextBackground": "#f8514933",
-      "diffEditor.insertedLineBackground": "#2ea0431f",
-      "diffEditor.removedLineBackground": "#f851491f",
-      "minimap.background": "#1E1E1E",
-    },
-  });
+  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
+    const normalizedThemeMode = normalizeThemeMode(themeMode);
+    const theme = getTheme(normalizedThemeMode);
+    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
 
-  monaco.editor.defineTheme(MONACO_THEME_IDS.irisLight, {
-    base: "vs",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#FFFFFF",
-      "editor.foreground": "#1E1E1E",
-      "editorGutter.background": "#FFFFFF",
-      "diffEditor.insertedTextBackground": "#2da44e33",
-      "diffEditor.removedTextBackground": "#cf222e33",
-      "diffEditor.insertedLineBackground": "#2da44e1a",
-      "diffEditor.removedLineBackground": "#cf222e1a",
-      "minimap.background": "#FFFFFF",
-    },
-  });
-
-  monaco.editor.defineTheme(MONACO_THEME_IDS.oneDark, {
-    base: "vs-dark",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#282C34",
-      "editor.foreground": "#ABB2BF",
-      "editorGutter.background": "#282C34",
-      "minimap.background": "#282C34",
-    },
-  });
-
-  monaco.editor.defineTheme(MONACO_THEME_IDS.githubDark, {
-    base: "vs-dark",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#0d1117",
-      "editor.foreground": "#e6edf3",
-      "editorGutter.background": "#161b22",
-      "minimap.background": "#0d1117",
-    },
-  });
-
-  monaco.editor.defineTheme(MONACO_THEME_IDS.tokyoNight, {
-    base: "vs-dark",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#1a1b26",
-      "editor.foreground": "#c0caf5",
-      "editorGutter.background": "#16161e",
-      "minimap.background": "#1a1b26",
-    },
-  });
-
-  monaco.editor.defineTheme(MONACO_THEME_IDS.quietLight, {
-    base: "vs",
-    inherit: true,
-    rules: [],
-    colors: {
-      "editor.background": "#fafaf7",
-      "editor.foreground": "#1f2937",
-      "editorGutter.background": "#f1efea",
-      "minimap.background": "#fafaf7",
-    },
+    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
+      base: isLightTheme ? "vs" : "vs-dark",
+      inherit: true,
+      rules: [],
+      colors: {
+        "editor.background": theme.bg.primary,
+        "editor.foreground": theme.text.primary,
+        "editorGutter.background": theme.bg.secondary,
+        "diffEditor.insertedTextBackground": theme.diff.addedBg,
+        "diffEditor.removedTextBackground": theme.diff.removedBg,
+        "diffEditor.insertedLineBackground": theme.diff.addedBg,
+        "diffEditor.removedLineBackground": theme.diff.removedBg,
+        "minimap.background": theme.bg.primary,
+      },
+    });
   });
 };
 
