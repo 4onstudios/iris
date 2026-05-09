@@ -32,6 +32,7 @@
   --color-syntax-string: #CE9178;
   --color-syntax-number: #B5CEA8;
   --color-syntax-function: #DCDCAA;
+  --color-syntax-declaration: color-mix(in srgb, var(--color-syntax-function) 20%, #FFD54A 80%);
   --color-syntax-comment: #6A9955;
   --color-syntax-variable: #9CDCFE;
   --color-syntax-operator: #D4D4D4;
@@ -99,6 +100,7 @@
   --color-syntax-string: #A31515;
   --color-syntax-number: #098658;
   --color-syntax-function: #795E26;
+  --color-syntax-declaration: color-mix(in srgb, var(--color-syntax-function) 72%, var(--color-primary) 28%);
   --color-syntax-comment: #008000;
   --color-syntax-variable: #001080;
   --color-syntax-operator: #000000;

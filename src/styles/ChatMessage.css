@@ -56,7 +56,7 @@
     border: none !important;
     box-shadow: none !important;
     align-self: flex-start !important;
-    color: var(--color-text-primary) !important;
+    color: var(--color-text-primary);
     padding: 12px 0 !important;
     max-width: 100% !important;
     width: 100%;

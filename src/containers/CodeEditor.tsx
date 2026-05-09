@@ -4,6 +4,7 @@ import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import type { DiffSessionHunk } from "../library/diffSession";
 import {
+  type EditorThemeId,
   EDITOR_THEMES,
   resolveEditorTheme,
   getStoredEditorTheme,
@@ -82,7 +83,7 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const LIGHT_MONACO_THEMES = new Set([
+const LIGHT_MONACO_THEMES: Set<string> = new Set([
   THEME_MODES.light,
   THEME_MODES.quietLight,
   THEME_MODES.prismLight,
@@ -93,6 +94,28 @@ const LIGHT_MONACO_THEMES = new Set([
 
 const getMonacoThemeId = (themeMode: string) =>
   `iris-${normalizeThemeMode(themeMode)}`;
+
+const toMonacoColor = (hex: string, fallback = "D4D4D4") => {
+  const raw = (hex || "").trim();
+  if (!raw) return fallback;
+
+  const withoutHash = raw.startsWith("#") ? raw.slice(1) : raw;
+  if (/^[0-9a-fA-F]{3}$/.test(withoutHash)) {
+    return withoutHash
+      .split("")
+      .map((character) => `${character}${character}`)
+      .join("")
+      .toUpperCase();
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(withoutHash)) {
+    return withoutHash.toUpperCase();
+  }
+  if (/^[0-9a-fA-F]{8}$/.test(withoutHash)) {
+    return withoutHash.slice(0, 6).toUpperCase();
+  }
+
+  return fallback;
+};
 
 const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
 
@@ -207,6 +230,24 @@ const mapLanguageToMonaco = (value?: string | null): string => {
   return map[value] || "plaintext";
 };
 
+const DECLARATION_DECORATION_LANGUAGES = new Set<string>([
+  "python",
+  "javascript",
+  "typescript",
+  "java",
+  "php",
+  "go",
+  "kotlin",
+  "rust",
+  "csharp",
+  "swift",
+  "cpp",
+  "c",
+]);
+
+const MAX_DECORATION_LINE_COUNT = 2000;
+const MAX_DECORATION_TEXT_LENGTH = 200000;
+
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
   if (resolvedTheme === EDITOR_THEMES.iris) {
     return getMonacoThemeId(appThemeMode);
@@ -220,18 +261,60 @@ const defineMonacoThemes = (monaco: Monaco) => {
     const normalizedThemeMode = normalizeThemeMode(themeMode);
     const theme = getTheme(normalizedThemeMode);
     const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
+    const functionColor = toMonacoColor(theme.syntax.function);
+    const keywordColor = toMonacoColor(theme.syntax.keyword);
+    const variableColor = toMonacoColor(theme.syntax.variable);
+    const propertyColor = toMonacoColor(theme.syntax.property);
+    const stringColor = toMonacoColor(theme.syntax.string);
+    const numberColor = toMonacoColor(theme.syntax.number);
 
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
+    const monacoTheme: any = {
       base: isLightTheme ? "vs" : "vs-dark",
       inherit: true,
-      rules: [],
+      semanticHighlighting: true,
+      rules: [
+        { token: "keyword", foreground: keywordColor },
+        { token: "storage", foreground: keywordColor },
+        { token: "function", foreground: functionColor },
+        { token: "type", foreground: functionColor },
+        { token: "class", foreground: functionColor },
+        { token: "interface", foreground: functionColor },
+        { token: "enum", foreground: functionColor },
+        { token: "enumMember", foreground: numberColor },
+        { token: "parameter", foreground: variableColor },
+        { token: "variable", foreground: variableColor },
+        { token: "property", foreground: propertyColor },
+        { token: "string", foreground: stringColor },
+        { token: "number", foreground: numberColor },
+        { token: "regexp", foreground: stringColor },
+        { token: "delimiter", foreground: variableColor },
+      ],
+      semanticTokenColors: {
+        function: { foreground: functionColor },
+        method: { foreground: functionColor },
+        class: { foreground: functionColor },
+        interface: { foreground: functionColor },
+        type: { foreground: functionColor },
+        enum: { foreground: functionColor },
+        enumMember: { foreground: numberColor },
+        parameter: { foreground: variableColor },
+        property: { foreground: propertyColor },
+        variable: { foreground: variableColor },
+        string: { foreground: stringColor },
+        number: { foreground: numberColor },
+        keyword: { foreground: keywordColor },
+        namespace: { foreground: functionColor },
+        operator: { foreground: variableColor },
+      },
       colors: {
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
         "editorGutter.background": theme.bg.secondary,
         "minimap.background": theme.bg.primary,
       },
-    });
+    };
+
+    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), monacoTheme);
   });
 };
 
@@ -299,7 +382,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
-  const [editorThemeId, setEditorThemeId] = useState(() => getStoredEditorTheme());
+  const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
   const [alertMessage, setAlertMessage] = useState("");
   const [cursorPosition, setCursorPosition] = useState({ line: 1, col: 1 });
   const [selectionInfo, setSelectionInfo] = useState({ chars: 0, lines: 0 });
@@ -342,6 +425,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const suppressChangeRef = useRef(false);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
+  const declarationNameDecorationsRef = useRef<string[]>([]);
+  const declarationDecorationTimerRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const formatOnSaveRef = useRef(false);
   const autoSaveRef = useRef(false);
@@ -456,6 +541,77 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     overlay.replaceChildren(...widgets);
     overlay.style.height = `${Math.max(editor.getScrollHeight(), editor.getLayoutInfo().height)}px`;
   }, [activeHunkId]);
+
+  const updateDeclarationNameDecorations = useCallback(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const monacoNs = monacoRef.current;
+    const monacoLanguage = mapLanguageToMonaco(language.value);
+
+    if (!editor || !model || !monacoNs) {
+      if (editor) {
+        declarationNameDecorationsRef.current = editor.deltaDecorations(declarationNameDecorationsRef.current, []);
+      }
+      return;
+    }
+
+    const shouldDecorate =
+      DECLARATION_DECORATION_LANGUAGES.has(monacoLanguage) &&
+      model.getLineCount() <= MAX_DECORATION_LINE_COUNT &&
+      model.getValueLength() <= MAX_DECORATION_TEXT_LENGTH;
+
+    if (!shouldDecorate) {
+      declarationNameDecorationsRef.current = editor.deltaDecorations(declarationNameDecorationsRef.current, []);
+      return;
+    }
+
+    const decorations: MonacoType.editor.IModelDeltaDecoration[] = [];
+    const definitionPatterns = [
+      /^(\s*(?:async\s+)?)def\s+([A-Za-z_]\w*)/,
+      /^(\s*)class\s+([A-Za-z_]\w*)/,
+      /^(\s*)(?:export\s+)?(?:default\s+)?(?:async\s+)?function\*?\s+([A-Za-z_$][\w$]*)/,
+      /^(\s*)(?:export\s+)?(?:class|interface|type)\s+([A-Za-z_$][\w$]*)/,
+      /^(\s*)(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/,
+      /^(\s*)(?:(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:const\s+)?(?:unsafe\s+)?(?:extern\s+"[^"]+"\s+)?)?(?:fn|func|fun)\s+([A-Za-z_$][\w$]*)/,
+      /^(\s*)(?:pub\s+)?(?:struct|enum|trait)\s+([A-Za-z_$][\w$]*)/,
+      /^(\s*)(?:class|interface|struct|enum|record)\s+([A-Za-z_$][\w$]*)/,
+    ];
+
+    for (let lineNumber = 1; lineNumber <= model.getLineCount(); lineNumber += 1) {
+      const lineText = model.getLineContent(lineNumber);
+
+      for (const pattern of definitionPatterns) {
+        const match = lineText.match(pattern);
+        if (!match || match.index === undefined) continue;
+
+        const name = match[2];
+        if (!name) continue;
+
+        const nameOffset = match[0].lastIndexOf(name);
+        if (nameOffset < 0) continue;
+
+        const startColumn = match.index + nameOffset + 1;
+        decorations.push({
+          range: new monacoNs.Range(lineNumber, startColumn, lineNumber, startColumn + name.length),
+          options: {
+            inlineClassName: "cm-declaration-name",
+          },
+        });
+      }
+    }
+
+    declarationNameDecorationsRef.current = editor.deltaDecorations(declarationNameDecorationsRef.current, decorations);
+  }, [language.value]);
+
+  const scheduleDeclarationNameDecorations = useCallback(() => {
+    if (declarationDecorationTimerRef.current) {
+      window.clearTimeout(declarationDecorationTimerRef.current);
+    }
+    declarationDecorationTimerRef.current = window.setTimeout(() => {
+      declarationDecorationTimerRef.current = null;
+      updateDeclarationNameDecorations();
+    }, 0);
+  }, [updateDeclarationNameDecorations]);
 
   useEffect(() => {
     diffsRef.current = diffs || [];
@@ -615,7 +771,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       initialContentRef.current = newCode;
       setIsModified(false);
     }
-  }, [code, currentFile?.path]);
+    scheduleDeclarationNameDecorations();
+  }, [code, currentFile?.path, scheduleDeclarationNameDecorations]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -623,7 +780,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const monacoNs = monacoRef.current;
     if (!editor || !model || !monacoNs) return;
     monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
-  }, [language]);
+    scheduleDeclarationNameDecorations();
+  }, [language, scheduleDeclarationNameDecorations]);
+
+  useEffect(() => {
+    return () => {
+      if (declarationDecorationTimerRef.current) {
+        window.clearTimeout(declarationDecorationTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     updateDiffUI();
@@ -725,6 +891,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (!suppressChangeRef.current) onChange?.(null, { isUserInput: true }, newCode);
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
       updateDiffUI();
+      scheduleDeclarationNameDecorations();
       // Auto-save with 1s debounce
       if (autoSaveRef.current && !suppressChangeRef.current) {
         if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
@@ -786,6 +953,50 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
+  const editorOptions: any = {
+    automaticLayout: true,
+    fontFamily: "Menlo, Monaco, Courier New, monospace",
+    fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
+    lineNumbers: "on",
+    minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
+    scrollBeyondLastLine: true,
+    renderLineHighlight: "all",
+    wordWrap,
+    contextmenu: true,
+    bracketPairColorization: { enabled: true },
+    folding: true,
+    guides: { indentation: true, bracketPairs: true },
+    rulers: showRuler ? [80] : [],
+    readOnly: Boolean(isRateLimited),
+    stickyScroll: { enabled: true, defaultModel: "outlineModel" },
+    smoothScrolling: true,
+    linkedEditing: true,
+    dragAndDrop: true,
+    lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode },
+    cursorBlinking: "blink",
+    cursorSmoothCaretAnimation: "on",
+    fontLigatures: true,
+    formatOnPaste: true,
+    snippetSuggestions: "top",
+    tabCompletion: "on",
+    quickSuggestions: { other: true, comments: false, strings: false },
+    inlayHints: { enabled: "on" },
+    autoIndent: "full",
+    accessibilitySupport: "auto",
+    renderFinalNewline: "on",
+    occurrencesHighlight: "singleFile",
+    selectionHighlight: true,
+    matchBrackets: "always",
+    multiCursorModifier: "alt",
+    multiCursorMergeOverlapping: true,
+    columnSelection,
+    renderWhitespace,
+    cursorStyle: overtypeMode ? "block" : "line",
+    tabSize,
+    insertSpaces,
+    semanticHighlighting: { enabled: true },
+  };
+
   const previewSrc =
     currentFile?.content ||
     currentFile?.previewUrl ||
@@ -827,7 +1038,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
             <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={{ automaticLayout: true, fontFamily: "Menlo, Monaco, Courier New, monospace", fontSize: getCodeEditorFontSizePx(editorZoom ?? 0), lineNumbers: "on", minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" }, scrollBeyondLastLine: true, renderLineHighlight: "all", wordWrap, contextmenu: true, bracketPairColorization: { enabled: true }, folding: true, guides: { indentation: true, bracketPairs: true }, rulers: showRuler ? [80] : [], readOnly: Boolean(isRateLimited), stickyScroll: { enabled: true, defaultModel: "outlineModel" }, smoothScrolling: true, linkedEditing: true, dragAndDrop: true, lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode }, cursorBlinking: "blink", cursorSmoothCaretAnimation: "on", fontLigatures: true, formatOnPaste: true, snippetSuggestions: "top", tabCompletion: "on", quickSuggestions: { other: true, comments: false, strings: false }, inlayHints: { enabled: "on" }, autoIndent: "full", accessibilitySupport: "auto", renderFinalNewline: "on", occurrencesHighlight: "singleFile", selectionHighlight: true, matchBrackets: "always", multiCursorModifier: "alt", multiCursorMergeOverlapping: true, columnSelection, renderWhitespace, cursorStyle: overtypeMode ? "block" : "line", tabSize, insertSpaces }} />
+              <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={editorOptions} />
               <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
             </div>
           </div>

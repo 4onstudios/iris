@@ -15,13 +15,13 @@ type Redaction = {
   length: number;
 };
 
-type SafetyMessage = {
+export type SafetyMessage = {
   role: string;
   content: string;
   [key: string]: unknown;
 };
 
-type SafetyRequest = {
+export type SafetyRequest = {
   messages: SafetyMessage[];
   metadata?: Record<string, unknown>;
   [key: string]: unknown;
@@ -87,7 +87,7 @@ export const SECRET_PATTERNS: SafetyPattern[] = [
  * @param {string} text - Text to scan and redact
  * @returns {{ output: string, redactions: Array<{type: string, value: string, position: number}> }}
  */
-export function redact(text) {
+export function redact(text: string) {
   if (!text || typeof text !== "string") {
     return { output: text, redactions: [] };
   }
@@ -138,14 +138,14 @@ export function redact(text) {
  * @param {Array<{role: string, content: string}>} messages
  * @returns {{safeMessages: Array, totalRedactions: Array}}
  */
-export function redactMessages(messages) {
+export function redactMessages(messages: SafetyMessage[]) {
   let totalRedactions: Array<{
     messageIndex: number;
     role: string;
     redactions: Redaction[];
   }> = [];
 
-  const safeMessages = messages.map((msg, index) => {
+  const safeMessages = messages.map((msg: SafetyMessage, index: number) => {
     const { output, redactions } = redact(msg.content);
 
     if (redactions.length > 0) {
@@ -289,7 +289,7 @@ export function createSafeLLM(
   handler: (req: SafetyRequest) => Promise<unknown>,
   options: SafetyOptions = {},
 ) {
-  const defaultAudit = (event) => {
+  const defaultAudit = (event: AuditEvent) => {
     if (event.redactionCount > 0) {
       console.warn("[Safety Middleware]", {
         redacted: event.redactionCount,
@@ -305,7 +305,7 @@ export function createSafeLLM(
     onAudit: options.onAudit || defaultAudit,
     onBlock:
       options.onBlock ||
-      ((event) => {
+      ((event: BlockEvent) => {
         console.error("[Safety Middleware] BLOCKED:", event);
       }),
     ...options,

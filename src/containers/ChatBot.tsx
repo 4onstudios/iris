@@ -22,11 +22,19 @@ import { eventBus, Events } from "../library/eventBus";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
+  type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 type AnyRecord = Record<string, any>;
+
+type FileChange = PendingFileChange & {
+  diff?: string;
+  linesAdded?: number;
+  linesRemoved?: number;
+  newContent?: string;
+};
 
 type ChatToolResult = {
   tool?: string;
@@ -345,7 +353,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
-  const [currentFileChanges, setCurrentFileChanges] = useState<AnyRecord[]>([]);
+  const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
@@ -371,7 +379,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage.isUserSubmitted === false &&
       lastMessage?.toolResults
     ) {
-      const fileChangesMap = new Map<string, AnyRecord>();
+      const fileChangesMap = new Map<string, FileChange>();
       lastMessage.toolResults.forEach(({ name, tool, args, result }: AnyRecord) => {
         const isFileEditTool =
           name === "editFile" ||
@@ -2805,12 +2813,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                                   {fileName}
                                 </span>
                                 <span className="chatbot-edit-session-file-stats">
-                                  {file.linesAdded > 0 ? (
+                                  {(file.linesAdded ?? 0) > 0 ? (
                                     <span className="chatbot-edit-session-stat added">
                                       +{file.linesAdded}
                                     </span>
                                   ) : null}
-                                  {file.linesRemoved > 0 ? (
+                                  {(file.linesRemoved ?? 0) > 0 ? (
                                     <span className="chatbot-edit-session-stat removed">
                                       -{file.linesRemoved}
                                     </span>

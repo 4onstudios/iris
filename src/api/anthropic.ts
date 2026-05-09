@@ -47,9 +47,9 @@ Return ONLY the edited code without explanations, markdown formatting, or code b
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-api-key": apiKey,
+        ...(apiKey ? { "x-api-key": apiKey } : {}),
         "anthropic-version": "2023-06-01",
-      },
+      } as HeadersInit,
       body: JSON.stringify({
         model,
         max_tokens: 4096,
@@ -68,7 +68,7 @@ Return ONLY the edited code without explanations, markdown formatting, or code b
     }
 
     const completion: AnthropicMessageResponse = await res.json();
-    const content = completion.content[0]?.text || "";
+    const content = completion.content?.[0]?.text || "";
 
     return {
       status: "success",

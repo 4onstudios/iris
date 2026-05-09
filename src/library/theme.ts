@@ -1571,12 +1571,36 @@ export const getTheme = (mode: string = DEFAULT_THEME_MODE) => {
   return themes[normalizeThemeMode(mode)] || themes.dark;
 };
 
+const LIGHT_THEME_MODES = new Set<string>([
+  THEME_MODES.light,
+  THEME_MODES.quietLight,
+  THEME_MODES.prismLight,
+  THEME_MODES.coy,
+  THEME_MODES.solarizedLight,
+  THEME_MODES.tomorrow,
+]);
+
+const getDeclarationSyntaxColor = (mode: string, theme: ReturnType<typeof getTheme>) => {
+  const normalizedMode = normalizeThemeMode(mode);
+
+  if (LIGHT_THEME_MODES.has(normalizedMode)) {
+    return `color-mix(in srgb, ${theme.syntax.function} 72%, ${theme.primary} 28%)`;
+  }
+
+  if (normalizedMode === THEME_MODES.dark) {
+    return `color-mix(in srgb, ${theme.syntax.function} 20%, #FFD54A 80%)`;
+  }
+
+  return `color-mix(in srgb, ${theme.syntax.function} 70%, ${theme.secondary} 30%)`;
+};
+
 /**
  * CSS Variables setup for theme
  * Apply to root element to enable theme switching
  */
 export const getCSSVariables = (mode: string = DEFAULT_THEME_MODE) => {
   const theme = getTheme(mode);
+  const declarationSyntaxColor = getDeclarationSyntaxColor(mode, theme);
   return `
     /* Primary Colors */
     --color-primary: ${theme.primary};
@@ -1604,6 +1628,7 @@ export const getCSSVariables = (mode: string = DEFAULT_THEME_MODE) => {
     --color-syntax-string: ${theme.syntax.string};
     --color-syntax-number: ${theme.syntax.number};
     --color-syntax-function: ${theme.syntax.function};
+    --color-syntax-declaration: ${declarationSyntaxColor};
     --color-syntax-comment: ${theme.syntax.comment};
     --color-syntax-variable: ${theme.syntax.variable};
     --color-syntax-operator: ${theme.syntax.operator};

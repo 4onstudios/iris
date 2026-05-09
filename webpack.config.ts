@@ -6,6 +6,7 @@ import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
 import MonacoWebpackPlugin from "monaco-editor-webpack-plugin";
 import type { Configuration as DevServerConfiguration } from "webpack-dev-server";
+// @ts-ignore: dotenv types don't resolve correctly via package.json exports
 import dotenv from "dotenv";
 import { createAppZoomBootstrapScript } from "./src/library/appZoom";
 
@@ -89,14 +90,15 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     port: 3000,
     hot: true,
     historyApiFallback: true,
-    proxy: {
-      "/api": {
+    proxy: [
+      {
+        context: ["/api"],
         target: "http://localhost:8080",
         changeOrigin: true,
         proxyTimeout: 5 * 60 * 1000,
         timeout: 5 * 60 * 1000,
       },
-    },
+    ],
   },
   module: {
     rules: [

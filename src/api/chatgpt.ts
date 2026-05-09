@@ -1,5 +1,5 @@
 import { responseHandler, type ChatResponseMessage } from "./utils";
-import { createSafeLLM } from "../library/safetyMiddleware";
+import { createSafeLLM, type SafetyRequest } from "../library/safetyMiddleware";
 
 type ChatRole = "system" | "user" | "assistant" | "tool";
 
@@ -26,14 +26,6 @@ type OpenAIEditResponse = {
   choices?: Array<{
     text?: string;
   }>;
-};
-
-type SafeRequest = {
-  messages: ChatMessage[];
-  metadata?: {
-    dev?: boolean;
-    model?: string;
-  };
 };
 
 type SafetyError = Error & {
@@ -79,10 +71,13 @@ const rawChatGPT = async (
 };
 
 // Wrapped handler that converts format for safety middleware
-const wrappedRawHandler = async (req: SafeRequest): Promise<ProviderResponse> => {
-  const { messages, metadata } = req;
-  const dev = metadata?.dev || false;
-  const model = metadata?.model || "gpt-3.5-turbo";
+const wrappedRawHandler = async (req: SafetyRequest): Promise<ProviderResponse> => {
+  const messages = req.messages.map((m) => ({
+    role: m.role as ChatRole,
+    content: m.content,
+  }));
+  const dev = (req.metadata?.dev as boolean | undefined) || false;
+  const model = (req.metadata?.model as string | undefined) || "gpt-3.5-turbo";
 
   return rawChatGPT(messages, dev, model);
 };
@@ -104,7 +99,7 @@ const safeLLMHandler = createSafeLLM(wrappedRawHandler, {
     console.error("[ChatGPT Safety] BLOCKED REQUEST:", event.reason);
   },
 // eslint-disable-next-line no-unused-vars
-}) as (...args: [SafeRequest]) => Promise<ProviderResponse>;
+}) as (req: SafetyRequest) => Promise<ProviderResponse>;
 
 // Main chatgpt function with safety middleware
 const chatgpt = async (

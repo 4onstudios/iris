@@ -11,6 +11,12 @@ type RedirectAppState = {
   returnTo?: string;
 };
 
+type AuthProviderProps = {
+  children?: React.ReactNode;
+  onRedirectCallback?: (appState?: RedirectAppState) => void;
+  authorizationParams?: unknown;
+};
+
 const defaultOnRedirectCallback = (appState?: RedirectAppState) => {
   window.history.replaceState(
     {},
@@ -23,7 +29,8 @@ const AuthProvider = ({
   children,
   onRedirectCallback = defaultOnRedirectCallback,
   authorizationParams,
-}) => {
+}: AuthProviderProps) => {
+  void authorizationParams;
   const [isAuthenticated, setIsAuthenticated] = useState(true);
   const [user, setUser] = useState<AuthUser | null>({
     email: "4onstudios@gmail.com",
@@ -31,23 +38,12 @@ const AuthProvider = ({
   });
 
   useEffect(() => {
-    // Check if the user is already authenticated
-    // Implement your logic to check the user's authentication status here
-
-    // If the user is authenticated, set isAuthenticated to true and setUser with the authenticated user data
     if (user?.isAuthenticated) {
       setIsAuthenticated(true);
-      setUser(user);
+      // Do NOT call setUser(user) here — user is already set and doing so
+      // creates an infinite loop (new object ref → effect fires → new object ref → …)
     }
-  }, [user]);
-
-  useEffect(() => {
-    if (isAuthenticated && user) {
-      // Call the onRedirectCallback function with the authenticated user data
-      const appState: RedirectAppState = {};
-      onRedirectCallback(appState);
-    }
-  }, [isAuthenticated, user, onRedirectCallback, authorizationParams]);
+  }, [user?.isAuthenticated]);
 
   const handleLogin = async (credentials?: unknown) => {
     void credentials;

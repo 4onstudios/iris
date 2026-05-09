@@ -1,5 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import React, { useEffect, useState } from "react";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   type EditorThemeId,
@@ -9,7 +8,7 @@ import {
   resolveEditorTheme,
 } from "../library/editorTheme";
 import { getTheme, THEME_MODES } from "../library/theme";
-import * as prismStyles from "react-syntax-highlighter/dist/esm/styles/prism";
+import { codeToHtml } from "shiki";
 
 type LazySyntaxHighlighterProps = {
   children: string | string[];
@@ -22,36 +21,50 @@ type LazySyntaxHighlighterProps = {
   [key: string]: any;
 };
 
-// Map theme IDs to Prism style imports
-const getPrismStyleForTheme = (themeId: string) => {
-  const styleMap: Record<string, any> = {
-    [EDITOR_THEMES.prismDark]: prismStyles.dark,
-    [EDITOR_THEMES.prismLight]: prismStyles.prism,
-    [EDITOR_THEMES.coy]: prismStyles.coy,
-    [EDITOR_THEMES.funky]: prismStyles.funky,
-    [EDITOR_THEMES.okaidia]: prismStyles.okaidia,
-    [EDITOR_THEMES.solarizedLight]: prismStyles.solarizedlight,
-    [EDITOR_THEMES.tomorrow]: prismStyles.tomorrow,
-    [EDITOR_THEMES.twilight]: prismStyles.twilight,
-    [EDITOR_THEMES.atomDark]: prismStyles.atomDark,
-    [EDITOR_THEMES.dracula]: prismStyles.dracula,
-    [EDITOR_THEMES.hopscotch]: prismStyles.hopscotch,
-    [EDITOR_THEMES.pojoaque]: prismStyles.pojoaque,
-    [EDITOR_THEMES.xonokai]: prismStyles.xonokai,
+// Map editor theme IDs to Shiki theme names (which use VS Code's TextMate grammars)
+const getShikiThemeForEditorTheme = (themeId: string): string => {
+  const themeMap: Record<string, string> = {
+    // Force VS Code token themes for consistent function/class coloring
+    [EDITOR_THEMES.iris]: "dark-plus",
+    [EDITOR_THEMES.appTheme]: "dark-plus",
+    [EDITOR_THEMES.prismDark]: "dark-plus",
+    [EDITOR_THEMES.prismLight]: "light-plus",
+    [EDITOR_THEMES.githubDark]: "dark-plus",
+    [EDITOR_THEMES.oneDark]: "dark-plus",
+    [EDITOR_THEMES.dracula]: "dark-plus",
+    [EDITOR_THEMES.tokyoNight]: "dark-plus",
+    [EDITOR_THEMES.atomDark]: "dark-plus",
+    [EDITOR_THEMES.solarizedLight]: "light-plus",
+    [EDITOR_THEMES.okaidia]: "dark-plus",
+    [EDITOR_THEMES.pojoaque]: "dark-plus",
+    [EDITOR_THEMES.xonokai]: "dark-plus",
+    [EDITOR_THEMES.hopscotch]: "dark-plus",
+    [EDITOR_THEMES.funky]: "dark-plus",
+    [EDITOR_THEMES.twilight]: "dark-plus",
+    [EDITOR_THEMES.quietLight]: "light-plus",
+    [EDITOR_THEMES.coy]: "light-plus",
+    [EDITOR_THEMES.tomorrow]: "light-plus",
   };
-  return styleMap[themeId];
+  return themeMap[themeId] || "dark-plus";
 };
 
 const LazySyntaxHighlighter = ({
   children,
   className,
   customStyle,
+  language = "text",
+  showLineNumbers: _showLineNumbers = false,
+  startingLineNumber: _startingLineNumber = 1,
+  PreTag: _PreTag,
+  node: _node,
   ...restProps
-}: LazySyntaxHighlighterProps) => {
+}: LazySyntaxHighlighterProps & { node?: unknown }) => {
   const { mode } = useTheme();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() =>
     getStoredEditorTheme(),
   );
+  const [html, setHtml] = useState<string>("");
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -70,171 +83,86 @@ const LazySyntaxHighlighter = ({
   }, []);
 
   const resolvedEditorTheme = resolveEditorTheme(editorThemeId, mode);
+  const shikiTheme = getShikiThemeForEditorTheme(resolvedEditorTheme);
+  const code = Array.isArray(children) ? children.join("\n") : children || "";
 
-  const themeModeForCode = useMemo(() => {
-    if (resolvedEditorTheme === EDITOR_THEMES.oneDark) {
-      return THEME_MODES.oneDark;
-    }
+  useEffect(() => {
+    let cancelled = false;
 
-    if (resolvedEditorTheme === EDITOR_THEMES.githubDark) {
-      return THEME_MODES.githubDark;
-    }
-
-    if (resolvedEditorTheme === EDITOR_THEMES.tokyoNight) {
-      return THEME_MODES.tokyoNight;
-    }
-
-    if (resolvedEditorTheme === EDITOR_THEMES.quietLight) {
-      return THEME_MODES.quietLight;
-    }
-
-    return mode === THEME_MODES.light ? THEME_MODES.light : THEME_MODES.dark;
-  }, [mode, resolvedEditorTheme]);
-
-  const codeTheme = getTheme(themeModeForCode);
-
-  // Check if this is a Prism theme
-  const prismStyle = getPrismStyleForTheme(resolvedEditorTheme);
-
-  const syntaxThemeStyle = useMemo(
-    () => ({
-      "code[class*=\"language-\"]": {
-        color: codeTheme.text.primary,
-        background: "none",
-        fontFamily: "Menlo, Monaco, 'Courier New', monospace",
-        textAlign: "left",
-      },
-      "pre[class*=\"language-\"]": {
-        color: codeTheme.text.primary,
-        background: codeTheme.bg.input,
-        margin: 0,
-      },
-      comment: {
-        color: codeTheme.syntax.comment,
-      },
-      prolog: {
-        color: codeTheme.syntax.comment,
-      },
-      doctype: {
-        color: codeTheme.syntax.comment,
-      },
-      cdata: {
-        color: codeTheme.syntax.comment,
-      },
-      punctuation: {
-        color: codeTheme.syntax.operator,
-      },
-      property: {
-        color: codeTheme.syntax.property,
-      },
-      tag: {
-        color: codeTheme.syntax.tag,
-      },
-      constant: {
-        color: codeTheme.syntax.variable,
-      },
-      symbol: {
-        color: codeTheme.syntax.variable,
-      },
-      deleted: {
-        color: codeTheme.status.error,
-      },
-      boolean: {
-        color: codeTheme.syntax.number,
-      },
-      number: {
-        color: codeTheme.syntax.number,
-      },
-      selector: {
-        color: codeTheme.syntax.tag,
-      },
-      "attr-name": {
-        color: codeTheme.syntax.attribute,
-      },
-      string: {
-        color: codeTheme.syntax.string,
-      },
-      char: {
-        color: codeTheme.syntax.string,
-      },
-      builtin: {
-        color: codeTheme.syntax.function,
-      },
-      inserted: {
-        color: codeTheme.status.success,
-      },
-      operator: {
-        color: codeTheme.syntax.operator,
-      },
-      entity: {
-        color: codeTheme.syntax.variable,
-      },
-      url: {
-        color: codeTheme.syntax.variable,
-      },
-      atrule: {
-        color: codeTheme.syntax.keyword,
-      },
-      "attr-value": {
-        color: codeTheme.syntax.string,
-      },
-      keyword: {
-        color: codeTheme.syntax.keyword,
-      },
-      function: {
-        color: codeTheme.syntax.function,
-      },
-      "class-name": {
-        color: codeTheme.syntax.function,
-      },
-      regex: {
-        color: codeTheme.syntax.string,
-      },
-      important: {
-        color: codeTheme.syntax.keyword,
-      },
-      variable: {
-        color: codeTheme.syntax.variable,
-      },
-      bold: {
-        fontWeight: "bold",
-      },
-      italic: {
-        fontStyle: "italic",
-      },
-    }),
-    [codeTheme],
-  );
-
-  // Use Prism style if available, otherwise use custom style
-  const finalStyle = prismStyle || syntaxThemeStyle;
-
-  const mergedCustomStyle = useMemo(
-    () => {
-      // If using a Prism style, don't add custom background/color override
-      if (prismStyle) {
-        return customStyle || {};
+    const highlightCode = async () => {
+      try {
+        const highlighted = await codeToHtml(code, {
+          lang: language || "text",
+          theme: shikiTheme,
+        });
+        if (!cancelled) {
+          setHtml(highlighted);
+          setIsLoading(false);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.warn(`Failed to highlight code for language '${language}':`, error);
+          const escaped = code
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+          setHtml(`<pre><code>${escaped}</code></pre>`);
+          setIsLoading(false);
+        }
       }
-      return {
-        ...(customStyle || {}),
-        background: codeTheme.bg.input,
-        color: codeTheme.text.primary,
-      };
-    },
-    [codeTheme.bg.input, codeTheme.text.primary, customStyle, prismStyle],
+    };
+
+    setIsLoading(true);
+    highlightCode();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, language, shikiTheme]);
+
+  const codeTheme = getTheme(
+    resolvedEditorTheme === EDITOR_THEMES.oneDark
+      ? THEME_MODES.oneDark
+      : resolvedEditorTheme === EDITOR_THEMES.githubDark
+        ? THEME_MODES.githubDark
+        : resolvedEditorTheme === EDITOR_THEMES.tokyoNight
+          ? THEME_MODES.tokyoNight
+          : resolvedEditorTheme === EDITOR_THEMES.quietLight
+            ? THEME_MODES.quietLight
+            : mode === THEME_MODES.light
+              ? THEME_MODES.light
+              : THEME_MODES.dark,
   );
+
+  const shikiContainerStyle: React.CSSProperties = {
+    ...customStyle,
+    background: codeTheme.bg.input,
+    color: codeTheme.text.primary,
+    fontFamily: "Menlo, Monaco, 'Courier New', monospace",
+    fontSize: "inherit",
+    lineHeight: "1.5",
+    overflow: "auto",
+  };
+
+  if (isLoading) {
+    return (
+      <div
+        style={{
+          ...shikiContainerStyle,
+          minHeight: "1.5em",
+        }}
+      />
+    );
+  }
 
   return (
-    <SyntaxHighlighter
+    <div
       {...restProps}
-      style={finalStyle}
       className={className}
-      customStyle={mergedCustomStyle}
-      useInlineStyles={true}
-    >
-      {children}
-    </SyntaxHighlighter>
+      style={shikiContainerStyle}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 };
 
-export default LazySyntaxHighlighter;
+export default React.memo(LazySyntaxHighlighter);

@@ -5,6 +5,7 @@ import type { editor as MonacoEditor, IDisposable } from "monaco-editor";
 import { Edit, CheckMark } from "./icons";
 import {
   EDITOR_THEMES,
+  type EditorThemeId,
   getStoredEditorTheme,
   normalizeEditorTheme,
   resolveEditorTheme,
@@ -14,7 +15,7 @@ import type { DiffSessionHunk } from "../library/diffSession";
 import { useTheme } from "../contexts/ThemeContext";
 import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 
-const LIGHT_MONACO_THEMES = new Set([
+const LIGHT_MONACO_THEMES: Set<string> = new Set([
   THEME_MODES.light,
   THEME_MODES.quietLight,
   THEME_MODES.prismLight,
@@ -25,6 +26,28 @@ const LIGHT_MONACO_THEMES = new Set([
 
 const getMonacoThemeId = (themeMode: string) =>
   `iris-${normalizeThemeMode(themeMode)}`;
+
+const toMonacoColor = (hex: string, fallback = "D4D4D4") => {
+  const raw = (hex || "").trim();
+  if (!raw) return fallback;
+
+  const withoutHash = raw.startsWith("#") ? raw.slice(1) : raw;
+  if (/^[0-9a-fA-F]{3}$/.test(withoutHash)) {
+    return withoutHash
+      .split("")
+      .map((character) => `${character}${character}`)
+      .join("")
+      .toUpperCase();
+  }
+  if (/^[0-9a-fA-F]{6}$/.test(withoutHash)) {
+    return withoutHash.toUpperCase();
+  }
+  if (/^[0-9a-fA-F]{8}$/.test(withoutHash)) {
+    return withoutHash.slice(0, 6).toUpperCase();
+  }
+
+  return fallback;
+};
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
@@ -97,11 +120,51 @@ const defineMonacoThemes = (monaco: Monaco): void => {
     const normalizedThemeMode = normalizeThemeMode(themeMode);
     const theme = getTheme(normalizedThemeMode);
     const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
+    const functionColor = toMonacoColor(theme.syntax.function);
+    const keywordColor = toMonacoColor(theme.syntax.keyword);
+    const variableColor = toMonacoColor(theme.syntax.variable);
+    const propertyColor = toMonacoColor(theme.syntax.property);
+    const stringColor = toMonacoColor(theme.syntax.string);
+    const numberColor = toMonacoColor(theme.syntax.number);
 
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
+    const monacoTheme: any = {
       base: isLightTheme ? "vs" : "vs-dark",
       inherit: true,
-      rules: [],
+      semanticHighlighting: true,
+      rules: [
+        { token: "keyword", foreground: keywordColor },
+        { token: "storage", foreground: keywordColor },
+        { token: "function", foreground: functionColor },
+        { token: "type", foreground: functionColor },
+        { token: "class", foreground: functionColor },
+        { token: "interface", foreground: functionColor },
+        { token: "enum", foreground: functionColor },
+        { token: "enumMember", foreground: numberColor },
+        { token: "parameter", foreground: variableColor },
+        { token: "variable", foreground: variableColor },
+        { token: "property", foreground: propertyColor },
+        { token: "string", foreground: stringColor },
+        { token: "number", foreground: numberColor },
+        { token: "regexp", foreground: stringColor },
+        { token: "delimiter", foreground: variableColor },
+      ],
+      semanticTokenColors: {
+        function: { foreground: functionColor },
+        method: { foreground: functionColor },
+        class: { foreground: functionColor },
+        interface: { foreground: functionColor },
+        type: { foreground: functionColor },
+        enum: { foreground: functionColor },
+        enumMember: { foreground: numberColor },
+        parameter: { foreground: variableColor },
+        property: { foreground: propertyColor },
+        variable: { foreground: variableColor },
+        string: { foreground: stringColor },
+        number: { foreground: numberColor },
+        keyword: { foreground: keywordColor },
+        namespace: { foreground: functionColor },
+        operator: { foreground: variableColor },
+      },
       colors: {
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
@@ -112,7 +175,9 @@ const defineMonacoThemes = (monaco: Monaco): void => {
         "diffEditor.removedLineBackground": theme.diff.removedBg,
         "minimap.background": theme.bg.primary,
       },
-    });
+    };
+
+    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), monacoTheme);
   });
 };
 
@@ -134,7 +199,7 @@ const DiffViewer = ({
   const monaco = useMonaco();
 
   const [viewMode, setViewMode] = useState<ViewMode>("inline");
-  const [editorThemeId, setEditorThemeId] = useState(() => getStoredEditorTheme());
+  const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
 
   const diffEditorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(
     null,
@@ -165,6 +230,24 @@ const DiffViewer = ({
       { added: 0, removed: 0 },
     );
   }, [hunks]);
+
+  const diffEditorOptions: any = {
+    readOnly: true,
+    renderSideBySide: viewMode === "split",
+    originalEditable: false,
+    wordWrap: "on",
+    minimap: {
+      enabled: true,
+      renderCharacters: false,
+      showSlider: "mouseover",
+      size: "proportional",
+    },
+    lineNumbers: "on",
+    scrollBeyondLastLine: true,
+    automaticLayout: true,
+    renderOverviewRuler: true,
+    semanticHighlighting: { enabled: true },
+  };
 
   const selectHunkAtIndex = (index: number): void => {
     if (!hunks.length) return;
@@ -549,22 +632,7 @@ const DiffViewer = ({
           language={mapLanguageFromPath(filePath)}
           theme={monacoThemeName}
           onMount={handleMount}
-          options={{
-            readOnly: true,
-            renderSideBySide: viewMode === "split",
-            originalEditable: false,
-            wordWrap: "on",
-            minimap: {
-              enabled: true,
-              renderCharacters: false,
-              showSlider: "mouseover",
-              size: "proportional",
-            },
-            lineNumbers: "on",
-            scrollBeyondLastLine: true,
-            automaticLayout: true,
-            renderOverviewRuler: true,
-          }}
+          options={diffEditorOptions}
         />
       </div>
     </div>
