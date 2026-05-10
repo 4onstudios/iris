@@ -406,6 +406,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const diffDecorationsRef = useRef<string[]>([]);
   const declarationNameDecorationsRef = useRef<string[]>([]);
   const declarationDecorationTimerRef = useRef<number | null>(null);
+  const declarationDecorationIdleCallbackRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const formatOnSaveRef = useRef(false);
   const autoSaveRef = useRef(false);
@@ -586,13 +587,38 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [language.value]);
 
   const scheduleDeclarationNameDecorations = useCallback(() => {
+    const win = window as Window & {
+      requestIdleCallback?: (
+        callback: IdleRequestCallback,
+        options?: IdleRequestOptions,
+      ) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
     if (declarationDecorationTimerRef.current) {
-      window.clearTimeout(declarationDecorationTimerRef.current);
+      win.clearTimeout(declarationDecorationTimerRef.current);
     }
-    declarationDecorationTimerRef.current = window.setTimeout(() => {
-      declarationDecorationTimerRef.current = null;
-      updateDeclarationNameDecorations();
-    }, 0);
+    if (declarationDecorationIdleCallbackRef.current) {
+      win.cancelIdleCallback?.(declarationDecorationIdleCallbackRef.current);
+      declarationDecorationIdleCallbackRef.current = null;
+    }
+
+    // Debounce decoration updates with 200ms delay to avoid jank during rapid typing.
+    // Use requestIdleCallback when available so scans yield to user interactions.
+    const scheduleCallback = () => {
+      if (win.requestIdleCallback) {
+        declarationDecorationIdleCallbackRef.current = win.requestIdleCallback(() => {
+          declarationDecorationIdleCallbackRef.current = null;
+          updateDeclarationNameDecorations();
+        }, { timeout: 500 });
+      } else {
+        declarationDecorationTimerRef.current = win.setTimeout(() => {
+          declarationDecorationTimerRef.current = null;
+          updateDeclarationNameDecorations();
+        }, 0);
+      }
+    };
+    declarationDecorationTimerRef.current = win.setTimeout(scheduleCallback, 200);
   }, [updateDeclarationNameDecorations]);
 
   useEffect(() => {
@@ -766,9 +792,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [language, scheduleDeclarationNameDecorations]);
 
   useEffect(() => {
+    const win = window as Window & {
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
     return () => {
       if (declarationDecorationTimerRef.current) {
-        window.clearTimeout(declarationDecorationTimerRef.current);
+        win.clearTimeout(declarationDecorationTimerRef.current);
+      }
+      if (declarationDecorationIdleCallbackRef.current) {
+        win.cancelIdleCallback?.(declarationDecorationIdleCallbackRef.current);
       }
     };
   }, []);

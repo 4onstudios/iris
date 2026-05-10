@@ -16,6 +16,7 @@ type LazySyntaxHighlighterProps = {
   className?: string;
   showLineNumbers?: boolean;
   startingLineNumber?: number;
+  wrapLongLines?: boolean;
   customStyle?: React.CSSProperties;
   [key: string]: any;
 };
@@ -56,6 +57,21 @@ const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number
   });
 };
 
+// Normalize language identifiers to valid Shiki language IDs
+const normalizeLanguageForShiki = (lang?: string | null): string => {
+  if (!lang) return "text";
+
+  const normalized = lang.trim().toLowerCase();
+  const languageMap: Record<string, string> = {
+    "c#": "csharp",
+    cs: "csharp",
+    "objective-c": "objc",
+    "objective-c++": "objcpp",
+  };
+
+  return languageMap[normalized] || normalized;
+};
+
 const LazySyntaxHighlighter = ({
   children,
   className,
@@ -63,6 +79,7 @@ const LazySyntaxHighlighter = ({
   language = "text",
   showLineNumbers = false,
   startingLineNumber = 1,
+  wrapLongLines = false,
   node: _node,
   ...restProps
 }: LazySyntaxHighlighterProps & { node?: unknown }) => {
@@ -101,8 +118,9 @@ const LazySyntaxHighlighter = ({
 
     const highlightCode = async () => {
       try {
+        const normalizedLang = normalizeLanguageForShiki(language);
         const highlighted = await codeToHtml(code, {
-          lang: language || "text",
+          lang: normalizedLang,
           theme: shikiTheme,
         });
         const renderedHtml = showLineNumbers
@@ -161,6 +179,8 @@ const LazySyntaxHighlighter = ({
     fontSize: "inherit",
     lineHeight: "1.5",
     overflow: "auto",
+    whiteSpace: wrapLongLines ? "pre-wrap" : "pre",
+    wordBreak: wrapLongLines ? "break-word" : "normal",
   };
 
   if (isLoading) {

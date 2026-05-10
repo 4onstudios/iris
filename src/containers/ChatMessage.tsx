@@ -183,8 +183,8 @@ const normalizeLanguage = (language?: string): string | null => {
     yml: "yaml",
     mdx: "markdown",
     md: "markdown",
-    csharp: "c#",
-    cs: "c#",
+    csharp: "csharp",
+    cs: "csharp",
     "c++": "cpp",
     cxx: "cpp",
     hxx: "cpp",
@@ -240,7 +240,7 @@ const inferLanguageFromPath = (filePath?: string | null): string | null => {
     kts: "kotlin",
     rb: "ruby",
     php: "php",
-    cs: "c#",
+    cs: "csharp",
     c: "c",
     h: "c",
     cpp: "cpp",
@@ -310,7 +310,7 @@ const inferLanguageFromCode = (
   }
 
   if (/^\s*(using\s+System;|namespace\s+\w+|public\s+(class|interface|record)\s+\w+)/m.test(src)) {
-    return "c#";
+    return "csharp";
   }
 
   if (/^\s*(package\s+[\w.]+;|import\s+java\.|public\s+class\s+\w+)/m.test(src)) {
