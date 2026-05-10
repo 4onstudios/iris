@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { AuthContext, initialContext } from "./useAuth";
+import type { RedirectOptions } from "./useAuth";
 
 type AuthUser = {
   email: string;
@@ -11,10 +12,15 @@ type RedirectAppState = {
   returnTo?: string;
 };
 
+type AuthAuthorizationParams = {
+  redirect_uri?: string;
+  [key: string]: unknown;
+};
+
 type AuthProviderProps = {
   children?: React.ReactNode;
   onRedirectCallback?: (appState?: RedirectAppState) => void;
-  authorizationParams?: unknown;
+  authorizationParams?: AuthAuthorizationParams;
 };
 
 const defaultOnRedirectCallback = (appState?: RedirectAppState) => {
@@ -25,12 +31,24 @@ const defaultOnRedirectCallback = (appState?: RedirectAppState) => {
   );
 };
 
+const getReturnToFromRedirectUri = (redirectUri?: string) => {
+  if (!redirectUri) {
+    return undefined;
+  }
+
+  try {
+    const resolved = new URL(redirectUri, window.location.origin);
+    return `${resolved.pathname}${resolved.search}`;
+  } catch {
+    return undefined;
+  }
+};
+
 const AuthProvider = ({
   children,
   onRedirectCallback = defaultOnRedirectCallback,
   authorizationParams,
 }: AuthProviderProps) => {
-  void authorizationParams;
   const [isAuthenticated, setIsAuthenticated] = useState(true);
   const [user, setUser] = useState<AuthUser | null>({
     email: "4onstudios@gmail.com",
@@ -45,12 +63,21 @@ const AuthProvider = ({
     }
   }, [user?.isAuthenticated]);
 
-  const handleLogin = async (credentials?: unknown) => {
-    void credentials;
+  const handleLogin = async (options?: RedirectOptions) => {
     // Perform authentication logic here, e.g. call an API to verify user credentials
     // If successful, set isAuthenticated to true and setUser with the authenticated user data
     setIsAuthenticated(true);
     setUser({ email: "4onstudios@gmail.com", isAuthenticated: true });
+
+    const returnToFromAuthParams = getReturnToFromRedirectUri(
+      authorizationParams?.redirect_uri,
+    );
+    onRedirectCallback(
+      options?.appState ??
+        (returnToFromAuthParams
+          ? { returnTo: returnToFromAuthParams }
+          : undefined),
+    );
   };
 
   const handleLogout = () => {

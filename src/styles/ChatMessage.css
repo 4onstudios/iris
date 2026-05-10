@@ -300,6 +300,21 @@
     border: 0;
 }
 
+.shiki-show-line-numbers .line {
+    display: block;
+}
+
+.shiki-show-line-numbers .shiki-line-number {
+    display: inline-block;
+    width: 3.5em;
+    margin-right: 1em;
+    text-align: right;
+    color: var(--color-text-tertiary);
+    opacity: 0.8;
+    user-select: none;
+    pointer-events: none;
+}
+
 .markdown-body blockquote {
     margin: 0 0 16px 0;
     padding: 0 16px 0 10px;

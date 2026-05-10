@@ -48,13 +48,22 @@ const getShikiThemeForEditorTheme = (themeId: string): string => {
   return themeMap[themeId] || "dark-plus";
 };
 
+const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number) => {
+  let currentLine = startingLineNumber;
+  return inputHtml.replace(/<span class="line">/g, () => {
+    const lineNumberMarkup = `<span class="shiki-line-number" aria-hidden="true">${currentLine}</span>`;
+    currentLine += 1;
+    return `<span class="line">${lineNumberMarkup}`;
+  });
+};
+
 const LazySyntaxHighlighter = ({
   children,
   className,
   customStyle,
   language = "text",
-  showLineNumbers: _showLineNumbers = false,
-  startingLineNumber: _startingLineNumber = 1,
+  showLineNumbers = false,
+  startingLineNumber = 1,
   PreTag: _PreTag,
   node: _node,
   ...restProps
@@ -85,6 +94,9 @@ const LazySyntaxHighlighter = ({
   const resolvedEditorTheme = resolveEditorTheme(editorThemeId, mode);
   const shikiTheme = getShikiThemeForEditorTheme(resolvedEditorTheme);
   const code = Array.isArray(children) ? children.join("\n") : children || "";
+  const normalizedStartingLineNumber = Number.isFinite(startingLineNumber)
+    ? Math.max(1, Math.floor(startingLineNumber))
+    : 1;
 
   useEffect(() => {
     let cancelled = false;
@@ -95,8 +107,11 @@ const LazySyntaxHighlighter = ({
           lang: language || "text",
           theme: shikiTheme,
         });
+        const renderedHtml = showLineNumbers
+          ? addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
+          : highlighted;
         if (!cancelled) {
-          setHtml(highlighted);
+          setHtml(renderedHtml);
           setIsLoading(false);
         }
       } catch (error) {
@@ -118,7 +133,13 @@ const LazySyntaxHighlighter = ({
     return () => {
       cancelled = true;
     };
-  }, [code, language, shikiTheme]);
+  }, [
+    code,
+    language,
+    normalizedStartingLineNumber,
+    shikiTheme,
+    showLineNumbers,
+  ]);
 
   const codeTheme = getTheme(
     resolvedEditorTheme === EDITOR_THEMES.oneDark
@@ -158,7 +179,12 @@ const LazySyntaxHighlighter = ({
   return (
     <div
       {...restProps}
-      className={className}
+      className={[
+        className,
+        showLineNumbers ? "shiki-show-line-numbers" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       style={shikiContainerStyle}
       dangerouslySetInnerHTML={{ __html: html }}
     />
