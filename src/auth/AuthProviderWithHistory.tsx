@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { AuthContext, initialContext } from "./useAuth";
+import type { RedirectOptions } from "./useAuth";
 
 type AuthUser = {
   email: string;
@@ -11,6 +12,17 @@ type RedirectAppState = {
   returnTo?: string;
 };
 
+type AuthAuthorizationParams = {
+  redirect_uri?: string;
+  [key: string]: unknown;
+};
+
+type AuthProviderProps = {
+  children?: React.ReactNode;
+  onRedirectCallback?: (appState?: RedirectAppState) => void;
+  authorizationParams?: AuthAuthorizationParams;
+};
+
 const defaultOnRedirectCallback = (appState?: RedirectAppState) => {
   window.history.replaceState(
     {},
@@ -19,11 +31,24 @@ const defaultOnRedirectCallback = (appState?: RedirectAppState) => {
   );
 };
 
+const getReturnToFromRedirectUri = (redirectUri?: string) => {
+  if (!redirectUri) {
+    return undefined;
+  }
+
+  try {
+    const resolved = new URL(redirectUri, window.location.origin);
+    return `${resolved.pathname}${resolved.search}`;
+  } catch {
+    return undefined;
+  }
+};
+
 const AuthProvider = ({
   children,
   onRedirectCallback = defaultOnRedirectCallback,
   authorizationParams,
-}) => {
+}: AuthProviderProps) => {
   const [isAuthenticated, setIsAuthenticated] = useState(true);
   const [user, setUser] = useState<AuthUser | null>({
     email: "4onstudios@gmail.com",
@@ -31,30 +56,28 @@ const AuthProvider = ({
   });
 
   useEffect(() => {
-    // Check if the user is already authenticated
-    // Implement your logic to check the user's authentication status here
-
-    // If the user is authenticated, set isAuthenticated to true and setUser with the authenticated user data
     if (user?.isAuthenticated) {
       setIsAuthenticated(true);
-      setUser(user);
+      // Do NOT call setUser(user) here — user is already set and doing so
+      // creates an infinite loop (new object ref → effect fires → new object ref → …)
     }
-  }, [user]);
+  }, [user?.isAuthenticated]);
 
-  useEffect(() => {
-    if (isAuthenticated && user) {
-      // Call the onRedirectCallback function with the authenticated user data
-      const appState: RedirectAppState = {};
-      onRedirectCallback(appState);
-    }
-  }, [isAuthenticated, user, onRedirectCallback, authorizationParams]);
-
-  const handleLogin = async (credentials?: unknown) => {
-    void credentials;
+  const handleLogin = async (options?: RedirectOptions) => {
     // Perform authentication logic here, e.g. call an API to verify user credentials
     // If successful, set isAuthenticated to true and setUser with the authenticated user data
     setIsAuthenticated(true);
     setUser({ email: "4onstudios@gmail.com", isAuthenticated: true });
+
+    const returnToFromAuthParams = getReturnToFromRedirectUri(
+      authorizationParams?.redirect_uri,
+    );
+    onRedirectCallback(
+      options?.appState ??
+        (returnToFromAuthParams
+          ? { returnTo: returnToFromAuthParams }
+          : undefined),
+    );
   };
 
   const handleLogout = () => {

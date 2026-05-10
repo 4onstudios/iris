@@ -19,9 +19,7 @@ import { clipboard } from "../library/tauri";
 
 import { Refresh, Files } from "../components/icons";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/ChatMessage.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/CodeReference.css";
 
 type CommandConfirmationPayload = {
@@ -136,6 +134,230 @@ const hashString = (str: string): string => {
   return Math.abs(hash).toString(36);
 };
 
+type LanguageInferencePreference = "typescript" | "javascript";
+
+const getLanguageInferencePreference = (): LanguageInferencePreference => {
+  try {
+    const storedValue =
+      localStorage.getItem("settings.codeLanguagePreference") ||
+      localStorage.getItem("settings.codeBlockLanguagePreference") ||
+      localStorage.getItem("settings.preferTypescriptInCodeBlocks");
+
+    if (!storedValue) {
+      return "typescript";
+    }
+
+    const normalized = storedValue.trim().toLowerCase();
+    if (normalized === "javascript" || normalized === "js" || normalized === "false") {
+      return "javascript";
+    }
+
+    return "typescript";
+  } catch {
+    return "typescript";
+  }
+};
+
+const normalizeLanguage = (language?: string): string | null => {
+  if (!language) {
+    return null;
+  }
+
+  const normalized = language.trim().toLowerCase();
+  const aliases: Record<string, string> = {
+    js: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    jsx: "jsx",
+    ts: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    tsx: "tsx",
+    py: "python",
+    pyw: "python",
+    sh: "bash",
+    bash: "bash",
+    shell: "bash",
+    zsh: "bash",
+    fish: "bash",
+    yml: "yaml",
+    mdx: "markdown",
+    md: "markdown",
+    csharp: "csharp",
+    cs: "csharp",
+    "c++": "cpp",
+    cxx: "cpp",
+    hxx: "cpp",
+    "objective-c": "objective-c",
+    objc: "objective-c",
+    kt: "kotlin",
+    kts: "kotlin",
+    rb: "ruby",
+    rs: "rust",
+    ps1: "powershell",
+    docker: "dockerfile",
+  };
+
+  return aliases[normalized] || normalized;
+};
+
+const getLanguageFromClassName = (className?: string): string | null => {
+  if (!className) {
+    return null;
+  }
+
+  const match = /language-([^\s]+)/.exec(className);
+  return normalizeLanguage(match?.[1]);
+};
+
+const inferLanguageFromPath = (filePath?: string | null): string | null => {
+  if (!filePath) {
+    return null;
+  }
+
+  const normalizedPath = filePath.trim().toLowerCase();
+  if (normalizedPath.endsWith("dockerfile") || normalizedPath.includes("dockerfile.")) {
+    return "dockerfile";
+  }
+
+  const ext = normalizedPath.split(".").pop();
+  const byExt: Record<string, string> = {
+    js: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    jsx: "jsx",
+    ts: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    tsx: "tsx",
+    py: "python",
+    pyw: "python",
+    java: "java",
+    go: "go",
+    rs: "rust",
+    swift: "swift",
+    kt: "kotlin",
+    kts: "kotlin",
+    rb: "ruby",
+    php: "php",
+    cs: "csharp",
+    c: "c",
+    h: "c",
+    cpp: "cpp",
+    cc: "cpp",
+    cxx: "cpp",
+    hpp: "cpp",
+    hxx: "cpp",
+    html: "html",
+    xml: "xml",
+    css: "css",
+    scss: "scss",
+    less: "css",
+    json: "json",
+    jsonc: "json",
+    yaml: "yaml",
+    yml: "yaml",
+    md: "markdown",
+    mdx: "markdown",
+    sql: "sql",
+    sh: "bash",
+    bash: "bash",
+    zsh: "bash",
+    toml: "toml",
+    ini: "ini",
+    conf: "ini",
+    env: "bash",
+    ps1: "powershell",
+  };
+
+  return ext ? byExt[ext] || null : null;
+};
+
+const inferLanguageFromCode = (
+  code: string,
+  preference: LanguageInferencePreference = "typescript",
+): string | null => {
+  const src = code || "";
+  const trimmed = src.trim();
+
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\s*[\[{]/.test(trimmed) && /[\]}]\s*$/.test(trimmed)) {
+    try {
+      JSON.parse(trimmed);
+      return "json";
+    } catch {
+      // Not valid JSON, continue with other heuristics.
+    }
+  }
+
+  if (/^\s*---\s*$/m.test(src) || /^\s*[\w.-]+\s*:\s*[^\n]+$/m.test(src)) {
+    return "yaml";
+  }
+
+  if (/^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH)\b/im.test(src)) {
+    return "sql";
+  }
+
+  if (/^\s*(#!\/(usr\/bin\/env\s+)?(bash|sh|zsh)|echo\s+|export\s+\w+=|\w+=\$?\w+)/m.test(src)) {
+    return "bash";
+  }
+
+  if (/^\s*#include\s*[<"]/m.test(src)) {
+    return "cpp";
+  }
+
+  if (/^\s*(using\s+System;|namespace\s+\w+|public\s+(class|interface|record)\s+\w+)/m.test(src)) {
+    return "csharp";
+  }
+
+  if (/^\s*(package\s+[\w.]+;|import\s+java\.|public\s+class\s+\w+)/m.test(src)) {
+    return "java";
+  }
+
+  if (/^\s*(package\s+\w+|func\s+\w+\s*\(|import\s*\()/m.test(src)) {
+    return "go";
+  }
+
+  if (/^\s*(fn\s+\w+\s*\(|let\s+mut\s+|impl\s+\w+|use\s+\w+::)/m.test(src)) {
+    return "rust";
+  }
+
+  if (/^\s*class\s+\w+\s*:\s*$/m.test(src) || /^\s*def\s+\w+\s*\(/m.test(src)) {
+    return "python";
+  }
+
+  const looksTypeScript =
+    /^\s*interface\s+\w+/m.test(src) ||
+    /:\s*(string|number|boolean|unknown|any|never)\b/m.test(src) ||
+    /\b(type|enum)\s+\w+\b/m.test(src);
+
+  const looksJavaScript =
+    /^\s*function\s+\w+\s*\(/m.test(src) ||
+    /=>/.test(src) ||
+    /^\s*const\s+\w+\s*=\s*/m.test(src);
+
+  if (looksTypeScript && looksJavaScript) {
+    return preference;
+  }
+
+  if (looksTypeScript) {
+    return "typescript";
+  }
+
+  if (looksJavaScript) {
+    return "javascript";
+  }
+
+  if (/^\s*<\/?[a-z][\w:-]*/im.test(src)) {
+    return "html";
+  }
+
+  return null;
+};
+
 // Global set to track opened diffs across all ChatMessage instances
 // We don't persist across sessions - cleared on app reload
 // diffKeys are content-based hashes, so same diff = same key
@@ -165,6 +387,8 @@ const ChatMessage = ({
   onContinueAction = undefined,
   onFileClick = undefined,
 }: ChatMessageProps) => {
+  const languageInferencePreference = getLanguageInferencePreference();
+
   const [responseCopyStatus, setResponseCopyStatus] = useState<
     "idle" | "success" | "error"
   >("idle");
@@ -408,28 +632,35 @@ const ChatMessage = ({
           components={{
             // Enhanced code block with file path detection
             code({ inline, className, children, ...props }: any) {
-              const match = /language-(\w+)/.exec(className || "");
+              const declaredLanguage = getLanguageFromClassName(className);
               const codeString = String(children).replace(/\n$/, "");
 
-              if (!inline && match) {
+              if (!inline) {
                 // Try to extract file path from code
                 const fileInfo = extractFilePathFromCode(codeString);
                 const filePath =
                   typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
                 const startLine =
                   typeof fileInfo === "object" ? fileInfo?.startLine : null;
-                const blockId = [
-                  match[1],
-                  filePath || "inline",
-                  startLine || 0,
-                  hashString(codeString),
-                ].join(":");
 
                 // Clean code (remove file path comment if present)
                 const cleanCode = codeString.replace(
                   /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
                   "",
                 );
+
+                const inferredLanguage =
+                  declaredLanguage ||
+                  inferLanguageFromPath(filePath) ||
+                  inferLanguageFromCode(cleanCode, languageInferencePreference) ||
+                  "text";
+
+                const blockId = [
+                  inferredLanguage,
+                  filePath || "inline",
+                  startLine || 0,
+                  hashString(codeString),
+                ].join(":");
                 const copyStatus = codeBlockCopyStatus[blockId];
                 const copyLabel =
                   copyStatus === "success"
@@ -459,7 +690,7 @@ const ChatMessage = ({
                           {startLine ? `:${startLine}` : ""}
                         </span>
                       ) : (
-                        <span className="code-language">{match[1]}</span>
+                        <span className="code-language">{inferredLanguage}</span>
                       )}
                       <button
                         className={`copy-code-btn ${
@@ -479,8 +710,7 @@ const ChatMessage = ({
                       </button>
                     </div>
                     <LazySyntaxHighlighter
-                      language={match[1]}
-                      PreTag="div"
+                      language={inferredLanguage}
                       className="codeBlock"
                       showLineNumbers={startLine != null}
                       startingLineNumber={startLine || 1}

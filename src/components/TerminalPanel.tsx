@@ -25,7 +25,7 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
-const readCssVariable = (styles, name, fallback) => {
+const readCssVariable = (styles: CSSStyleDeclaration, name: string, fallback: string): string => {
   const value = styles.getPropertyValue(name).trim();
   return value || fallback;
 };
@@ -123,16 +123,16 @@ const getTerminalFontSize = (uiZoom = 0) => {
 const TerminalPanel = forwardRef<any, any>(
   ({ isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }, ref) => {
   const { mode: themeMode } = useTheme();
-  const [history, setHistory] = useState([]);
+  const [history, setHistory] = useState<{ id: number; content: string; type: string; timestamp: Date }[]>([]);
   const [currentInput, setCurrentInput] = useState("");
-  const [commandHistory, setCommandHistory] = useState([]);
+  const [commandHistory, setCommandHistory] = useState<string[]>([]);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
   const [useRealTerminal, setUseRealTerminal] = useState(true);
-  const [workingDir, setWorkingDir] = useState(null);
-  const workingDirRef = useRef(workingDir);
-  const [workspaceError, setWorkspaceError] = useState(null);
+  const [workingDir, setWorkingDir] = useState<string | null>(null);
+  const workingDirRef = useRef<string | null>(workingDir);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
       return (
@@ -141,11 +141,11 @@ const TerminalPanel = forwardRef<any, any>(
     },
   );
 
-  const terminalEndRef = useRef(null);
-  const inputRef = useRef(null);
-  const terminalRef = useRef(null);
-  const xtermRef = useRef(null);
-  const fitAddonRef = useRef(null);
+  const terminalEndRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const terminalRef = useRef<HTMLDivElement | null>(null);
+  const xtermRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
   const { logs } = useObservability();
 
   const applyTerminalTypography = useCallback(() => {
@@ -168,7 +168,7 @@ const TerminalPanel = forwardRef<any, any>(
   useImperativeHandle(
     ref,
     () => ({
-      executeInTerminal: async (command) => {
+      executeInTerminal: async (command: string) => {
         console.log("📡 executeInTerminal called with command:", command);
         console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
 
@@ -203,7 +203,7 @@ const TerminalPanel = forwardRef<any, any>(
           return { success: true };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          return { success: false, error: error.message };
+          return { success: false, error: (error instanceof Error ? error.message : String(error)) };
         }
       },
       isTerminalReady: () => {
@@ -226,13 +226,13 @@ const TerminalPanel = forwardRef<any, any>(
   );
 
   // Security warning modal ref for focus trapping
-  const securityModalRef = useRef(null);
+  const securityModalRef = useRef<HTMLDivElement | null>(null);
 
   // Handle ESC key to dismiss security warning
   useEffect(() => {
     if (securityWarningDismissed || !useRealTerminal || !isOpen) return;
 
-    const handleKeyDown = (e) => {
+    const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         dismissSecurityWarning();
       }
@@ -255,7 +255,7 @@ const TerminalPanel = forwardRef<any, any>(
     if (!modal) return;
 
     // Get all focusable elements within the modal
-    const focusableElements = modal.querySelectorAll(
+    const focusableElements = modal.querySelectorAll<HTMLElement>(
       "button, [href], input, select, textarea, [tabindex]:not([tabindex=\"-1\"])",
     );
     const firstFocusable = focusableElements[0];
@@ -268,7 +268,7 @@ const TerminalPanel = forwardRef<any, any>(
     firstFocusable?.focus();
 
     // Trap focus within modal
-    const handleTabKey = (e) => {
+    const handleTabKey = (e: KeyboardEvent) => {
       if (e.key !== "Tab") return;
 
       if (e.shiftKey) {
@@ -366,7 +366,7 @@ const TerminalPanel = forwardRef<any, any>(
         });
 
         // Create onData handler for user input
-        onDataDisposable = term.onData(async (data) => {
+      onDataDisposable = term.onData(async (data: string) => {
           if (id) {
             await invoke("write_to_terminal", {
               terminalId: id,
@@ -553,7 +553,7 @@ const TerminalPanel = forwardRef<any, any>(
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
-    const validateAndSetPath = async (path) => {
+    const validateAndSetPath = async (path: string) => {
       // Basic type validation
       if (typeof path !== "string" || path.trim().length === 0) {
         console.error("❌ Invalid working directory path:", path);
@@ -911,7 +911,7 @@ const TerminalPanel = forwardRef<any, any>(
     };
   }, [applyTerminalTypography]);
 
-  const executeCommand = (command) => {
+  const executeCommand = (command: string) => {
     if (!command.trim()) return;
 
     addOutput(`${currentDir} $ ${command}`, "command");
@@ -991,7 +991,7 @@ const TerminalPanel = forwardRef<any, any>(
 
       case "logs":
         if (logs && logs.length > 0) {
-          logs.slice(-10).forEach((log) => {
+          logs.slice(-10).forEach((log: { level: string; message: string }) => {
             addOutput(
               `[${log.level}] ${log.message}`,
               log.level === "error" ? "error" : "output",
@@ -1013,7 +1013,7 @@ const TerminalPanel = forwardRef<any, any>(
     }
   };
 
-  const handleKeyDown = (e) => {
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       e.preventDefault();
       executeCommand(currentInput);
@@ -1050,7 +1050,7 @@ const TerminalPanel = forwardRef<any, any>(
     }
   };
 
-  const getOutputClass = (type) => {
+  const getOutputClass = (type: string): string => {
     switch (type) {
       case "command":
         return "terminal-command";

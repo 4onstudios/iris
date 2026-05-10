@@ -85,9 +85,7 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/App.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
 import { FolderOpen } from "../components/icons";
@@ -107,7 +105,7 @@ type AppTab = {
   path: string;
   type?: string;
   isDiff?: boolean;
-  blobUrl?: string;
+  blobUrl?: string | null;
   handle?: any;
   [key: string]: any;
 };
@@ -986,6 +984,7 @@ const App = (props: any) => {
       );
 
       if (shouldSkipRestore()) {
+        setIsRestoringFiles(false);
         return;
       }
 
@@ -1362,9 +1361,19 @@ const App = (props: any) => {
 
     // Small delay to let FileExplorer restore the folder first
     const timer = setTimeout(restoreSession, 500);
+    // Safety net: if restoration hangs (e.g. IndexedDB/permission await never resolves),
+    // unblock the loading screen after 10 seconds.
+    const safetyTimer = setTimeout(() => {
+      if (!isRestoreCancelled) {
+        console.warn("[restore] Safety timeout reached – forcing isRestoringFiles=false");
+        isRestoreCancelled = true;
+        setIsRestoringFiles(false);
+      }
+    }, 10_000);
     return () => {
       isRestoreCancelled = true;
       clearTimeout(timer);
+      clearTimeout(safetyTimer);
     };
     // Intentionally run once on mount to restore persisted session state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2648,7 +2657,7 @@ const App = (props: any) => {
     const closingTab = openTabs.find((tab) => tab.path === path);
 
     // Revoke blob URL if it exists to prevent memory leaks
-    if (toBlobObjectUrl(closingTab?.blobUrl)) {
+    if (closingTab && toBlobObjectUrl(closingTab?.blobUrl)) {
       console.log(`🧹 Revoking blob URL for ${closingTab.name}`);
       revokeBlobUrl(closingTab.blobUrl);
     }

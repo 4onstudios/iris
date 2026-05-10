@@ -56,7 +56,7 @@
     border: none !important;
     box-shadow: none !important;
     align-self: flex-start !important;
-    color: var(--color-text-primary) !important;
+    color: var(--color-text-primary);
     padding: 12px 0 !important;
     max-width: 100% !important;
     width: 100%;
@@ -298,6 +298,21 @@
     white-space: pre;
     background-color: transparent;
     border: 0;
+}
+
+.shiki-show-line-numbers .line {
+    display: block;
+}
+
+.shiki-show-line-numbers .shiki-line-number {
+    display: inline-block;
+    width: 3.5em;
+    margin-right: 1em;
+    text-align: right;
+    color: var(--color-text-tertiary);
+    opacity: 0.8;
+    user-select: none;
+    pointer-events: none;
 }
 
 .markdown-body blockquote {
