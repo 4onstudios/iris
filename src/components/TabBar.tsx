@@ -1,6 +1,5 @@
 import React from "react";
 import { Exit } from "./icons";
-// @ts-ignore CSS handled by bundler
 import "../styles/TabBar.css";
 
 type TabItem = {

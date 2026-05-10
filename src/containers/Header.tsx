@@ -13,7 +13,6 @@ import {
   Search,
 } from "../components/icons";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/Header.css";
 
 type HeaderProps = {

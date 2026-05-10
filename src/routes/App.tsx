@@ -85,9 +85,7 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/App.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
 import { FolderOpen } from "../components/icons";

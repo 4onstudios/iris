@@ -1,5 +1,4 @@
 import React, { useState, useRef, useEffect } from "react";
-// @ts-ignore CSS handled by bundler
 import "../styles/ResizablePanel.css";
 
 type ResizablePanelProps = {

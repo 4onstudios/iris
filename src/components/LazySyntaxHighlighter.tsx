@@ -14,7 +14,6 @@ type LazySyntaxHighlighterProps = {
   children: string | string[];
   language?: string;
   className?: string;
-  PreTag?: React.ElementType;
   showLineNumbers?: boolean;
   startingLineNumber?: number;
   customStyle?: React.CSSProperties;
@@ -64,7 +63,6 @@ const LazySyntaxHighlighter = ({
   language = "text",
   showLineNumbers = false,
   startingLineNumber = 1,
-  PreTag: _PreTag,
   node: _node,
   ...restProps
 }: LazySyntaxHighlighterProps & { node?: unknown }) => {

@@ -9,7 +9,6 @@ import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-// @ts-ignore CSS handled by bundler
 import "../styles/Settings.css";
 
 type AppSettings = {

@@ -1,6 +1,13 @@
 /* eslint-disable no-unused-vars */
-declare module "*.css";
-declare module "xterm/css/xterm.css";
+declare module "*.css" {
+  const value: string;
+  export default value;
+}
+
+declare module "xterm/css/xterm.css" {
+  const value: string;
+  export default value;
+}
 declare module "*.png" {
   const value: string;
   export default value;

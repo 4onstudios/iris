@@ -19,9 +19,7 @@ import { clipboard } from "../library/tauri";
 
 import { Refresh, Files } from "../components/icons";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/ChatMessage.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/CodeReference.css";
 
 type CommandConfirmationPayload = {
@@ -713,7 +711,6 @@ const ChatMessage = ({
                     </div>
                     <LazySyntaxHighlighter
                       language={inferredLanguage}
-                      PreTag="div"
                       className="codeBlock"
                       showLineNumbers={startLine != null}
                       startingLineNumber={startLine || 1}

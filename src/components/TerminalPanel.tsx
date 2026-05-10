@@ -17,11 +17,8 @@ import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem } from "../library/tauri";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { Folder, Warning, Zap, Edit } from "./icons";
-// @ts-ignore CSS handled by bundler
 import "xterm/css/xterm.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/TerminalPanel.css";
-// @ts-ignore CSS handled by bundler
 import "../styles/TerminalSecurity.css";
 
 // Global terminal session manager - keeps terminals alive across component mounts

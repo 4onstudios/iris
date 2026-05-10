@@ -12,7 +12,6 @@ import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 
-// @ts-ignore CSS handled by bundler
 import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
