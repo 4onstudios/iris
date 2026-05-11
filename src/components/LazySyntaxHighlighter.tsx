@@ -57,6 +57,66 @@ const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number
   });
 };
 
+// Comprehensive language alias mapping to Shiki IDs.
+const SHIKI_LANGUAGE_MAP: Record<string, string> = {
+  // C# variants
+  "c#": "csharp",
+  "c-sharp": "csharp",
+  cs: "csharp",
+  csharp: "csharp",
+
+  // Objective-C variants
+  "objective-c": "objc",
+  "objective-c++": "objcpp",
+  objc: "objc",
+  "objc++": "objcpp",
+  objcpp: "objcpp",
+
+  // Python variants
+  py: "python",
+  python3: "python",
+
+  // JavaScript variants
+  js: "javascript",
+  jsx: "jsx",
+  typescript: "typescript",
+  ts: "typescript",
+  tsx: "tsx",
+
+  // Common typos and aliases
+  node: "javascript",
+  bash: "bash",
+  shell: "bash",
+  sh: "bash",
+  zsh: "bash",
+  cmd: "powershell",
+  cmdline: "powershell",
+  powershell: "powershell",
+  ps1: "powershell",
+
+  // JSON/YAML variants
+  json5: "json",
+  jsonc: "json",
+  yaml: "yaml",
+  yml: "yaml",
+
+  // Markup variants
+  html: "html",
+  htm: "html",
+  xml: "xml",
+  markdown: "md",
+  mdown: "md",
+  mkdn: "md",
+  mdx: "mdx",
+
+  // Config file variants
+  conf: "text",
+  config: "text",
+  dockerfile: "dockerfile",
+  makefile: "makefile",
+  cmake: "cmake",
+};
+
 // Normalize language identifiers to valid Shiki language IDs.
 // Returns "text" only when lang is falsy; unknown/unmapped identifiers are
 // passed through as-is and handled by the codeToHtml retry logic.
@@ -64,68 +124,8 @@ const normalizeLanguageForShiki = (lang?: string | null): string => {
   if (!lang) return "text";
 
   const normalized = lang.trim().toLowerCase();
-  
-  // Comprehensive language alias mapping to Shiki IDs
-  const languageMap: Record<string, string> = {
-    // C# variants
-    "c#": "csharp",
-    "c-sharp": "csharp",
-    cs: "csharp",
-    csharp: "csharp",
-    
-    // Objective-C variants
-    "objective-c": "objc",
-    "objective-c++": "objcpp",
-    objc: "objc",
-    "objc++": "objcpp",
-    objcpp: "objcpp",
-    
-    // Python variants
-    py: "python",
-    python3: "python",
-    
-    // JavaScript variants
-    js: "javascript",
-    jsx: "jsx",
-    typescript: "typescript",
-    ts: "typescript",
-    tsx: "tsx",
-    
-    // Common typos and aliases
-    "node": "javascript",
-    "bash": "bash",
-    "shell": "bash",
-    "sh": "bash",
-    "zsh": "bash",
-    "cmd": "powershell",
-    "cmdline": "powershell",
-    "powershell": "powershell",
-    "ps1": "powershell",
-    
-    // JSON/YAML variants
-    json5: "json",
-    jsonc: "json",
-    yaml: "yaml",
-    yml: "yaml",
-    
-    // Markup variants
-    "html": "html",
-    "htm": "html",
-    "xml": "xml",
-    "markdown": "md",
-    "mdown": "md",
-    "mkdn": "md",
-    "mdx": "mdx",
-    
-    // Config file variants
-    "conf": "text",
-    "config": "text",
-    "dockerfile": "dockerfile",
-    "makefile": "makefile",
-    "cmake": "cmake",
-  };
 
-  return languageMap[normalized] || normalized;
+  return SHIKI_LANGUAGE_MAP[normalized] || normalized;
 };
 
 const LazySyntaxHighlighter = ({
