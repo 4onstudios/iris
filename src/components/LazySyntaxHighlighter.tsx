@@ -57,8 +57,9 @@ const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number
   });
 };
 
-// Normalize language identifiers to valid Shiki language IDs
-// Falls back to "text" for unsupported languages
+// Normalize language identifiers to valid Shiki language IDs.
+// Returns "text" only when lang is falsy; unknown/unmapped identifiers are
+// passed through as-is and handled by the codeToHtml retry logic.
 const normalizeLanguageForShiki = (lang?: string | null): string => {
   if (!lang) return "text";
 
