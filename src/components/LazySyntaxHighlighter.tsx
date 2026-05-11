@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from "react";
+import { useMonaco } from "@monaco-editor/react";
+import type { Monaco } from "@monaco-editor/react";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   type EditorThemeId,
@@ -7,12 +9,19 @@ import {
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
-import { getTheme, THEME_MODES } from "../library/theme";
+import { toMonacoColor } from "../library/monacoColors";
+import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 import { codeToHtml } from "shiki";
+import {
+  agentHeaders,
+  initDesktopConnection,
+  resolveApiUrl,
+} from "../library/agentApi";
 
 type LazySyntaxHighlighterProps = {
   children: string | string[];
   language?: string;
+  sourceFilePath?: string;
   className?: string;
   showLineNumbers?: boolean;
   startingLineNumber?: number;
@@ -48,6 +57,79 @@ const getShikiThemeForEditorTheme = (themeId: string): string => {
   return themeMap[themeId] || "dark-plus";
 };
 
+const LIGHT_MONACO_THEMES: Set<string> = new Set([
+  THEME_MODES.light,
+  THEME_MODES.quietLight,
+  THEME_MODES.prismLight,
+  THEME_MODES.coy,
+  THEME_MODES.solarizedLight,
+  THEME_MODES.tomorrow,
+]);
+
+const getMonacoThemeId = (themeMode: string) =>
+  `iris-${normalizeThemeMode(themeMode)}`;
+
+const getMonacoThemeForEditorTheme = (
+  resolvedTheme: string,
+  appThemeMode: string,
+) => {
+  if (resolvedTheme === EDITOR_THEMES.iris) {
+    return getMonacoThemeId(appThemeMode);
+  }
+
+  return getMonacoThemeId(resolvedTheme);
+};
+
+let monacoThemesDefined = false;
+
+const defineMonacoThemes = (monaco: Monaco) => {
+  if (monacoThemesDefined) {
+    return;
+  }
+
+  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
+    const normalizedThemeMode = normalizeThemeMode(themeMode);
+    const theme = getTheme(normalizedThemeMode);
+    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
+    const functionColor = toMonacoColor(theme.syntax.function);
+    const keywordColor = toMonacoColor(theme.syntax.keyword);
+    const variableColor = toMonacoColor(theme.syntax.variable);
+    const propertyColor = toMonacoColor(theme.syntax.property);
+    const stringColor = toMonacoColor(theme.syntax.string);
+    const numberColor = toMonacoColor(theme.syntax.number);
+
+    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
+      base: isLightTheme ? "vs" : "vs-dark",
+      inherit: true,
+      rules: [
+        { token: "keyword", foreground: keywordColor },
+        { token: "storage", foreground: keywordColor },
+        { token: "function", foreground: functionColor },
+        { token: "type", foreground: functionColor },
+        { token: "class", foreground: functionColor },
+        { token: "interface", foreground: functionColor },
+        { token: "enum", foreground: functionColor },
+        { token: "enumMember", foreground: numberColor },
+        { token: "parameter", foreground: variableColor },
+        { token: "variable", foreground: variableColor },
+        { token: "property", foreground: propertyColor },
+        { token: "string", foreground: stringColor },
+        { token: "number", foreground: numberColor },
+        { token: "regexp", foreground: stringColor },
+        { token: "delimiter", foreground: variableColor },
+      ],
+      colors: {
+        "editor.background": theme.bg.primary,
+        "editor.foreground": theme.text.primary,
+        "editorGutter.background": theme.bg.secondary,
+        "minimap.background": theme.bg.primary,
+      },
+    });
+  });
+
+  monacoThemesDefined = true;
+};
+
 const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number) => {
   let currentLine = startingLineNumber;
   return inputHtml.replace(/<span class="line">/g, () => {
@@ -55,6 +137,23 @@ const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number
     currentLine += 1;
     return `<span class="line">${lineNumberMarkup}`;
   });
+};
+
+const addLineNumbersToMonacoHtml = (inputHtml: string, startingLineNumber: number) => {
+  const rawLines = inputHtml.split("<br/>");
+
+  if (rawLines[rawLines.length - 1] === "") {
+    rawLines.pop();
+  }
+
+  let currentLine = startingLineNumber;
+  return rawLines
+    .map((lineHtml) => {
+      const lineNumberMarkup = `<span class="shiki-line-number" aria-hidden="true">${currentLine}</span>`;
+      currentLine += 1;
+      return `<span class="line">${lineNumberMarkup}${lineHtml || "&nbsp;"}</span>`;
+    })
+    .join("");
 };
 
 // Comprehensive language alias mapping to Shiki IDs.
@@ -128,8 +227,202 @@ const normalizeLanguageForShiki = (lang?: string | null): string => {
   return SHIKI_LANGUAGE_MAP[normalized] || normalized;
 };
 
+const MONACO_LANGUAGE_MAP: Record<string, string> = {
+  text: "plaintext",
+  jsx: "javascript",
+  tsx: "typescript",
+  md: "markdown",
+  mdx: "markdown",
+  bash: "shell",
+};
+
+const normalizeLanguageForMonaco = (lang: string): string => {
+  return MONACO_LANGUAGE_MAP[lang] || lang;
+};
+
+const canUseMonacoColorizer = (monaco: Monaco, languageId: string) => {
+  return monaco.languages.getLanguages().some((language) => language.id === languageId);
+};
+
+const getWorkspaceRootForSemanticTokens = (): string | undefined => {
+  if (typeof window === "undefined") {
+    return undefined;
+  }
+
+  const tauriRoot = window.localStorage.getItem("tauriDirectoryPath") || undefined;
+  if (tauriRoot) {
+    return tauriRoot;
+  }
+
+  const contextRoot = window.workspaceRoot;
+  if (!contextRoot || contextRoot.startsWith("/workspace/")) {
+    return undefined;
+  }
+
+  return contextRoot;
+};
+
+type SemanticTokensLegend = {
+  tokenTypes: string[];
+  tokenModifiers: string[];
+};
+
+type SemanticTokenRange = {
+  start: number;
+  end: number;
+  tokenType: string;
+};
+
+type SemanticTokensResponse = {
+  success?: boolean;
+  data?: number[];
+  legend?: SemanticTokensLegend | null;
+};
+
+const escapeHtml = (text: string): string =>
+  text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+const decodeSemanticRanges = (
+  code: string,
+  data: number[],
+  legend: SemanticTokensLegend,
+): SemanticTokenRange[] => {
+  const lineStarts = [0];
+  for (let index = 0; index < code.length; index += 1) {
+    if (code[index] === "\n") {
+      lineStarts.push(index + 1);
+    }
+  }
+
+  const ranges: SemanticTokenRange[] = [];
+  let line = 0;
+  let character = 0;
+
+  for (let index = 0; index + 4 < data.length; index += 5) {
+    const deltaLine = data[index];
+    const deltaStart = data[index + 1];
+    const length = data[index + 2];
+    const tokenTypeIndex = data[index + 3];
+
+    line += deltaLine;
+    character = deltaLine === 0 ? character + deltaStart : deltaStart;
+
+    const lineStart = lineStarts[line];
+    if (lineStart === undefined) {
+      continue;
+    }
+
+    const start = lineStart + character;
+    const end = start + length;
+    if (start < 0 || end <= start || start >= code.length) {
+      continue;
+    }
+
+    const tokenType = legend.tokenTypes[tokenTypeIndex];
+    if (!tokenType) {
+      continue;
+    }
+
+    ranges.push({
+      start,
+      end: Math.min(end, code.length),
+      tokenType,
+    });
+  }
+
+  ranges.sort((left, right) => left.start - right.start || left.end - right.end);
+  return ranges;
+};
+
+const buildSemanticHtml = (
+  code: string,
+  ranges: SemanticTokenRange[],
+  semanticColorMap: Record<string, string>,
+  showLineNumbers: boolean,
+  startingLineNumber: number,
+): string => {
+  let cursor = 0;
+  const chunks: string[] = [];
+
+  for (const range of ranges) {
+    if (range.end <= cursor) {
+      continue;
+    }
+
+    const safeStart = Math.max(range.start, cursor);
+    if (safeStart > cursor) {
+      chunks.push(escapeHtml(code.slice(cursor, safeStart)));
+    }
+
+    const tokenText = code.slice(safeStart, range.end);
+    const color = semanticColorMap[range.tokenType];
+    if (color) {
+      chunks.push(`<span style="color: ${color};">${escapeHtml(tokenText)}</span>`);
+    } else {
+      chunks.push(escapeHtml(tokenText));
+    }
+
+    cursor = range.end;
+  }
+
+  if (cursor < code.length) {
+    chunks.push(escapeHtml(code.slice(cursor)));
+  }
+
+  const content = chunks.join("");
+  if (!showLineNumbers) {
+    return content.replace(/\n/g, "<br/>");
+  }
+
+  const lines = content.split("\n");
+  let currentLine = startingLineNumber;
+  return lines
+    .map((lineHtml) => {
+      const lineNumberMarkup = `<span class="shiki-line-number" aria-hidden="true">${currentLine}</span>`;
+      currentLine += 1;
+      return `<span class="line">${lineNumberMarkup}${lineHtml || "&nbsp;"}</span>`;
+    })
+    .join("");
+};
+
+const fetchSemanticTokens = async (
+  code: string,
+  language: string,
+  sourceFilePath?: string,
+): Promise<SemanticTokensResponse | null> => {
+  try {
+    await initDesktopConnection();
+
+    const response = await fetch(resolveApiUrl("/api/agent/semantic-tokens"), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...agentHeaders(),
+      },
+      body: JSON.stringify({
+        code,
+        language,
+        filePath: sourceFilePath,
+        workspaceRoot: getWorkspaceRootForSemanticTokens(),
+      }),
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    return (await response.json()) as SemanticTokensResponse;
+  } catch (_error) {
+    return null;
+  }
+};
+
 const LazySyntaxHighlighter = ({
   children,
+  sourceFilePath,
   className,
   customStyle,
   language = "text",
@@ -139,6 +432,7 @@ const LazySyntaxHighlighter = ({
   node: _node,
   ...restProps
 }: LazySyntaxHighlighterProps & { node?: unknown }) => {
+  const monaco = useMonaco();
   const { mode } = useTheme();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() =>
     getStoredEditorTheme(),
@@ -164,10 +458,43 @@ const LazySyntaxHighlighter = ({
 
   const resolvedEditorTheme = resolveEditorTheme(editorThemeId, mode);
   const shikiTheme = getShikiThemeForEditorTheme(resolvedEditorTheme);
+  const monacoTheme = getMonacoThemeForEditorTheme(resolvedEditorTheme, mode);
   const code = Array.isArray(children) ? children.join("\n") : children || "";
   const normalizedStartingLineNumber = Number.isFinite(startingLineNumber)
     ? Math.max(1, Math.floor(startingLineNumber))
     : 1;
+
+  const codeTheme = getTheme(
+    resolvedEditorTheme === EDITOR_THEMES.oneDark
+      ? THEME_MODES.oneDark
+      : resolvedEditorTheme === EDITOR_THEMES.githubDark
+        ? THEME_MODES.githubDark
+        : resolvedEditorTheme === EDITOR_THEMES.tokyoNight
+          ? THEME_MODES.tokyoNight
+          : resolvedEditorTheme === EDITOR_THEMES.quietLight
+            ? THEME_MODES.quietLight
+            : mode === THEME_MODES.light
+              ? THEME_MODES.light
+              : THEME_MODES.dark,
+  );
+
+  const semanticColorMap: Record<string, string> = {
+    class: codeTheme.syntax.function,
+    interface: codeTheme.syntax.function,
+    type: codeTheme.syntax.function,
+    typeParameter: codeTheme.syntax.function,
+    enum: codeTheme.syntax.function,
+    namespace: codeTheme.syntax.function,
+    function: codeTheme.syntax.function,
+    method: codeTheme.syntax.function,
+    property: codeTheme.syntax.property,
+    parameter: codeTheme.syntax.variable,
+    variable: codeTheme.syntax.variable,
+    enumMember: codeTheme.syntax.number,
+    keyword: codeTheme.syntax.keyword,
+    string: codeTheme.syntax.string,
+    number: codeTheme.syntax.number,
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -175,25 +502,76 @@ const LazySyntaxHighlighter = ({
     const highlightCode = async () => {
       try {
         const normalizedLang = normalizeLanguageForShiki(language);
-        let highlighted: string;
-        
-        try {
-          highlighted = await codeToHtml(code, {
-            lang: normalizedLang,
-            theme: shikiTheme,
-          });
-        } catch (_err) {
-          // If highlighting fails (e.g., unsupported language), silently retry with "text"
-          // This avoids log spam and gracefully degrades to plain text rendering
-          highlighted = await codeToHtml(code, {
-            lang: "text",
-            theme: shikiTheme,
-          });
+        const monacoLang = normalizeLanguageForMonaco(normalizedLang);
+        const canUseSemanticTokens =
+          monacoLang === "typescript" ||
+          monacoLang === "javascript" ||
+          monacoLang === "python";
+        const useMonacoColorizer =
+          monaco != null && canUseMonacoColorizer(monaco, monacoLang);
+        let highlighted = "";
+        let usedMonacoColorizer = false;
+        let usedSemanticColorizer = false;
+
+        if (canUseSemanticTokens) {
+          const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
+          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
+          const semanticLegend = semantic?.legend;
+
+          if (
+            semantic?.success &&
+            semanticLegend?.tokenTypes?.length &&
+            semanticData.length >= 5
+          ) {
+            const semanticRanges = decodeSemanticRanges(code, semanticData, semanticLegend);
+
+            if (semanticRanges.length > 0) {
+              highlighted = buildSemanticHtml(
+                code,
+                semanticRanges,
+                semanticColorMap,
+                showLineNumbers,
+                normalizedStartingLineNumber,
+              );
+              usedSemanticColorizer = true;
+            }
+          }
+        }
+
+        if (!usedSemanticColorizer && useMonacoColorizer) {
+          try {
+            defineMonacoThemes(monaco);
+            monaco.editor.setTheme(monacoTheme);
+            highlighted = await monaco.editor.colorize(code, monacoLang, {});
+            usedMonacoColorizer = true;
+          } catch (_err) {
+            usedMonacoColorizer = false;
+          }
         }
         
-        const renderedHtml = showLineNumbers
-          ? addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
-          : highlighted;
+        if (!usedSemanticColorizer && !usedMonacoColorizer) {
+          try {
+            highlighted = await codeToHtml(code, {
+              lang: normalizedLang,
+              theme: shikiTheme,
+            });
+          } catch (_err) {
+            // If highlighting fails (e.g., unsupported language), silently retry with "text"
+            // This avoids log spam and gracefully degrades to plain text rendering
+            highlighted = await codeToHtml(code, {
+              lang: "text",
+              theme: shikiTheme,
+            });
+          }
+        }
+        
+        const renderedHtml = usedSemanticColorizer
+          ? highlighted
+          : showLineNumbers
+            ? usedMonacoColorizer
+              ? addLineNumbersToMonacoHtml(highlighted, normalizedStartingLineNumber)
+              : addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
+            : highlighted;
         if (!cancelled) {
           setHtml(renderedHtml);
           setIsLoading(false);
@@ -220,24 +598,13 @@ const LazySyntaxHighlighter = ({
   }, [
     code,
     language,
+    monaco,
+    monacoTheme,
     normalizedStartingLineNumber,
     shikiTheme,
     showLineNumbers,
+    sourceFilePath,
   ]);
-
-  const codeTheme = getTheme(
-    resolvedEditorTheme === EDITOR_THEMES.oneDark
-      ? THEME_MODES.oneDark
-      : resolvedEditorTheme === EDITOR_THEMES.githubDark
-        ? THEME_MODES.githubDark
-        : resolvedEditorTheme === EDITOR_THEMES.tokyoNight
-          ? THEME_MODES.tokyoNight
-          : resolvedEditorTheme === EDITOR_THEMES.quietLight
-            ? THEME_MODES.quietLight
-            : mode === THEME_MODES.light
-              ? THEME_MODES.light
-              : THEME_MODES.dark,
-  );
 
   const shikiContainerStyle: React.CSSProperties = {
     ...customStyle,

@@ -8,6 +8,7 @@ import {
   getEnvironmentSnapshot,
   formatSnapshotAsMarkdown,
 } from "../src/agent/utils/environmentSnapshot";
+import { lspManager } from "../src/library/lspManager";
 
 const router = express.Router();
 
@@ -62,6 +63,13 @@ type ReadFileRequestBody = {
   workspaceRoot?: string;
 };
 
+type SemanticTokensRequestBody = {
+  code?: string;
+  language?: string;
+  filePath?: string;
+  workspaceRoot?: string;
+};
+
 type AgentStepContentItem = {
   type?: string;
   toolName?: string;
@@ -112,7 +120,7 @@ const agentCache = new Map<string, GeneratedAgent>();
 async function getOrCreateAgent(modelId: string, workspacePath: string) {
   const key = `${modelId}:${workspacePath}`;
   if (agentCache.has(key)) {
-    return agentCache.get(key);
+    return agentCache.get(key)!;
   }
   const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
   agentCache.set(key, agent);
@@ -337,7 +345,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             const content = await fs.readFile(filePath, "utf8");
             contextInfo += `\`\`\`\n${content}\n\`\`\`\n`;
           } catch (err) {
-            contextInfo += `*Error reading file: ${err.message}*\n`;
+            contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
           }
         }
       } else {
@@ -462,7 +470,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             if (item.type === "tool-result" && item.toolName) {
               // Get args from the corresponding tool-call
               const args = item.toolCallId
-                ? toolCallArgs.get(item.toolCallId)
+                ? toolCallArgs.get(item.toolCallId) || {}
                 : item.args || {};
               // Result can be in different properties depending on AI SDK version
               // Use 'in' operator to check property existence, not truthiness
@@ -843,6 +851,88 @@ router.post(
       res.status(500).json({
         success: false,
         error: err.message || "Failed to read file",
+      });
+    }
+  },
+);
+
+// POST /api/agent/semantic-tokens - Get semantic tokens for supported LSP snippets
+router.post(
+  "/semantic-tokens",
+  async (req: Request<{}, {}, SemanticTokensRequestBody>, res: Response) => {
+    try {
+      const { code, language, filePath, workspaceRoot } = req.body;
+
+      if (typeof code !== "string") {
+        return res.status(400).json({ success: false, error: "Code is required" });
+      }
+
+      if (typeof language !== "string" || language.length === 0) {
+        return res.status(400).json({ success: false, error: "Language is required" });
+      }
+
+      const normalizedLanguage = language.toLowerCase();
+      const languageIdMap: Record<string, string> = {
+        ts: "typescript",
+        tsx: "typescriptreact",
+        typescript: "typescript",
+        typescriptreact: "typescriptreact",
+        js: "javascript",
+        jsx: "javascriptreact",
+        javascript: "javascript",
+        javascriptreact: "javascriptreact",
+        py: "python",
+        python: "python",
+      };
+
+      const languageId = languageIdMap[normalizedLanguage];
+      if (!languageId) {
+        return res.status(400).json({
+          success: false,
+          error: `Semantic tokens are not supported for language: ${language}`,
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const semanticFilePath = filePath
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : path.join(
+            workspacePath,
+            `.iris-semantic-preview.${
+              languageId.startsWith("typescript")
+                ? "ts"
+                : languageId === "python"
+                  ? "py"
+                  : "js"
+            }`,
+          );
+
+      lspManager.setRootPath(workspacePath);
+      const semanticTokens = await lspManager.getSemanticTokensForCode(
+        semanticFilePath,
+        languageId,
+        code,
+      );
+
+      if (!semanticTokens) {
+        return res.json({
+          success: false,
+          error: "No semantic tokens available",
+        });
+      }
+
+      return res.json({
+        success: true,
+        data: semanticTokens.data,
+        legend: semanticTokens.legend,
+        languageId: semanticTokens.languageId,
+      });
+    } catch (error) {
+      const err = error as Error;
+      console.error("Semantic tokens error:", error);
+      return res.status(500).json({
+        success: false,
+        error: err.message || "Failed to fetch semantic tokens",
       });
     }
   },

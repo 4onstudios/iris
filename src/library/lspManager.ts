@@ -38,6 +38,15 @@ type LspPosition = {
   character: number;
 };
 
+type LspSemanticLegend = {
+  tokenTypes: string[];
+  tokenModifiers: string[];
+};
+
+type LspSemanticTokensResult = {
+  data?: number[];
+};
+
 /**
  * LSP client for communicating with language servers via JSON-RPC 2.0
  */
@@ -48,6 +57,7 @@ class LSPClient extends EventEmitter {
   pendingRequests: Map<JsonRpcId, PendingRequestHandlers>;
   buffer: string;
   initialized: boolean;
+  semanticLegend: LspSemanticLegend | null;
 
   constructor(serverProcess: ChildProcessWithoutNullStreams, languageId: string) {
     super();
@@ -57,6 +67,7 @@ class LSPClient extends EventEmitter {
     this.pendingRequests = new Map();
     this.buffer = "";
     this.initialized = false;
+    this.semanticLegend = null;
 
     this.setupProcessHandlers();
   }
@@ -185,10 +196,72 @@ class LSPClient extends EventEmitter {
           definition: { linkSupport: true },
           references: {},
           documentSymbol: {},
+          semanticTokens: {
+            dynamicRegistration: false,
+            requests: {
+              full: true,
+              range: false,
+            },
+            tokenTypes: [
+              "namespace",
+              "type",
+              "class",
+              "enum",
+              "interface",
+              "struct",
+              "typeParameter",
+              "parameter",
+              "variable",
+              "property",
+              "enumMember",
+              "event",
+              "function",
+              "method",
+              "macro",
+              "keyword",
+              "modifier",
+              "comment",
+              "string",
+              "number",
+              "regexp",
+              "operator",
+              "decorator",
+            ],
+            tokenModifiers: [
+              "declaration",
+              "definition",
+              "readonly",
+              "static",
+              "deprecated",
+              "abstract",
+              "async",
+              "modification",
+              "documentation",
+              "defaultLibrary",
+              "local",
+            ],
+            formats: ["relative"],
+            overlappingTokenSupport: false,
+            multilineTokenSupport: false,
+          },
           ...capabilities,
         },
       },
     });
+
+    const semanticProvider = (result as {
+      capabilities?: { semanticTokensProvider?: { legend?: LspSemanticLegend } };
+    })?.capabilities?.semanticTokensProvider;
+
+    if (
+      semanticProvider?.legend?.tokenTypes &&
+      semanticProvider?.legend?.tokenModifiers
+    ) {
+      this.semanticLegend = {
+        tokenTypes: semanticProvider.legend.tokenTypes,
+        tokenModifiers: semanticProvider.legend.tokenModifiers,
+      };
+    }
 
     this.sendNotification("initialized", {});
     this.initialized = true;
@@ -252,6 +325,12 @@ class LSPClient extends EventEmitter {
     });
   }
 
+  async getSemanticTokens(uri: string) {
+    return this.sendRequest("textDocument/semanticTokens/full", {
+      textDocument: { uri },
+    });
+  }
+
   async shutdown() {
     await this.sendRequest("shutdown", {});
     this.sendNotification("exit", {});
@@ -310,7 +389,7 @@ class LSPManager {
    */
   async spawnServer(languageId: string): Promise<LSPClient | null> {
     if (this.servers.has(languageId)) {
-      return this.servers.get(languageId);
+      return this.servers.get(languageId) ?? null;
     }
 
     let serverProcess: ChildProcessWithoutNullStreams;
@@ -358,9 +437,10 @@ class LSPManager {
 
       return client;
     } catch (error) {
+      const err = error as Error;
       console.error(
         `Failed to start LSP server for ${languageId}:`,
-        error.message
+        err.message
       );
       return null;
     }
@@ -375,7 +455,16 @@ class LSPManager {
       return null;
     }
 
-    let client = this.servers.get(languageId);
+    let client: LSPClient | null = this.servers.get(languageId) ?? null;
+    if (!client) {
+      client = await this.spawnServer(languageId);
+    }
+
+    return client;
+  }
+
+  async getClientForLanguage(languageId: string): Promise<LSPClient | null> {
+    let client: LSPClient | null = this.servers.get(languageId) ?? null;
     if (!client) {
       client = await this.spawnServer(languageId);
     }
@@ -409,7 +498,7 @@ class LSPManager {
       const result = await client.getHover(uri, position);
       return result;
     } catch (error) {
-      console.error("LSP hover failed:", error.message);
+      console.error("LSP hover failed:", (error as Error).message);
       return null;
     }
   }
@@ -430,7 +519,7 @@ class LSPManager {
       const result = await client.getDefinition(uri, position);
       return result;
     } catch (error) {
-      console.error("LSP definition failed:", error.message);
+      console.error("LSP definition failed:", (error as Error).message);
       return null;
     }
   }
@@ -460,7 +549,7 @@ class LSPManager {
       );
       return result;
     } catch (error) {
-      console.error("LSP references failed:", error.message);
+      console.error("LSP references failed:", (error as Error).message);
       return null;
     }
   }
@@ -480,7 +569,7 @@ class LSPManager {
       const result = await client.getDocumentSymbols(uri);
       return result;
     } catch (error) {
-      console.error("LSP document symbols failed:", error.message);
+      console.error("LSP document symbols failed:", (error as Error).message);
       return null;
     }
   }
@@ -501,8 +590,50 @@ class LSPManager {
       const result = await client.getCompletion(uri, position);
       return result;
     } catch (error) {
-      console.error("LSP completion failed:", error.message);
+      console.error("LSP completion failed:", (error as Error).message);
       return null;
+    }
+  }
+
+  async getSemanticTokensForCode(
+    filePath: string,
+    languageId: string,
+    code: string,
+  ): Promise<
+    | {
+        data: number[];
+        legend: LspSemanticLegend | null;
+        languageId: string;
+      }
+    | null
+  > {
+    const client = await this.getClientForLanguage(languageId);
+    if (!client || !client.initialized) {
+      return null;
+    }
+
+    const uri = `file://${path.resolve(filePath)}`;
+
+    try {
+      await client.openDocument(uri, languageId, 1, code);
+      const result = (await client.getSemanticTokens(uri)) as
+        | LspSemanticTokensResult
+        | null;
+
+      return {
+        data: Array.isArray(result?.data) ? result.data : [],
+        legend: client.semanticLegend,
+        languageId,
+      };
+    } catch (error) {
+      console.error("LSP semantic tokens failed:", (error as Error).message);
+      return null;
+    } finally {
+      try {
+        await client.closeDocument(uri);
+      } catch (_closeError) {
+        // Ignore close errors for transient semantic-token requests.
+      }
     }
   }
 

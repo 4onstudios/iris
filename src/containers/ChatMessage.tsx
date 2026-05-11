@@ -711,6 +711,7 @@ const ChatMessage = ({
                     </div>
                     <LazySyntaxHighlighter
                       language={inferredLanguage}
+                      sourceFilePath={filePath || undefined}
                       className="codeBlock"
                       showLineNumbers={startLine != null}
                       startingLineNumber={startLine || 1}
