@@ -6,11 +6,8 @@ import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
 import MonacoWebpackPlugin from "monaco-editor-webpack-plugin";
 import type { Configuration as DevServerConfiguration } from "webpack-dev-server";
-// @ts-ignore: dotenv types don't resolve correctly via package.json exports
-import dotenv from "dotenv";
+import "dotenv/config";
 import { createAppZoomBootstrapScript } from "./src/library/appZoom";
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

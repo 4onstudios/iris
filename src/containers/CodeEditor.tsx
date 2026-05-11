@@ -607,17 +607,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     // Use requestIdleCallback when available so scans yield to user interactions.
     const scheduleCallback = () => {
       if (win.requestIdleCallback) {
+        // requestIdleCallback yields to user interactions; timeout ensures scan completes
         declarationDecorationIdleCallbackRef.current = win.requestIdleCallback(() => {
           declarationDecorationIdleCallbackRef.current = null;
           updateDeclarationNameDecorations();
         }, { timeout: 500 });
       } else {
+        // Fallback: defer with 50ms instead of 0 to reduce jank on slower devices
+        // Allows browser more time to handle user input before regex scan
         declarationDecorationTimerRef.current = win.setTimeout(() => {
           declarationDecorationTimerRef.current = null;
           updateDeclarationNameDecorations();
-        }, 0);
+        }, 50);
       }
     };
+    // Initial 200ms debounce ensures we batch rapid edits before scheduling
     declarationDecorationTimerRef.current = win.setTimeout(scheduleCallback, 200);
   }, [updateDeclarationNameDecorations]);
 

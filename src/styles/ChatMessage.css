@@ -315,6 +315,13 @@
     pointer-events: none;
 }
 
+/* Override Shiki pre/code white-space when wrapping is enabled */
+.shiki-wrap-long-lines pre,
+.shiki-wrap-long-lines code {
+    white-space: pre-wrap !important;
+    word-break: break-word;
+}
+
 .markdown-body blockquote {
     margin: 0 0 16px 0;
     padding: 0 16px 0 10px;

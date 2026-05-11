@@ -57,19 +57,75 @@ const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number
   });
 };
 
-// Normalize language identifiers to valid Shiki language IDs
+// Comprehensive language alias mapping to Shiki IDs.
+const SHIKI_LANGUAGE_MAP: Record<string, string> = {
+  // C# variants
+  "c#": "csharp",
+  "c-sharp": "csharp",
+  cs: "csharp",
+  csharp: "csharp",
+
+  // Objective-C variants
+  "objective-c": "objc",
+  "objective-c++": "objcpp",
+  objc: "objc",
+  "objc++": "objcpp",
+  objcpp: "objcpp",
+
+  // Python variants
+  py: "python",
+  python3: "python",
+
+  // JavaScript variants
+  js: "javascript",
+  jsx: "jsx",
+  typescript: "typescript",
+  ts: "typescript",
+  tsx: "tsx",
+
+  // Common typos and aliases
+  node: "javascript",
+  bash: "bash",
+  shell: "bash",
+  sh: "bash",
+  zsh: "bash",
+  cmd: "powershell",
+  cmdline: "powershell",
+  powershell: "powershell",
+  ps1: "powershell",
+
+  // JSON/YAML variants
+  json5: "json",
+  jsonc: "json",
+  yaml: "yaml",
+  yml: "yaml",
+
+  // Markup variants
+  html: "html",
+  htm: "html",
+  xml: "xml",
+  markdown: "md",
+  mdown: "md",
+  mkdn: "md",
+  mdx: "mdx",
+
+  // Config file variants
+  conf: "text",
+  config: "text",
+  dockerfile: "dockerfile",
+  makefile: "makefile",
+  cmake: "cmake",
+};
+
+// Normalize language identifiers to valid Shiki language IDs.
+// Returns "text" only when lang is falsy; unknown/unmapped identifiers are
+// passed through as-is and handled by the codeToHtml retry logic.
 const normalizeLanguageForShiki = (lang?: string | null): string => {
   if (!lang) return "text";
 
   const normalized = lang.trim().toLowerCase();
-  const languageMap: Record<string, string> = {
-    "c#": "csharp",
-    cs: "csharp",
-    "objective-c": "objc",
-    "objective-c++": "objcpp",
-  };
 
-  return languageMap[normalized] || normalized;
+  return SHIKI_LANGUAGE_MAP[normalized] || normalized;
 };
 
 const LazySyntaxHighlighter = ({
@@ -119,10 +175,22 @@ const LazySyntaxHighlighter = ({
     const highlightCode = async () => {
       try {
         const normalizedLang = normalizeLanguageForShiki(language);
-        const highlighted = await codeToHtml(code, {
-          lang: normalizedLang,
-          theme: shikiTheme,
-        });
+        let highlighted: string;
+        
+        try {
+          highlighted = await codeToHtml(code, {
+            lang: normalizedLang,
+            theme: shikiTheme,
+          });
+        } catch (_err) {
+          // If highlighting fails (e.g., unsupported language), silently retry with "text"
+          // This avoids log spam and gracefully degrades to plain text rendering
+          highlighted = await codeToHtml(code, {
+            lang: "text",
+            theme: shikiTheme,
+          });
+        }
+        
         const renderedHtml = showLineNumbers
           ? addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
           : highlighted;
@@ -132,7 +200,7 @@ const LazySyntaxHighlighter = ({
         }
       } catch (error) {
         if (!cancelled) {
-          console.warn(`Failed to highlight code for language '${language}':`, error);
+          // Fallback to plain HTML if Shiki completely fails
           const escaped = code
             .replace(/&/g, "&amp;")
             .replace(/</g, "&lt;")
@@ -200,6 +268,7 @@ const LazySyntaxHighlighter = ({
       className={[
         className,
         showLineNumbers ? "shiki-show-line-numbers" : "",
+        wrapLongLines ? "shiki-wrap-long-lines" : "",
       ]
         .filter(Boolean)
         .join(" ")}

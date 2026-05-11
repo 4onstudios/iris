@@ -1356,6 +1356,8 @@ const App = (props: any) => {
           "✅ Restoration complete, setting isRestoringFiles to false",
         );
         setIsRestoringFiles(false);
+        // Clear safety timer since restoration completed successfully
+        clearTimeout(safetyTimer);
       }
     };
 
