@@ -19,7 +19,6 @@ type HeaderProps = {
   isTransparent?: boolean;
   onToggleChatBot?: (() => void) | undefined;
   onToggleSidebar?: (() => void) | undefined;
-  onToggleObservability?: (() => void) | undefined;
   onToggleTerminal?: (() => void) | undefined;
   onToggleSettings?: (() => void) | undefined;
   onUpdateApp?: (() => void | Promise<void>) | undefined;
@@ -41,7 +40,6 @@ const Header = ({
   isTransparent = false,
   onToggleChatBot = undefined,
   onToggleSidebar = undefined,
-  onToggleObservability = undefined,
   onToggleTerminal = undefined,
   onToggleSettings = undefined,
   onUpdateApp = undefined,
@@ -299,15 +297,6 @@ const Header = ({
               title="Toggle Terminal (⌘` / Ctrl+`)"
             >
               <Terminal width={18} height={18} />
-            </button>
-          )}
-          {onToggleObservability && (
-            <button
-              className="observability-toggle-btn"
-              onClick={onToggleObservability}
-              title="Observability Dashboard (⌘K / Ctrl+K)"
-            >
-              <Search width={16} height={16} />
             </button>
           )}
           {onUpdateApp && (

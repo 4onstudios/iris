@@ -4028,9 +4028,6 @@ const App = (props: any) => {
             <Header
               onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
               onToggleSidebar={() => setIsSidebarVisible(!isSidebarVisible)}
-              onToggleObservability={() =>
-                setIsObservabilityOpen(!isObservabilityOpen)
-              }
               onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
               onToggleSettings={() => setIsSettingsOpen(!isSettingsOpen)}
               onUpdateApp={handleAppUpdate}
