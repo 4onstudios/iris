@@ -1,6 +1,6 @@
 # Airis
 
-Airis is an **Agentic IDE for developers made by developers** with advanced observability and token optimization. It's powered by vector search, large language models, and a sophisticated event-based architecture with knowledge graph technology.
+Airis is a **privacy-first AI coding workspace** with built-in intelligence, advanced observability, and token optimization. It is powered by vector search, large language models, and an event-based architecture with knowledge graph technology.
 
 Airis is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams**. You bring and control your own LLM API keys (OpenAI, Anthropic, Google), so your organization keeps control over provider access, billing, and key lifecycle.
 
@@ -10,15 +10,15 @@ Airis is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams
 
 ## 🎯 What is Airis?
 
-Airis is an **Agentic IDE for developers made by developers** that combines an intelligent editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-powered development with exceptional cost savings and transparency.
+Airis combines an intelligent secure editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-native development with exceptional cost transparency and team control.
 
 For enterprise adoption, Airis follows a **BYOK model**: your company uses its own model-provider credentials instead of shared platform keys.
 
-**Think of it as "Cursor/GitHub Copilot as a standalone tool"** - optimized for AI-assisted coding rather than replacing your IDE.
+**Think of it as a security-first AI workspace in the same product class as Cursor, Warp, GitHub Copilot, and JetBrains AI tooling** - optimized for professional coding workflows rather than IDE replacement.
 
 ### 🆚 Airis vs VS Code
 
-| Feature                | Iris                                   | VS Code                         |
+| Feature                | Airis                                  | VS Code                         |
 | ---------------------- | -------------------------------------- | ------------------------------- |
 | **Platform**           | Browser + Desktop (Tauri, 3MB)         | Desktop only (Electron, ~200MB) |
 | **Focus**              | AI coding assistant with observability | Full-featured IDE               |

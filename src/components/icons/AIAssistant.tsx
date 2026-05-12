@@ -2,15 +2,26 @@ import React from "react";
 
 type AIAssistantProps = React.SVGProps<SVGSVGElement> & {
   className?: string;
+  width?: number | string;
+  height?: number | string;
+  color?: string;
 };
 
-const AIAssistant = ({ className = "", ...props }: AIAssistantProps) => (
+const AIAssistant = ({
+  className = "",
+  width = 24,
+  height = 24,
+  color = "currentColor",
+  ...props
+}: AIAssistantProps) => (
   <svg
     className={className}
+    width={width}
+    height={height}
     viewBox="0 0 24 24"
     fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
+    stroke={color}
+    strokeWidth="1.75"
     strokeLinecap="round"
     strokeLinejoin="round"
     {...props}
@@ -30,10 +41,10 @@ const AIAssistant = ({ className = "", ...props }: AIAssistantProps) => (
     <circle cx="22" cy="14" r="1" />
 
     {/* Left leg */}
-    <line x1="10" y1="21" x2="8" y2="24" />
+    <line x1="10" y1="21" x2="8" y2="23" />
 
     {/* Right leg */}
-    <line x1="14" y1="21" x2="16" y2="24" />
+    <line x1="14" y1="21" x2="16" y2="23" />
   </svg>
 );
 

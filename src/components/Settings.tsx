@@ -5,6 +5,7 @@ import {
   APP_UI_ZOOM_CONFIG,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
@@ -375,11 +376,11 @@ const Settings = ({
   if (!isOpen) return null;
 
   const tabs = [
-    { id: "editor", label: "Editor", icon: <Edit width={16} height={16} /> },
+    { id: "editor", label: "Editor", icon: <Edit width={ICON_SIZE.control} height={ICON_SIZE.control} /> },
     {
       id: "agent",
       label: "AI Agent",
-      icon: <AiAgent width={16} height={16} />,
+      icon: <AiAgent width={ICON_SIZE.control} height={ICON_SIZE.control} />,
     },
     // API key management is desktop-only — keys are stored locally and synced
     // to the bundled backend via Tauri IPC-authenticated requests.
@@ -388,7 +389,7 @@ const Settings = ({
           {
             id: "keys",
             label: "API Keys",
-            icon: <Key width={16} height={16} />,
+            icon: <Key width={ICON_SIZE.control} height={ICON_SIZE.control} />,
           },
         ]
       : []),
@@ -643,7 +644,7 @@ const Settings = ({
             onClick={onClose}
             title="Close (Esc)"
           >
-            <Close className="settings-close-icon" width={16} height={16} />
+            <Close className="settings-close-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           </button>
         </div>
 
@@ -782,7 +783,7 @@ const Settings = ({
             {/* Info Footer */}
             <div className="settings-info-footer">
               <p className="info-text">
-                <Lightbulb className="info-icon" width={14} height={14} />{" "}
+                <Lightbulb className="info-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />{" "}
                 Settings are saved automatically and persist across sessions.
               </p>
             </div>

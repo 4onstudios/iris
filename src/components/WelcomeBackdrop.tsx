@@ -1,5 +1,6 @@
 import React from "react";
 import { AiAgent } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/WelcomeBackdrop.css";
 
 const WelcomeBackdrop = () => {
@@ -7,7 +8,11 @@ const WelcomeBackdrop = () => {
     <div className="welcome-backdrop">
       <div className="welcome-content">
         <div className="welcome-icon">
-          <AiAgent className="welcome-ai-icon" width={56} height={56} />
+          <AiAgent
+            className="welcome-ai-icon"
+            width={ICON_SIZE.hero}
+            height={ICON_SIZE.hero}
+          />
         </div>
 
         <h1 className="welcome-heading">Build with Agent</h1>

@@ -23,14 +23,14 @@ const Atom = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <circle cx="12" cy="12" r="1.5" fill={color} />
+    <circle cx="12" cy="12" r="1.5" stroke={color} strokeWidth="1.75" />
     <ellipse
       cx="12"
       cy="12"
       rx="10"
       ry="3.5"
       stroke={color}
-      strokeWidth="1.5"
+      strokeWidth="1.75"
     />
     <ellipse
       cx="12"
@@ -38,7 +38,7 @@ const Atom = ({
       rx="10"
       ry="3.5"
       stroke={color}
-      strokeWidth="1.5"
+      strokeWidth="1.75"
       transform="rotate(60 12 12)"
     />
     <ellipse
@@ -47,7 +47,7 @@ const Atom = ({
       rx="10"
       ry="3.5"
       stroke={color}
-      strokeWidth="1.5"
+      strokeWidth="1.75"
       transform="rotate(-60 12 12)"
     />
   </svg>

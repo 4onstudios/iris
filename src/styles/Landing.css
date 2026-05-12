@@ -34,7 +34,7 @@
 }
 
 #landingTitle > span {
-  color: #0077BE;
+  color: var(--color-primary);
 }
 
 #landingSubtitle {
@@ -51,7 +51,7 @@
   height: 55px !important;
   width: 150px !important;
   font-size: 20px;
-  box-shadow: 0px 0px 25px #0077BE;
+  box-shadow: 0px 0px 25px color-mix(in srgb, var(--color-primary) 70%, transparent);
   opacity: 0.8;
   transition: all .3s ease;
   -webkit-transition: all .3s ease;
@@ -60,15 +60,14 @@
 
 #getStartedButton:hover {
   opacity: 1.0;
-  box-shadow: 0px 0px 45px #0077BE !important;
+  box-shadow: 0px 0px 45px color-mix(in srgb, var(--color-primary) 80%, transparent) !important;
   transition: all .3s ease;
   -webkit-transition: all .3s ease;
 }
 
 #underTheFold {
   padding-top: 100px;
-  /* background-color: #020309; */
-  background-color: #202030;
+  background: linear-gradient(180deg, #111824 0%, #0c1118 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -115,7 +114,7 @@
   max-width: 500px;
   min-width: 300px;
   width: 60%;
-  border: 2px solid #54546A;
+  border: 2px solid var(--color-border-light);
   border-radius: 10px;
   box-shadow: 2px 0px 26px #0203097a;
 }
@@ -138,14 +137,13 @@
   min-width: 300px;
   width: 60%;
   border-radius: 15px;
-  border: 2px solid #54546A;
-  border: 2px solid #54546A;
+  border: 2px solid var(--color-border-light);
   border-radius: 10px;
   box-shadow: 2px 0px 26px #0203097a;
 }
 
 #pricingSection {
-  background-color: #020309;
+  background-color: #0c1118;
   padding-top: 50px;
   width: 100%;
   display: flex;

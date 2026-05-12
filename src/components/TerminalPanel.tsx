@@ -16,7 +16,8 @@ import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem } from "../library/tauri";
 import { uiZoomLevelToScale } from "../library/appZoom";
-import { Folder, Warning, Zap, Edit } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
+import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import "xterm/css/xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
@@ -103,6 +104,7 @@ const getTerminalFontFamily = () => {
 };
 
 const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
+const TERMINAL_INIT_TIMEOUT_MS = 90000;
 
 const getTerminalFontSizeBasePx = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
@@ -118,6 +120,11 @@ const getTerminalFontSizeBasePx = () => {
 const getTerminalFontSize = (uiZoom = 0) => {
   const fontSize = Math.round(getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom));
   return Number.isFinite(fontSize) ? fontSize : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
+};
+
+const isTerminalInitTimeoutError = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes("Terminal initialization timed out");
 };
 
 const TerminalPanel = forwardRef<any, any>(
@@ -721,16 +728,26 @@ const TerminalPanel = forwardRef<any, any>(
     fitAddon.fit();
 
     // Initialize Tauri terminal with timeout protection
-    const initTimeout = 30000; // 30 second timeout
-    const timeoutPromise = new Promise((_, reject) => {
-      setTimeout(
-        () => reject(new Error("Terminal initialization timed out after 30s")),
-        initTimeout,
+    let initTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    const timeoutPromise = new Promise<null>((_, reject) => {
+      initTimeoutHandle = setTimeout(
+        () =>
+          reject(
+            new Error(
+              `Terminal initialization timed out after ${Math.round(TERMINAL_INIT_TIMEOUT_MS / 1000)}s`,
+            ),
+          ),
+        TERMINAL_INIT_TIMEOUT_MS,
       );
     });
 
     Promise.race([initializeTerminal(term), timeoutPromise])
       .then((id) => {
+        if (initTimeoutHandle) {
+          clearTimeout(initTimeoutHandle);
+          initTimeoutHandle = null;
+        }
+
         // Check if component is still mounted before updating state
         if (!isMounted) {
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
@@ -747,6 +764,11 @@ const TerminalPanel = forwardRef<any, any>(
         }
       })
       .catch((error) => {
+        if (initTimeoutHandle) {
+          clearTimeout(initTimeoutHandle);
+          initTimeoutHandle = null;
+        }
+
         // Check if component is still mounted before updating state
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
@@ -776,6 +798,14 @@ const TerminalPanel = forwardRef<any, any>(
         // Clear refs since terminal is disposed
         xtermRef.current = null;
         fitAddonRef.current = null;
+
+        if (isTerminalInitTimeoutError(error)) {
+          setUseRealTerminal(false);
+          addOutput(
+            "Real terminal startup timed out. Switched to simulated mode. Reopen terminal to retry.",
+            "warning",
+          );
+        }
 
         // Release creation lock after cleanup is complete
         terminalCreationLocks.delete(sessionKey);
@@ -1093,7 +1123,7 @@ const TerminalPanel = forwardRef<any, any>(
               title="Switch to Real Terminal"
               onClick={() => setUseRealTerminal(true)}
             >
-              <Zap width={14} height={14} />
+              <Zap width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {useRealTerminal && (
@@ -1107,7 +1137,7 @@ const TerminalPanel = forwardRef<any, any>(
                 setUseRealTerminal(false);
               }}
             >
-              <Edit width={14} height={14} />
+              <Edit width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           <button
@@ -1115,21 +1145,21 @@ const TerminalPanel = forwardRef<any, any>(
             title="Clear"
             onClick={handleClear}
           >
-            ⟳
+            <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
           </button>
           <button
             className="terminal-control-btn"
             title="Minimize"
             onClick={onToggle}
           >
-            ‒
+            <Minimize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
           </button>
           <button
             className="terminal-control-btn"
             title="Close"
             onClick={onClose}
           >
-            ✕
+            <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
           </button>
         </div>
       </div>
@@ -1146,7 +1176,7 @@ const TerminalPanel = forwardRef<any, any>(
           >
             <div className="security-warning-header">
               <span className="security-warning-icon" aria-hidden="true">
-                <Warning width={24} height={24} color="#f59e0b" />
+                <Warning width={ICON_SIZE.dialog} height={ICON_SIZE.dialog} color="#f59e0b" />
               </span>
               <strong id="security-warning-title">Security Notice</strong>
             </div>
@@ -1175,7 +1205,10 @@ const TerminalPanel = forwardRef<any, any>(
           workspaceError ? (
             <div className="terminal-workspace-error">
               <div className="workspace-error-icon">
-                <Folder width={48} height={48} />
+                <Folder
+                  width={ICON_SIZE.workspaceError}
+                  height={ICON_SIZE.workspaceError}
+                />
               </div>
               <div className="workspace-error-message">{workspaceError}</div>
               <div className="workspace-error-hint">

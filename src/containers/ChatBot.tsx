@@ -11,6 +11,7 @@ import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
 import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
+import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
@@ -2631,7 +2632,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
-        <AiAgent className="chatbot-ai-icon" width={28} height={28} />
+        <AiAgent
+          className="chatbot-ai-icon"
+          width={ICON_SIZE.header}
+          height={ICON_SIZE.header}
+        />
         <div className="chatbot-header-text">
           <div>
             <h3>Agent Chat</h3>
@@ -2654,7 +2659,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 title="Hide chat panel"
                 aria-label="Hide chat panel"
               >
-                <Close width={14} height={14} />
+                <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
               </button>
             )}
           </div>
@@ -2926,7 +2931,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     isGenerating ? "generating" : ""
                   }`.trim()}
                 >
-                  <AiAgent width={14} height={14} />
+                  <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                   <span>{isGenerating ? "Generating" : "Agent"}</span>
                 </div>
                 <ModelSelector
@@ -2946,7 +2951,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   aria-label={contextToolsToggleLabel}
                   aria-pressed={isContextPanelOpen}
                 >
-                  <Settings width={15} height={15} />
+                  <Settings width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
@@ -2963,7 +2968,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   aria-label={isGenerating ? "Stop generating" : "Send message"}
                   aria-pressed={isGenerating}
                 >
-                  {isGenerating ? <Close width={16} height={16} /> : <Send />}
+                  {isGenerating ? <Close width={ICON_SIZE.control} height={ICON_SIZE.control} /> : <Send />}
                 </button>
               </div>
             </div>

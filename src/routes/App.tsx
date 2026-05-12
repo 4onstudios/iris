@@ -84,6 +84,7 @@ import {
   getWorkspaceSummaryFromRoot,
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
+import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -4156,7 +4157,10 @@ const App = (props: any) => {
                     ) : showEmptyWorkspaceState ? (
                       <div className="workspace-empty-state" role="status" aria-live="polite">
                         <div className="workspace-empty-logo" aria-hidden="true">
-                          <FolderOpen width={160} height={160} />
+                          <FolderOpen
+                            width={ICON_SIZE.illustration}
+                            height={ICON_SIZE.illustration}
+                          />
                         </div>
                         <div className="workspace-empty-hints">
                           <div className="workspace-empty-title">Empty folder opened</div>

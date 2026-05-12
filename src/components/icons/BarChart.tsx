@@ -23,12 +23,10 @@ const BarChart = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M5 9.2h3V19H5V9.2zm5.6-4.2H14v14h-3.4V5zm5.6 8H20v6h-3.8v-6z"
-      fill={color}
-    />
+    <path d="M4 20H20" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <rect x="5" y="10" width="3" height="8" rx="0.75" stroke={color} strokeWidth="1.75" />
+    <rect x="10.5" y="6" width="3" height="12" rx="0.75" stroke={color} strokeWidth="1.75" />
+    <rect x="16" y="12" width="3" height="6" rx="0.75" stroke={color} strokeWidth="1.75" />
   </svg>
 );
 

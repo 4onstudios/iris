@@ -3,8 +3,8 @@
 :root {
   --app-ui-zoom: 1;
   --app-editor-zoom: 1;
-  --app-ui-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --app-display-font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --app-ui-font-family: 'IBM Plex Sans', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --app-display-font-family: 'Space Grotesk', 'Satoshi', 'Inter', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --app-mono-font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Roboto Mono', Consolas, 'Courier New', monospace;
   --app-chat-terminal-font-family: var(--app-mono-font-family);
   --app-ui-font-size: calc(12px * var(--app-ui-zoom));

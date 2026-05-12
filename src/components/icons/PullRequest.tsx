@@ -23,7 +23,7 @@ const PullRequest = ({
       xmlns="http://www.w3.org/2000/svg"
       fill="none"
       stroke={color}
-      strokeWidth="2"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
       {...props}

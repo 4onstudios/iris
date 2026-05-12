@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 
 import Button from "../components/Button";
 import { Send } from "../components/icons";
+import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/InputField.css";
 
@@ -64,7 +65,7 @@ const InputField = ({
               onClick={() => onSubmitSuggested(suggestedMessage)}
             >
               <span>{suggestedMessage.preview}</span>
-              <Send className="sendMessageIcon" width={20} height={20} />
+              <Send className="sendMessageIcon" width={ICON_SIZE.metric} height={ICON_SIZE.metric} />
             </motion.div>
           ))}
         </div>

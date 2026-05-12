@@ -1,5 +1,6 @@
 import React from "react";
 import { Exit } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/TabBar.css";
 
 type TabItem = {
@@ -23,14 +24,14 @@ type TabBarProps = {
 };
 
 const SplitEditorIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+  <svg width={ICON_SIZE.compact} height={ICON_SIZE.compact} viewBox="0 0 16 16" fill="currentColor">
     <rect x="1" y="1" width="6" height="14" rx="1" opacity="0.7" />
     <rect x="9" y="1" width="6" height="14" rx="1" />
   </svg>
 );
 
 const ClosePaneIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+  <svg width={ICON_SIZE.compact} height={ICON_SIZE.compact} viewBox="0 0 16 16" fill="currentColor">
     <path
       d="M2 2L14 14M14 2L2 14"
       stroke="currentColor"
@@ -74,7 +75,7 @@ const TabBar = ({
                 onTabClose(tab.path);
               }}
             >
-              <Exit width={14} height={14} />
+              <Exit width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           </div>
         ))}

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { CheckMark, CircleOutline } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/ToolStatus.css";
 
 /**
@@ -88,9 +89,9 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
     <div className={`tool-status ${isExecuting ? "executing" : "completed"}`}>
       <span className="tool-checkmark">
         {isExecuting ? (
-          <CircleOutline width={14} height={14} />
+          <CircleOutline width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
         ) : (
-          <CheckMark width={14} height={14} />
+          <CheckMark width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
         )}
       </span>
       <span className="tool-description">

@@ -7,25 +7,25 @@
 :root {
   /* Dark mode defaults */
   /* Primary Colors */
-  --color-primary: #0084FF;
-  --color-primary-hover: #0066CC;
-  --color-primary-active: #0052A3;
-  --color-secondary: #7C3AED;
-  --color-secondary-hover: #6D28D9;
+  --color-primary: #19D8FF;
+  --color-primary-hover: #08C2E8;
+  --color-primary-active: #00A9CE;
+  --color-secondary: #8A7CFF;
+  --color-secondary-hover: #796AEE;
   
   /* Background Colors */
-  --color-bg-primary: #1E1E1E;
-  --color-bg-secondary: #252526;
-  --color-bg-tertiary: #2D2D30;
-  --color-bg-input: #3C3C3C;
-  --color-bg-hover: #2D2D30;
-  --color-bg-selected: #094771;
+  --color-bg-primary: #0C1118;
+  --color-bg-secondary: #111824;
+  --color-bg-tertiary: #172131;
+  --color-bg-input: #1E293B;
+  --color-bg-hover: #1A2738;
+  --color-bg-selected: #10344A;
   
   /* Text Colors */
-  --color-text-primary: #E0E0E0;
-  --color-text-secondary: #B4B4B4;
-  --color-text-tertiary: #858585;
-  --color-text-inverse: #1E1E1E;
+  --color-text-primary: #F5F8FC;
+  --color-text-secondary: #C5D0DD;
+  --color-text-tertiary: #8FA0B5;
+  --color-text-inverse: #0C1118;
   
   /* Syntax Colors */
   --color-syntax-keyword: #569CD6;
@@ -58,28 +58,28 @@
   --color-diff-modified-bg: rgba(86, 156, 214, 0.15);
   
   /* UI Elements */
-  --color-border: #3C3C3C;
-  --color-border-light: #454545;
+  --color-border: #243245;
+  --color-border-light: #2D3A4B;
   --color-shadow: rgba(0, 0, 0, 0.4);
   --color-overlay-subtle: rgba(255, 255, 255, 0.03);
   --color-overlay-muted: rgba(255, 255, 255, 0.06);
   --color-overlay-hover: rgba(255, 255, 255, 0.1);
   
   /* Button Colors */
-  --color-button-primary: #0084FF;
-  --color-button-primary-hover: #0066CC;
-  --color-button-secondary: #3C3C3C;
-  --color-button-secondary-hover: #454545;
+  --color-button-primary: #19D8FF;
+  --color-button-primary-hover: #08C2E8;
+  --color-button-secondary: #1E293B;
+  --color-button-secondary-hover: #2A3A52;
 }
 
 /* Light mode variables */
 [data-theme="light"] {
   /* Primary Colors */
-  --color-primary: #0066CC;
-  --color-primary-hover: #0052A3;
-  --color-primary-active: #003D80;
-  --color-secondary: #7C3AED;
-  --color-secondary-hover: #6D28D9;
+  --color-primary: #007FA2;
+  --color-primary-hover: #006B89;
+  --color-primary-active: #005970;
+  --color-secondary: #7B68EE;
+  --color-secondary-hover: #6857D2;
   
   /* Background Colors */
   --color-bg-primary: #FFFFFF;
@@ -134,8 +134,8 @@
   --color-overlay-hover: rgba(0, 0, 0, 0.08);
   
   /* Button Colors */
-  --color-button-primary: #0066CC;
-  --color-button-primary-hover: #0052A3;
+  --color-button-primary: #007FA2;
+  --color-button-primary-hover: #006B89;
   --color-button-secondary: #F3F3F3;
   --color-button-secondary-hover: #EBEBEB;
 }
