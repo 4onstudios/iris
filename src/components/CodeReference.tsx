@@ -280,6 +280,7 @@ const CodeReference = ({
           {(viewMode === "code" || !hasDiff) && hasCode && (
             <LazySyntaxHighlighter
               language={displayLanguage}
+              sourceFilePath={filePath}
               showLineNumbers={shouldShowLineNumbers}
               wrapLongLines={isMarkdownLike}
               startingLineNumber={startLine || 1}
