@@ -1,6 +1,6 @@
 {
-  "short_name": "Airis",
-  "name": "A debugger & code optimiser powered by Large langauge models",
+  "short_name": "AIRIS",
+  "name": "AIRIS: AI-Native Software Development Workspace",
   "icons": [
     {
       "src": "images/app-icon.svg",

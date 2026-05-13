@@ -7,7 +7,7 @@
     "withGlobalTauri": true
   },
   "package": {
-    "productName": "Airis",
+    "productName": "AIRIS",
     "version": "0.1.0"
   },
   "tauri": {
@@ -60,7 +60,7 @@
     "bundle": {
       "active": true,
       "targets": "all",
-      "identifier": "com.iris.dev",
+      "identifier": "com.airis.dev",
       "icon": [
         "icons/32x32.png",
         "icons/128x128.png",
@@ -83,7 +83,7 @@
       {
         "fullscreen": false,
         "resizable": true,
-        "title": "Iris Code Editor",
+        "title": "AIRIS: AI-Native Software Development Workspace",
         "width": 1400,
         "height": 900,
         "minWidth": 800,

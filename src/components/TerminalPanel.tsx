@@ -891,7 +891,7 @@ const TerminalPanel = forwardRef<any, any>(
   // Simulated terminal functions (fallback)
   useEffect(() => {
     if (!useRealTerminal && history.length === 0) {
-      addOutput("Welcome to Iris Terminal", "system");
+      addOutput("Welcome to AIRIS Terminal", "system");
       addOutput("Type 'help' for available commands", "system");
     }
   }, [useRealTerminal, addOutput, history.length]);

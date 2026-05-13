@@ -36,7 +36,7 @@ export const EDITOR_THEME_OPTIONS = [
   },
   {
     value: EDITOR_THEMES.iris,
-    label: "Iris Default",
+    label: "AIRIS Default",
   },
   {
     value: EDITOR_THEMES.oneDark,

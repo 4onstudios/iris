@@ -4164,7 +4164,7 @@ const App = (props: any) => {
                         </div>
                         <div className="workspace-empty-hints">
                           <div className="workspace-empty-title">Empty folder opened</div>
-                          <div className="workspace-empty-subtitle">Create your first file to start editing in Iris.</div>
+                          <div className="workspace-empty-subtitle">Create your first file to start editing in AIRIS.</div>
                           <div className="workspace-empty-shortcuts">
                             <div className="workspace-empty-shortcut-row">
                               <span>Open Chat</span>

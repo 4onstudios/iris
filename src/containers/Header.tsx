@@ -304,7 +304,7 @@ const Header = ({
             <button
               className="update-app-btn"
               onClick={onUpdateApp}
-              title="Open latest Iris release"
+              title="Open latest AIRIS release"
             >
               Update
             </button>

@@ -60,7 +60,7 @@ class Landing extends Component<LandingProps> {
                 AI-native coding, <span>privacy first</span>
               </span>
               <p id="landingSubtitle">
-                Airis is the intelligent secure editor built for professional
+                AIRIS is the intelligent secure editor built for professional
                 teams: agent workflows, local-first controls, and enterprise
                 trust in one workspace.
               </p>
@@ -87,7 +87,7 @@ class Landing extends Component<LandingProps> {
                   <span>Keep security and control by default</span>
                   <p>
                     Bring your own model keys, keep credentials under your
-                    policy, and collaborate with Airis Chat without giving up
+                    policy, and collaborate with AIRIS Chat without giving up
                     ownership of your environment.
                   </p>
                 </div>
@@ -100,7 +100,7 @@ class Landing extends Component<LandingProps> {
                 <span id="subscriptionTitle">Scale with confidence</span>
                 <p id="subscriptionSubtitle">
                   Start with lightweight access and move to higher-capability
-                  plans as your team adopts Airis across projects.
+                  plans as your team adopts AIRIS across projects.
                 </p>
               </div>
               <div id="pricingOptions">

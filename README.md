@@ -1,22 +1,22 @@
-# Airis
+# AIRIS
 
-Airis is a **privacy-first AI coding workspace** with built-in intelligence, advanced observability, and token optimization. It is powered by vector search, large language models, and an event-based architecture with knowledge graph technology.
+AIRIS is a **privacy-first AI coding workspace** with built-in intelligence, advanced observability, and token optimization. It is powered by vector search, large language models, and an event-based architecture with knowledge graph technology.
 
-Airis is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams**. You bring and control your own LLM API keys (OpenAI, Anthropic, Google), so your organization keeps control over provider access, billing, and key lifecycle.
+AIRIS is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams**. You bring and control your own LLM API keys (OpenAI, Anthropic, Google), so your organization keeps control over provider access, billing, and key lifecycle.
 
 **Enterprise-ready BYOK:** configure provider keys in **Settings -> API Keys**.
 
 ![Demo](demo.gif)
 
-## 🎯 What is Airis?
+## 🎯 What is AIRIS?
 
-Airis combines an intelligent secure editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-native development with exceptional cost transparency and team control.
+AIRIS combines an intelligent secure editor with advanced observability and token optimization. Unlike full-featured IDEs like VS Code, Airis focuses on AI-native development with exceptional cost transparency and team control.
 
-For enterprise adoption, Airis follows a **BYOK model**: your company uses its own model-provider credentials instead of shared platform keys.
+For enterprise adoption, AIRIS follows a **BYOK model**: your company uses its own model-provider credentials instead of shared platform keys.
 
 **Think of it as a security-first AI workspace in the same product class as Cursor, Warp, GitHub Copilot, and JetBrains AI tooling** - optimized for professional coding workflows rather than IDE replacement.
 
-### 🆚 Airis vs VS Code
+### 🆚 AIRIS vs VS Code
 
 | Feature                | Airis                                  | VS Code                         |
 | ---------------------- | -------------------------------------- | ------------------------------- |
@@ -83,7 +83,7 @@ Press `⌘K` (Mac) or `Ctrl+K` (Windows) to access:
 
 ## 🏢 Enterprise BYOK & Security
 
-Airis is built for enterprise teams using a **Bring Your Own Key (BYOK)** model.
+AIRIS is built for enterprise teams using a **Bring Your Own Key (BYOK)** model.
 
 - **Your keys, your control** - API keys stay under your organization's ownership and rotation policy
 - **Your provider billing** - Usage is billed directly to your OpenAI, Anthropic, or Google account
@@ -139,11 +139,11 @@ Intelligent code indexing and caching with **enhanced relationship extraction**:
 
 ## 🚀 Usage
 
-Airis can be used at [airis.4onstudios.com](https://airis.4onstudios.com/)
+AIRIS can be used at [airis.4onstudios.com](https://airis.4onstudios.com/)
 
 ### Desktop App 🖥️
 
-Airis is available as a **native desktop application** for macOS, Windows, and Linux using [Tauri](https://tauri.app/).
+AIRIS is available as a **native desktop application** for macOS, Windows, and Linux using [Tauri](https://tauri.app/).
 
 **Benefits:**
 
