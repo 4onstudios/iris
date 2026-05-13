@@ -57,11 +57,12 @@ class Landing extends Component<LandingProps> {
           <div id="overTheFold">
             <div id="landingHeading">
               <span id="landingTitle">
-                Fix your broken code <span>in seconds</span>
+                AI-native coding, <span>privacy first</span>
               </span>
               <p id="landingSubtitle">
-                Stop pasting error messages into Google. Use AI to debug your
-                code and teach you along the way.
+                AIRIS is the intelligent secure editor built for professional
+                teams: agent workflows, local-first controls, and enterprise
+                trust in one workspace.
               </p>
             </div>
             <Button id="getStartedButton" isPrimary onClick={this.onGetStarted}>
@@ -74,19 +75,20 @@ class Landing extends Component<LandingProps> {
               <div id="debugFeature">
                 <img src="./images/debug_demo.jpg" alt="Debug workflow demo" />
                 <div className="featureOverview">
-                  <span>Fix your code with one click</span>
+                  <span>Ship faster with AI-native workflows</span>
                   <p>
-                    Input your code and describe the problem, and Airis will
-                    propose a fix with just one click.
+                    Debug, refactor, and orchestrate coding tasks from one
+                    interface designed to feel like premium developer tooling.
                   </p>
                 </div>
               </div>
               <div id="chatbotFeature">
                 <div className="featureOverview">
-                  <span>Talk to AI about your code</span>
+                  <span>Keep security and control by default</span>
                   <p>
-                    For more advanced errors, diagnose them by discussing your
-                    code with the Airis chatbot.
+                    Bring your own model keys, keep credentials under your
+                    policy, and collaborate with AIRIS Chat without giving up
+                    ownership of your environment.
                   </p>
                 </div>
                 <img src="./images/chatbot_demo.jpg" alt="Chatbot workflow demo" />
@@ -95,10 +97,10 @@ class Landing extends Component<LandingProps> {
             <div id="pricingSection">
               <div id="subscriptionHeading">
                 <span id="subscriptionParent">PRICING</span>
-                <span id="subscriptionTitle">Build more, debug less</span>
+                <span id="subscriptionTitle">Scale with confidence</span>
                 <p id="subscriptionSubtitle">
-                  Cut StackOverflow out of the loop. Stop wasting time adding
-                  print statements to your code.
+                  Start with lightweight access and move to higher-capability
+                  plans as your team adopts AIRIS across projects.
                 </p>
               </div>
               <div id="pricingOptions">

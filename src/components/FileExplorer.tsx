@@ -9,6 +9,7 @@ import {
   saveFileHandle,
 } from "../library/fileSystemDB";
 import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
+import { ICON_SIZE } from "../library/iconSizes";
 import {
   getFileConfig,
   isBinaryPreviewFile,
@@ -1090,7 +1091,7 @@ const FileExplorer = () => {
           <span className="file-icon" style={{ color: fileConfig.color }}>
             {(() => {
               const Icon = fileConfig.icon;
-              return <Icon width={14} height={14} color={fileConfig.color} />;
+              return <Icon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />;
             })()}
           </span>
           <span className="file-name">{node.name}</span>
@@ -1117,7 +1118,7 @@ const FileExplorer = () => {
             width={16}
             height={16}
           />
-          <FolderIcon className="folder-icon" width={16} height={16} />
+          <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           <span className="folder-name">
             {node.name}
             {isLoading && <span className="loading-indicator"> ⏳</span>}
@@ -1294,7 +1295,7 @@ const FileExplorer = () => {
               title="Refresh folder"
               disabled={isLoading}
             >
-              <Refresh width={16} height={16} />
+              <Refresh width={ICON_SIZE.control} height={ICON_SIZE.control} />
             </button>
           )}
           <button
@@ -1309,7 +1310,7 @@ const FileExplorer = () => {
             title={isTauriApp ? "Open Folder (Native)" : "Open Folder"}
             disabled={isLoading}
           >
-            <Folder width={16} height={16} />
+            <Folder width={ICON_SIZE.control} height={ICON_SIZE.control} />
           </button>
         </div>
 

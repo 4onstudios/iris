@@ -3,6 +3,7 @@ import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type { editor as MonacoEditor, IDisposable } from "monaco-editor";
 import { Edit, CheckMark } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
 import {
   EDITOR_THEMES,
   type EditorThemeId,
@@ -506,7 +507,7 @@ const DiffViewer = ({
     <div className="diff-viewer" tabIndex={0} onKeyDown={handleKeyDown}>
       <div className="diff-viewer-header">
         <div className="diff-viewer-title">
-          <Edit className="diff-icon" width={16} height={16} />
+          <Edit className="diff-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           <span className="diff-file-path">{filePath}</span>
         </div>
         {stats && (

@@ -23,12 +23,7 @@ const Zap = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M7 2v11h3v9l7-12h-4l4-8z"
-      fill={color}
-    />
+    <path d="M13 2L6 13H11L10 22L18 10H13L13 2Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
   </svg>
 );
 

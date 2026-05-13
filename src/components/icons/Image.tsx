@@ -23,12 +23,9 @@ const Image = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"
-      fill={color}
-    />
+    <rect x="3" y="4" width="18" height="16" rx="2" stroke={color} strokeWidth="1.75" />
+    <circle cx="8" cy="9" r="1.5" stroke={color} strokeWidth="1.75" />
+    <path d="M5 17L9.5 12L13 16L15 13.5L19 18" stroke={color} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

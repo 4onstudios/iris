@@ -23,12 +23,10 @@ const Lightbulb = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"
-      fill={color}
-    />
+    <path d="M12 3C8.69 3 6 5.69 6 9C6 11.12 7.11 12.99 8.8 14.05C9.24 14.33 9.5 14.81 9.5 15.33V16.5H14.5V15.33C14.5 14.81 14.76 14.33 15.2 14.05C16.89 12.99 18 11.12 18 9C18 5.69 15.31 3 12 3Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
+    <path d="M10 19H14" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M10.5 21H13.5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M10 12C10.6 12.67 11.35 13 12 13C12.65 13 13.4 12.67 14 12" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
   </svg>
 );
 

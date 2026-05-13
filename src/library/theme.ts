@@ -235,30 +235,30 @@ const createDerivedTheme = ({
 export const themes = {
   dark: {
     // Primary Colors
-    primary: "#0084FF", // Accessible blue (WCAG AA with white)
-    primaryHover: "#0066CC",
-    primaryActive: "#0052A3",
+    primary: "#19D8FF", // Electric cyan accent
+    primaryHover: "#08C2E8",
+    primaryActive: "#00A9CE",
 
     // Secondary Colors
-    secondary: "#7C3AED", // Purple
-    secondaryHover: "#6D28D9",
+    secondary: "#8A7CFF", // Soft violet highlight
+    secondaryHover: "#796AEE",
 
     // Background Colors
     bg: {
-      primary: "#1E1E1E", // Main background
-      secondary: "#252526", // Sidebar/secondary areas
-      tertiary: "#2D2D30", // Tertiary areas
-      input: "#3C3C3C", // Input fields
-      hover: "#2D2D30",
-      selected: "#094771", // Selected state
+      primary: "#0C1118", // Deep graphite base
+      secondary: "#111824", // Sidebar/secondary areas
+      tertiary: "#172131", // Tertiary areas
+      input: "#1E293B", // Input fields
+      hover: "#1A2738",
+      selected: "#10344A", // Selected state
     },
 
     // Text Colors
     text: {
-      primary: "#E0E0E0", // Main text (WCAG AAA with #1E1E1E)
-      secondary: "#B4B4B4", // Secondary text
-      tertiary: "#858585", // Disabled/tertiary text
-      inverse: "#1E1E1E", // Text on light backgrounds
+      primary: "#F5F8FC", // Main text
+      secondary: "#C5D0DD", // Secondary text
+      tertiary: "#8FA0B5", // Disabled/tertiary text
+      inverse: "#0C1118", // Text on light backgrounds
     },
 
     // Syntax Highlighting (VS Code inspired)
@@ -301,30 +301,30 @@ export const themes = {
     },
 
     // UI Elements
-    border: "#3C3C3C",
-    borderLight: "#454545",
+    border: "#243245",
+    borderLight: "#2D3A4B",
     shadow: "rgba(0, 0, 0, 0.4)",
 
     // Button Colors
     button: {
-      primary: "#0084FF",
-      primaryHover: "#0066CC",
-      secondary: "#3C3C3C",
-      secondaryHover: "#454545",
+      primary: "#19D8FF",
+      primaryHover: "#08C2E8",
+      secondary: "#1E293B",
+      secondaryHover: "#2A3A52",
     },
 
     terminal: {
-      background: "#1E1E1E",
-      headerBackground: "#252526",
-      text: "#D4D4D4",
+      background: "#111824",
+      headerBackground: "#172131",
+      text: "#F5F8FC",
       tabText: "#B0B7C3",
-      tabHover: "#2D2D30",
-      border: "#3E3E42",
+      tabHover: "#1A2738",
+      border: "#243245",
       command: "#4EC9B0",
       error: "#F48771",
       success: "#89D185",
       system: "#C586C0",
-      prompt: "#569CD6",
+      prompt: "#19D8FF",
       cursor: "#FFFFFF",
       placeholder: "#8B949E",
       scrollbar: "#5A6069",
@@ -351,13 +351,13 @@ export const themes = {
 
   light: {
     // Primary Colors
-    primary: "#0066CC", // Professional blue
-    primaryHover: "#0052A3",
-    primaryActive: "#003D80",
+    primary: "#007FA2", // Cyan-balanced for light backgrounds
+    primaryHover: "#006B89",
+    primaryActive: "#005970",
 
     // Secondary Colors
-    secondary: "#7C3AED", // Purple
-    secondaryHover: "#6D28D9",
+    secondary: "#7B68EE", // Soft violet highlight
+    secondaryHover: "#6857D2",
 
     // Background Colors
     bg: {
@@ -423,8 +423,8 @@ export const themes = {
 
     // Button Colors
     button: {
-      primary: "#0066CC",
-      primaryHover: "#0052A3",
+      primary: "#007FA2",
+      primaryHover: "#006B89",
       secondary: "#F3F3F3",
       secondaryHover: "#EBEBEB",
     },

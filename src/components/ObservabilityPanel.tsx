@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useAgent } from "../contexts/AgentContext";
 import { eventBus } from "../library/eventBus";
+import { ICON_SIZE } from "../library/iconSizes";
 import { AiAgent, BarChart, CheckMark, CircleOutline } from "./icons";
 import "../styles/ObservabilityPanel.css";
 
@@ -194,7 +195,7 @@ const ObservabilityPanel = () => {
       {isRunning && currentTask && (
         <div className="agent-status">
           <div className="agent-status-header">
-            <AiAgent className="agent-icon" width={16} height={16} />
+            <AiAgent className="agent-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
             <span className="agent-task">{currentTask}</span>
           </div>
           <div className="agent-progress">
@@ -252,7 +253,11 @@ const ObservabilityPanel = () => {
 
         {filteredActivity.length === 0 ? (
           <div className="empty-activity">
-            <BarChart className="empty-icon" width={32} height={32} />
+            <BarChart
+              className="empty-icon"
+              width={ICON_SIZE.emptyState}
+              height={ICON_SIZE.emptyState}
+            />
             <div className="empty-text">No activity yet</div>
             <div className="empty-subtext">
               Events will appear here as you use the system

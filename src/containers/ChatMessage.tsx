@@ -16,6 +16,7 @@ import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { eventBus, Events } from "../library/eventBus";
 import { clipboard } from "../library/tauri";
+import { ICON_SIZE } from "../library/iconSizes";
 
 import { Refresh, Files } from "../components/icons";
 
@@ -736,7 +737,7 @@ const ChatMessage = ({
                     onClick={() => onFileClick && onFileClick(path, lineRange)}
                     title={`Open ${path}`}
                   >
-                    <Files className="file-icon" width={14} height={14} />
+                    <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                     {inlineCode}
                   </span>
                 );
@@ -814,7 +815,7 @@ const ChatMessage = ({
               title="Retry"
               aria-label="Retry"
             >
-              <Refresh width={14} height={14} />
+              <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           ) : null}
           {canCopyResponse ? (
@@ -831,7 +832,7 @@ const ChatMessage = ({
               title={copyButtonLabel}
               aria-label={copyButtonLabel}
             >
-              <Files width={14} height={14} />
+              <Files width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           ) : null}
         </div>

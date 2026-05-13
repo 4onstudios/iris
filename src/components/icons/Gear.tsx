@@ -25,12 +25,16 @@ const Gear = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M12 15.5A3.5 3.5 0 018.5 12 3.5 3.5 0 0112 8.5a3.5 3.5 0 013.5 3.5 3.5 3.5 0 01-3.5 3.5zm7.43-2.89c.04-.3.07-.61.07-.93 0-.32-.03-.63-.07-.93l2.03-1.58c.18-.14.23-.41.12-.62l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39 1.01c-.5-.38-1.03-.7-1.62-.94L14.4 2.81A.488.488 0 0013.92 2h-3.84c-.24 0-.45.17-.49.42l-.36 2.54c-.59.24-1.13.57-1.62.94L5.22 4.9c-.22-.08-.47 0-.59.22L2.71 8.44c-.12.22-.07.48.12.62l2.03 1.58c-.04.3-.07.62-.07.93 0 .31.03.63.07.93l-2.03 1.58c-.18.14-.23.41-.12.62l1.92 3.32c.12.22.37.29.59.22l2.39-1.01c.5.38 1.03.7 1.62.94l.36 2.54c.05.25.25.42.49.42h3.84c.24 0 .44-.17.49-.42l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39 1.01c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.48-.12-.62l-2.01-1.58z"
-      fill={color}
-    />
+    <circle cx="12" cy="12" r="3" stroke={color} strokeWidth="1.75" />
+    <circle cx="12" cy="12" r="6.25" stroke={color} strokeWidth="1.75" />
+    <path d="M12 2.5V5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M12 19V21.5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M2.5 12H5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M19 12H21.5" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M5.28 5.28L7.05 7.05" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M16.95 16.95L18.72 18.72" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M18.72 5.28L16.95 7.05" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M7.05 16.95L5.28 18.72" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
   </svg>
 );
 

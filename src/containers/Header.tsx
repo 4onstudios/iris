@@ -12,6 +12,7 @@ import {
   Settings,
   Search,
 } from "../components/icons";
+import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/Header.css";
 
@@ -220,7 +221,7 @@ const Header = ({
             onClick={onToggleSidebar}
             title="Toggle Sidebar (⌘B / Ctrl+B)"
           >
-            <Menu width={20} height={20} />
+            <Menu width={ICON_SIZE.metric} height={ICON_SIZE.metric} />
           </button>
         )}
         <div className="logo">
@@ -232,7 +233,7 @@ const Header = ({
 
       <div className="header-center">
         <div className="header-search" role="search" ref={quickOpenRef}>
-          <Search className="header-search-icon" width={14} height={14} />
+          <Search className="header-search-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
           <input
             type="text"
             ref={quickOpenInputRef}
@@ -287,7 +288,7 @@ const Header = ({
               onClick={onToggleSettings}
               title="Settings (⌘, / Ctrl+,)"
             >
-              <Settings width={18} height={18} />
+              <Settings width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
           {onToggleTerminal && (
@@ -296,14 +297,14 @@ const Header = ({
               onClick={onToggleTerminal}
               title="Toggle Terminal (⌘` / Ctrl+`)"
             >
-              <Terminal width={18} height={18} />
+              <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
           {onUpdateApp && (
             <button
               className="update-app-btn"
               onClick={onUpdateApp}
-              title="Open latest Iris release"
+              title="Open latest AIRIS release"
             >
               Update
             </button>

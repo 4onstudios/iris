@@ -24,12 +24,8 @@ const FolderOpen = ({
       xmlns="http://www.w3.org/2000/svg"
       {...props}
     >
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M1.5 3L0 4.5V18.5L1.5 20H22.5L24 18.5V7.5L22.5 6H12.8L11 4.2L10.2 3H1.5ZM2 5H9.8L11.6 6.8L12.4 8H22V11H2V5ZM2 13V18H20.5L22 16.5V13H2Z"
-        fill={color}
-      />
+      <path d="M3 6C3 4.9 3.9 4 5 4H10L12 6H19C20.1 6 21 6.9 21 8V10H3V6Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
+      <path d="M3 10H21L19 19H5L3 10Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
     </svg>
   );
 };

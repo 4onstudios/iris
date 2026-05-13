@@ -18,6 +18,7 @@ import {
   CircleOutline,
   Close,
 } from "./icons";
+import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/ObservabilityDashboard.css";
 
 const ObservabilityDashboard = ({ isOpen, onClose }) => {
@@ -69,8 +70,8 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
       <div className="dashboard-header">
         <h2>
           <Search
-            width={20}
-            height={20}
+            width={ICON_SIZE.metric}
+            height={ICON_SIZE.metric}
             style={{ verticalAlign: "middle", marginRight: 6 }}
           />{" "}
           Observability Dashboard
@@ -86,7 +87,7 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
             Export
           </button>
           <button className="close-btn" onClick={onClose}>
-            <Close width={16} height={16} />
+            <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
           </button>
         </div>
       </div>
@@ -156,37 +157,37 @@ const ObservabilityDashboard = ({ isOpen, onClose }) => {
               <MetricCard
                 title="Total Requests"
                 value={formatNumber(metrics.totalRequests)}
-                icon={<Target width={20} height={20} />}
+                icon={<Target width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="blue"
               />
               <MetricCard
                 title="Tokens Used"
                 value={formatNumber(metrics.totalTokens)}
-                icon={<Coins width={20} height={20} />}
+                icon={<Coins width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="purple"
               />
               <MetricCard
                 title="Tokens Saved"
                 value={formatNumber(metrics.tokensSaved)}
-                icon={<DollarSign width={20} height={20} />}
+                icon={<DollarSign width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="green"
               />
               <MetricCard
                 title="Cache Hit Rate"
                 value={`${metrics.cacheHitRate.toFixed(1)}%`}
-                icon={<Zap width={20} height={20} />}
+                icon={<Zap width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="orange"
               />
               <MetricCard
                 title="Cost Saved"
                 value={formatCurrency(metrics.costSaved)}
-                icon={<DollarSign width={20} height={20} />}
+                icon={<DollarSign width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="green"
               />
               <MetricCard
                 title="Error Rate"
                 value={`${(metrics.errorRate * 100).toFixed(2)}%`}
-                icon={<Warning width={20} height={20} />}
+                icon={<Warning width={ICON_SIZE.metric} height={ICON_SIZE.metric} />}
                 color="red"
               />
             </div>
@@ -472,9 +473,9 @@ const EventItem = ({ event }) => (
 const StepItem = ({ step }) => (
   <div className={`step-item ${step.status}`}>
     <span className="step-status">
-      {step.status === "running" && <CircleOutline width={12} height={12} />}
-      {step.status === "complete" && <CheckMark width={12} height={12} />}
-      {step.status === "error" && <Warning width={12} height={12} />}
+      {step.status === "running" && <CircleOutline width={ICON_SIZE.status} height={ICON_SIZE.status} />}
+      {step.status === "complete" && <CheckMark width={ICON_SIZE.status} height={ICON_SIZE.status} />}
+      {step.status === "error" && <Warning width={ICON_SIZE.status} height={ICON_SIZE.status} />}
     </span>
     <span className="step-name">{step.name}</span>
   </div>

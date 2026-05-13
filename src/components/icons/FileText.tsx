@@ -23,12 +23,11 @@ const FileText = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <path
-      fillRule="evenodd"
-      clipRule="evenodd"
-      d="M14 2H6C4.9 2 4 2.9 4 4v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM9 17h6v-1.5H9V17zm0-3h6v-1.5H9V14zm0-3h4v-1.5H9V11z"
-      fill={color}
-    />
+    <path d="M14 3H6C4.9 3 4 3.9 4 5V19C4 20.1 4.9 21 6 21H18C19.1 21 20 20.1 20 19V9L14 3Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
+    <path d="M14 3V9H20" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
+    <path d="M8 12H16" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M8 15H16" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+    <path d="M8 18H13" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
   </svg>
 );
 
