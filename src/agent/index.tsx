@@ -141,7 +141,7 @@ const escXml = (str: string): string =>
     .replace(/'/g, "&apos;");
 
 async function loadAllSkills(): Promise<SkillEntry[]> {
-  if (_allSkillsCache !== null) return _allSkillsCache;
+  if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
   const skills: SkillEntry[] = [];
   try {
     const entries = await fs.readdir(appSkillsDir, { withFileTypes: true });

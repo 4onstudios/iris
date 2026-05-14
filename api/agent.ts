@@ -118,6 +118,28 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // workspace.init on every request.  Keyed by "modelId:workspacePath" only —
 // enabled-skill filtering is applied per-request (injected into contextInfo)
 // so it never inflates the key space.
+//
+// ── Cache contract ────────────────────────────────────────────────────────────
+// A cached agent MUST be safe to reuse across distinct requests that share the
+// same (modelId, workspacePath) tuple.  This means:
+//
+//  SAFE to capture at construction time (part of the key or truly static):
+//    • modelId          – part of the cache key
+//    • workspacePath    – part of the cache key; baked into tool path-resolvers
+//    • Mastra Workspace instance (LocalFilesystem + BM25 index)
+//    • Wrapped tool implementations (path already resolved via closure)
+//    • Static system-prompt instructions
+//
+//  MUST NOT be captured at construction time (varies per-request/per-user):
+//    • Enabled-skills list  → inject via contextInfo prefix
+//    • Auth tokens / API keys → read from env at request time, not constructor
+//    • Per-session or per-user identity
+//    • Anything derived from the HTTP request (headers, body, caller context)
+//
+// If future code needs to vary any of the "MUST NOT" items, inject it through
+// the `contextInfo` argument of agent.generate() rather than expanding the
+// constructor or the cache key.
+// ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 
@@ -1061,7 +1083,7 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   res.json({ success: true, keys: status });
 });
 
-router.get("/skills", async (_req: Request, res: Response) => {
+router.get("/skills", requireDesktopAuth, async (_req: Request, res: Response) => {
   try {
     const skills = await getSkillsList();
     res.json({ success: true, skills });

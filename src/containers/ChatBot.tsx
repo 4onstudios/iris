@@ -19,9 +19,7 @@ import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import {
-  getEnabledSkillIdsFromStorage,
-} from "../hooks/useSkillsPreferences";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -320,6 +318,7 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
+  const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // // Debug: Log whenever currentFile changes (dev only)
   // if (isDevelopment) {
@@ -942,7 +941,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
-            enabledSkills: getEnabledSkillIdsFromStorage(),
+            enabledSkills: !skillsLoading && allSkills.length > 0
+              ? allSkills.filter((s) => s.enabled).map((s) => s.id)
+              : undefined,
           }),
           signal: abortSignal,
         });
@@ -957,9 +958,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           if (_agentRes.status === 413) {
             return {
               success: false,
-              error:
-                (response.data?.error || "Payload too large.") +
-                "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.",
+              error: "⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.",
             };
           }
 

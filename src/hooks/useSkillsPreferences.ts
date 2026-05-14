@@ -11,11 +11,19 @@ export interface Skill {
 export const SKILLS_STORAGE_KEY = "airis_skills_preferences";
 export const SKILLS_PREFERENCES_CHANGED_EVENT = "skillsPreferencesChanged";
 
-/** Convert a kebab-case slug to Title Case for display (e.g. "pr-comments" → "Pr Comments"). */
+const SLUG_ACRONYMS: Record<string, string> = {
+  pr: "PR",
+  github: "GitHub",
+  typescript: "TypeScript",
+  api: "API",
+  ci: "CI",
+};
+
+/** Convert a kebab-case slug to Title Case for display (e.g. "pr-comments" → "PR Comments"). */
 const slugToTitle = (slug: string): string =>
   slug
     .split("-")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .map((w) => SLUG_ACRONYMS[w.toLowerCase()] ?? (w.charAt(0).toUpperCase() + w.slice(1)))
     .join(" ");
 
 /**
