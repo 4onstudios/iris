@@ -109,8 +109,27 @@ const getModel = (modelId: string) => {
 
 type SkillEntry = { name: string; description: string; location: string };
 
-/** Module-level cache of all skill entries, populated once on first call. */
+/**
+ * Module-level cache of all skill entries, populated lazily on the first call
+ * to `loadAllSkills` and retained for the lifetime of the process.
+ *
+ * **Intentional trade-off**: skills are bundled assets that change only on
+ * deploy, so re-reading the directory on every request would add unnecessary
+ * I/O with no practical benefit in production.
+ *
+ * If you need to invalidate the cache (e.g. in tests or during development
+ * hot-reload) call the exported `resetSkillsCache()` helper.
+ */
 let _allSkillsCache: SkillEntry[] | null = null;
+
+/**
+ * Invalidate the in-process skills cache so that the next call to
+ * `loadAllSkills` / `buildSkillsBlock` re-reads the skills directory.
+ * Intended for use in tests and development hot-reload scenarios.
+ */
+export function resetSkillsCache(): void {
+  _allSkillsCache = null;
+}
 
 /** Escape characters that would break the XML-ish prompt block. */
 const escXml = (str: string): string =>
@@ -153,15 +172,29 @@ async function loadAllSkills(): Promise<SkillEntry[]> {
 }
 
 /**
+ * Return the canonical list of available skills for use by the
+ * `GET /api/agent/skills` endpoint. Each entry exposes the directory-name slug
+ * as `id` (matching what the client stores in preferences) and the description
+ * sourced directly from the SKILL.md frontmatter.
+ */
+export async function getSkillsList(): Promise<Array<{ id: string; description: string }>> {
+  const all = await loadAllSkills();
+  return all.map((s) => ({ id: s.name, description: s.description }));
+}
+
+/**
  * Build the `<available_skills>` XML block for the given subset of enabled
- * skills. When `enabledSkills` is undefined/empty all skills are included.
+ * skills.
+ * - `undefined` → no preference, include all skills.
+ * - `[]`         → user explicitly disabled all skills; returns an empty string.
+ * - `["a","b"]`  → include only the named skills.
  * Results are cheap to generate after the first call because the underlying
  * skill directory is read only once and cached for the process lifetime.
  */
 export async function buildSkillsBlock(enabledSkills?: string[]): Promise<string> {
   const all = await loadAllSkills();
   const filtered =
-    enabledSkills && enabledSkills.length > 0
+    enabledSkills !== undefined
       ? all.filter((s) => enabledSkills.includes(s.name))
       : all;
   if (filtered.length === 0) return "";

@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { resolveApiUrl, agentHeaders } from "../library/agentApi";
 
 export interface Skill {
   id: string;
@@ -10,84 +11,28 @@ export interface Skill {
 export const SKILLS_STORAGE_KEY = "airis_skills_preferences";
 export const SKILLS_PREFERENCES_CHANGED_EVENT = "skillsPreferencesChanged";
 
-const SKILLS: Omit<Skill, "enabled">[] = [
-  {
-    id: "project-setup",
-    name: "Project Setup",
-    description: "Create complete project structures with scaffolding, configuration files, and proper setup for various frameworks.",
-  },
-  {
-    id: "search-integration",
-    name: "Search Integration",
-    description: "Search across workspace files with real-time filtering and result navigation.",
-  },
-  {
-    id: "agent-customization",
-    name: "Agent Customization",
-    description: "Create, update, review, fix, or debug VS Code agent customization files and workflows.",
-  },
-  {
-    id: "github-summary",
-    name: "GitHub Summary",
-    description: "Automatically summarize GitHub issues and pull requests with key details and context extraction.",
-  },
-  {
-    id: "fix-suggestions",
-    name: "Fix Suggestions",
-    description: "Get intelligent fix recommendations for code issues with explanations and implementation guidance.",
-  },
-  {
-    id: "github-search",
-    name: "GitHub Search",
-    description: "Form and execute advanced GitHub search queries with support for complex filters and operators.",
-  },
-  {
-    id: "search-results",
-    name: "Search Results",
-    description: "Display and format GitHub search results in readable, actionable tables and summaries.",
-  },
-  {
-    id: "pr-comments",
-    name: "PR Comments",
-    description: "Address and manage pull request review comments efficiently with automated responses.",
-  },
-  {
-    id: "create-pr",
-    name: "Create PR",
-    description: "Generate and submit pull requests with proper formatting, descriptions, and configuration options.",
-  },
-  {
-    id: "typescript-upgrade",
-    name: "TypeScript Upgrade",
-    description: "Upgrade dependencies and resolve breaking changes automatically with version compatibility checks.",
-  },
-  {
-    id: "integration-tests",
-    name: "Integration Tests",
-    description: "Generate multi-layer integration tests with TestContainers, smoke tests, and behavioral validation.",
-  },
-  {
-    id: "dev-server",
-    name: "Dev Server",
-    description: "Launch and manage development servers with automatic reloading, port management, and service orchestration.",
-  },
-];
+/** Convert a kebab-case slug to Title Case for display (e.g. "pr-comments" → "Pr Comments"). */
+const slugToTitle = (slug: string): string =>
+  slug
+    .split("-")
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ");
 
-export const getDefaultSkillIds = (): string[] => SKILLS.map((skill) => skill.id);
-
-export const getEnabledSkillIdsFromStorage = (): string[] => {
+/**
+ * Returns the IDs of currently-enabled skills from localStorage, or `undefined`
+ * if no preference has been saved yet. `undefined` tells the server to include
+ * all skills (no-preference / default-all semantics).
+ */
+export const getEnabledSkillIdsFromStorage = (): string[] | undefined => {
   try {
     const stored = localStorage.getItem(SKILLS_STORAGE_KEY);
-    if (!stored) {
-      return getDefaultSkillIds();
-    }
-
+    if (!stored) return undefined;
     const preferences: Record<string, boolean> = JSON.parse(stored);
-    return SKILLS.filter((skill) => preferences[skill.id] !== false).map(
-      (skill) => skill.id,
-    );
+    return Object.entries(preferences)
+      .filter(([, enabled]) => enabled)
+      .map(([id]) => id);
   } catch {
-    return getDefaultSkillIds();
+    return undefined;
   }
 };
 
@@ -100,67 +45,92 @@ const notifySkillsPreferencesChanged = () => {
   );
 };
 
+interface SkillMeta {
+  id: string;
+  description: string;
+}
+
+/** Merge a canonical skills list with stored enable/disable preferences. */
+const applyPreferences = (metas: SkillMeta[], stored: string | null): Skill[] => {
+  let preferences: Record<string, boolean> = {};
+  if (stored) {
+    try { preferences = JSON.parse(stored); } catch { /* ignore */ }
+  }
+  return metas.map((s) => ({
+    id: s.id,
+    name: slugToTitle(s.id),
+    description: s.description,
+    enabled: preferences[s.id] !== false,
+  }));
+};
+
 export const useSkillsPreferences = () => {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const loadPreferences = () => {
+    let cancelled = false;
+
+    const fetchAndApply = async () => {
       try {
-        const stored = localStorage.getItem(SKILLS_STORAGE_KEY);
-        if (stored) {
-          const preferences: Record<string, boolean> = JSON.parse(stored);
-          setSkills(
-            SKILLS.map((skill) => ({
-              ...skill,
-              enabled: preferences[skill.id] !== false,
-            }))
-          );
-        } else {
-          // Default: all enabled
-          setSkills(SKILLS.map((skill) => ({ ...skill, enabled: true })));
-        }
+        const res = await fetch(resolveApiUrl("/api/agent/skills"), {
+          headers: agentHeaders(),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (cancelled) return;
+        const metas: SkillMeta[] = data.skills ?? [];
+        setSkills(applyPreferences(metas, localStorage.getItem(SKILLS_STORAGE_KEY)));
       } catch {
-        // Fallback to defaults
-        setSkills(SKILLS.map((skill) => ({ ...skill, enabled: true })));
+        if (!cancelled) setSkills([]);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
+    };
+
+    /** Re-apply stored preferences over the already-fetched skills list. */
+    const reloadPreferences = () => {
+      setSkills((prev) => {
+        if (prev.length === 0) return prev;
+        const metas = prev.map(({ id, description }) => ({ id, description }));
+        return applyPreferences(metas, localStorage.getItem(SKILLS_STORAGE_KEY));
+      });
     };
 
     // Reload when another tab/window changes the storage key.
     const handleStorageEvent = (e: StorageEvent) => {
-      if (e.key === SKILLS_STORAGE_KEY) {
-        loadPreferences();
-      }
+      if (e.key === SKILLS_STORAGE_KEY) reloadPreferences();
     };
 
-    loadPreferences();
+    fetchAndApply();
 
     // Keep all same-page instances in sync (e.g., Settings + ChatBot mounted together).
-    window.addEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, loadPreferences);
+    window.addEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, reloadPreferences);
     // Keep cross-tab/window instances in sync via the native storage event.
     window.addEventListener("storage", handleStorageEvent);
 
     return () => {
-      window.removeEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, loadPreferences);
+      cancelled = true;
+      window.removeEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, reloadPreferences);
       window.removeEventListener("storage", handleStorageEvent);
     };
   }, []);
+
+  const savePreferences = (updated: Skill[]) => {
+    const preferences: Record<string, boolean> = {};
+    updated.forEach((skill) => {
+      preferences[skill.id] = skill.enabled;
+    });
+    localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(preferences));
+    notifySkillsPreferencesChanged();
+  };
 
   const toggleSkill = (skillId: string) => {
     setSkills((prev) => {
       const updated = prev.map((skill) =>
         skill.id === skillId ? { ...skill, enabled: !skill.enabled } : skill
       );
-
-      // Save to localStorage
-      const preferences: Record<string, boolean> = {};
-      updated.forEach((skill) => {
-        preferences[skill.id] = skill.enabled;
-      });
-      localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(preferences));
-      notifySkillsPreferencesChanged();
-
+      savePreferences(updated);
       return updated;
     });
   };
@@ -168,23 +138,13 @@ export const useSkillsPreferences = () => {
   const enableAll = () => {
     const updated = skills.map((skill) => ({ ...skill, enabled: true }));
     setSkills(updated);
-    const preferences: Record<string, boolean> = {};
-    updated.forEach((skill) => {
-      preferences[skill.id] = true;
-    });
-    localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(preferences));
-    notifySkillsPreferencesChanged();
+    savePreferences(updated);
   };
 
   const disableAll = () => {
     const updated = skills.map((skill) => ({ ...skill, enabled: false }));
     setSkills(updated);
-    const preferences: Record<string, boolean> = {};
-    updated.forEach((skill) => {
-      preferences[skill.id] = false;
-    });
-    localStorage.setItem(SKILLS_STORAGE_KEY, JSON.stringify(preferences));
-    notifySkillsPreferencesChanged();
+    savePreferences(updated);
   };
 
   const getEnabledSkills = () => skills.filter((skill) => skill.enabled);

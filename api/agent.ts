@@ -1,6 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
-import { createCodingAgent, buildSkillsBlock } from "../src/agent/index";
+import { createCodingAgent, buildSkillsBlock, getSkillsList } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils";
@@ -133,7 +133,10 @@ async function getOrCreateAgent(modelId: string, workspacePath: string) {
   const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
   if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
     // Evict the least-recently-used entry (first key in insertion order).
-    agentCache.delete(agentCache.keys().next().value as string);
+    const firstKey = agentCache.keys().next().value;
+    if (firstKey !== undefined) {
+      agentCache.delete(firstKey);
+    }
   }
   agentCache.set(key, agent);
   return agent;
@@ -265,9 +268,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Inject per-request active-skills block (virtual workspaces have no skills).
     if (!isWebWorkspace) {
-      const skillsBlock = await buildSkillsBlock(
-        enabledSkills && enabledSkills.length > 0 ? enabledSkills : undefined,
-      );
+      const skillsBlock = await buildSkillsBlock(enabledSkills);
       if (skillsBlock) {
         contextInfo = `\n${skillsBlock}\n` + contextInfo;
       }
@@ -1058,6 +1059,15 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
     status[name] = !!process.env[name];
   }
   res.json({ success: true, keys: status });
+});
+
+router.get("/skills", async (_req: Request, res: Response) => {
+  try {
+    const skills = await getSkillsList();
+    res.json({ success: true, skills });
+  } catch {
+    res.status(500).json({ success: false, error: "Failed to load skills" });
+  }
 });
 
 export default router;

@@ -950,15 +950,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const response = { status: _agentRes.status, data: responseData as AnyRecord };
 
         if (!_agentRes.ok) {
-          const quotaCode = String(response.data?.errorCode || "").toLowerCase();
-          const quotaType = String(response.data?.type || "").toLowerCase();
-          const quotaMessage = String(response.data?.error || "").toLowerCase();
           const isQuotaError =
             _agentRes.status === 429 &&
-            (quotaCode === "insufficient_quota" ||
-              quotaType === "insufficient_quota" ||
-              quotaMessage.includes("insufficient_quota") ||
-              quotaMessage.includes("quota"));
+            response.data?.errorCode === "insufficient_quota";
+
+          if (_agentRes.status === 413) {
+            return {
+              success: false,
+              error:
+                (response.data?.error || "Payload too large.") +
+                "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.",
+            };
+          }
 
           return {
             success: false,
