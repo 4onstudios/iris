@@ -50,6 +50,7 @@ type AgentChatRequestBody = {
   isTauri?: boolean;
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
+  enabledSkills?: string[];
 };
 
 type CommandConfirmationRequestBody = {
@@ -117,12 +118,19 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // filesystem I/O (skills enumeration, workspace.init) on every request.
 const agentCache = new Map<string, GeneratedAgent>();
 
-async function getOrCreateAgent(modelId: string, workspacePath: string) {
-  const key = `${modelId}:${workspacePath}`;
+async function getOrCreateAgent(
+  modelId: string,
+  workspacePath: string,
+  enabledSkills?: string[],
+) {
+  const normalizedSkills = (enabledSkills || []).slice().sort().join(",");
+  const key = `${modelId}:${workspacePath}:${normalizedSkills}`;
   if (agentCache.has(key)) {
     return agentCache.get(key)!;
   }
-  const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
+  const agent = (await createCodingAgent(modelId, workspacePath, {
+    enabledSkills,
+  })) as GeneratedAgent;
   agentCache.set(key, agent);
   return agent;
 }
@@ -184,6 +192,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       workspaceStructure,
       isTauri,
       contextSummary, // Accumulated context from previous interactions
+      enabledSkills,
     } = req.body;
 
     console.log("📨 Request:", {
@@ -243,7 +252,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     }
 
     // Get or create agent for this model/workspace combination
-    const agent = await getOrCreateAgent(modelId, workspacePath);
+    const agent = await getOrCreateAgent(modelId, workspacePath, enabledSkills);
 
     // Build context from files
     let contextInfo = `
@@ -655,6 +664,24 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.error("Error message:", err.message);
     console.error("Error stack:", err.stack);
     console.error("Error details:", error);
+
+    const errorRecord = error as Record<string, unknown>;
+    const providerError = (errorRecord?.data as Record<string, unknown>)
+      ?.error as
+      | { code?: string; type?: string; message?: string }
+      | undefined;
+    const code = providerError?.code || providerError?.type;
+    const message = (providerError?.message || err.message || "").toLowerCase();
+    const isInsufficientQuota =
+      code === "insufficient_quota" || message.includes("insufficient_quota");
+
+    if (isInsufficientQuota) {
+      return res.status(429).json({
+        success: false,
+        error: "tokens ran out",
+        errorCode: "insufficient_quota",
+      });
+    }
 
     res.status(500).json({
       success: false,

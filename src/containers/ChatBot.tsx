@@ -20,6 +20,9 @@ import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 import {
+  getEnabledSkillIdsFromStorage,
+} from "../hooks/useSkillsPreferences";
+import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
   type PendingFileChange,
@@ -939,11 +942,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
+            enabledSkills: getEnabledSkillIdsFromStorage(),
           }),
           signal: abortSignal,
         });
-        if (!_agentRes.ok) throw new Error(`HTTP error ${_agentRes.status}`);
-        const response = { status: _agentRes.status, data: await _agentRes.json() };
+        const responseData = await _agentRes.json().catch(() => ({}));
+        const response = { status: _agentRes.status, data: responseData as AnyRecord };
+
+        if (!_agentRes.ok) {
+          const quotaCode = String(response.data?.errorCode || "").toLowerCase();
+          const quotaType = String(response.data?.type || "").toLowerCase();
+          const quotaMessage = String(response.data?.error || "").toLowerCase();
+          const isQuotaError =
+            _agentRes.status === 429 &&
+            (quotaCode === "insufficient_quota" ||
+              quotaType === "insufficient_quota" ||
+              quotaMessage.includes("insufficient_quota") ||
+              quotaMessage.includes("quota"));
+
+          return {
+            success: false,
+            error: isQuotaError
+              ? "tokens ran out"
+              : response.data?.error || `HTTP error ${_agentRes.status}`,
+          };
+        }
 
         if (isDevelopment) {
           console.log("📥 Raw API Response:", {
@@ -2146,6 +2169,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             err.message ||
             "Failed to generate response"
           }`;
+
+          const rawErrorText = String(
+            err.response?.data?.error || err.message || "",
+          ).toLowerCase();
+          const quotaCode = String(err.response?.data?.errorCode || "").toLowerCase();
+          const isQuotaError =
+            quotaCode === "insufficient_quota" ||
+            rawErrorText.includes("insufficient_quota") ||
+            rawErrorText.includes("quota");
+
+          if (isQuotaError) {
+            errorMessage = "tokens ran out";
+          }
 
           if (err.response?.status === 413) {
             errorMessage +=

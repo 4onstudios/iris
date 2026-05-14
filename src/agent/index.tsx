@@ -57,6 +57,7 @@ type AgentFactoryOptions = {
   maxSteps?: number;
   toolChoice?: "auto" | "none" | "required";
   defaultOptions?: Record<string, unknown>;
+  enabledSkills?: string[];
 };
 
 type ToolParams = Record<string, unknown>;
@@ -112,6 +113,10 @@ export const createCodingAgent = async (
   workspacePath: string | null = null,
   options: AgentFactoryOptions = {},
 ) => {
+  const enabledSkillSet = Array.isArray(options.enabledSkills)
+    ? new Set(options.enabledSkills)
+    : null;
+
   // Skip filesystem workspace init for virtual/web paths (e.g. /workspace/*)
   // that don't exist on the server's filesystem. Skills indexing is a no-op for
   // those sessions; the web client provides its own file context instead.
@@ -140,6 +145,7 @@ export const createCodingAgent = async (
       const skills = [];
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
+        if (enabledSkillSet && !enabledSkillSet.has(entry.name)) continue;
         const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
         try {
           const content = await fs.readFile(skillMdPath, "utf8");

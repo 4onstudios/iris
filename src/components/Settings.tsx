@@ -10,6 +10,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -282,6 +283,8 @@ const Settings = ({
   onEditorZoomChange,
 }: SettingsProps) => {
   const { mode, setMode } = useTheme();
+  const { skills, toggleSkill, enableAll, disableAll } = useSkillsPreferences();
+  const enabledSkillsCount = skills.filter((skill) => skill.enabled).length;
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState("editor");
   const [searchQuery, setSearchQuery] = useState("");
@@ -381,6 +384,11 @@ const Settings = ({
       id: "agent",
       label: "AI Agent",
       icon: <AiAgent width={ICON_SIZE.control} height={ICON_SIZE.control} />,
+    },
+    {
+      id: "skills",
+      label: "Skills",
+      icon: <Lightbulb width={ICON_SIZE.control} height={ICON_SIZE.control} />,
     },
     // API key management is desktop-only — keys are stored locally and synced
     // to the bundled backend via Tauri IPC-authenticated requests.
@@ -693,8 +701,41 @@ const Settings = ({
                 </p>
               )}
 
-              {/* API Keys tab */}
-              {activeTab === "keys" ? (
+              {/* Skills tab */}
+              {activeTab === "skills" ? (
+                <div className="settings-list">
+                  <p className="settings-shortcut-hint">
+                    Toggle agent skills on or off. All skills are enabled by default.
+                  </p>
+                  <p className="settings-skills-status">
+                    Enabled {enabledSkillsCount} of {skills.length} skills
+                  </p>
+                  <div className="settings-skills-actions">
+                    <button className="settings-skills-btn" onClick={enableAll}>
+                      Enable All
+                    </button>
+                    <button className="settings-skills-btn" onClick={disableAll}>
+                      Disable All
+                    </button>
+                  </div>
+                  {skills.map((skill) => (
+                    <div key={skill.id} className="setting-item">
+                      <div className="setting-info">
+                        <label className="setting-label">{skill.name}</label>
+                        <p className="setting-description">{skill.description}</p>
+                      </div>
+                      <label className="toggle-switch">
+                        <input
+                          type="checkbox"
+                          checked={skill.enabled}
+                          onChange={() => toggleSkill(skill.id)}
+                        />
+                        <span className="toggle-slider"></span>
+                      </label>
+                    </div>
+                  ))}
+                </div>
+              ) : activeTab === "keys" ? (
                 <div className="settings-list">
                   <p className="settings-shortcut-hint">
                     Enter your API keys below. Keys are stored locally and sent to
