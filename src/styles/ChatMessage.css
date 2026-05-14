@@ -219,8 +219,6 @@
 .chat-message-action-button svg {
     width: 14px;
     height: 14px;
-    fill: currentColor;
-    stroke: currentColor;
 }
 
 .chatMessageOptions {

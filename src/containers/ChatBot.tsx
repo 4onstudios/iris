@@ -19,6 +19,7 @@ import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -317,6 +318,7 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
+  const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // // Debug: Log whenever currentFile changes (dev only)
   // if (isDevelopment) {
@@ -939,11 +941,34 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
+            enabledSkills: !skillsLoading && allSkills.length > 0
+              ? allSkills.filter((s) => s.enabled).map((s) => s.id)
+              : undefined,
           }),
           signal: abortSignal,
         });
-        if (!_agentRes.ok) throw new Error(`HTTP error ${_agentRes.status}`);
-        const response = { status: _agentRes.status, data: await _agentRes.json() };
+        const responseData = await _agentRes.json().catch(() => ({}));
+        const response = { status: _agentRes.status, data: responseData as AnyRecord };
+
+        if (!_agentRes.ok) {
+          const isQuotaError =
+            _agentRes.status === 429 &&
+            response.data?.errorCode === "insufficient_quota";
+
+          if (_agentRes.status === 413) {
+            return {
+              success: false,
+              error: "⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.",
+            };
+          }
+
+          return {
+            success: false,
+            error: isQuotaError
+              ? "API quota exceeded. Please check your plan and billing details."
+              : response.data?.error || `HTTP error ${_agentRes.status}`,
+          };
+        }
 
         if (isDevelopment) {
           console.log("📥 Raw API Response:", {
@@ -2138,19 +2163,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]);
         } else {
           console.error("💥 Unexpected error:", error);
-          console.error("Response data:", err.response?.data);
-          console.error("Status code:", err.response?.status);
 
-          let errorMessage = `Error: ${
-            err.response?.data?.error ||
-            err.message ||
-            "Failed to generate response"
-          }`;
-
-          if (err.response?.status === 413) {
-            errorMessage +=
-              "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
-          }
+          const errorMessage = `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),

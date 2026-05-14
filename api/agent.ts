@@ -1,6 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
-import { createCodingAgent } from "../src/agent/index";
+import { createCodingAgent, buildSkillsBlock, getSkillsList } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils";
@@ -50,6 +50,7 @@ type AgentChatRequestBody = {
   isTauri?: boolean;
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
+  enabledSkills?: string[];
 };
 
 type CommandConfirmationRequestBody = {
@@ -114,15 +115,51 @@ type ExecutedToolResult = {
 const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmentSnapshot>>>();
 
 // Cache agent instances keyed by "modelId:workspacePath" to avoid repeating
-// filesystem I/O (skills enumeration, workspace.init) on every request.
+// workspace.init on every request.  Keyed by "modelId:workspacePath" only —
+// enabled-skill filtering is applied per-request (injected into contextInfo)
+// so it never inflates the key space.
+//
+// ── Cache contract ────────────────────────────────────────────────────────────
+// A cached agent MUST be safe to reuse across distinct requests that share the
+// same (modelId, workspacePath) tuple.  This means:
+//
+//  SAFE to capture at construction time (part of the key or truly static):
+//    • modelId          – part of the cache key
+//    • workspacePath    – part of the cache key; baked into tool path-resolvers
+//    • Mastra Workspace instance (LocalFilesystem + BM25 index)
+//    • Wrapped tool implementations (path already resolved via closure)
+//    • Static system-prompt instructions
+//
+//  MUST NOT be captured at construction time (varies per-request/per-user):
+//    • Enabled-skills list  → inject via contextInfo prefix
+//    • Auth tokens / API keys → read from env at request time, not constructor
+//    • Per-session or per-user identity
+//    • Anything derived from the HTTP request (headers, body, caller context)
+//
+// If future code needs to vary any of the "MUST NOT" items, inject it through
+// the `contextInfo` argument of agent.generate() rather than expanding the
+// constructor or the cache key.
+// ─────────────────────────────────────────────────────────────────────────────
+const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 
 async function getOrCreateAgent(modelId: string, workspacePath: string) {
   const key = `${modelId}:${workspacePath}`;
   if (agentCache.has(key)) {
-    return agentCache.get(key)!;
+    // Move to end to mark as recently used (LRU semantics via Map insertion order).
+    const existing = agentCache.get(key)!;
+    agentCache.delete(key);
+    agentCache.set(key, existing);
+    return existing;
   }
   const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
+  if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
+    // Evict the least-recently-used entry (first key in insertion order).
+    const firstKey = agentCache.keys().next().value;
+    if (firstKey !== undefined) {
+      agentCache.delete(firstKey);
+    }
+  }
   agentCache.set(key, agent);
   return agent;
 }
@@ -184,6 +221,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       workspaceStructure,
       isTauri,
       contextSummary, // Accumulated context from previous interactions
+      enabledSkills,
     } = req.body;
 
     console.log("📨 Request:", {
@@ -249,6 +287,14 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     let contextInfo = `
 
 **WORKSPACE INFORMATION:**`;
+
+    // Inject per-request active-skills block (virtual workspaces have no skills).
+    if (!isWebWorkspace) {
+      const skillsBlock = await buildSkillsBlock(enabledSkills);
+      if (skillsBlock) {
+        contextInfo = `\n${skillsBlock}\n` + contextInfo;
+      }
+    }
 
     if (isWebWorkspace) {
       contextInfo += `
@@ -656,6 +702,24 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.error("Error stack:", err.stack);
     console.error("Error details:", error);
 
+    const errorRecord = error as Record<string, unknown>;
+    const providerError = (errorRecord?.data as Record<string, unknown>)
+      ?.error as
+      | { code?: string; type?: string; message?: string }
+      | undefined;
+    const code = providerError?.code || providerError?.type;
+    const message = (providerError?.message || err.message || "").toLowerCase();
+    const isInsufficientQuota =
+      code === "insufficient_quota" || message.includes("insufficient_quota");
+
+    if (isInsufficientQuota) {
+      return res.status(429).json({
+        success: false,
+        error: "API quota exceeded. Please check your plan and billing details.",
+        errorCode: "insufficient_quota",
+      });
+    }
+
     res.status(500).json({
       success: false,
       error: err.message || "Failed to generate response",
@@ -1017,6 +1081,15 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
     status[name] = !!process.env[name];
   }
   res.json({ success: true, keys: status });
+});
+
+router.get("/skills", requireDesktopAuth, async (_req: Request, res: Response) => {
+  try {
+    const skills = await getSkillsList();
+    res.json({ success: true, skills });
+  } catch {
+    res.status(500).json({ success: false, error: "Failed to load skills" });
+  }
 });
 
 export default router;

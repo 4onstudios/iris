@@ -161,20 +161,21 @@
       padding: 12px;
       background: none;
       border: none;
-      border-left: 2px solid transparent;
+      border-right: 2px solid transparent;
       color: var(--color-text-primary);
       cursor: pointer;
-      transition: background-color 0.2s ease;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
       display: flex;
       align-items: center;
       justify-content: center;
     }
 
     .icon-button:hover {
-      background-color: var(--color-primary);
+      background-color: var(--color-overlay-subtle);
     }
 
     .icon-button.active {
-      background-color: var(--color-primary);
-      border-left-color: var(--color-primary);
+      background: none;
+      border-right-color: var(--color-primary);
+      color: var(--color-primary);
     }
