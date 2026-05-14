@@ -507,11 +507,12 @@ const Settings = ({
         return (
           <div key={setting.id} className="setting-item">
             <div className="setting-info">
-              <label className="setting-label">{setting.label}</label>
+              <label className="setting-label" htmlFor={`setting-toggle-${setting.id}`}>{setting.label}</label>
               <p className="setting-description">{setting.description}</p>
             </div>
             <label className="toggle-switch">
               <input
+                id={`setting-toggle-${setting.id}`}
                 type="checkbox"
                 checked={setting.value as boolean}
                 onChange={(e) =>
@@ -641,6 +642,136 @@ const Settings = ({
     setKeyVisibility((prev) => ({ ...prev, [keyId]: !prev[keyId] }));
   };
 
+  const renderTabContent = () => {
+    switch (activeTab) {
+      case "skills":
+        return (
+          <div className="settings-list">
+            <p className="settings-shortcut-hint">
+              Toggle agent skills on or off. All skills are enabled by default.
+            </p>
+            <p className="settings-skills-status">
+              Enabled {enabledSkillsCount} of {skills.length} skills
+            </p>
+            <div className="settings-skills-actions">
+              <button className="settings-skills-btn" onClick={enableAll}>
+                Enable All
+              </button>
+              <button className="settings-skills-btn" onClick={disableAll}>
+                Disable All
+              </button>
+            </div>
+            {skills.map((skill) => (
+              <div key={skill.id} className="setting-item">
+                <div className="setting-info">
+                  <label className="setting-label" htmlFor={`skill-toggle-${skill.id}`}>{skill.name}</label>
+                  <p className="setting-description">{skill.description}</p>
+                </div>
+                <label className="toggle-switch">
+                  <input
+                    id={`skill-toggle-${skill.id}`}
+                    type="checkbox"
+                    checked={skill.enabled}
+                    onChange={() => toggleSkill(skill.id)}
+                  />
+                  <span className="toggle-slider"></span>
+                </label>
+              </div>
+            ))}
+          </div>
+        );
+
+      case "keys":
+        return (
+          <div className="settings-list">
+            <p className="settings-shortcut-hint">
+              Enter your API keys below. Keys are stored locally and sent to
+              the backend on save.
+            </p>
+            {API_KEY_PROVIDERS.map((provider) => {
+              const isVisible = keyVisibility[provider.id];
+              const currentValue = apiKeys[provider.id] || "";
+              const isConfigured = backendKeyStatus[provider.id];
+              return (
+                <div key={provider.id} className="setting-item">
+                  <div className="setting-info">
+                    <label className="setting-label">
+                      {provider.label}
+                      {isConfigured && (
+                        <span className="api-key-status configured" title="Key is active on the server">
+                          Active
+                        </span>
+                      )}
+                      {!isConfigured && currentValue && (
+                        <span className="api-key-status pending" title="Key saved locally, click Save to activate">
+                          Not synced
+                        </span>
+                      )}
+                    </label>
+                    <p className="setting-description">
+                      {provider.description}
+                    </p>
+                  </div>
+                  <div className="api-key-input-group">
+                    <input
+                      type={isVisible ? "text" : "password"}
+                      value={currentValue}
+                      placeholder={provider.placeholder}
+                      onChange={(e) =>
+                        handleApiKeyChange(provider.id, e.target.value)
+                      }
+                      className="setting-text-input"
+                      autoComplete="current-password"
+                      spellCheck={false}
+                    />
+                    <button
+                      className="api-key-toggle-btn"
+                      onClick={() => toggleKeyVisibility(provider.id)}
+                      title={isVisible ? "Hide key" : "Show key"}
+                      type="button"
+                    >
+                      {isVisible ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="api-keys-actions">
+              <button
+                className={`api-keys-save-btn ${
+                  keySyncStatus === "saved" ? "saved" : ""
+                } ${
+                  keySyncStatus === "error" ? "error" : ""
+                }`}
+                onClick={handleSyncKeys}
+                disabled={keySyncStatus === "saving"}
+              >
+                {keySyncStatus === "saving"
+                  ? "Saving..."
+                  : keySyncStatus === "saved"
+                    ? "Saved \u2713"
+                    : keySyncStatus === "error"
+                      ? "Failed \u2014 Retry"
+                      : "Save & Activate Keys"}
+              </button>
+            </div>
+          </div>
+        );
+
+      default:
+        return (
+          <div className="settings-list">
+            {visibleSettings[activeTab]?.map(renderSetting)}
+            {visibleSettings[activeTab]?.length === 0 && (
+              <div className="settings-empty-state">
+                No settings match &quot;{searchQuery}&quot;.
+              </div>
+            )}
+          </div>
+        );
+    }
+  };
+
   return (
     <div className="settings-overlay" onClick={onClose}>
       <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
@@ -701,124 +832,7 @@ const Settings = ({
                 </p>
               )}
 
-              {/* Skills tab */}
-              {activeTab === "skills" ? (
-                <div className="settings-list">
-                  <p className="settings-shortcut-hint">
-                    Toggle agent skills on or off. All skills are enabled by default.
-                  </p>
-                  <p className="settings-skills-status">
-                    Enabled {enabledSkillsCount} of {skills.length} skills
-                  </p>
-                  <div className="settings-skills-actions">
-                    <button className="settings-skills-btn" onClick={enableAll}>
-                      Enable All
-                    </button>
-                    <button className="settings-skills-btn" onClick={disableAll}>
-                      Disable All
-                    </button>
-                  </div>
-                  {skills.map((skill) => (
-                    <div key={skill.id} className="setting-item">
-                      <div className="setting-info">
-                        <label className="setting-label">{skill.name}</label>
-                        <p className="setting-description">{skill.description}</p>
-                      </div>
-                      <label className="toggle-switch">
-                        <input
-                          type="checkbox"
-                          checked={skill.enabled}
-                          onChange={() => toggleSkill(skill.id)}
-                        />
-                        <span className="toggle-slider"></span>
-                      </label>
-                    </div>
-                  ))}
-                </div>
-              ) : activeTab === "keys" ? (
-                <div className="settings-list">
-                  <p className="settings-shortcut-hint">
-                    Enter your API keys below. Keys are stored locally and sent to
-                    the backend on save.
-                  </p>
-                  {API_KEY_PROVIDERS.map((provider) => {
-                    const isVisible = keyVisibility[provider.id];
-                    const currentValue = apiKeys[provider.id] || "";
-                    const isConfigured = backendKeyStatus[provider.id];
-                    return (
-                      <div key={provider.id} className="setting-item">
-                        <div className="setting-info">
-                          <label className="setting-label">
-                            {provider.label}
-                            {isConfigured && (
-                              <span className="api-key-status configured" title="Key is active on the server">
-                                Active
-                              </span>
-                            )}
-                            {!isConfigured && currentValue && (
-                              <span className="api-key-status pending" title="Key saved locally, click Save to activate">
-                                Not synced
-                              </span>
-                            )}
-                          </label>
-                          <p className="setting-description">
-                            {provider.description}
-                          </p>
-                        </div>
-                        <div className="api-key-input-group">
-                          <input
-                            type={isVisible ? "text" : "password"}
-                            value={currentValue}
-                            placeholder={provider.placeholder}
-                            onChange={(e) =>
-                              handleApiKeyChange(provider.id, e.target.value)
-                            }
-                            className="setting-text-input"
-                            autoComplete="current-password"
-                            spellCheck={false}
-                          />
-                          <button
-                            className="api-key-toggle-btn"
-                            onClick={() => toggleKeyVisibility(provider.id)}
-                            title={isVisible ? "Hide key" : "Show key"}
-                            type="button"
-                          >
-                            {isVisible ? "Hide" : "Show"}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                  <div className="api-keys-actions">
-                    <button
-                      className={`api-keys-save-btn ${
-                        keySyncStatus === "saved" ? "saved" : ""
-                      } ${
-                        keySyncStatus === "error" ? "error" : ""
-                      }`}
-                      onClick={handleSyncKeys}
-                      disabled={keySyncStatus === "saving"}
-                    >
-                      {keySyncStatus === "saving"
-                        ? "Saving..."
-                        : keySyncStatus === "saved"
-                          ? "Saved \u2713"
-                          : keySyncStatus === "error"
-                            ? "Failed \u2014 Retry"
-                            : "Save & Activate Keys"}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="settings-list">
-                  {visibleSettings[activeTab]?.map(renderSetting)}
-                  {visibleSettings[activeTab]?.length === 0 && (
-                    <div className="settings-empty-state">
-                      No settings match &quot;{searchQuery}&quot;.
-                    </div>
-                  )}
-                </div>
-              )}
+              {renderTabContent()}
             </div>
 
             {/* Info Footer */}

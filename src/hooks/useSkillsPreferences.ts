@@ -127,7 +127,24 @@ export const useSkillsPreferences = () => {
       setLoading(false);
     };
 
+    // Reload when another tab/window changes the storage key.
+    const handleStorageEvent = (e: StorageEvent) => {
+      if (e.key === SKILLS_STORAGE_KEY) {
+        loadPreferences();
+      }
+    };
+
     loadPreferences();
+
+    // Keep all same-page instances in sync (e.g., Settings + ChatBot mounted together).
+    window.addEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, loadPreferences);
+    // Keep cross-tab/window instances in sync via the native storage event.
+    window.addEventListener("storage", handleStorageEvent);
+
+    return () => {
+      window.removeEventListener(SKILLS_PREFERENCES_CHANGED_EVENT, loadPreferences);
+      window.removeEventListener("storage", handleStorageEvent);
+    };
   }, []);
 
   const toggleSkill = (skillId: string) => {

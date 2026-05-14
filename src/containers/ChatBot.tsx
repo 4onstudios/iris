@@ -963,7 +963,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return {
             success: false,
             error: isQuotaError
-              ? "tokens ran out"
+              ? "API quota exceeded. Please check your plan and billing details."
               : response.data?.error || `HTTP error ${_agentRes.status}`,
           };
         }
@@ -2161,32 +2161,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]);
         } else {
           console.error("💥 Unexpected error:", error);
-          console.error("Response data:", err.response?.data);
-          console.error("Status code:", err.response?.status);
 
-          let errorMessage = `Error: ${
-            err.response?.data?.error ||
-            err.message ||
-            "Failed to generate response"
-          }`;
-
-          const rawErrorText = String(
-            err.response?.data?.error || err.message || "",
-          ).toLowerCase();
-          const quotaCode = String(err.response?.data?.errorCode || "").toLowerCase();
-          const isQuotaError =
-            quotaCode === "insufficient_quota" ||
-            rawErrorText.includes("insufficient_quota") ||
-            rawErrorText.includes("quota");
-
-          if (isQuotaError) {
-            errorMessage = "tokens ran out";
-          }
-
-          if (err.response?.status === 413) {
-            errorMessage +=
-              "\n\n⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.";
-          }
+          const errorMessage = `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),

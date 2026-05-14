@@ -57,7 +57,6 @@ type AgentFactoryOptions = {
   maxSteps?: number;
   toolChoice?: "auto" | "none" | "required";
   defaultOptions?: Record<string, unknown>;
-  enabledSkills?: string[];
 };
 
 type ToolParams = Record<string, unknown>;
@@ -108,81 +107,87 @@ const getModel = (modelId: string) => {
   return openai(modelId);
 };
 
+type SkillEntry = { name: string; description: string; location: string };
+
+/** Module-level cache of all skill entries, populated once on first call. */
+let _allSkillsCache: SkillEntry[] | null = null;
+
+/** Escape characters that would break the XML-ish prompt block. */
+const escXml = (str: string): string =>
+  str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+
+async function loadAllSkills(): Promise<SkillEntry[]> {
+  if (_allSkillsCache !== null) return _allSkillsCache;
+  const skills: SkillEntry[] = [];
+  try {
+    const entries = await fs.readdir(appSkillsDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const skillMdPath = path.join(appSkillsDir, entry.name, "SKILL.md");
+      try {
+        const content = await fs.readFile(skillMdPath, "utf8");
+        const nameMatch = content.match(/^name:\s*(.+)$/m);
+        const descMatch = content.match(/^description:\s*(.+)$/m);
+        const name = nameMatch ? nameMatch[1].trim() : entry.name;
+        const description = descMatch
+          ? descMatch[1].trim()
+          : "No description available";
+        // Use a stable relative identifier rather than an absolute path to
+        // avoid leaking local filesystem layout to the model provider.
+        const location = `src/skills/${entry.name}/SKILL.md`;
+        skills.push({ name, description, location });
+      } catch {
+        // skip skill if SKILL.md is unreadable
+      }
+    }
+  } catch {
+    // skills directory does not exist — return empty list
+  }
+  _allSkillsCache = skills;
+  return skills;
+}
+
+/**
+ * Build the `<available_skills>` XML block for the given subset of enabled
+ * skills. When `enabledSkills` is undefined/empty all skills are included.
+ * Results are cheap to generate after the first call because the underlying
+ * skill directory is read only once and cached for the process lifetime.
+ */
+export async function buildSkillsBlock(enabledSkills?: string[]): Promise<string> {
+  const all = await loadAllSkills();
+  const filtered =
+    enabledSkills && enabledSkills.length > 0
+      ? all.filter((s) => enabledSkills.includes(s.name))
+      : all;
+  if (filtered.length === 0) return "";
+  return [
+    "<available_skills>",
+    ...filtered.map(
+      (s) =>
+        `  <skill>\n    <name>${escXml(s.name)}</name>\n    <description>${escXml(
+          s.description,
+        )}</description>\n    <location>${escXml(s.location)}</location>\n  </skill>`,
+    ),
+    "</available_skills>",
+  ].join("\n");
+}
+
 export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath: string | null = null,
   options: AgentFactoryOptions = {},
 ) => {
-  const enabledSkillSet = Array.isArray(options.enabledSkills)
-    ? new Set(options.enabledSkills)
-    : null;
-
   // Skip filesystem workspace init for virtual/web paths (e.g. /workspace/*)
   // that don't exist on the server's filesystem. Skills indexing is a no-op for
   // those sessions; the web client provides its own file context instead.
   const isVirtualPath =
     workspacePath && workspacePath.startsWith("/workspace/");
   const basePath = workspacePath || process.cwd();
-
-  // Dynamically enumerate iris's own bundled skills (resolved from this module,
-  // not from the target workspacePath) so the prompt stays accurate regardless
-  // of which project the agent is operating on.
-  const skillsDir = isVirtualPath ? null : appSkillsDir;
-
-  /** Escape characters that would break the XML-ish prompt block. */
-  const escXml = (str: string): string =>
-    str
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&apos;");
-
-  let availableSkillsBlock = "";
-  if (skillsDir) {
-    try {
-      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-      const skills = [];
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        if (enabledSkillSet && !enabledSkillSet.has(entry.name)) continue;
-        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
-        try {
-          const content = await fs.readFile(skillMdPath, "utf8");
-          const nameMatch = content.match(/^name:\s*(.+)$/m);
-          const descMatch = content.match(/^description:\s*(.+)$/m);
-          const name = nameMatch ? nameMatch[1].trim() : entry.name;
-          const description = descMatch
-            ? descMatch[1].trim()
-            : "No description available";
-          // Use a stable relative identifier rather than an absolute path to
-          // avoid leaking local filesystem layout to the model provider.
-          const location = `src/skills/${entry.name}/SKILL.md`;
-          skills.push({ name, description, location });
-        } catch {
-          // skip skill if SKILL.md is unreadable
-        }
-      }
-      if (skills.length > 0) {
-        availableSkillsBlock = [
-          "<available_skills>",
-          ...skills.map(
-            (s) =>
-              `  <skill>\n    <name>${escXml(
-                s.name,
-              )}</name>\n    <description>${escXml(
-                s.description,
-              )}</description>\n    <location>${escXml(
-                s.location,
-              )}</location>\n  </skill>`,
-          ),
-          "</available_skills>",
-        ].join("\n");
-      }
-    } catch {
-      // skills directory does not exist — leave block empty
-    }
-  }
 
   let workspace: Workspace | undefined;
 
@@ -526,8 +531,6 @@ You have access to a complete development toolkit:
   - Query types: 'summary' (overview), 'components' (functions/classes), 'relationships' (imports/calls), 'related-files' (dependencies)
   - Provides intelligent code context without re-reading files
 </project_understanding>
-
-${availableSkillsBlock}
 
 <code_intelligence>🚀 NEW: LSP-Based Tools for Advanced Code Analysis
 • \`getTypeInfo\` - Get type information at a specific position

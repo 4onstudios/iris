@@ -1,6 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
-import { createCodingAgent } from "../src/agent/index";
+import { createCodingAgent, buildSkillsBlock } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils";
@@ -115,22 +115,26 @@ type ExecutedToolResult = {
 const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmentSnapshot>>>();
 
 // Cache agent instances keyed by "modelId:workspacePath" to avoid repeating
-// filesystem I/O (skills enumeration, workspace.init) on every request.
+// workspace.init on every request.  Keyed by "modelId:workspacePath" only —
+// enabled-skill filtering is applied per-request (injected into contextInfo)
+// so it never inflates the key space.
+const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 
-async function getOrCreateAgent(
-  modelId: string,
-  workspacePath: string,
-  enabledSkills?: string[],
-) {
-  const normalizedSkills = (enabledSkills || []).slice().sort().join(",");
-  const key = `${modelId}:${workspacePath}:${normalizedSkills}`;
+async function getOrCreateAgent(modelId: string, workspacePath: string) {
+  const key = `${modelId}:${workspacePath}`;
   if (agentCache.has(key)) {
-    return agentCache.get(key)!;
+    // Move to end to mark as recently used (LRU semantics via Map insertion order).
+    const existing = agentCache.get(key)!;
+    agentCache.delete(key);
+    agentCache.set(key, existing);
+    return existing;
   }
-  const agent = (await createCodingAgent(modelId, workspacePath, {
-    enabledSkills,
-  })) as GeneratedAgent;
+  const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
+  if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
+    // Evict the least-recently-used entry (first key in insertion order).
+    agentCache.delete(agentCache.keys().next().value as string);
+  }
   agentCache.set(key, agent);
   return agent;
 }
@@ -252,12 +256,22 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     }
 
     // Get or create agent for this model/workspace combination
-    const agent = await getOrCreateAgent(modelId, workspacePath, enabledSkills);
+    const agent = await getOrCreateAgent(modelId, workspacePath);
 
     // Build context from files
     let contextInfo = `
 
 **WORKSPACE INFORMATION:**`;
+
+    // Inject per-request active-skills block (virtual workspaces have no skills).
+    if (!isWebWorkspace) {
+      const skillsBlock = await buildSkillsBlock(
+        enabledSkills && enabledSkills.length > 0 ? enabledSkills : undefined,
+      );
+      if (skillsBlock) {
+        contextInfo = `\n${skillsBlock}\n` + contextInfo;
+      }
+    }
 
     if (isWebWorkspace) {
       contextInfo += `
@@ -678,7 +692,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     if (isInsufficientQuota) {
       return res.status(429).json({
         success: false,
-        error: "tokens ran out",
+        error: "API quota exceeded. Please check your plan and billing details.",
         errorCode: "insufficient_quota",
       });
     }
