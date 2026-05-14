@@ -18,6 +18,12 @@ type ToolLike = {
   execute: (params: ToolParams) => Promise<ToolResult>;
 };
 
+type ToolLikeGeneric<TParams extends ToolParams, TResult extends ToolResult> = {
+  name?: string;
+  // eslint-disable-next-line no-unused-vars
+  execute: (params: TParams) => Promise<TResult>;
+};
+
 type RecoveryOptions = {
   maxRetries?: number;
   // eslint-disable-next-line no-unused-vars
@@ -56,11 +62,14 @@ type ErrnoError = Error & {
  * @param {object} options - Options {maxRetries, searchFiles}
  * @returns {Promise<any>} Tool result
  */
-export const executeToolWithRecovery = async (
-  tool: ToolLike,
-  params: ToolParams,
+export const executeToolWithRecovery = async <
+  TParams extends ToolParams,
+  TResult extends ToolResult,
+>(
+  tool: ToolLikeGeneric<TParams, TResult>,
+  params: TParams,
   options: RecoveryOptions = {}
-): Promise<ToolResult> => {
+): Promise<TResult | ToolResult> => {
   const { maxRetries = 2, searchFiles = null } = options;
   let lastError: Error | null = null;
 

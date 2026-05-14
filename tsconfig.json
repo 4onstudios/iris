@@ -14,10 +14,10 @@
     "resolveJsonModule": true,
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
-    "ignoreDeprecations": "6.0",
+    "ignoreDeprecations": "5.0",
     "forceConsistentCasingInFileNames": true,
     "baseUrl": "./src",
-    "types": ["node"]
+    "types": ["node", "jest"]
   },
   "include": ["src/**/*", "api/**/*.ts", "server.ts", "tests/**/*.ts"],
   "exclude": ["dist", "node_modules", "src-tauri", "coverage"]

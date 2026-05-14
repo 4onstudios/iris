@@ -12,6 +12,8 @@ const OUTFILE = "src-tauri/resources/server-bundle.cjs";
 const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
+const SKILLS_SOURCE = "src/skills";
+const SKILLS_DEST = "src-tauri/resources/skills";
 
 mkdirSync("src-tauri/resources", { recursive: true });
 
@@ -53,6 +55,13 @@ try {
   if (existsSync(LIBSQL_SCOPE_SOURCE)) {
     mkdirSync(TAURI_NODE_MODULES_DIR, { recursive: true });
     cpSync(LIBSQL_SCOPE_SOURCE, LIBSQL_SCOPE_DEST, { recursive: true });
+  }
+
+  // Ship bundled skill definitions so desktop sidecar can populate
+  // /api/agent/skills and inject enabled skill prompts.
+  rmSync(SKILLS_DEST, { recursive: true, force: true });
+  if (existsSync(SKILLS_SOURCE)) {
+    cpSync(SKILLS_SOURCE, SKILLS_DEST, { recursive: true });
   }
 
   console.log(`\n✅  Server bundled → ${OUTFILE}\n`);

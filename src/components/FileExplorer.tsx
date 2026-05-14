@@ -138,6 +138,32 @@ const FileExplorer = () => {
     "ios",
   ];
 
+  const iterateDirectoryHandles = async function* (
+    handle: FileSystemDirectoryHandle,
+  ): AsyncGenerator<FileSystemHandle> {
+    const candidate = handle as unknown as {
+      values?: () => AsyncIterable<FileSystemHandle>;
+      entries?: () => AsyncIterable<[string, FileSystemHandle]>;
+    };
+
+    if (candidate.values) {
+      for await (const entry of candidate.values()) {
+        yield entry;
+      }
+      return;
+    }
+
+    if (candidate.entries) {
+      for await (const [, entry] of candidate.entries()) {
+        yield entry;
+      }
+    }
+  };
+
+  const isDirectoryHandle = (
+    handle: FileSystemHandle,
+  ): handle is FileSystemDirectoryHandle => handle.kind === "directory";
+
   // Cleanup blob URLs on unmount
   useEffect(() => {
     return () => {
@@ -527,24 +553,29 @@ const FileExplorer = () => {
           }
         } else if (folder._handle) {
           // Web mode
-          for await (const entry of folder._handle.values()) {
-            if (
-              IGNORE_FOLDERS.includes(entry.name) &&
-              entry.kind === "directory"
-            ) {
+          for await (const entry of iterateDirectoryHandles(folder._handle)) {
+            if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
               continue;
             }
 
             const fullPath = `${path}/${entry.name}`;
 
-            entries.push({
-              name: entry.name,
-              path: fullPath,
-              type: entry.kind === "directory" ? "folder" : "file",
-              children: entry.kind === "directory" ? [] : undefined,
-              _needsLoad: entry.kind === "directory" ? true : undefined,
-              _handle: entry.kind === "directory" ? entry : undefined,
-            });
+            if (isDirectoryHandle(entry)) {
+              entries.push({
+                name: entry.name,
+                path: fullPath,
+                type: "folder",
+                children: [],
+                _needsLoad: true,
+                _handle: entry,
+              });
+            } else {
+              entries.push({
+                name: entry.name,
+                path: fullPath,
+                type: "file",
+              });
+            }
           }
         }
 
@@ -973,8 +1004,8 @@ const FileExplorer = () => {
       const entries: ExplorerNode[] = [];
       const shouldDeepScan = depth < 2;
 
-      for await (const entry of handle.values()) {
-        if (IGNORE_FOLDERS.includes(entry.name) && entry.kind === "directory") {
+      for await (const entry of iterateDirectoryHandles(handle)) {
+        if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
           continue;
         }
 
@@ -982,7 +1013,7 @@ const FileExplorer = () => {
           ? `${parentPath}/${entry.name}`
           : entry.name;
 
-        if (entry.kind === "directory") {
+        if (isDirectoryHandle(entry)) {
           folderCount++;
 
           if (shouldDeepScan) {

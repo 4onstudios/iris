@@ -8,7 +8,18 @@ import { fileURLToPath } from "url";
 
 // Resolve iris's own skills directory relative to this module so it works
 // regardless of what workspacePath the caller passes in.
-const appSkillsDir = fileURLToPath(new URL("../skills", import.meta.url));
+const sourceSkillsDir = fileURLToPath(new URL("../skills", import.meta.url));
+
+const getCandidateSkillsDirs = (): string[] => {
+  const runtimeDir = path.dirname(fileURLToPath(import.meta.url));
+  return Array.from(
+    new Set([
+      sourceSkillsDir,
+      path.join(runtimeDir, "skills"),
+      path.join(process.cwd(), "src", "skills"),
+    ]),
+  );
+};
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 
@@ -68,13 +79,6 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
   execute: (params: TParams) => Promise<TResult>;
   [key: string]: unknown;
 };
-
-type ToolWithContext<TInput, TOutput, TContext> = {
-  // eslint-disable-next-line no-unused-vars
-  execute: (inputData: TInput, context: TContext) => Promise<TOutput>;
-  [key: string]: unknown;
-};
-
 
 /**
  * Get the appropriate AI model provider based on model ID
@@ -143,29 +147,32 @@ const escXml = (str: string): string =>
 async function loadAllSkills(): Promise<SkillEntry[]> {
   if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
   const skills: SkillEntry[] = [];
-  try {
-    const entries = await fs.readdir(appSkillsDir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const skillMdPath = path.join(appSkillsDir, entry.name, "SKILL.md");
-      try {
-        const content = await fs.readFile(skillMdPath, "utf8");
-        const nameMatch = content.match(/^name:\s*(.+)$/m);
-        const descMatch = content.match(/^description:\s*(.+)$/m);
-        const name = nameMatch ? nameMatch[1].trim() : entry.name;
-        const description = descMatch
-          ? descMatch[1].trim()
-          : "No description available";
-        // Use a stable relative identifier rather than an absolute path to
-        // avoid leaking local filesystem layout to the model provider.
-        const location = `src/skills/${entry.name}/SKILL.md`;
-        skills.push({ name, description, location });
-      } catch {
-        // skip skill if SKILL.md is unreadable
+  const candidateDirs = getCandidateSkillsDirs();
+  for (const skillsDir of candidateDirs) {
+    try {
+      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
+        try {
+          const content = await fs.readFile(skillMdPath, "utf8");
+          const nameMatch = content.match(/^name:\s*(.+)$/m);
+          const descMatch = content.match(/^description:\s*(.+)$/m);
+          const name = nameMatch ? nameMatch[1].trim() : entry.name;
+          const description = descMatch
+            ? descMatch[1].trim()
+            : "No description available";
+          // Keep identifiers stable and path-safe for model context.
+          const location = `src/skills/${entry.name}/SKILL.md`;
+          skills.push({ name, description, location });
+        } catch {
+          // skip skill if SKILL.md is unreadable
+        }
       }
+      if (skills.length > 0) break;
+    } catch {
+      // candidate directory does not exist in this runtime mode; try next
     }
-  } catch {
-    // skills directory does not exist — return empty list
   }
   _allSkillsCache = skills;
   return skills;
@@ -377,17 +384,20 @@ export const createCodingAgent = async (
   const wrappedTodoManager = todoManagerTool;
 
   // Wrap getCodeContext tool for VS Code Copilot-style responses
-  const wrappedGetCodeContext: ToolWithContext<
-    Parameters<typeof getCodeContextTool.execute>[0],
-    Awaited<ReturnType<typeof getCodeContextTool.execute>>,
-    Parameters<typeof getCodeContextTool.execute>[1]
-  > = {
+  const wrappedGetCodeContext = {
     ...getCodeContextTool,
-    execute: async (inputData, context) =>
-      getCodeContextTool.execute(
-        { ...inputData, cwd: workspacePath || process.cwd() },
+    execute: async (inputData: unknown, context: unknown) => {
+      const execute = getCodeContextTool.execute as
+        | ((inputData: Record<string, unknown>, context: unknown) => Promise<unknown>)
+        | undefined;
+      if (!execute) {
+        throw new Error("getCodeContext tool is unavailable");
+      }
+      return execute(
+        { ...(inputData as Record<string, unknown>), cwd: workspacePath || process.cwd() },
         context,
-      ),
+      );
+    },
   };
   // Wrap webSearch tool for real-time information retrieval
   const wrappedWebSearch = wrapTool(webSearchTool, async (p: Parameters<typeof webSearchTool.execute>[0]) =>

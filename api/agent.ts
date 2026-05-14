@@ -1083,7 +1083,7 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   res.json({ success: true, keys: status });
 });
 
-router.get("/skills", requireDesktopAuth, async (_req: Request, res: Response) => {
+router.get("/skills", async (_req: Request, res: Response) => {
   try {
     const skills = await getSkillsList();
     res.json({ success: true, skills });

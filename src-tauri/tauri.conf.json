@@ -73,7 +73,8 @@
       ],
       "resources": [
         "resources/server-bundle.cjs",
-        "resources/node_modules"
+        "resources/node_modules",
+        "resources/skills"
       ]
     },
     "security": {
