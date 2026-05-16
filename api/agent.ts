@@ -1045,6 +1045,8 @@ const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
+  "OLLAMA_BASE_URL",
+  "OLLAMA_API_KEY",
 ]);
 
 // POST /api/agent/keys - Set API keys at runtime (desktop app only)

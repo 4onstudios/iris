@@ -1,5 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import { openai } from "@ai-sdk/openai";
+import { createOpenAI } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import fs from "fs/promises";
@@ -80,12 +81,28 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
   [key: string]: unknown;
 };
 
+const DEFAULT_OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1";
+const DEFAULT_OLLAMA_API_KEY = "ollama";
+
 /**
  * Get the appropriate AI model provider based on model ID
  * @param {string} modelId - The model identifier (e.g., 'gpt-4o', 'claude-3-5-sonnet', 'gemini-pro')
  * @returns {Object} AI SDK model instance
  */
 const getModel = (modelId: string) => {
+  const localBaseUrl = process.env.OLLAMA_BASE_URL || DEFAULT_OLLAMA_BASE_URL;
+  const localApiKey = process.env.OLLAMA_API_KEY || DEFAULT_OLLAMA_API_KEY;
+  const localOpenAICompatible = createOpenAI({
+    baseURL: localBaseUrl,
+    apiKey: localApiKey,
+  });
+
+  // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)
+  if (modelId.startsWith("ollama/") || modelId.startsWith("local/")) {
+    const cleanId = modelId.replace(/^ollama\//, "").replace(/^local\//, "");
+    return localOpenAICompatible(cleanId);
+  }
+
   // Anthropic Claude models
   if (modelId.startsWith("claude")) {
     return anthropic(modelId);
