@@ -519,10 +519,14 @@ const LazySyntaxHighlighter = ({
 
   useEffect(() => {
     let cancelled = false;
+    // Snapshot inputs so the semantic pass can verify nothing has changed
+    // before applying its result, even if the outer closure re-captures new values.
+    const capturedCode = code;
+    const capturedLanguage = language;
 
     const highlightCode = async () => {
       try {
-        const normalizedLang = normalizeLanguageForShiki(language);
+        const normalizedLang = normalizeLanguageForShiki(capturedLanguage);
         const monacoLang = normalizeLanguageForMonaco(normalizedLang);
         const canUseSemanticTokens =
           monacoLang === "typescript" ||
@@ -538,7 +542,7 @@ const LazySyntaxHighlighter = ({
           try {
             defineMonacoThemes(monaco);
             monaco.editor.setTheme(monacoTheme);
-            highlighted = await monaco.editor.colorize(code, monacoLang, {});
+            highlighted = await monaco.editor.colorize(capturedCode, monacoLang, {});
             usedMonacoColorizer = true;
           } catch (_err) {
             usedMonacoColorizer = false;
@@ -547,14 +551,14 @@ const LazySyntaxHighlighter = ({
         
         if (!usedMonacoColorizer) {
           try {
-            highlighted = await codeToHtml(code, {
+            highlighted = await codeToHtml(capturedCode, {
               lang: normalizedLang,
               theme: shikiTheme,
             });
           } catch (_err) {
             // If highlighting fails (e.g., unsupported language), silently retry with "text"
             // This avoids log spam and gracefully degrades to plain text rendering
-            highlighted = await codeToHtml(code, {
+            highlighted = await codeToHtml(capturedCode, {
               lang: "text",
               theme: shikiTheme,
             });
@@ -572,25 +576,29 @@ const LazySyntaxHighlighter = ({
           setIsLoading(false);
         }
 
-        // After Monaco/Shiki is complete, attempt semantic highlighting
-        // without affecting isLoading state
-        if (canUseSemanticTokens) {
-          const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
+        // Guard before starting the semantic fetch — if the effect was already
+        // cancelled (unmount or deps change) there is no point making the request.
+        if (!cancelled && canUseSemanticTokens) {
+          const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
           const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
           const semanticLegend = semantic?.legend;
 
+          // Re-check cancelled AND that inputs haven't changed since this effect
+          // was created to avoid overwriting a newer render with stale semantic colors.
           if (
             !cancelled &&
+            code === capturedCode &&
+            language === capturedLanguage &&
             semantic?.success &&
             semanticLegend?.tokenTypes?.length &&
             semanticData.length >= 5
           ) {
-            const semanticRanges = decodeSemanticRanges(code, semanticData, semanticLegend);
+            const semanticRanges = decodeSemanticRanges(capturedCode, semanticData, semanticLegend);
 
             if (semanticRanges.length > 0) {
               setHtml(
                 buildSemanticHtml(
-                  code,
+                  capturedCode,
                   semanticRanges,
                   semanticColorMap,
                   showLineNumbers,
@@ -604,7 +612,7 @@ const LazySyntaxHighlighter = ({
         if (!cancelled) {
           // Fallback to plain HTML only if Shiki completely fails
           setHtml(
-            buildPlainTextHtml(code, showLineNumbers, normalizedStartingLineNumber),
+            buildPlainTextHtml(capturedCode, showLineNumbers, normalizedStartingLineNumber),
           );
           setIsLoading(false);
         }

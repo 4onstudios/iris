@@ -1,20 +1,26 @@
-export const LOCAL_RUNTIME_STORAGE_KEY = "settings.apiKeys";
+export const API_KEYS_STORAGE_KEY = "settings.apiKeys";
 export const DEFAULT_LOCAL_RUNTIME_BASE_URL = "http://127.0.0.1:11434/v1";
 export const DEFAULT_LOCAL_RUNTIME_API_KEY = "ollama";
 
-// Cache for health check results to avoid repeated probes
+// Cache for health check results to avoid repeated probes.
+// Keyed by baseUrl only — apiKey is not included to avoid retaining secrets in
+// memory longer than necessary. In practice the endpoint identity is captured
+// entirely by baseUrl; auth errors surface as HTTP 401 in the result anyway.
 const HEALTH_CHECK_CACHE = new Map<
   string,
   { result: LocalRuntimeHealthResult; timestamp: number }
 >();
+const HEALTH_CHECK_CACHE_MAX_SIZE = 8; // evict oldest entry when exceeded
 const HEALTH_CHECK_TTL_MS = 60000; // Cache for 60 seconds
 const HEALTH_CHECK_FAILED_TTL_MS = 5000; // Cache failures for 5 seconds only
-const HEALTH_CHECK_TIMEOUT_MS = 500; // Use 500ms timeout for localhost (much faster than 3000ms)
+const HEALTH_CHECK_TIMEOUT_MS = 1500; // 1500ms balances cold-start tolerance vs. latency
 
 export type LocalRuntimeHealthResult = {
   ok: boolean;
   message: string;
   probeUrl: string;
+  /** True when the probe was aborted due to timeout (as opposed to a hard connection error). */
+  timedOut?: boolean;
 };
 
 export const isLocalModelId = (modelId: string): boolean =>
@@ -45,7 +51,7 @@ export const getLocalRuntimeConfigFromStorage = (): {
   }
 
   try {
-    const raw = localStorage.getItem(LOCAL_RUNTIME_STORAGE_KEY);
+    const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : {};
     return {
       baseUrl: normalizeBaseUrl(parsed?.OLLAMA_BASE_URL),
@@ -89,18 +95,21 @@ export const checkLocalRuntimeConnection = async (
     }
 
     const payload = (await res.json().catch(() => ({}))) as { data?: unknown[] };
+    const modelCount = Array.isArray(payload?.data) ? payload.data.length : undefined;
 
     return {
       ok: true,
-      message: "Connected",
+      message: modelCount !== undefined ? `Connected (${modelCount} model${modelCount === 1 ? "" : "s"} available)` : "Connected",
       probeUrl,
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Connection failed";
+    const timedOut = err instanceof Error && err.name === "AbortError";
+    const message = timedOut ? "Connection timed out" : err instanceof Error ? err.message : "Connection failed";
     return {
       ok: false,
       message,
       probeUrl,
+      timedOut,
     };
   } finally {
     clearTimeout(timeout);
@@ -117,7 +126,7 @@ export const checkLocalRuntimeConnectionCached = async (
   baseUrl: string,
   apiKey?: string,
 ): Promise<LocalRuntimeHealthResult> => {
-  const cacheKey = `${baseUrl}:${apiKey || ""}`;
+  const cacheKey = normalizeBaseUrl(baseUrl);
   const cached = HEALTH_CHECK_CACHE.get(cacheKey);
 
   // Return cached result if still valid
@@ -129,15 +138,25 @@ export const checkLocalRuntimeConnectionCached = async (
     }
   }
 
-  // Cache miss or expired - perform fresh check with reduced timeout
+  // Cache miss or expired - perform fresh check
   const result = await checkLocalRuntimeConnection(
     baseUrl,
     apiKey,
     HEALTH_CHECK_TIMEOUT_MS,
   );
 
-  // Cache the result
-  HEALTH_CHECK_CACHE.set(cacheKey, { result, timestamp: Date.now() });
+  // Don't cache timeout failures — the runtime may just be slow to start;
+  // the next invocation should retry immediately rather than hitting a stale negative.
+  if (!result.timedOut) {
+    // Evict the oldest entry before inserting when the cache is at capacity.
+    if (!HEALTH_CHECK_CACHE.has(cacheKey) && HEALTH_CHECK_CACHE.size >= HEALTH_CHECK_CACHE_MAX_SIZE) {
+      const oldestKey = HEALTH_CHECK_CACHE.keys().next().value;
+      if (oldestKey !== undefined) {
+        HEALTH_CHECK_CACHE.delete(oldestKey);
+      }
+    }
+    HEALTH_CHECK_CACHE.set(cacheKey, { result, timestamp: Date.now() });
+  }
 
   return result;
 };

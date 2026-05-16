@@ -21,7 +21,6 @@ import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/a
 import { eventBus, Events } from "../library/eventBus";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
-  checkLocalRuntimeConnection,
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,

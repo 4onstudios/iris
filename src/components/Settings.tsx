@@ -3,19 +3,21 @@ import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
+import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,
   DEFAULT_LOCAL_RUNTIME_BASE_URL,
-  LOCAL_RUNTIME_STORAGE_KEY,
+  API_KEYS_STORAGE_KEY,
 } from "../library/localRuntime";
 import "../styles/Settings.css";
 
@@ -268,7 +270,7 @@ export const updateSetting = (key: keyof AppSettings, value: AppSettings[keyof A
 // ── API Key helpers ─────────────────────────────────────────────────
 const loadApiKeys = (): Record<string, string> => {
   try {
-    const raw = localStorage.getItem(LOCAL_RUNTIME_STORAGE_KEY);
+    const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -276,7 +278,7 @@ const loadApiKeys = (): Record<string, string> => {
 };
 
 const persistApiKeys = (keys: Record<string, string>) => {
-  localStorage.setItem(LOCAL_RUNTIME_STORAGE_KEY, JSON.stringify(keys));
+  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
 };
 
 const loadLocalRuntimeLastTestedAt = (): string => {
@@ -440,7 +442,35 @@ const Settings = ({
     }
 
     try {
-      localStorage.clear();
+      // Remove only the keys this app owns rather than calling localStorage.clear(),
+      // which would also wipe unrelated entries from other tools sharing the same origin.
+      const appKeys: string[] = [
+        // Settings
+        API_KEYS_STORAGE_KEY,
+        LOCAL_RUNTIME_LAST_TESTED_KEY,
+        SETTINGS_KEYS.AUTO_SAVE,
+        SETTINGS_KEYS.AUTO_SAVE_DELAY,
+        SETTINGS_KEYS.AGENT_MAX_STEPS,
+        // Editor / UI preferences
+        EDITOR_THEME_STORAGE_KEY,
+        APP_ZOOM_STORAGE_KEYS.ui,
+        APP_ZOOM_STORAGE_KEYS.uiLegacy,
+        APP_ZOOM_STORAGE_KEYS.editor,
+        APP_ZOOM_STORAGE_KEYS.editorLegacy,
+        APP_ZOOM_STORAGE_KEYS.legacy,
+        // Skills preferences
+        SKILLS_STORAGE_KEY,
+        // Chat history and context
+        "iris_conversation_history",
+        "iris_context_store",
+        // Workspace / Tauri
+        "tauriDirectoryPath",
+      ];
+
+      for (const key of appKeys) {
+        localStorage.removeItem(key);
+      }
+
       window.location.reload();
     } catch (err) {
       console.error("Error clearing local storage:", err);

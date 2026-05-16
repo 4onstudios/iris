@@ -364,13 +364,22 @@ class LSPManager {
   }
 
   getLocalBinaryPath(binaryName: string): string {
-    const executable = process.platform === "win32" ? `${binaryName}.cmd` : binaryName;
-    return path.join(
-      this.rootPath || process.cwd(),
-      "node_modules",
-      ".bin",
-      executable,
-    );
+    const binDir = path.join(this.rootPath || process.cwd(), "node_modules", ".bin");
+
+    if (process.platform === "win32") {
+      // Probe candidates in priority order: .cmd shim, .exe, bare name.
+      // Different package managers (npm, pnpm, yarn) produce different shim types.
+      for (const ext of [".cmd", ".exe", ""]) {
+        const candidate = path.join(binDir, `${binaryName}${ext}`);
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+      // No candidate found — return the .cmd path so the caller's existsSync check fails cleanly.
+      return path.join(binDir, `${binaryName}.cmd`);
+    }
+
+    return path.join(binDir, binaryName);
   }
 
   /**
