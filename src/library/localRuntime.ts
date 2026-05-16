@@ -28,10 +28,31 @@ export const isLocalModelId = (modelId: string): boolean =>
 
 const trimTrailingSlash = (value: string): string => value.replace(/\/$/, "");
 
+// Produces a short, non-reversible fingerprint of the API key so that cache
+// entries for different keys on the same baseUrl are not conflated, without
+// retaining the raw secret in the Map key.
+const fingerprintApiKey = (apiKey?: string): string => {
+  if (!apiKey) return "";
+  let hash = 5381;
+  for (let i = 0; i < apiKey.length; i++) {
+    hash = (((hash << 5) + hash) ^ apiKey.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(36);
+};
+
 const normalizeBaseUrl = (value?: string): string => {
   const trimmed = (value || "").trim();
   if (!trimmed) return DEFAULT_LOCAL_RUNTIME_BASE_URL;
-  return trimTrailingSlash(trimmed);
+  const candidate = trimTrailingSlash(trimmed);
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return DEFAULT_LOCAL_RUNTIME_BASE_URL;
+    }
+    return candidate;
+  } catch {
+    return DEFAULT_LOCAL_RUNTIME_BASE_URL;
+  }
 };
 
 const buildProbeUrl = (baseUrl: string): string => {
@@ -120,13 +141,13 @@ export const checkLocalRuntimeConnection = async (
  * Check local runtime connection with built-in caching to avoid repeated probes.
  * Uses a short TTL (60s for successful, 5s for failed) to prevent latency regressions
  * during repeated chat invocations while still allowing quick error recovery.
- * For localhost connections, uses a 500ms timeout instead of 3000ms.
+ * All probes use HEALTH_CHECK_TIMEOUT_MS regardless of host.
  */
 export const checkLocalRuntimeConnectionCached = async (
   baseUrl: string,
   apiKey?: string,
 ): Promise<LocalRuntimeHealthResult> => {
-  const cacheKey = normalizeBaseUrl(baseUrl);
+  const cacheKey = `${normalizeBaseUrl(baseUrl)}:${fingerprintApiKey(apiKey)}`;
   const cached = HEALTH_CHECK_CACHE.get(cacheKey);
 
   // Return cached result if still valid

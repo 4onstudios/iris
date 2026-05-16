@@ -410,13 +410,19 @@ const buildPlainTextHtml = (
     .join("");
 };
 
+// Budget for the semantic-tokens request. Needs to be generous enough to survive
+// a cold-started language server (tsserver on a large project can take 3–8s for
+// the first request). If the budget expires the component stays on the Shiki
+// render until the next code/language change triggers a re-render.
+const SEMANTIC_TOKENS_TIMEOUT_MS = 4000;
+
 const fetchSemanticTokens = async (
   code: string,
   language: string,
   sourceFilePath?: string,
 ): Promise<SemanticTokensResponse | null> => {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 1200);
+  const timeout = setTimeout(() => controller.abort(), SEMANTIC_TOKENS_TIMEOUT_MS);
 
   try {
     await initDesktopConnection();
@@ -441,10 +447,16 @@ const fetchSemanticTokens = async (
     }
 
     return (await response.json()) as SemanticTokensResponse;
-  } catch (_error) {
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      console.debug(
+        `[LazySyntaxHighlighter] semantic-tokens request timed out after ${SEMANTIC_TOKENS_TIMEOUT_MS}ms`,
+        { language, filePath: sourceFilePath },
+      );
+    }
     return null;
   } finally {
-    window.clearTimeout(timeout);
+    clearTimeout(timeout);
   }
 };
 

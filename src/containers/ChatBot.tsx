@@ -2667,6 +2667,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     0,
   );
 
+  const getSendButtonModifier = (generating: boolean, ready: boolean) =>
+    generating ? "generating" : ready ? "ready" : "disabled";
+
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
@@ -2992,15 +2995,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   <Settings width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </button>
                 <button
-                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
-                    isGenerating
-                      ? "generating"
-                      : hasValue && !disabled
-                      ? "ready"
-                      : !hasValue || disabled
-                      ? "disabled"
-                      : ""
-                  }`.trim()}
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
                   onClick={isGenerating ? onStopGeneration : submit}
                   type="button"
                   disabled={!isGenerating && (!hasValue || disabled)}
