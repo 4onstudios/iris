@@ -388,11 +388,36 @@ const buildSemanticHtml = (
     .join("");
 };
 
+const buildPlainTextHtml = (
+  code: string,
+  showLineNumbers: boolean,
+  startingLineNumber: number,
+): string => {
+  const escaped = escapeHtml(code);
+
+  if (!showLineNumbers) {
+    return escaped.replace(/\n/g, "<br/>");
+  }
+
+  const lines = escaped.split("\n");
+  let currentLine = startingLineNumber;
+  return lines
+    .map((lineHtml) => {
+      const lineNumberMarkup = `<span class="shiki-line-number" aria-hidden="true">${currentLine}</span>`;
+      currentLine += 1;
+      return `<span class="line">${lineNumberMarkup}${lineHtml || "&nbsp;"}</span>`;
+    })
+    .join("");
+};
+
 const fetchSemanticTokens = async (
   code: string,
   language: string,
   sourceFilePath?: string,
 ): Promise<SemanticTokensResponse | null> => {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 1200);
+
   try {
     await initDesktopConnection();
 
@@ -408,6 +433,7 @@ const fetchSemanticTokens = async (
         filePath: sourceFilePath,
         workspaceRoot: getWorkspaceRootForSemanticTokens(),
       }),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -417,6 +443,8 @@ const fetchSemanticTokens = async (
     return (await response.json()) as SemanticTokensResponse;
   } catch (_error) {
     return null;
+  } finally {
+    window.clearTimeout(timeout);
   }
 };
 
@@ -464,19 +492,12 @@ const LazySyntaxHighlighter = ({
     ? Math.max(1, Math.floor(startingLineNumber))
     : 1;
 
-  const codeTheme = getTheme(
-    resolvedEditorTheme === EDITOR_THEMES.oneDark
-      ? THEME_MODES.oneDark
-      : resolvedEditorTheme === EDITOR_THEMES.githubDark
-        ? THEME_MODES.githubDark
-        : resolvedEditorTheme === EDITOR_THEMES.tokyoNight
-          ? THEME_MODES.tokyoNight
-          : resolvedEditorTheme === EDITOR_THEMES.quietLight
-            ? THEME_MODES.quietLight
-            : mode === THEME_MODES.light
-              ? THEME_MODES.light
-              : THEME_MODES.dark,
-  );
+  const codeThemeMode =
+    resolvedEditorTheme === EDITOR_THEMES.iris
+      ? normalizeThemeMode(mode)
+      : normalizeThemeMode(resolvedEditorTheme);
+
+  const codeTheme = getTheme(codeThemeMode);
 
   const semanticColorMap: Record<string, string> = {
     class: codeTheme.syntax.function,
@@ -511,34 +532,15 @@ const LazySyntaxHighlighter = ({
           monaco != null && canUseMonacoColorizer(monaco, monacoLang);
         let highlighted = "";
         let usedMonacoColorizer = false;
-        let usedSemanticColorizer = false;
 
-        if (canUseSemanticTokens) {
-          const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
-          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
-          const semanticLegend = semantic?.legend;
-
-          if (
-            semantic?.success &&
-            semanticLegend?.tokenTypes?.length &&
-            semanticData.length >= 5
-          ) {
-            const semanticRanges = decodeSemanticRanges(code, semanticData, semanticLegend);
-
-            if (semanticRanges.length > 0) {
-              highlighted = buildSemanticHtml(
-                code,
-                semanticRanges,
-                semanticColorMap,
-                showLineNumbers,
-                normalizedStartingLineNumber,
-              );
-              usedSemanticColorizer = true;
-            }
-          }
+        if (!cancelled) {
+          setHtml(
+            buildPlainTextHtml(code, showLineNumbers, normalizedStartingLineNumber),
+          );
+          setIsLoading(false);
         }
 
-        if (!usedSemanticColorizer && useMonacoColorizer) {
+        if (useMonacoColorizer) {
           try {
             defineMonacoThemes(monaco);
             monaco.editor.setTheme(monacoTheme);
@@ -549,7 +551,7 @@ const LazySyntaxHighlighter = ({
           }
         }
         
-        if (!usedSemanticColorizer && !usedMonacoColorizer) {
+        if (!usedMonacoColorizer) {
           try {
             highlighted = await codeToHtml(code, {
               lang: normalizedLang,
@@ -564,26 +566,50 @@ const LazySyntaxHighlighter = ({
             });
           }
         }
-        
-        const renderedHtml = usedSemanticColorizer
-          ? highlighted
-          : showLineNumbers
-            ? usedMonacoColorizer
-              ? addLineNumbersToMonacoHtml(highlighted, normalizedStartingLineNumber)
-              : addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
-            : highlighted;
+
+        const renderedHtml = showLineNumbers
+          ? usedMonacoColorizer
+            ? addLineNumbersToMonacoHtml(highlighted, normalizedStartingLineNumber)
+            : addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
+          : highlighted;
+
         if (!cancelled) {
           setHtml(renderedHtml);
           setIsLoading(false);
         }
+
+        if (canUseSemanticTokens) {
+          const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
+          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
+          const semanticLegend = semantic?.legend;
+
+          if (
+            !cancelled &&
+            semantic?.success &&
+            semanticLegend?.tokenTypes?.length &&
+            semanticData.length >= 5
+          ) {
+            const semanticRanges = decodeSemanticRanges(code, semanticData, semanticLegend);
+
+            if (semanticRanges.length > 0) {
+              setHtml(
+                buildSemanticHtml(
+                  code,
+                  semanticRanges,
+                  semanticColorMap,
+                  showLineNumbers,
+                  normalizedStartingLineNumber,
+                ),
+              );
+            }
+          }
+        }
       } catch (error) {
         if (!cancelled) {
           // Fallback to plain HTML if Shiki completely fails
-          const escaped = code
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;");
-          setHtml(`<pre><code>${escaped}</code></pre>`);
+          setHtml(
+            buildPlainTextHtml(code, showLineNumbers, normalizedStartingLineNumber),
+          );
           setIsLoading(false);
         }
       }

@@ -12,6 +12,7 @@ import {
   spawn,
   type ChildProcessWithoutNullStreams,
 } from "child_process";
+import { existsSync } from "fs";
 import path from "path";
 import { EventEmitter } from "events";
 
@@ -362,6 +363,16 @@ class LSPManager {
     this.rootPath = rootPath;
   }
 
+  getLocalBinaryPath(binaryName: string): string {
+    const executable = process.platform === "win32" ? `${binaryName}.cmd` : binaryName;
+    return path.join(
+      this.rootPath || process.cwd(),
+      "node_modules",
+      ".bin",
+      executable,
+    );
+  }
+
   /**
    * Get language ID from file extension
    */
@@ -412,11 +423,25 @@ class LSPManager {
           break;
 
         case "python":
-          // Try to use pyright
-          serverProcess = spawn("npx", ["pyright-langserver", "--stdio"], {
-            cwd: this.rootPath || process.cwd(),
-            stdio: ["pipe", "pipe", "pipe"],
-          });
+          // Prefer the local pyright binary to avoid npm registry lookup failures.
+          {
+            const pyrightLangserverPath = this.getLocalBinaryPath("pyright-langserver");
+            if (existsSync(pyrightLangserverPath)) {
+              serverProcess = spawn(pyrightLangserverPath, ["--stdio"], {
+                cwd: this.rootPath || process.cwd(),
+                stdio: ["pipe", "pipe", "pipe"],
+              });
+            } else {
+              serverProcess = spawn(
+                "npx",
+                ["-y", "-p", "pyright", "pyright-langserver", "--stdio"],
+                {
+                  cwd: this.rootPath || process.cwd(),
+                  stdio: ["pipe", "pipe", "pipe"],
+                },
+              );
+            }
+          }
           break;
 
         default:
