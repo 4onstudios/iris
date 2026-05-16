@@ -2,11 +2,19 @@ export const LOCAL_RUNTIME_STORAGE_KEY = "settings.apiKeys";
 export const DEFAULT_LOCAL_RUNTIME_BASE_URL = "http://127.0.0.1:11434/v1";
 export const DEFAULT_LOCAL_RUNTIME_API_KEY = "ollama";
 
+// Cache for health check results to avoid repeated probes
+const HEALTH_CHECK_CACHE = new Map<
+  string,
+  { result: LocalRuntimeHealthResult; timestamp: number }
+>();
+const HEALTH_CHECK_TTL_MS = 60000; // Cache for 60 seconds
+const HEALTH_CHECK_FAILED_TTL_MS = 5000; // Cache failures for 5 seconds only
+const HEALTH_CHECK_TIMEOUT_MS = 500; // Use 500ms timeout for localhost (much faster than 3000ms)
+
 export type LocalRuntimeHealthResult = {
   ok: boolean;
   message: string;
   probeUrl: string;
-  version?: string;
 };
 
 export const isLocalModelId = (modelId: string): boolean =>
@@ -22,8 +30,7 @@ const normalizeBaseUrl = (value?: string): string => {
 
 const buildProbeUrl = (baseUrl: string): string => {
   const normalized = normalizeBaseUrl(baseUrl);
-  const withoutV1 = normalized.replace(/\/v1$/, "");
-  return `${withoutV1}/api/version`;
+  return `${normalized}/models`;
 };
 
 export const getLocalRuntimeConfigFromStorage = (): {
@@ -59,7 +66,7 @@ export const checkLocalRuntimeConnection = async (
 ): Promise<LocalRuntimeHealthResult> => {
   const probeUrl = buildProbeUrl(baseUrl);
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const headers: Record<string, string> = {};
@@ -81,13 +88,12 @@ export const checkLocalRuntimeConnection = async (
       };
     }
 
-    const payload = (await res.json().catch(() => ({}))) as { version?: string };
+    const payload = (await res.json().catch(() => ({}))) as { data?: unknown[] };
 
     return {
       ok: true,
       message: "Connected",
       probeUrl,
-      version: payload?.version,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Connection failed";
@@ -97,6 +103,41 @@ export const checkLocalRuntimeConnection = async (
       probeUrl,
     };
   } finally {
-    window.clearTimeout(timeout);
+    clearTimeout(timeout);
   }
+};
+
+/**
+ * Check local runtime connection with built-in caching to avoid repeated probes.
+ * Uses a short TTL (60s for successful, 5s for failed) to prevent latency regressions
+ * during repeated chat invocations while still allowing quick error recovery.
+ * For localhost connections, uses a 500ms timeout instead of 3000ms.
+ */
+export const checkLocalRuntimeConnectionCached = async (
+  baseUrl: string,
+  apiKey?: string,
+): Promise<LocalRuntimeHealthResult> => {
+  const cacheKey = `${baseUrl}:${apiKey || ""}`;
+  const cached = HEALTH_CHECK_CACHE.get(cacheKey);
+
+  // Return cached result if still valid
+  if (cached) {
+    const age = Date.now() - cached.timestamp;
+    const ttl = cached.result.ok ? HEALTH_CHECK_TTL_MS : HEALTH_CHECK_FAILED_TTL_MS;
+    if (age < ttl) {
+      return cached.result;
+    }
+  }
+
+  // Cache miss or expired - perform fresh check with reduced timeout
+  const result = await checkLocalRuntimeConnection(
+    baseUrl,
+    apiKey,
+    HEALTH_CHECK_TIMEOUT_MS,
+  );
+
+  // Cache the result
+  HEALTH_CHECK_CACHE.set(cacheKey, { result, timestamp: Date.now() });
+
+  return result;
 };

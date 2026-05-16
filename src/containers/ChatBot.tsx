@@ -22,6 +22,7 @@ import { eventBus, Events } from "../library/eventBus";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
   checkLocalRuntimeConnection,
+  checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
@@ -665,7 +666,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     if (isLocalModelId(modelId)) {
       const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
-      const health = await checkLocalRuntimeConnection(baseUrl, apiKey, 3000);
+      const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
 
       if (!health.ok) {
         console.warn("⚠️ Local runtime preflight failed", health);
@@ -2995,6 +2996,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
                     isGenerating
                       ? "generating"
+                      : hasValue && !disabled
+                      ? "ready"
                       : !hasValue || disabled
                       ? "disabled"
                       : ""

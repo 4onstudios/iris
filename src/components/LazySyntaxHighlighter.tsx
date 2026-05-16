@@ -533,13 +533,7 @@ const LazySyntaxHighlighter = ({
         let highlighted = "";
         let usedMonacoColorizer = false;
 
-        if (!cancelled) {
-          setHtml(
-            buildPlainTextHtml(code, showLineNumbers, normalizedStartingLineNumber),
-          );
-          setIsLoading(false);
-        }
-
+        // Try to get a styled result from Monaco or Shiki before rendering anything
         if (useMonacoColorizer) {
           try {
             defineMonacoThemes(monaco);
@@ -578,6 +572,8 @@ const LazySyntaxHighlighter = ({
           setIsLoading(false);
         }
 
+        // After Monaco/Shiki is complete, attempt semantic highlighting
+        // without affecting isLoading state
         if (canUseSemanticTokens) {
           const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
           const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
@@ -606,7 +602,7 @@ const LazySyntaxHighlighter = ({
         }
       } catch (error) {
         if (!cancelled) {
-          // Fallback to plain HTML if Shiki completely fails
+          // Fallback to plain HTML only if Shiki completely fails
           setHtml(
             buildPlainTextHtml(code, showLineNumbers, normalizedStartingLineNumber),
           );

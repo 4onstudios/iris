@@ -187,6 +187,24 @@
   color: var(--color-warning);
 }
 
+.settings-danger-btn {
+  margin: 0 16px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.settings-danger-btn:hover {
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
 /* Main Settings Area */
 .settings-main {
   flex: 1;
@@ -418,6 +436,10 @@
     display: none;
   }
 
+  .settings-danger-btn {
+    display: none;
+  }
+
   .setting-item {
     flex-direction: column;
     gap: 12px;
@@ -575,6 +597,10 @@
   line-height: 1.4;
 }
 
+.api-runtime-status-message.testing {
+  color: #6c757d;
+}
+
 .api-runtime-status-message.ok {
   color: #28a745;
 }
@@ -587,6 +613,13 @@
   margin: 4px 0 0;
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+.api-runtime-unsaved-warning {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #ff9800;
+  font-weight: 500;
 }
 
 /* Skills Settings */

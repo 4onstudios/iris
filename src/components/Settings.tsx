@@ -15,6 +15,7 @@ import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,
   DEFAULT_LOCAL_RUNTIME_BASE_URL,
+  LOCAL_RUNTIME_STORAGE_KEY,
 } from "../library/localRuntime";
 import "../styles/Settings.css";
 
@@ -105,7 +106,6 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
   },
 ];
 
-const API_KEYS_STORAGE_KEY = "settings.apiKeys";
 const LOCAL_RUNTIME_LAST_TESTED_KEY = "settings.localRuntimeLastTestedAt";
 const COLOR_THEME_OPTIONS = [
   {
@@ -268,7 +268,7 @@ export const updateSetting = (key: keyof AppSettings, value: AppSettings[keyof A
 // ── API Key helpers ─────────────────────────────────────────────────
 const loadApiKeys = (): Record<string, string> => {
   try {
-    const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
+    const raw = localStorage.getItem(LOCAL_RUNTIME_STORAGE_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch {
     return {};
@@ -276,7 +276,7 @@ const loadApiKeys = (): Record<string, string> => {
 };
 
 const persistApiKeys = (keys: Record<string, string>) => {
-  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+  localStorage.setItem(LOCAL_RUNTIME_STORAGE_KEY, JSON.stringify(keys));
 };
 
 const loadLocalRuntimeLastTestedAt = (): string => {
@@ -428,6 +428,23 @@ const Settings = ({
         },
       }),
     );
+  };
+
+  const clearLocalStorageData = () => {
+    const confirmed = window.confirm(
+      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      localStorage.clear();
+      window.location.reload();
+    } catch (err) {
+      console.error("Error clearing local storage:", err);
+    }
   };
 
   if (!isOpen) return null;
@@ -686,11 +703,7 @@ const Settings = ({
 
     if (result.ok) {
       setLocalRuntimeTestStatus("ok");
-      setLocalRuntimeTestMessage(
-        result.version
-          ? `Connected (${result.version}) via ${result.probeUrl}`
-          : `Connected via ${result.probeUrl}`,
-      );
+      setLocalRuntimeTestMessage(`Connected via ${result.probeUrl}`);
       return;
     }
 
@@ -864,20 +877,32 @@ const Settings = ({
                       : "Save & Activate Keys"}
               </button>
             </div>
-                {localRuntimeTestMessage && (
-                  <p
-                    className={`api-runtime-status-message ${
-                      localRuntimeTestStatus === "ok" ? "ok" : "error"
-                    }`}
-                  >
-                    {localRuntimeTestMessage}
+            {localRuntimeTestMessage && (
+              <div>
+                <p
+                  className={`api-runtime-status-message ${
+                    localRuntimeTestStatus === "ok" ? "ok" : localRuntimeTestStatus === "testing" ? "testing" : "error"
+                  }`}
+                >
+                  {localRuntimeTestMessage}
+                </p>
+                {(localRuntimeTestStatus === "ok" || localRuntimeTestStatus === "error") && keySyncStatus === "idle" && (
+                  <p className="api-runtime-unsaved-warning">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ display: "inline", marginRight: "6px", verticalAlign: "text-bottom" }}>
+                      <path d="M8 1.5L1.5 13.5H14.5L8 1.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+                      <circle cx="8" cy="10.5" r="0.8" fill="currentColor" />
+                      <rect x="7.4" y="6" width="1.2" height="3.5" rx="0.3" fill="currentColor" />
+                    </svg>
+                    These values have not been saved. Click "Save & Activate Keys" to apply them.
                   </p>
                 )}
-                {localRuntimeLastTestedAt && (
-                  <p className="api-runtime-last-tested">
-                    Last tested: {new Date(localRuntimeLastTestedAt).toLocaleString()}
-                  </p>
-                )}
+              </div>
+            )}
+            {localRuntimeLastTestedAt && (
+              <p className="api-runtime-last-tested">
+                Last tested: {new Date(localRuntimeLastTestedAt).toLocaleString()}
+              </p>
+            )}
           </div>
         );
 
@@ -939,6 +964,9 @@ const Settings = ({
             <div className="settings-divider"></div>
             <button className="settings-reset-btn" onClick={resetToDefaults}>
               Reset to Defaults
+            </button>
+            <button className="settings-danger-btn" onClick={clearLocalStorageData}>
+              Clear Local Storage
             </button>
           </div>
 
