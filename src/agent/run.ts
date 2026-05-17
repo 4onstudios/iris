@@ -29,5 +29,9 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  console.error(error);
+  if (error instanceof Error) {
+    console.error(`Agent error: ${error.message}`, error.stack);
+  } else {
+    console.error("Agent error:", error);
+  }
 });

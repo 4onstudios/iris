@@ -42,7 +42,10 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
       },
     }),
     new CopyWebpackPlugin({
-      patterns: [{ from: "./public/images", to: "images" }],
+      patterns: [
+        { from: "./public/images", to: "images" },
+        { from: "./public/loader.js.map", to: "loader.js.map" },
+      ],
     }),
     new webpack.DefinePlugin({
       "process.env.MIXPANEL_TOKENT": JSON.stringify(process.env.MIXPANEL_TOKEN),
@@ -87,6 +90,32 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     port: 3000,
     hot: true,
     historyApiFallback: true,
+    client: {
+      overlay: {
+        errors: true,
+        warnings: false,
+        runtimeErrors: false,
+      },
+    },
+    static: [
+      {
+        directory: path.join(__dirname, "public"),
+        publicPath: "/",
+      },
+    ],
+    headers: {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    },
+    setupMiddlewares: (middlewares, devServer) => {
+      // Intercept loader.js.map requests and return empty source map to suppress 404
+      devServer?.app?.get("/loader.js.map", (_req, res) => {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ version: 3, sources: [], mappings: "" }));
+      });
+      return middlewares;
+    },
     proxy: [
       {
         context: ["/api"],

@@ -3,9 +3,9 @@ export const DEFAULT_LOCAL_RUNTIME_BASE_URL = "http://127.0.0.1:11434/v1";
 export const DEFAULT_LOCAL_RUNTIME_API_KEY = "ollama";
 
 // Cache for health check results to avoid repeated probes.
-// Keyed by baseUrl only — apiKey is not included to avoid retaining secrets in
-// memory longer than necessary. In practice the endpoint identity is captured
-// entirely by baseUrl; auth errors surface as HTTP 401 in the result anyway.
+// Keyed by normalized baseUrl + a non-reversible fingerprint of apiKey.
+// This avoids storing raw secrets in memory while preventing cache collisions
+// across different keys for the same endpoint.
 const HEALTH_CHECK_CACHE = new Map<
   string,
   { result: LocalRuntimeHealthResult; timestamp: number }

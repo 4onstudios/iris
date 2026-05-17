@@ -85,8 +85,22 @@ class LSPClient extends EventEmitter {
 
     this.process.on("exit", (code) => {
       console.log(`LSP ${this.languageId} exited with code ${code}`);
+      this.rejectAllPendingRequests(new Error(`LSP ${this.languageId} exited`));
       this.emit("exit", code);
     });
+
+    this.process.on("error", (error) => {
+      console.error(`LSP ${this.languageId} process error:`, error);
+      this.rejectAllPendingRequests(error);
+      this.emit("error", error);
+    });
+  }
+
+  private rejectAllPendingRequests(error: Error) {
+    for (const [id, handlers] of this.pendingRequests.entries()) {
+      this.pendingRequests.delete(id);
+      handlers.reject(error);
+    }
   }
 
   processBuffer() {
@@ -646,6 +660,13 @@ class LSPManager {
       return null;
     }
 
+    // Skip the request if the server didn't advertise semantic token support
+    // during initialization — sending the request would result in a
+    // "Unhandled method textDocument/semanticTokens/full" error from the server.
+    if (!client.semanticLegend) {
+      return null;
+    }
+
     const uri = `file://${path.resolve(filePath)}`;
 
     try {
@@ -660,7 +681,7 @@ class LSPManager {
         languageId,
       };
     } catch (error) {
-      console.error("LSP semantic tokens failed:", (error as Error).message);
+      console.warn("LSP semantic tokens failed:", (error as Error).message);
       return null;
     } finally {
       try {
