@@ -552,7 +552,7 @@
     background: transparent;
     color: var(--color-text-secondary);
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
     flex: 0 0 auto;
 }
 
@@ -642,6 +642,23 @@
     width: 18px;
     height: 18px;
     stroke: currentColor;
+    transition: transform 0.2s ease;
+}
+
+.chatbot-toolbar-send-button.ready {
+    background: color-mix(in srgb, var(--color-button-primary) 16%, transparent);
+    color: var(--color-button-primary);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-button-primary) 58%, transparent), 0 0 12px color-mix(in srgb, var(--color-button-primary) 24%, transparent);
+}
+
+.chatbot-toolbar-send-button.ready svg {
+    transform: translateX(0.5px) scale(1.04);
+}
+
+.chatbot-toolbar-send-button.ready:hover {
+    background: color-mix(in srgb, var(--color-button-primary) 22%, transparent);
+    color: var(--color-button-primary-hover);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-button-primary-hover) 68%, transparent), 0 0 14px color-mix(in srgb, var(--color-button-primary-hover) 28%, transparent);
 }
 
 @keyframes chatbot-stop-blink {

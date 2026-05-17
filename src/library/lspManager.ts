@@ -12,6 +12,7 @@ import {
   spawn,
   type ChildProcessWithoutNullStreams,
 } from "child_process";
+import { existsSync } from "fs";
 import path from "path";
 import { EventEmitter } from "events";
 
@@ -84,8 +85,22 @@ class LSPClient extends EventEmitter {
 
     this.process.on("exit", (code) => {
       console.log(`LSP ${this.languageId} exited with code ${code}`);
+      this.rejectAllPendingRequests(new Error(`LSP ${this.languageId} exited`));
       this.emit("exit", code);
     });
+
+    this.process.on("error", (error) => {
+      console.error(`LSP ${this.languageId} process error:`, error);
+      this.rejectAllPendingRequests(error);
+      this.emit("error", error);
+    });
+  }
+
+  private rejectAllPendingRequests(error: Error) {
+    for (const [id, handlers] of this.pendingRequests.entries()) {
+      this.pendingRequests.delete(id);
+      handlers.reject(error);
+    }
   }
 
   processBuffer() {
@@ -362,6 +377,25 @@ class LSPManager {
     this.rootPath = rootPath;
   }
 
+  getLocalBinaryPath(binaryName: string): string {
+    const binDir = path.join(this.rootPath || process.cwd(), "node_modules", ".bin");
+
+    if (process.platform === "win32") {
+      // Probe candidates in priority order: .cmd shim, .exe, bare name.
+      // Different package managers (npm, pnpm, yarn) produce different shim types.
+      for (const ext of [".cmd", ".exe", ""]) {
+        const candidate = path.join(binDir, `${binaryName}${ext}`);
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+      // No candidate found — return the .cmd path so the caller's existsSync check fails cleanly.
+      return path.join(binDir, `${binaryName}.cmd`);
+    }
+
+    return path.join(binDir, binaryName);
+  }
+
   /**
    * Get language ID from file extension
    */
@@ -412,11 +446,25 @@ class LSPManager {
           break;
 
         case "python":
-          // Try to use pyright
-          serverProcess = spawn("npx", ["pyright-langserver", "--stdio"], {
-            cwd: this.rootPath || process.cwd(),
-            stdio: ["pipe", "pipe", "pipe"],
-          });
+          // Prefer the local pyright binary to avoid npm registry lookup failures.
+          {
+            const pyrightLangserverPath = this.getLocalBinaryPath("pyright-langserver");
+            if (existsSync(pyrightLangserverPath)) {
+              serverProcess = spawn(pyrightLangserverPath, ["--stdio"], {
+                cwd: this.rootPath || process.cwd(),
+                stdio: ["pipe", "pipe", "pipe"],
+              });
+            } else {
+              serverProcess = spawn(
+                "npx",
+                ["-y", "-p", "pyright", "pyright-langserver", "--stdio"],
+                {
+                  cwd: this.rootPath || process.cwd(),
+                  stdio: ["pipe", "pipe", "pipe"],
+                },
+              );
+            }
+          }
           break;
 
         default:
@@ -612,6 +660,13 @@ class LSPManager {
       return null;
     }
 
+    // Skip the request if the server didn't advertise semantic token support
+    // during initialization — sending the request would result in a
+    // "Unhandled method textDocument/semanticTokens/full" error from the server.
+    if (!client.semanticLegend) {
+      return null;
+    }
+
     const uri = `file://${path.resolve(filePath)}`;
 
     try {
@@ -626,7 +681,7 @@ class LSPManager {
         languageId,
       };
     } catch (error) {
-      console.error("LSP semantic tokens failed:", (error as Error).message);
+      console.warn("LSP semantic tokens failed:", (error as Error).message);
       return null;
     } finally {
       try {

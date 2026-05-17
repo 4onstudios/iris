@@ -388,11 +388,42 @@ const buildSemanticHtml = (
     .join("");
 };
 
+const buildPlainTextHtml = (
+  code: string,
+  showLineNumbers: boolean,
+  startingLineNumber: number,
+): string => {
+  const escaped = escapeHtml(code);
+
+  if (!showLineNumbers) {
+    return escaped.replace(/\n/g, "<br/>");
+  }
+
+  const lines = escaped.split("\n");
+  let currentLine = startingLineNumber;
+  return lines
+    .map((lineHtml) => {
+      const lineNumberMarkup = `<span class="shiki-line-number" aria-hidden="true">${currentLine}</span>`;
+      currentLine += 1;
+      return `<span class="line">${lineNumberMarkup}${lineHtml || "&nbsp;"}</span>`;
+    })
+    .join("");
+};
+
+// Budget for the semantic-tokens request. Needs to be generous enough to survive
+// a cold-started language server (tsserver on a large project can take 3–8s for
+// the first request). If the budget expires the component stays on the Shiki
+// render until the next code/language change triggers a re-render.
+const SEMANTIC_TOKENS_TIMEOUT_MS = 4000;
+
 const fetchSemanticTokens = async (
   code: string,
   language: string,
   sourceFilePath?: string,
 ): Promise<SemanticTokensResponse | null> => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SEMANTIC_TOKENS_TIMEOUT_MS);
+
   try {
     await initDesktopConnection();
 
@@ -408,6 +439,7 @@ const fetchSemanticTokens = async (
         filePath: sourceFilePath,
         workspaceRoot: getWorkspaceRootForSemanticTokens(),
       }),
+      signal: controller.signal,
     });
 
     if (!response.ok) {
@@ -415,8 +447,16 @@ const fetchSemanticTokens = async (
     }
 
     return (await response.json()) as SemanticTokensResponse;
-  } catch (_error) {
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") {
+      console.debug(
+        `[LazySyntaxHighlighter] semantic-tokens request timed out after ${SEMANTIC_TOKENS_TIMEOUT_MS}ms`,
+        { language, filePath: sourceFilePath },
+      );
+    }
     return null;
+  } finally {
+    clearTimeout(timeout);
   }
 };
 
@@ -464,19 +504,12 @@ const LazySyntaxHighlighter = ({
     ? Math.max(1, Math.floor(startingLineNumber))
     : 1;
 
-  const codeTheme = getTheme(
-    resolvedEditorTheme === EDITOR_THEMES.oneDark
-      ? THEME_MODES.oneDark
-      : resolvedEditorTheme === EDITOR_THEMES.githubDark
-        ? THEME_MODES.githubDark
-        : resolvedEditorTheme === EDITOR_THEMES.tokyoNight
-          ? THEME_MODES.tokyoNight
-          : resolvedEditorTheme === EDITOR_THEMES.quietLight
-            ? THEME_MODES.quietLight
-            : mode === THEME_MODES.light
-              ? THEME_MODES.light
-              : THEME_MODES.dark,
-  );
+  const codeThemeMode =
+    resolvedEditorTheme === EDITOR_THEMES.iris
+      ? normalizeThemeMode(mode)
+      : normalizeThemeMode(resolvedEditorTheme);
+
+  const codeTheme = getTheme(codeThemeMode);
 
   const semanticColorMap: Record<string, string> = {
     class: codeTheme.syntax.function,
@@ -498,10 +531,14 @@ const LazySyntaxHighlighter = ({
 
   useEffect(() => {
     let cancelled = false;
+    // Snapshot inputs so the semantic pass can verify nothing has changed
+    // before applying its result, even if the outer closure re-captures new values.
+    const capturedCode = code;
+    const capturedLanguage = language;
 
     const highlightCode = async () => {
       try {
-        const normalizedLang = normalizeLanguageForShiki(language);
+        const normalizedLang = normalizeLanguageForShiki(capturedLanguage);
         const monacoLang = normalizeLanguageForMonaco(normalizedLang);
         const canUseSemanticTokens =
           monacoLang === "typescript" ||
@@ -511,79 +548,84 @@ const LazySyntaxHighlighter = ({
           monaco != null && canUseMonacoColorizer(monaco, monacoLang);
         let highlighted = "";
         let usedMonacoColorizer = false;
-        let usedSemanticColorizer = false;
 
-        if (canUseSemanticTokens) {
-          const semantic = await fetchSemanticTokens(code, monacoLang, sourceFilePath);
-          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
-          const semanticLegend = semantic?.legend;
-
-          if (
-            semantic?.success &&
-            semanticLegend?.tokenTypes?.length &&
-            semanticData.length >= 5
-          ) {
-            const semanticRanges = decodeSemanticRanges(code, semanticData, semanticLegend);
-
-            if (semanticRanges.length > 0) {
-              highlighted = buildSemanticHtml(
-                code,
-                semanticRanges,
-                semanticColorMap,
-                showLineNumbers,
-                normalizedStartingLineNumber,
-              );
-              usedSemanticColorizer = true;
-            }
-          }
-        }
-
-        if (!usedSemanticColorizer && useMonacoColorizer) {
+        // Try to get a styled result from Monaco or Shiki before rendering anything
+        if (useMonacoColorizer) {
           try {
             defineMonacoThemes(monaco);
             monaco.editor.setTheme(monacoTheme);
-            highlighted = await monaco.editor.colorize(code, monacoLang, {});
+            highlighted = await monaco.editor.colorize(capturedCode, monacoLang, {});
             usedMonacoColorizer = true;
           } catch (_err) {
             usedMonacoColorizer = false;
           }
         }
         
-        if (!usedSemanticColorizer && !usedMonacoColorizer) {
+        if (!usedMonacoColorizer) {
           try {
-            highlighted = await codeToHtml(code, {
+            highlighted = await codeToHtml(capturedCode, {
               lang: normalizedLang,
               theme: shikiTheme,
             });
           } catch (_err) {
             // If highlighting fails (e.g., unsupported language), silently retry with "text"
             // This avoids log spam and gracefully degrades to plain text rendering
-            highlighted = await codeToHtml(code, {
+            highlighted = await codeToHtml(capturedCode, {
               lang: "text",
               theme: shikiTheme,
             });
           }
         }
-        
-        const renderedHtml = usedSemanticColorizer
-          ? highlighted
-          : showLineNumbers
-            ? usedMonacoColorizer
-              ? addLineNumbersToMonacoHtml(highlighted, normalizedStartingLineNumber)
-              : addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
-            : highlighted;
+
+        const renderedHtml = showLineNumbers
+          ? usedMonacoColorizer
+            ? addLineNumbersToMonacoHtml(highlighted, normalizedStartingLineNumber)
+            : addLineNumbersToShikiHtml(highlighted, normalizedStartingLineNumber)
+          : highlighted;
+
         if (!cancelled) {
           setHtml(renderedHtml);
           setIsLoading(false);
         }
+
+        // Guard before starting the semantic fetch — if the effect was already
+        // cancelled (unmount or deps change) there is no point making the request.
+        if (!cancelled && canUseSemanticTokens) {
+          const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
+          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
+          const semanticLegend = semantic?.legend;
+
+          // Re-check cancelled AND that inputs haven't changed since this effect
+          // was created to avoid overwriting a newer render with stale semantic colors.
+          if (
+            !cancelled &&
+            code === capturedCode &&
+            language === capturedLanguage &&
+            semantic?.success &&
+            semanticLegend?.tokenTypes?.length &&
+            semanticData.length >= 5
+          ) {
+            const semanticRanges = decodeSemanticRanges(capturedCode, semanticData, semanticLegend);
+
+            if (semanticRanges.length > 0) {
+              setHtml(
+                buildSemanticHtml(
+                  capturedCode,
+                  semanticRanges,
+                  semanticColorMap,
+                  showLineNumbers,
+                  normalizedStartingLineNumber,
+                ),
+              );
+            }
+          }
+        }
       } catch (error) {
         if (!cancelled) {
-          // Fallback to plain HTML if Shiki completely fails
-          const escaped = code
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;");
-          setHtml(`<pre><code>${escaped}</code></pre>`);
+          // Fallback to plain HTML only if Shiki completely fails
+          setHtml(
+            buildPlainTextHtml(capturedCode, showLineNumbers, normalizedStartingLineNumber),
+          );
           setIsLoading(false);
         }
       }

@@ -3,14 +3,22 @@ import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
   uiZoomLevelToScale,
 } from "../library/appZoom";
+import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
+import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import {
+  checkLocalRuntimeConnection,
+  DEFAULT_LOCAL_RUNTIME_API_KEY,
+  DEFAULT_LOCAL_RUNTIME_BASE_URL,
+  API_KEYS_STORAGE_KEY,
+} from "../library/localRuntime";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -44,6 +52,14 @@ type SettingsProps = {
   onEditorZoomChange?: (value: number) => void;
 };
 
+type ProviderConfigField = {
+  id: string;
+  label: string;
+  placeholder: string;
+  description: string;
+  secret?: boolean;
+};
+
 // Settings keys
 const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
@@ -52,28 +68,47 @@ const SETTINGS_KEYS = {
 };
 
 // API key definitions
-const API_KEY_PROVIDERS = [
+const API_KEY_PROVIDERS: ProviderConfigField[] = [
   {
     id: "OPENAI_API_KEY",
     label: "OpenAI",
     placeholder: "sk-...",
     description: "Required for GPT-4o, GPT-3.5 Turbo, and other OpenAI models",
+    secret: true,
   },
   {
     id: "ANTHROPIC_API_KEY",
     label: "Anthropic",
     placeholder: "sk-ant-...",
     description: "Required for Claude Opus, Sonnet, and Haiku models",
+    secret: true,
   },
   {
     id: "GOOGLE_GENERATIVE_AI_API_KEY",
     label: "Google AI",
     placeholder: "AI...",
     description: "Required for Gemini Pro and other Google AI models",
+    secret: true,
+  },
+  {
+    id: "OLLAMA_BASE_URL",
+    label: "Local Model Base URL",
+    placeholder: "http://127.0.0.1:11434/v1",
+    description:
+      "OpenAI-compatible base URL for USB-local runtimes like Ollama",
+    secret: false,
+  },
+  {
+    id: "OLLAMA_API_KEY",
+    label: "Local Model API Key",
+    placeholder: "ollama",
+    description:
+      "Optional API key for local OpenAI-compatible runtime (defaults to 'ollama')",
+    secret: true,
   },
 ];
 
-const API_KEYS_STORAGE_KEY = "settings.apiKeys";
+const LOCAL_RUNTIME_LAST_TESTED_KEY = "settings.localRuntimeLastTestedAt";
 const COLOR_THEME_OPTIONS = [
   {
     group: "Dark Themes",
@@ -246,6 +281,22 @@ const persistApiKeys = (keys: Record<string, string>) => {
   localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
 };
 
+const loadLocalRuntimeLastTestedAt = (): string => {
+  try {
+    return localStorage.getItem(LOCAL_RUNTIME_LAST_TESTED_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+
+const persistLocalRuntimeLastTestedAt = (value: string) => {
+  try {
+    localStorage.setItem(LOCAL_RUNTIME_LAST_TESTED_KEY, value);
+  } catch {
+    // Ignore storage errors to keep settings usable in restricted contexts.
+  }
+};
+
 /**
  * Push saved keys to the backend so process.env gets updated.
  *
@@ -292,6 +343,10 @@ const Settings = ({
   const [keyVisibility, setKeyVisibility] = useState<Record<string, boolean>>({});
   const [keySyncStatus, setKeySyncStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [backendKeyStatus, setBackendKeyStatus] = useState<Record<string, boolean>>({});
+  const [localRuntimeTestStatus, setLocalRuntimeTestStatus] =
+    useState<"idle" | "testing" | "ok" | "error">("idle");
+  const [localRuntimeTestMessage, setLocalRuntimeTestMessage] = useState("");
+  const [localRuntimeLastTestedAt, setLocalRuntimeLastTestedAt] = useState("");
 
   useEffect(() => {
     if (isOpen) {
@@ -299,6 +354,7 @@ const Settings = ({
       setSettings(loaded);
       if (isTauri()) {
         setApiKeys(loadApiKeys());
+        setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
         // Ensure the desktop connection details are available before calling authenticated endpoints
         initDesktopConnection()
           .then(() => fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
@@ -374,6 +430,51 @@ const Settings = ({
         },
       }),
     );
+  };
+
+  const clearLocalStorageData = () => {
+    const confirmed = window.confirm(
+      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      // Remove only the keys this app owns rather than calling localStorage.clear(),
+      // which would also wipe unrelated entries from other tools sharing the same origin.
+      const appKeys: string[] = [
+        // Settings
+        API_KEYS_STORAGE_KEY,
+        LOCAL_RUNTIME_LAST_TESTED_KEY,
+        SETTINGS_KEYS.AUTO_SAVE,
+        SETTINGS_KEYS.AUTO_SAVE_DELAY,
+        SETTINGS_KEYS.AGENT_MAX_STEPS,
+        // Editor / UI preferences
+        EDITOR_THEME_STORAGE_KEY,
+        APP_ZOOM_STORAGE_KEYS.ui,
+        APP_ZOOM_STORAGE_KEYS.uiLegacy,
+        APP_ZOOM_STORAGE_KEYS.editor,
+        APP_ZOOM_STORAGE_KEYS.editorLegacy,
+        APP_ZOOM_STORAGE_KEYS.legacy,
+        // Skills preferences
+        SKILLS_STORAGE_KEY,
+        // Chat history and context
+        "iris_conversation_history",
+        "iris_context_store",
+        // Workspace / Tauri
+        "tauriDirectoryPath",
+      ];
+
+      for (const key of appKeys) {
+        localStorage.removeItem(key);
+      }
+
+      window.location.reload();
+    } catch (err) {
+      console.error("Error clearing local storage:", err);
+    }
   };
 
   if (!isOpen) return null;
@@ -608,6 +709,38 @@ const Settings = ({
     setApiKeys(updated);
     persistApiKeys(updated);
     setKeySyncStatus("idle");
+    if (keyId === "OLLAMA_BASE_URL" || keyId === "OLLAMA_API_KEY") {
+      setLocalRuntimeTestStatus("idle");
+      setLocalRuntimeTestMessage("");
+    }
+  };
+
+  const handleTestLocalRuntime = async () => {
+    const baseUrl =
+      (apiKeys.OLLAMA_BASE_URL || DEFAULT_LOCAL_RUNTIME_BASE_URL).trim() ||
+      DEFAULT_LOCAL_RUNTIME_BASE_URL;
+    const apiKey =
+      (apiKeys.OLLAMA_API_KEY || DEFAULT_LOCAL_RUNTIME_API_KEY).trim() ||
+      DEFAULT_LOCAL_RUNTIME_API_KEY;
+
+    setLocalRuntimeTestStatus("testing");
+    setLocalRuntimeTestMessage("Checking local runtime...");
+
+    const result = await checkLocalRuntimeConnection(baseUrl, apiKey, 3000);
+    const testedAt = new Date().toISOString();
+    setLocalRuntimeLastTestedAt(testedAt);
+    persistLocalRuntimeLastTestedAt(testedAt);
+
+    if (result.ok) {
+      setLocalRuntimeTestStatus("ok");
+      setLocalRuntimeTestMessage(`Connected via ${result.probeUrl}`);
+      return;
+    }
+
+    setLocalRuntimeTestStatus("error");
+    setLocalRuntimeTestMessage(
+      `Unable to connect: ${result.message} (${result.probeUrl})`,
+    );
   };
 
   const handleSyncKeys = async () => {
@@ -685,8 +818,8 @@ const Settings = ({
         return (
           <div className="settings-list">
             <p className="settings-shortcut-hint">
-              Enter your API keys below. Keys are stored locally and sent to
-              the backend on save.
+              Enter provider keys and local runtime config below. Values are
+              stored locally and sent to the backend on save.
             </p>
             {API_KEY_PROVIDERS.map((provider) => {
               const isVisible = keyVisibility[provider.id];
@@ -714,29 +847,47 @@ const Settings = ({
                   </div>
                   <div className="api-key-input-group">
                     <input
-                      type={isVisible ? "text" : "password"}
+                      type={provider.secret ? (isVisible ? "text" : "password") : "text"}
                       value={currentValue}
                       placeholder={provider.placeholder}
                       onChange={(e) =>
                         handleApiKeyChange(provider.id, e.target.value)
                       }
                       className="setting-text-input"
-                      autoComplete="current-password"
+                      autoComplete={provider.secret ? "current-password" : "off"}
                       spellCheck={false}
                     />
-                    <button
-                      className="api-key-toggle-btn"
-                      onClick={() => toggleKeyVisibility(provider.id)}
-                      title={isVisible ? "Hide key" : "Show key"}
-                      type="button"
-                    >
-                      {isVisible ? "Hide" : "Show"}
-                    </button>
+                    {provider.secret && (
+                      <button
+                        className="api-key-toggle-btn"
+                        onClick={() => toggleKeyVisibility(provider.id)}
+                        title={isVisible ? "Hide key" : "Show key"}
+                        type="button"
+                      >
+                        {isVisible ? "Hide" : "Show"}
+                      </button>
+                    )}
                   </div>
                 </div>
               );
             })}
             <div className="api-keys-actions">
+              <button
+                className={`api-keys-test-btn ${
+                  localRuntimeTestStatus === "ok"
+                    ? "ok"
+                    : localRuntimeTestStatus === "error"
+                    ? "error"
+                    : ""
+                }`}
+                onClick={handleTestLocalRuntime}
+                disabled={localRuntimeTestStatus === "testing"}
+                type="button"
+              >
+                {localRuntimeTestStatus === "testing"
+                  ? "Testing..."
+                  : "Test Local Runtime"}
+              </button>
               <button
                 className={`api-keys-save-btn ${
                   keySyncStatus === "saved" ? "saved" : ""
@@ -745,6 +896,7 @@ const Settings = ({
                 }`}
                 onClick={handleSyncKeys}
                 disabled={keySyncStatus === "saving"}
+                type="button"
               >
                 {keySyncStatus === "saving"
                   ? "Saving..."
@@ -755,6 +907,32 @@ const Settings = ({
                       : "Save & Activate Keys"}
               </button>
             </div>
+            {localRuntimeTestMessage && (
+              <div>
+                <p
+                  className={`api-runtime-status-message ${
+                    localRuntimeTestStatus === "ok" ? "ok" : localRuntimeTestStatus === "testing" ? "testing" : "error"
+                  }`}
+                >
+                  {localRuntimeTestMessage}
+                </p>
+                {(localRuntimeTestStatus === "ok" || localRuntimeTestStatus === "error") && keySyncStatus === "idle" && (
+                  <p className="api-runtime-unsaved-warning">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style={{ display: "inline", marginRight: "6px", verticalAlign: "text-bottom" }}>
+                      <path d="M8 1.5L1.5 13.5H14.5L8 1.5Z" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
+                      <circle cx="8" cy="10.5" r="0.8" fill="currentColor" />
+                      <rect x="7.4" y="6" width="1.2" height="3.5" rx="0.3" fill="currentColor" />
+                    </svg>
+                    These values have not been saved. Click "Save & Activate Keys" to apply them.
+                  </p>
+                )}
+              </div>
+            )}
+            {localRuntimeLastTestedAt && (
+              <p className="api-runtime-last-tested">
+                Last tested: {new Date(localRuntimeLastTestedAt).toLocaleString()}
+              </p>
+            )}
           </div>
         );
 
@@ -816,6 +994,9 @@ const Settings = ({
             <div className="settings-divider"></div>
             <button className="settings-reset-btn" onClick={resetToDefaults}>
               Reset to Defaults
+            </button>
+            <button className="settings-danger-btn" onClick={clearLocalStorageData}>
+              Clear Local Storage
             </button>
           </div>
 

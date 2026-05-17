@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { resolveApiUrl, agentHeaders } from "../library/agentApi";
+import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 
 export interface Skill {
   id: string;
@@ -81,6 +81,7 @@ export const useSkillsPreferences = () => {
 
     const fetchAndApply = async () => {
       try {
+        await initDesktopConnection();
         const res = await fetch(resolveApiUrl("/api/agent/skills"), {
           headers: agentHeaders(),
         });

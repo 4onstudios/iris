@@ -21,6 +21,11 @@ import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/a
 import { eventBus, Events } from "../library/eventBus";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
+  checkLocalRuntimeConnectionCached,
+  getLocalRuntimeConfigFromStorage,
+  isLocalModelId,
+} from "../library/localRuntime";
+import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
   type PendingFileChange,
@@ -657,6 +662,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     newMessages: ChatMessagePayload[],
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
+
+    if (isLocalModelId(modelId)) {
+      const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
+      const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
+
+      if (!health.ok) {
+        console.warn("⚠️ Local runtime preflight failed", health);
+        console.groupEnd();
+        return {
+          success: false,
+          error:
+            "⚠️ **Local model runtime is unreachable.**\n\n" +
+            `Model: ${modelId}\n` +
+            `Probe: ${health.probeUrl}\n` +
+            `Details: ${health.message}\n\n` +
+            "Start your USB local runtime (code-stick launcher), verify the Local Model Base URL in Settings, then try again.",
+        };
+      }
+    }
 
     // Helper function to extract tool results from conversation history
     const extractToolResults = (conversationMessages: AnyRecord[]) => {
@@ -2643,6 +2667,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     0,
   );
 
+  const getSendButtonModifier = (generating: boolean, ready: boolean) =>
+    generating ? "generating" : ready ? "ready" : "disabled";
+
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
@@ -2968,13 +2995,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   <Settings width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </button>
                 <button
-                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${
-                    isGenerating
-                      ? "generating"
-                      : !hasValue || disabled
-                      ? "disabled"
-                      : ""
-                  }`.trim()}
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
                   onClick={isGenerating ? onStopGeneration : submit}
                   type="button"
                   disabled={!isGenerating && (!hasValue || disabled)}

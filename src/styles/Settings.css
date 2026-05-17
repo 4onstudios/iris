@@ -187,6 +187,24 @@
   color: var(--color-warning);
 }
 
+.settings-danger-btn {
+  margin: 0 16px;
+  padding: 8px 12px;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.settings-danger-btn:hover {
+  background: var(--color-bg-tertiary);
+  border-color: var(--color-error);
+  color: var(--color-error);
+}
+
 /* Main Settings Area */
 .settings-main {
   flex: 1;
@@ -418,6 +436,10 @@
     display: none;
   }
 
+  .settings-danger-btn {
+    display: none;
+  }
+
   .setting-item {
     flex-direction: column;
     gap: 12px;
@@ -502,9 +524,41 @@
 .api-keys-actions {
   display: flex;
   justify-content: flex-end;
+  gap: 10px;
   padding-top: 16px;
   border-top: 1px solid var(--color-border);
   margin-top: 8px;
+}
+
+.api-keys-test-btn {
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  cursor: pointer;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  transition: all 0.2s;
+}
+
+.api-keys-test-btn:hover:not(:disabled) {
+  background: var(--color-bg-tertiary);
+}
+
+.api-keys-test-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.api-keys-test-btn.ok {
+  border-color: #28a745;
+  color: #28a745;
+}
+
+.api-keys-test-btn.error {
+  border-color: #dc3545;
+  color: #dc3545;
 }
 
 .api-keys-save-btn {
@@ -535,6 +589,37 @@
 
 .api-keys-save-btn.error {
   background: #dc3545;
+}
+
+.api-runtime-status-message {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.api-runtime-status-message.testing {
+  color: #6c757d;
+}
+
+.api-runtime-status-message.ok {
+  color: #28a745;
+}
+
+.api-runtime-status-message.error {
+  color: #dc3545;
+}
+
+.api-runtime-last-tested {
+  margin: 4px 0 0;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.api-runtime-unsaved-warning {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #ff9800;
+  font-weight: 500;
 }
 
 /* Skills Settings */

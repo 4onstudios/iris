@@ -2,7 +2,52 @@ import React, { useState, useRef, useEffect } from "react";
 import Star from "./icons/Star";
 import "../styles/ModelSelector.css";
 
-const AVAILABLE_MODELS = [
+type ModelOption = {
+  id: string;
+  name: string;
+  description: string;
+  provider: string;
+  tier: number;
+};
+
+type ModelSelectorProps = {
+  selectedModel: string;
+  onModelChange: (modelId: string) => void;
+  compact?: boolean;
+  className?: string;
+};
+
+const AVAILABLE_MODELS: ModelOption[] = [
+  // Local USB / Ollama Models
+  {
+    id: "ollama/qwen2.5-coder:7b",
+    name: "Qwen2.5-Coder 7B (Local)",
+    description: "USB-local Ollama coding model",
+    provider: "Local USB",
+    tier: 2,
+  },
+  {
+    id: "ollama/deepseek-coder:6.7b",
+    name: "DeepSeek-Coder 6.7B (Local)",
+    description: "USB-local Ollama debugging and coding model",
+    provider: "Local USB",
+    tier: 2,
+  },
+  {
+    id: "ollama/codegemma:7b",
+    name: "CodeGemma 7B (Local)",
+    description: "USB-local Ollama code completion model",
+    provider: "Local USB",
+    tier: 2,
+  },
+  {
+    id: "ollama/phi3:mini",
+    name: "Phi-3 Mini (Local)",
+    description: "USB-local lightweight coding model",
+    provider: "Local USB",
+    tier: 1,
+  },
+
   // OpenAI Models
   {
     id: "gpt-4o",
@@ -174,16 +219,21 @@ const ModelSelector = ({
   onModelChange,
   compact = false,
   className = "",
-}) => {
+}: ModelSelectorProps) => {
   const [isOpen, setIsOpen] = useState(false);
-  const dropdownRef = useRef(null);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
 
   const currentModel =
     AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
 
   useEffect(() => {
-    const handleClickOutside = (event) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        dropdownRef.current &&
+        target instanceof Node &&
+        !dropdownRef.current.contains(target)
+      ) {
         setIsOpen(false);
       }
     };
@@ -192,7 +242,7 @@ const ModelSelector = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const handleModelSelect = (modelId) => {
+  const handleModelSelect = (modelId: string) => {
     onModelChange(modelId);
     setIsOpen(false);
   };

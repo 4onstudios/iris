@@ -1,5 +1,5 @@
 import { Agent } from "@mastra/core/agent";
-import { openai } from "@ai-sdk/openai";
+import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import fs from "fs/promises";
@@ -22,6 +22,11 @@ const getCandidateSkillsDirs = (): string[] => {
 };
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
+import {
+  DEFAULT_LOCAL_RUNTIME_BASE_URL,
+  DEFAULT_LOCAL_RUNTIME_API_KEY,
+  isLocalModelId,
+} from "../library/localRuntime";
 
 // MY TOOLS
 import readFileTool from "./tools/readFile";
@@ -86,6 +91,21 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
  * @returns {Object} AI SDK model instance
  */
 const getModel = (modelId: string) => {
+  const localBaseUrl = process.env.OLLAMA_BASE_URL || DEFAULT_LOCAL_RUNTIME_BASE_URL;
+  const localApiKey = process.env.OLLAMA_API_KEY || DEFAULT_LOCAL_RUNTIME_API_KEY;
+  const localOpenAICompatible = createOpenAI({
+    baseURL: localBaseUrl,
+    apiKey: localApiKey,
+  });
+
+  // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)
+  if (isLocalModelId(modelId)) {
+    const cleanId = modelId.startsWith("ollama/")
+      ? modelId.slice("ollama/".length)
+      : modelId.slice("local/".length);
+    return localOpenAICompatible(cleanId);
+  }
+
   // Anthropic Claude models
   if (modelId.startsWith("claude")) {
     return anthropic(modelId);

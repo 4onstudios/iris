@@ -276,7 +276,7 @@ const FileExplorer = () => {
             console.log(
               "❌ Safari: Cannot restore previous folder, user needs to re-select",
             );
-            console.error(loadErr);
+            console.error("Failed to restore folder handle:", loadErr);
           }
         }
       } catch (err) {
