@@ -2398,6 +2398,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (isTauri()) return;
     const items = e.clipboardData?.items;
     if (!items) return;
 
@@ -2673,7 +2674,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
-    isDraggingOver ? "chatbot-composer-area--drag-over" : "",
+    !isTauri() && isDraggingOver ? "chatbot-composer-area--drag-over" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -2681,6 +2682,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     : "Add files to context";
 
   const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (isTauri()) return;
     if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files")) {
       e.preventDefault();
       setIsDraggingOver(true);
@@ -2688,6 +2690,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (isTauri()) return;
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
@@ -2954,7 +2957,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </div>
               ) : null}
 
-              {filesInContext.length > 0 ? (
+              {!isTauri() && filesInContext.length > 0 ? (
                 <div className="chatbot-inline-context-list">
                   {filesInContext.map((file, index) => {
                     const isCurrentFile =
@@ -3076,13 +3079,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           footerContent={({ submit, hasValue, disabled }: any) => (
             <div className="chatbot-composer-toolbar">
               <div className="chatbot-composer-toolbar-left">
-                <button
-                  className="chatbot-toolbar-icon-button"
-                  onClick={handleQuickAddContext}
-                  type="button"
-                  title={quickAddContextLabel}
-                  aria-label={quickAddContextLabel}
-                >
+                {!isTauri() && (
+                  <button
+                    className="chatbot-toolbar-icon-button"
+                    onClick={handleQuickAddContext}
+                    type="button"
+                    title={quickAddContextLabel}
+                    aria-label={quickAddContextLabel}
+                  >
                   <svg
                     width="16"
                     height="16"
@@ -3098,6 +3102,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     />
                   </svg>
                 </button>
+                )}
                 <div
                   className={`chatbot-toolbar-agent-icon ${
                     isGenerating ? "generating" : ""
