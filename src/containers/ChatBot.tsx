@@ -2689,28 +2689,51 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     setIsDraggingOver(false);
     const files = e.dataTransfer?.files;
-    if (!files?.length) return;
+    if (!files || files.length === 0) return;
+
     Array.from(files).forEach((f) => {
+      if (!f || !f.name) return;
+
       if (f.type.startsWith("image/")) {
         const blobUrl = URL.createObjectURL(f);
         if (typeof window !== "undefined") {
           if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
           (window as any).blobUrls.add(blobUrl);
         }
-        handleAddFile({ name: f.name, path: blobUrl, type: "image", size: f.size, fileObject: f });
+        handleAddFile({
+          name: f.name,
+          path: blobUrl,
+          type: "image",
+          size: f.size,
+          fileObject: f,
+        });
+      } else if (!isTauri()) {
+        const blobUrl = URL.createObjectURL(f);
+        if (typeof window !== "undefined") {
+          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
+          (window as any).blobUrls.add(blobUrl);
+        }
+        handleAddFile({
+          name: f.name,
+          path: blobUrl,
+          type: f.type || "file",
+          size: f.size,
+          fileObject: f,
+        });
       } else {
         handleAddFile({
           name: f.name,
           path: f.webkitRelativePath || f.name,
-          type: f.type || "text/plain",
+          type: f.type || "file",
           size: f.size,
           fileObject: f,
         });
       }
     });
-  }, [handleAddFile]);
+  }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
