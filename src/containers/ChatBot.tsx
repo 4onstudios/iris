@@ -9,7 +9,7 @@ import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
+import { Send, AiAgent, Settings, CheckMark, Close, FileText } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -359,7 +359,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
@@ -2398,6 +2397,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, []);
 
+  const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") !== -1) {
+        const blob = items[i].getAsFile();
+        if (!blob) continue;
+
+        e.preventDefault();
+        const blobUrl = URL.createObjectURL(blob);
+        if (typeof window !== "undefined") {
+          if (!window.blobUrls) (window as any).blobUrls = new Set();
+          (window as any).blobUrls.add(blobUrl);
+        }
+
+        handleAddFile({
+          name: `pasted-image-${Date.now()}.png`,
+          path: blobUrl,
+          type: "image",
+          size: blob.size,
+        });
+      }
+    }
+  }, [handleAddFile]);
+
   const handlePickFiles = useCallback(async () => {
     try {
       let filesToAdd = [];
@@ -2514,7 +2539,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleQuickAddContext = useCallback(() => {
     if (!currentFile?.path) {
-      setIsContextPanelOpen((prev) => !prev);
+      handlePickFiles();
       return;
     }
 
@@ -2529,9 +2554,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       return [...prev, { ...currentFile, id: targetId }];
     });
-
-    setIsContextPanelOpen(true);
-  }, [currentFile]);
+  }, [currentFile, handlePickFiles]);
 
   const handleComposerChangeClick = useCallback((file) => {
     eventBus.emit(Events.OPEN_DIFF_TAB, {
@@ -2647,17 +2670,47 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
-  const composerAreaClassName = hasPendingComposerEdits
-    ? "chatbot-composer-area chatbot-composer-area--has-edit-session"
-    : "chatbot-composer-area";
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const composerAreaClassName = [
+    hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
+    isDraggingOver ? "chatbot-composer-area--drag-over" : "",
+    "chatbot-composer-area",
+  ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
     ? `Add ${currentFile.name} to context`
-    : isContextPanelOpen
-    ? "Close context panel"
-    : "Open context panel";
-  const contextToolsToggleLabel = isContextPanelOpen
-    ? "Hide context tools"
-    : "Show context tools";
+    : "Add files to context";
+
+  const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files")) {
+      e.preventDefault();
+      setIsDraggingOver(true);
+    }
+  }, []);
+
+  const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDraggingOver(false);
+    const files = e.dataTransfer?.files;
+    if (!files?.length) return;
+    Array.from(files).forEach((f) => {
+      if (f.type.startsWith("image/")) {
+        const blobUrl = URL.createObjectURL(f);
+        if (typeof window !== "undefined") {
+          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
+          (window as any).blobUrls.add(blobUrl);
+        }
+        handleAddFile({ name: f.name, path: blobUrl, type: "image", size: f.size, fileObject: f });
+      } else {
+        handleAddFile({
+          name: f.name,
+          path: f.webkitRelativePath || f.name,
+          type: f.type || "text/plain",
+          size: f.size,
+          fileObject: f,
+        });
+      }
+    });
+  }, [handleAddFile]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
@@ -2716,21 +2769,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </div>
       )}
 
-      <div className="chatbot-sticky-footer">
-        {isContextPanelOpen && (
-          <div className="chatbot-context-panel-container">
-            <ContextPanel
-              filesInContext={filesInContext as any}
-              onRemoveFile={handleRemoveFile}
-              onAddFile={handleAddFile}
-              onPickFiles={handlePickFiles}
-              isExpanded={true}
-              hideToggle
-              compact
-            />
-          </div>
-        )}
-
+      <div
+        className="chatbot-sticky-footer"
+        onDragLeave={() => setIsDraggingOver(false)}
+      >
         <TextField
           onSubmit={onSendMessage}
           placeholder={
@@ -2743,6 +2785,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
+          onPaste={handleComposerPaste}
+          onDragOver={handleComposerDragOver}
+          onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
               {hasPendingComposerEdits ? (
@@ -2892,8 +2937,72 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     const isCurrentFile =
                       currentFile &&
                       getContextFileId(file) === getContextFileId(currentFile);
+                    const isImage = file.type === "image";
+                    const ext = file.name
+                      ? file.name.split(".").pop()?.toLowerCase() ?? ""
+                      : "";
+                    const extBadge =
+                      ext === "css"
+                        ? "#"
+                        : ext === "tsx" || ext === "ts"
+                        ? "TS"
+                        : ext === "jsx" || ext === "js"
+                        ? "JS"
+                        : ext === "json"
+                        ? "{}"
+                        : ext === "md"
+                        ? "MD"
+                        : ext === "html"
+                        ? "HTML"
+                        : ext === "py"
+                        ? "PY"
+                        : ext
+                        ? ext.slice(0, 3).toUpperCase()
+                        : "FILE";
 
-                    return (
+                    return isImage ? (
+                      <div
+                        key={
+                          file.id || getContextFileId(file) || `ctx-${index}`
+                        }
+                        className="chatbot-inline-context-image-card"
+                        title={file.path}
+                      >
+                        <img
+                          src={file.path}
+                          alt={file.name}
+                          className="chatbot-inline-context-image-preview"
+                          onError={(e) => {
+                            (e.target as HTMLImageElement).style.display = "none";
+                          }}
+                        />
+                        <span className="chatbot-inline-context-image-name">
+                          {file.name}
+                        </span>
+                        <button
+                          className="chatbot-inline-context-image-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M12 4L4 12M4 4L12 12"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    ) : (
                       <div
                         key={
                           file.id || getContextFileId(file) || `ctx-${index}`
@@ -2903,13 +3012,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         }`.trim()}
                         title={file.path}
                       >
-                        {isCurrentFile && (
-                          <CheckMark
-                            width={10}
-                            height={10}
-                            color="var(--color-accent, #007acc)"
-                          />
-                        )}
+                        <span
+                          className={`chatbot-inline-context-ext ${
+                            isCurrentFile ? "current" : ""
+                          }`.trim()}
+                        >
+                          {extBadge}
+                        </span>
                         <span className="chatbot-inline-context-name">
                           {file.name}
                         </span>
@@ -2968,12 +3077,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </svg>
                 </button>
                 <div
-                  className={`chatbot-toolbar-pill ${
+                  className={`chatbot-toolbar-agent-icon ${
                     isGenerating ? "generating" : ""
                   }`.trim()}
+                  title={isGenerating ? "Generating…" : "Agent mode"}
                 >
                   <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                  <span>{isGenerating ? "Generating" : "Agent"}</span>
                 </div>
                 <ModelSelector
                   selectedModel={selectedModel}
@@ -2983,16 +3092,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               </div>
               <div className="chatbot-composer-toolbar-right">
                 <button
-                  className={`chatbot-toolbar-icon-button chatbot-toolbar-pinned-button ${
-                    isContextPanelOpen ? "active" : ""
-                  }`.trim()}
-                  onClick={() => setIsContextPanelOpen((prev) => !prev)}
+                  className="chatbot-toolbar-icon-button chatbot-toolbar-tune-button"
+                  onClick={() => setSelectedModel(selectedModel)}
                   type="button"
-                  title={contextToolsToggleLabel}
-                  aria-label={contextToolsToggleLabel}
-                  aria-pressed={isContextPanelOpen}
+                  title="Model settings"
+                  aria-label="Model settings"
                 >
-                  <Settings width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <line x1="2" y1="4" x2="14" y2="4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                    <line x1="5" y1="8" x2="14" y2="8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                    <line x1="8" y1="12" x2="14" y2="12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+                    <circle cx="3.5" cy="8" r="1.5" fill="currentColor"/>
+                    <circle cx="6.5" cy="12" r="1.5" fill="currentColor"/>
+                  </svg>
                 </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}

@@ -15,6 +15,9 @@ const TextField = ({
   areaClassName = "",
   textareaClassName = "",
   rows = 3,
+  onPaste = undefined as React.ClipboardEventHandler<HTMLTextAreaElement> | undefined,
+  onDragOver = undefined as React.DragEventHandler<HTMLDivElement> | undefined,
+  onDrop = undefined as React.DragEventHandler<HTMLDivElement> | undefined,
 }) => {
   const [value, setValue] = useState("");
   const textareaRef = useRef(null);
@@ -96,7 +99,7 @@ const TextField = ({
 
   return (
     <div id="inputField" className={containerClassName}>
-      <div id="inputFieldArea" className={areaClassName}>
+      <div id="inputFieldArea" className={areaClassName} onDragOver={onDragOver} onDrop={onDrop}>
         {resolvedTopContent ? (
           <div className="inputFieldTopContent">{resolvedTopContent}</div>
         ) : null}
@@ -111,6 +114,7 @@ const TextField = ({
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           disabled={disabled}
         />
 

@@ -74,6 +74,14 @@
   max-width: 140px;
 }
 
+.model-selector-tier {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 @media (max-width: 820px) {
   .model-selector.compact .model-selector-name {
     max-width: 88px;
