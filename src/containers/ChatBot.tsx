@@ -2991,14 +2991,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         className="chatbot-inline-context-image-card"
                         title={file.path}
                       >
-                        <img
-                          src={file.path}
-                          alt={file.name}
-                          className="chatbot-inline-context-image-preview"
-                          onError={(e) => {
-                            (e.target as HTMLImageElement).style.display = "none";
-                          }}
-                        />
+                        {file.path && (
+                          <img
+                            src={file.path}
+                            alt={file.name}
+                            className="chatbot-inline-context-image-preview"
+                          />
+                        )}
                         <span className="chatbot-inline-context-image-name">
                           {file.name}
                         </span>
