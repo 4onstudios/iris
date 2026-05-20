@@ -466,24 +466,28 @@
 .chatbot-inline-context-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 8px 12px 4px;
+    gap: 4px;
+    padding: 6px 10px 2px;
 }
 
+/* Base chip — used for both text files and images */
 .chatbot-inline-context-chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     min-width: 0;
-    max-width: 220px;
-    padding: 3px 6px 3px 4px;
-    border-radius: 6px;
+    max-width: 260px;
+    height: 26px;
+    padding: 0 6px 0 4px;
+    border-radius: 4px;
     border: 1px solid var(--color-border);
     background: var(--color-bg-secondary);
     color: var(--color-text-primary);
     font-size: 12px;
-    line-height: 1.4;
-    transition: border-color 0.12s ease;
+    line-height: 1;
+    cursor: default;
+    transition: border-color 0.1s ease;
+    position: relative;
 }
 
 .chatbot-inline-context-chip:hover {
@@ -495,22 +499,24 @@
     background: var(--color-bg-selected, rgba(0,122,204,0.08));
 }
 
+/* Extension badge (TS, JS, {}, etc.) */
 .chatbot-inline-context-ext {
     display: inline-flex;
     align-items: center;
     justify-content: center;
     font-size: 9px;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.03em;
     color: var(--color-primary, #007acc);
     background: rgba(0, 122, 204, 0.13);
     border-radius: 3px;
-    padding: 1px 4px;
+    padding: 2px 4px;
     flex-shrink: 0;
     text-transform: uppercase;
-    line-height: 1.5;
-    min-width: 16px;
+    line-height: 1;
+    min-width: 18px;
     text-align: center;
+    height: 16px;
 }
 
 .chatbot-inline-context-ext.current {
@@ -522,7 +528,9 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 12px;
-    line-height: 1.2;
+    line-height: 1;
+    flex: 1 1 0;
+    min-width: 0;
 }
 
 .chatbot-inline-context-icon {
@@ -543,12 +551,17 @@
     height: 14px;
     padding: 0;
     border: none;
-    border-radius: 3px;
+    border-radius: 2px;
     background: transparent;
-    color: var(--color-text-tertiary);
+    color: var(--color-text-secondary);
     cursor: pointer;
     flex-shrink: 0;
-    transition: background-color 0.12s ease, color 0.12s ease;
+    opacity: 0;
+    transition: background-color 0.1s ease, color 0.1s ease, opacity 0.1s ease;
+}
+
+.chatbot-inline-context-chip:hover .chatbot-inline-context-remove {
+    opacity: 1;
 }
 
 .chatbot-inline-context-remove:hover {
@@ -556,91 +569,30 @@
     color: var(--color-text-primary);
 }
 
+/* Image chip — thumbnail takes the place of the ext badge */
 .chatbot-inline-context-chip.image {
-    padding: 3px 6px 3px 3px;
-    gap: 5px;
+    padding: 0 6px 0 2px;
+    height: 26px;
 }
 
 .chatbot-inline-context-thumbnail {
-    width: 26px;
-    height: 26px;
+    width: 20px;
+    height: 20px;
     object-fit: cover;
-    border-radius: 4px;
+    border-radius: 3px;
     flex-shrink: 0;
     display: block;
+    background: var(--color-bg-tertiary, rgba(128,128,128,0.15));
 }
 
-/* VS Code-style image attachment card */
-.chatbot-inline-context-image-card {
-    position: relative;
-    display: inline-flex;
-    flex-direction: column;
-    width: 110px;
-    min-height: 110px;
-    border-radius: 8px;
-    border: 1px solid var(--color-border);
-    background: var(--color-bg-secondary);
-    overflow: hidden;
-    flex-shrink: 0;
-    transition: border-color 0.12s ease;
-}
-
-.chatbot-inline-context-image-card:hover {
-    border-color: var(--color-primary);
-}
-
-.chatbot-inline-context-image-preview {
-    width: 100%;
-    height: 72px;
-    min-height: 72px;
-    object-fit: cover;
-    display: block;
-    border-radius: 0;
-    background: var(--color-bg-tertiary, rgba(30, 30, 30, 0.5));
-    flex-shrink: 0;
-}
-
-.chatbot-inline-context-image-preview[src=""],
-.chatbot-inline-context-image-preview:not([src]) {
+/* Remove old tall image card styles — no longer used */
+.chatbot-inline-context-image-card,
+.chatbot-inline-context-image-preview,
+.chatbot-inline-context-image-name,
+.chatbot-inline-context-image-remove {
     display: none;
 }
 
-.chatbot-inline-context-image-name {
-    display: block;
-    padding: 6px 22px 6px 6px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--color-text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    line-height: 1.3;
-    flex-grow: 1;
-    background: var(--color-bg-secondary);
-}
-
-.chatbot-inline-context-image-remove {
-    position: absolute;
-    top: 4px;
-    right: 4px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 16px;
-    height: 16px;
-    padding: 0;
-    border: none;
-    border-radius: 3px;
-    background: rgba(0, 0, 0, 0.55);
-    color: #fff;
-    cursor: pointer;
-    opacity: 0;
-    transition: opacity 0.12s ease;
-}
-
-.chatbot-inline-context-image-card:hover .chatbot-inline-context-image-remove {
-    opacity: 1;
-}
 
 .chatbot-composer-toolbar {
     display: flex;

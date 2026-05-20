@@ -2694,10 +2694,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const files = e.dataTransfer?.files;
     if (!files || files.length === 0) return;
 
+    const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
     Array.from(files).forEach((f) => {
       if (!f || !f.name) return;
+      const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
+      const isImage = f.type.startsWith("image/") || IMAGE_EXTS.has(ext);
 
-      if (f.type.startsWith("image/")) {
+      if (isImage) {
         const blobUrl = URL.createObjectURL(f);
         if (typeof window !== "undefined") {
           if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
@@ -2710,7 +2713,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           size: f.size,
           fileObject: f,
         });
-      } else if (!isTauri()) {
+      } else {
         const blobUrl = URL.createObjectURL(f);
         if (typeof window !== "undefined") {
           if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
@@ -2719,14 +2722,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         handleAddFile({
           name: f.name,
           path: blobUrl,
-          type: f.type || "file",
-          size: f.size,
-          fileObject: f,
-        });
-      } else {
-        handleAddFile({
-          name: f.name,
-          path: f.webkitRelativePath || f.name,
           type: f.type || "file",
           size: f.size,
           fileObject: f,
@@ -2988,21 +2983,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         key={
                           file.id || getContextFileId(file) || `ctx-${index}`
                         }
-                        className="chatbot-inline-context-image-card"
+                        className="chatbot-inline-context-chip image"
                         title={file.path}
                       >
                         {file.path && (
                           <img
                             src={file.path}
-                            alt={file.name}
-                            className="chatbot-inline-context-image-preview"
+                            alt=""
+                            className="chatbot-inline-context-thumbnail"
                           />
                         )}
-                        <span className="chatbot-inline-context-image-name">
+                        <span className="chatbot-inline-context-name">
                           {file.name}
                         </span>
                         <button
-                          className="chatbot-inline-context-image-remove"
+                          className="chatbot-inline-context-remove"
                           onClick={() => handleRemoveFile(index)}
                           type="button"
                           title="Remove from context"
