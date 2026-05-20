@@ -5,11 +5,10 @@ import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 
 import ModelSelector from "../components/ModelSelector";
-import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, CheckMark, Close, FileText } from "../components/icons";
+import { Send, AiAgent, Settings, Close, Folder } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -232,12 +231,7 @@ const getContextFilePathFromHandle = async (
       };
     }
   } catch (error) {
-    if (isDevelopment) {
-      console.debug(
-        "Unable to resolve picked file against workspace root:",
-        error,
-      );
-    }
+    void error;
   }
 
   return {
@@ -324,11 +318,6 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
-
-  // // Debug: Log whenever currentFile changes (dev only)
-  // if (isDevelopment) {
-  //   console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
-  // }
 
   // Context store instance (persists across renders and accumulates knowledge)
   const contextStoreRef = useRef<ContextStore | null>(null);
@@ -2681,9 +2670,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     : "Add files to context";
 
   const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes("Files")) {
-      e.preventDefault();
-      setIsDraggingOver(true);
+    if (e.dataTransfer?.types) {
+      const types = Array.from(e.dataTransfer.types);
+      // Accept OS drops (Files/public.*) and editor/explorer drops (uri/text payloads).
+      if (
+        types.includes("Files") ||
+        types.some((t) => t.startsWith("public.")) ||
+        types.includes("text/uri-list") ||
+        types.includes("text/plain")
+      ) {
+        e.preventDefault();
+        setIsDraggingOver(true);
+      }
     }
   }, []);
 
@@ -2691,43 +2689,99 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
-    const files = e.dataTransfer?.files;
-    if (!files || files.length === 0) return;
 
     const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
-    Array.from(files).forEach((f) => {
-      if (!f || !f.name) return;
-      const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = f.type.startsWith("image/") || IMAGE_EXTS.has(ext);
 
+    // Add a file by native path (Tauri/editor drag payloads)
+    const addByNativePath = (filePath: string) => {
+      const name = filePath.split("/").pop() || filePath;
+      const ext = name.split(".").pop()?.toLowerCase() ?? "";
+      const isImage = IMAGE_EXTS.has(ext);
+      handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
+    };
+
+    const processTextPathPayload = (payload: string) => {
+      const lines = payload
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .filter((line) => !line.startsWith("#"));
+      if (lines.length === 0) return;
+
+      lines.forEach((line) => {
+        try {
+          if (line.startsWith("file://")) {
+            const filePath = decodeURIComponent(new URL(line).pathname);
+            if (filePath) addByNativePath(filePath);
+            return;
+          }
+        } catch {
+          // Continue and attempt plain path parsing below.
+        }
+
+        // Handle raw absolute paths that can show up in text/plain drags.
+        if (line.startsWith("/")) {
+          addByNativePath(line);
+        }
+      });
+    };
+
+    // Add a file via a browser File object
+    const addFileObject = (file: File) => {
+      if (!file?.name) return;
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const isImage = file.type.startsWith("image/") || IMAGE_EXTS.has(ext);
       if (isImage) {
-        const blobUrl = URL.createObjectURL(f);
+        const blobUrl = URL.createObjectURL(file);
         if (typeof window !== "undefined") {
           if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
           (window as any).blobUrls.add(blobUrl);
         }
-        handleAddFile({
-          name: f.name,
-          path: blobUrl,
-          type: "image",
-          size: f.size,
-          fileObject: f,
-        });
+        handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
       } else {
-        const blobUrl = URL.createObjectURL(f);
-        if (typeof window !== "undefined") {
-          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
-          (window as any).blobUrls.add(blobUrl);
-        }
-        handleAddFile({
-          name: f.name,
-          path: blobUrl,
-          type: f.type || "file",
-          size: f.size,
-          fileObject: f,
-        });
+        const nativePath = (file as any).path as string | undefined;
+        const path = (isTauri() && nativePath) ? nativePath : (() => {
+          const u = URL.createObjectURL(file);
+          if (typeof window !== "undefined") {
+            if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
+            (window as any).blobUrls.add(u);
+          }
+          return u;
+        })();
+        handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
       }
-    });
+    };
+
+    // 1. DataTransferItems — catches directories and standard file drops
+    const items = e.dataTransfer?.items;
+    let fileItemCount = 0;
+    if (items && items.length > 0) {
+      Array.from(items).forEach((item) => {
+        if (item.kind !== "file") return;
+        fileItemCount++;
+        const entry = item.webkitGetAsEntry?.();
+        if (entry?.isDirectory) {
+          const dirPath = (entry as any).fullPath || entry.name;
+          handleAddFile({ name: entry.name, path: dirPath, type: "folder" });
+        } else {
+          const file = item.getAsFile();
+          if (file) addFileObject(file);
+        }
+      });
+    }
+
+    // 2. URI/text payloads from Finder and editor/file-explorer drags.
+    const uriList = e.dataTransfer?.getData("text/uri-list") || "";
+    if (uriList) processTextPathPayload(uriList);
+
+    const plainText = e.dataTransfer?.getData("text/plain") || "";
+    if (plainText) processTextPathPayload(plainText);
+
+    // 3. Last resort: files list
+    if (fileItemCount === 0) {
+      const files = e.dataTransfer?.files;
+      if (files) Array.from(files).forEach(addFileObject);
+    }
   }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
@@ -2956,6 +3010,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       currentFile &&
                       getContextFileId(file) === getContextFileId(currentFile);
                     const isImage = file.type === "image";
+                    const isFolder = file.type === "folder";
                     const ext = file.name
                       ? file.name.split(".").pop()?.toLowerCase() ?? ""
                       : "";
@@ -2978,7 +3033,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         ? ext.slice(0, 3).toUpperCase()
                         : "FILE";
 
-                    return isImage ? (
+                    return isFolder ? (
+                      <div
+                        key={file.id || getContextFileId(file) || `ctx-${index}`}
+                        className="chatbot-inline-context-chip folder"
+                        title={file.path}
+                      >
+                        <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
+                        <span className="chatbot-inline-context-name">{file.name}</span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                          </svg>
+                        </button>
+                      </div>
+                    ) : isImage ? (
                       <div
                         key={
                           file.id || getContextFileId(file) || `ctx-${index}`

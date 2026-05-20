@@ -560,19 +560,34 @@
     transition: background-color 0.1s ease, color 0.1s ease, opacity 0.1s ease;
 }
 
-.chatbot-inline-context-chip:hover .chatbot-inline-context-remove {
+.chatbot-inline-context-chip:hover .chatbot-inline-context-remove,
+.chatbot-inline-context-chip:focus-within .chatbot-inline-context-remove,
+.chatbot-inline-context-remove:focus-visible {
     opacity: 1;
 }
 
-.chatbot-inline-context-remove:hover {
+.chatbot-inline-context-remove:hover,
+.chatbot-inline-context-remove:focus-visible {
     background: var(--color-bg-hover);
     color: var(--color-text-primary);
+    outline: none;
 }
 
 /* Image chip — thumbnail takes the place of the ext badge */
 .chatbot-inline-context-chip.image {
     padding: 0 6px 0 2px;
     height: 26px;
+}
+
+.chatbot-inline-context-chip.folder {
+    padding: 0 6px 0 5px;
+    height: 26px;
+}
+
+.chatbot-inline-context-folder-icon {
+    flex-shrink: 0;
+    color: var(--color-primary, #007acc);
+    opacity: 0.85;
 }
 
 .chatbot-inline-context-thumbnail {
@@ -638,9 +653,13 @@
 }
 
 .chatbot-toolbar-icon-button:hover,
-.chatbot-toolbar-send-button:hover {
+.chatbot-toolbar-icon-button:focus-visible,
+.chatbot-toolbar-send-button:hover,
+.chatbot-toolbar-send-button:focus-visible {
     background: var(--color-bg-hover);
     color: var(--color-text-primary);
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
 }
 
 .chatbot-toolbar-icon-button.active {
