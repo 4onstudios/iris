@@ -354,6 +354,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     useState(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const composerDragDepthRef = useRef(0);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1919,7 +1920,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           if (file.type === "image") {
             return "Image entries are not read as text files";
           }
-          if (typeof file.path === "string" && file.path.startsWith("blob:")) {
+          if (
+            typeof file.path === "string" &&
+            file.path.startsWith("blob:") &&
+            !(file.fileObject instanceof File) &&
+            !(file.handle && typeof file.handle.getFile === "function")
+          ) {
             return "Blob URL entries are not read as text files";
           }
           return null;
@@ -1961,29 +1967,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               continue;
             }
 
-            // Tauri mode: read file using Tauri API
-            if (isTauri()) {
+            // Prefer browser-provided File objects when available.
+            // This keeps blob-backed drops readable in web mode and avoids fs reads.
+            if (file.fileObject instanceof File) {
               try {
-                const { readTextFile } = await tauriImport(
-                  "@tauri-apps/api/fs",
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
                 );
-                const content = await readTextFile(file.path);
-                if (isDevelopment) {
-                  console.log(
-                    "✅ Tauri file read successfully:",
-                    content.length,
-                    "chars",
-                  );
-                }
-
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: content,
-                  size: content.length,
-                });
               } catch (err: any) {
-                console.error("❌ Failed to read Tauri file:", err);
+                console.error("❌ Failed to read selected file:", err);
                 filesWithContent.push({
                   name: file.name,
                   path: file.path,
@@ -2024,13 +2016,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   error: err.message,
                 });
               }
-            } else if (file.fileObject instanceof File) {
+              console.groupEnd();
+              continue;
+            }
+
+            // Tauri mode: read file using Tauri API
+            if (isTauri()) {
               try {
-                filesWithContent.push(
-                  await buildContextFilePayload(file.fileObject, file),
+                const { readTextFile } = await tauriImport(
+                  "@tauri-apps/api/fs",
                 );
+                const content = await readTextFile(file.path);
+                if (isDevelopment) {
+                  console.log(
+                    "✅ Tauri file read successfully:",
+                    content.length,
+                    "chars",
+                  );
+                }
+
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: content,
+                  size: content.length,
+                });
               } catch (err: any) {
-                console.error("❌ Failed to read selected file:", err);
+                console.error("❌ Failed to read Tauri file:", err);
                 filesWithContent.push({
                   name: file.name,
                   path: file.path,
@@ -2038,16 +2050,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   error: err.message,
                 });
               }
-            } else {
-              console.warn("⚠️ No valid handle for file");
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                size: file.size,
-                type: file.type,
-                content: file.content ?? null,
-              });
+              console.groupEnd();
+              continue;
             }
+
+            console.warn("⚠️ No valid handle for file");
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: file.content ?? null,
+            });
             console.groupEnd();
           }
 
@@ -2385,25 +2399,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
+  const revokeTrackedBlobUrl = useCallback((path: unknown) => {
+    if (typeof path !== "string" || !path.startsWith("blob:")) {
+      return;
+    }
+
+    URL.revokeObjectURL(path);
+
+    if (typeof window !== "undefined" && window.blobUrls) {
+      window.blobUrls.delete(path);
+    }
+  }, []);
+
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
-      if (
-        fileToRemove?.type === "image" &&
-        typeof fileToRemove.path === "string" &&
-        fileToRemove.path.startsWith("blob:")
-      ) {
-        URL.revokeObjectURL(fileToRemove.path);
-
-        if (typeof window !== "undefined" && window.blobUrls) {
-          window.blobUrls.delete(fileToRemove.path);
-        }
-      }
+      revokeTrackedBlobUrl(fileToRemove?.path);
 
       return prev.filter((_, i) => i !== index);
     });
-  }, []);
+  }, [revokeTrackedBlobUrl]);
 
   const handleAddFile = useCallback((file) => {
     if (!file?.path || !file?.name) {
@@ -2417,12 +2433,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         (f) => getContextFileId(f) === incomingId,
       );
       if (alreadyExists) {
+        // If we created a temporary object URL for this incoming entry,
+        // release it when de-duplicating to avoid leaking blob URLs.
+        revokeTrackedBlobUrl(incoming.path);
         return prev;
       }
 
       return [...prev, incoming];
     });
-  }, []);
+  }, [revokeTrackedBlobUrl]);
 
   const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;
@@ -2707,28 +2726,66 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     ? `Add ${currentFile.name} to context`
     : "Add files to context";
 
+  const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
+    return (
+      types.includes("Files") ||
+      types.some((t) => t.startsWith("public.")) ||
+      types.includes("text/uri-list") ||
+      types.includes("text/plain")
+    );
+  }, []);
+
+  const handleComposerDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types) {
+      return;
+    }
+
+    const types = Array.from(e.dataTransfer.types);
+    if (!hasSupportedDragPayload(types)) {
+      return;
+    }
+
+    e.preventDefault();
+    composerDragDepthRef.current += 1;
+    setIsDraggingOver(true);
+  }, [hasSupportedDragPayload]);
+
   const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer?.types) {
       const types = Array.from(e.dataTransfer.types);
       // Accept OS drops (Files/public.*) and editor/explorer drops (uri/text payloads).
-      if (
-        types.includes("Files") ||
-        types.some((t) => t.startsWith("public.")) ||
-        types.includes("text/uri-list") ||
-        types.includes("text/plain")
-      ) {
+      if (hasSupportedDragPayload(types)) {
         e.preventDefault();
         setIsDraggingOver(true);
       }
     }
-  }, []);
+  }, [hasSupportedDragPayload]);
+
+  const handleComposerDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types) {
+      return;
+    }
+
+    const types = Array.from(e.dataTransfer.types);
+    if (!hasSupportedDragPayload(types)) {
+      return;
+    }
+
+    if (composerDragDepthRef.current > 0) {
+      composerDragDepthRef.current -= 1;
+    }
+
+    if (composerDragDepthRef.current === 0) {
+      setIsDraggingOver(false);
+    }
+  }, [hasSupportedDragPayload]);
 
   const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
+    composerDragDepthRef.current = 0;
     setIsDraggingOver(false);
 
     const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
+    let handledDropEntries = 0;
 
     // Add a file by native path (Tauri/editor drag payloads)
     const addByNativePath = (filePath: string) => {
@@ -2736,15 +2793,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const ext = name.split(".").pop()?.toLowerCase() ?? "";
       const isImage = IMAGE_EXTS.has(ext);
       handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
+      handledDropEntries++;
     };
 
     const processTextPathPayload = (payload: string) => {
+      let handledInPayload = 0;
       const lines = payload
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean)
         .filter((line) => !line.startsWith("#"));
-      if (lines.length === 0) return;
+      if (lines.length === 0) return handledInPayload;
 
       const normalizeDroppedPath = (line: string): string | null => {
         if (line.startsWith("file://")) {
@@ -2796,8 +2855,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const normalizedPath = normalizeDroppedPath(line);
         if (normalizedPath) {
           addByNativePath(normalizedPath);
+          handledInPayload++;
         }
       });
+
+      return handledInPayload;
     };
 
     // Add a file via a browser File object
@@ -2812,6 +2874,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           (window as any).blobUrls.add(blobUrl);
         }
         handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
+        handledDropEntries++;
       } else {
         const nativePath = (file as any).path as string | undefined;
         const path = (isTauri() && nativePath) ? nativePath : (() => {
@@ -2823,6 +2886,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return u;
         })();
         handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
+        handledDropEntries++;
       }
     };
 
@@ -2855,6 +2919,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (fileItemCount === 0) {
       const files = e.dataTransfer?.files;
       if (files) Array.from(files).forEach(addFileObject);
+    }
+
+    if (handledDropEntries > 0) {
+      e.preventDefault();
+      e.stopPropagation();
     }
   }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
@@ -2917,7 +2986,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       <div
         className="chatbot-sticky-footer"
-        onDragLeave={() => setIsDraggingOver(false)}
       >
         <TextField
           onSubmit={onSendMessage}
@@ -2932,7 +3000,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
           onPaste={handleComposerPaste}
+          onDragEnter={handleComposerDragEnter}
           onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
           onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">

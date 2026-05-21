@@ -23,7 +23,9 @@ type TextFieldProps = {
   textareaClassName?: string;
   rows?: number;
   onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onDragEnter?: React.DragEventHandler<HTMLDivElement>;
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
+  onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
 };
 
@@ -39,7 +41,9 @@ const TextField = ({
   textareaClassName = "",
   rows = 3,
   onPaste,
+  onDragEnter,
   onDragOver,
+  onDragLeave,
   onDrop,
 }: TextFieldProps) => {
   const [value, setValue] = useState("");
@@ -121,7 +125,14 @@ const TextField = ({
 
   return (
     <div id="inputField" className={containerClassName}>
-      <div id="inputFieldArea" className={areaClassName} onDragOver={onDragOver} onDrop={onDrop}>
+      <div
+        id="inputFieldArea"
+        className={areaClassName}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
         {resolvedTopContent ? (
           <div className="inputFieldTopContent">{resolvedTopContent}</div>
         ) : null}

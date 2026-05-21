@@ -533,16 +533,6 @@
     min-width: 0;
 }
 
-.chatbot-inline-context-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-    color: var(--color-text-secondary);
-}
-
 .chatbot-inline-context-remove {
     display: inline-flex;
     align-items: center;
@@ -570,7 +560,14 @@
 .chatbot-inline-context-remove:focus-visible {
     background: var(--color-bg-hover);
     color: var(--color-text-primary);
-    outline: none;
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .chatbot-inline-context-remove {
+        opacity: 1;
+    }
 }
 
 /* Image chip — thumbnail takes the place of the ext badge */
@@ -685,14 +682,6 @@
     animation: chatbot-agent-pulse 1.25s ease-in-out infinite;
 }
 
-.chatbot-toolbar-tune-button {
-    opacity: 0.7;
-}
-
-.chatbot-toolbar-tune-button:hover {
-    opacity: 1;
-}
-
 .chatbot-toolbar-pinned-button {
     flex: 0 0 auto;
 }
@@ -706,12 +695,9 @@
         padding-left: 0;
     }
 
-    .chatbot-toolbar-pill {
-        padding: 0 8px;
-    }
-
-    .chatbot-toolbar-pill span {
-        display: none;
+    .chatbot-toolbar-agent-icon {
+        width: 20px;
+        height: 20px;
     }
 }
 
