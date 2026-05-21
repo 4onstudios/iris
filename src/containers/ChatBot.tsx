@@ -2796,7 +2796,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [hasSupportedDragPayload]);
 
-  const handleComposerDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+  const handleComposerDragLeave = useCallback(() => {
     if (composerDragDepthRef.current > 0) {
       composerDragDepthRef.current -= 1;
     }
@@ -2813,7 +2813,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setIsDraggingOver(false);
 
     const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
-    let handledDropEntries = 0;
 
     // Add a file by native path (Tauri/editor drag payloads)
     const addByNativePath = (filePath: string) => {
@@ -2821,7 +2820,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const ext = name.split(".").pop()?.toLowerCase() ?? "";
       const isImage = IMAGE_EXTS.has(ext);
       handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
-      handledDropEntries++;
     };
 
     const processTextPathPayload = (payload: string) => {
@@ -2902,7 +2900,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           (window as any).blobUrls.add(blobUrl);
         }
         handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
-        handledDropEntries++;
       } else {
         const nativePath = (file as any).path as string | undefined;
         const path = (isTauri() && nativePath) ? nativePath : (() => {
@@ -2914,7 +2911,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return u;
         })();
         handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
-        handledDropEntries++;
       }
     };
 
