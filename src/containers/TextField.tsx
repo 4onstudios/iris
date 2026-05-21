@@ -4,6 +4,31 @@ import Button from "../components/Button";
 
 import "../styles/InputField.css";
 
+type TextFieldRenderProps = {
+  submit: () => void;
+  value: string;
+  hasValue: boolean;
+  disabled: boolean;
+};
+
+type TextFieldProps = {
+  placeholder?: string;
+  submitLabel: React.ReactNode;
+  onSubmit: (value: string) => void;
+  disabled?: boolean;
+  topContent?: React.ReactNode | ((props: TextFieldRenderProps) => React.ReactNode);
+  footerContent?: React.ReactNode | ((props: TextFieldRenderProps) => React.ReactNode);
+  containerClassName?: string;
+  areaClassName?: string;
+  textareaClassName?: string;
+  rows?: number;
+  onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onDragEnter?: React.DragEventHandler<HTMLDivElement>;
+  onDragOver?: React.DragEventHandler<HTMLDivElement>;
+  onDragLeave?: React.DragEventHandler<HTMLDivElement>;
+  onDrop?: React.DragEventHandler<HTMLDivElement>;
+};
+
 const TextField = ({
   placeholder,
   submitLabel,
@@ -15,9 +40,14 @@ const TextField = ({
   areaClassName = "",
   textareaClassName = "",
   rows = 3,
-}) => {
+  onPaste,
+  onDragEnter,
+  onDragOver,
+  onDragLeave,
+  onDrop,
+}: TextFieldProps) => {
   const [value, setValue] = useState("");
-  const textareaRef = useRef(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const resizeTextarea = useCallback(() => {
     if (!textareaRef.current) {
@@ -39,7 +69,7 @@ const TextField = ({
     resizeTextarea();
   }, [value, resizeTextarea]);
 
-  const onChange = useCallback((event) => {
+  const onChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
     setValue(event.target.value);
   }, []);
 
@@ -55,9 +85,8 @@ const TextField = ({
   }, [hasValue, value, onSubmit, disabled]);
 
   const onKeyDown = useCallback(
-    (event) => {
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
       const isComposing =
-        event.isComposing ||
         event.nativeEvent?.isComposing ||
         event.keyCode === 229 ||
         event.nativeEvent?.keyCode === 229;
@@ -96,7 +125,14 @@ const TextField = ({
 
   return (
     <div id="inputField" className={containerClassName}>
-      <div id="inputFieldArea" className={areaClassName}>
+      <div
+        id="inputFieldArea"
+        className={areaClassName}
+        onDragEnter={onDragEnter}
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
+      >
         {resolvedTopContent ? (
           <div className="inputFieldTopContent">{resolvedTopContent}</div>
         ) : null}
@@ -111,6 +147,7 @@ const TextField = ({
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           disabled={disabled}
         />
 

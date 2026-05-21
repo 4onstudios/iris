@@ -5,11 +5,10 @@ import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 
 import ModelSelector from "../components/ModelSelector";
-import ContextPanel from "../components/ContextPanel";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, CheckMark, Close } from "../components/icons";
+import { Send, AiAgent, Close, Folder } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -232,12 +231,7 @@ const getContextFilePathFromHandle = async (
       };
     }
   } catch (error) {
-    if (isDevelopment) {
-      console.debug(
-        "Unable to resolve picked file against workspace root:",
-        error,
-      );
-    }
+    void error;
   }
 
   return {
@@ -325,11 +319,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
-  // // Debug: Log whenever currentFile changes (dev only)
-  // if (isDevelopment) {
-  //   console.log("🎯 ChatBot render - currentFile:", currentFile?.path);
-  // }
-
   // Context store instance (persists across renders and accumulates knowledge)
   const contextStoreRef = useRef<ContextStore | null>(null);
 
@@ -359,13 +348,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [selectedModel, setSelectedModel] = useState("gpt-4o");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [isContextPanelOpen, setIsContextPanelOpen] = useState(false);
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const composerDragDepthRef = useRef(0);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1924,26 +1913,134 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // ✅ Process user-selected files from context panel
         const filesWithContent = [];
+        const getSkippedContextReason = (file: AnyRecord): string | null => {
+          if (file.type === "folder") {
+            return "Folder entries are not read as text files";
+          }
+          if (file.type === "image") {
+            return "Image entries are not read as text files";
+          }
+          if (
+            typeof file.path === "string" &&
+            file.path.startsWith("blob:") &&
+            !(file.fileObject instanceof File) &&
+            !(file.handle && typeof file.handle.getFile === "function")
+          ) {
+            return "Blob URL entries are not read as text files";
+          }
+          return null;
+        };
 
         if (
           workspaceRoot &&
           (workspaceRoot.startsWith("/workspace/") || isTauri())
         ) {
-          console.group("🔍 Reading user-selected files...");
+          if (isDevelopment) {
+            console.group("🔍 Reading user-selected files...");
+          }
 
           for (const file of filesInContext) {
-            console.group(`📄 Processing: ${file.name}`);
+            if (isDevelopment) {
+              console.group(`📄 Processing: ${file.name}`);
+            }
+
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
+              if (isDevelopment) {
+                console.log(
+                  `ℹ️ Skipping non-text entry in file context: ${skippedReason}`,
+                );
+              }
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                type: file.type,
+                content: null,
+                skippedReason,
+              });
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
 
             // If file already has content, use it
             if (file.content != null) {
-              console.log("✅ Already has content");
+              if (isDevelopment) {
+                console.log("✅ Already has content");
+              }
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
                 content: file.content,
                 size: file.content.length,
               });
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
+            // Prefer browser-provided File objects when available.
+            // This keeps blob-backed drops readable in web mode and avoids fs reads.
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(
+                  await buildContextFilePayload(file.fileObject, file),
+                );
+              } catch (err: any) {
+                console.error("❌ Failed to read selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
               console.groupEnd();
+              continue;
+            }
+
+            // Web mode: read from file handle
+            if (isDevelopment) {
+              console.log("Path:", file.path);
+              console.log("Has handle:", !!file.handle);
+            }
+
+            if (file.handle && typeof file.handle.getFile === "function") {
+              try {
+                const fileObj = await file.handle.getFile();
+                if (isDevelopment) {
+                  console.log("📥 File object retrieved, size:", fileObj.size);
+                }
+
+                const contextFile = await buildContextFilePayload(
+                  fileObj,
+                  file,
+                );
+                if (isDevelopment) {
+                  console.log(
+                    contextFile.content != null
+                      ? "✅ Content read successfully"
+                      : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
+                  );
+                }
+
+                filesWithContent.push(contextFile);
+              } catch (err: any) {
+                if (isDevelopment) {
+                  console.error("❌ Failed to read file:", err);
+                }
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
@@ -1977,77 +2074,54 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   error: err.message,
                 });
               }
-              console.groupEnd();
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
-            // Web mode: read from file handle
-            console.log("Path:", file.path);
-            console.log("Has handle:", !!file.handle);
-
-            if (file.handle && typeof file.handle.getFile === "function") {
-              try {
-                const fileObj = await file.handle.getFile();
-                console.log("📥 File object retrieved, size:", fileObj.size);
-
-                const contextFile = await buildContextFilePayload(
-                  fileObj,
-                  file,
-                );
-                console.log(
-                  contextFile.content != null
-                    ? "✅ Content read successfully"
-                    : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
-                );
-
-                filesWithContent.push(contextFile);
-              } catch (err: any) {
-                console.error("❌ Failed to read file:", err);
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-            } else if (file.fileObject instanceof File) {
-              try {
-                filesWithContent.push(
-                  await buildContextFilePayload(file.fileObject, file),
-                );
-              } catch (err: any) {
-                console.error("❌ Failed to read selected file:", err);
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-            } else {
+            if (isDevelopment) {
               console.warn("⚠️ No valid handle for file");
+            }
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: file.content ?? null,
+            });
+            if (isDevelopment) {
+              console.groupEnd();
+            }
+          }
+
+          if (isDevelopment) {
+            console.log(
+              "✅ User-selected files with content:",
+              filesWithContent.length,
+            );
+            console.groupEnd();
+          }
+        } else {
+          if (isDevelopment) {
+            console.log(
+              "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
+            );
+          }
+
+          for (const file of filesInContext) {
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
-                size: file.size,
                 type: file.type,
-                content: file.content ?? null,
+                content: null,
+                skippedReason,
               });
+              continue;
             }
-            console.groupEnd();
-          }
 
-          console.log(
-            "✅ User-selected files with content:",
-            filesWithContent.length,
-          );
-          console.groupEnd();
-        } else {
-          console.log(
-            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
-          );
-
-          for (const file of filesInContext) {
             if (file.content != null) {
               filesWithContent.push({
                 name: file.name,
@@ -2065,7 +2139,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   await buildContextFilePayload(file.fileObject, file),
                 );
               } catch (err: any) {
-                console.error("❌ Failed to process selected file:", err);
+                if (isDevelopment) {
+                  console.error("❌ Failed to process selected file:", err);
+                }
                 filesWithContent.push({
                   name: file.name,
                   path: file.path,
@@ -2359,25 +2435,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
 
+  const revokeTrackedBlobUrl = useCallback((path: unknown) => {
+    if (typeof path !== "string" || !path.startsWith("blob:")) {
+      return;
+    }
+
+    URL.revokeObjectURL(path);
+
+    if (typeof window !== "undefined" && window.blobUrls) {
+      window.blobUrls.delete(path);
+    }
+  }, []);
+
   const handleRemoveFile = useCallback((index) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
-      if (
-        fileToRemove?.type === "image" &&
-        typeof fileToRemove.path === "string" &&
-        fileToRemove.path.startsWith("blob:")
-      ) {
-        URL.revokeObjectURL(fileToRemove.path);
-
-        if (typeof window !== "undefined" && window.blobUrls) {
-          window.blobUrls.delete(fileToRemove.path);
-        }
-      }
+      revokeTrackedBlobUrl(fileToRemove?.path);
 
       return prev.filter((_, i) => i !== index);
     });
-  }, []);
+  }, [revokeTrackedBlobUrl]);
 
   const handleAddFile = useCallback((file) => {
     if (!file?.path || !file?.name) {
@@ -2391,12 +2469,41 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         (f) => getContextFileId(f) === incomingId,
       );
       if (alreadyExists) {
+        // If we created a temporary object URL for this incoming entry,
+        // release it when de-duplicating to avoid leaking blob URLs.
+        revokeTrackedBlobUrl(incoming.path);
         return prev;
       }
 
       return [...prev, incoming];
     });
-  }, []);
+  }, [revokeTrackedBlobUrl]);
+
+  const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") !== -1) {
+        const blob = items[i].getAsFile();
+        if (!blob) continue;
+
+        e.preventDefault();
+        const blobUrl = URL.createObjectURL(blob);
+        if (typeof window !== "undefined") {
+          if (!window.blobUrls) (window as any).blobUrls = new Set();
+          (window as any).blobUrls.add(blobUrl);
+        }
+
+        handleAddFile({
+          name: `pasted-image-${Date.now()}.png`,
+          path: blobUrl,
+          type: "image",
+          size: blob.size,
+        });
+      }
+    }
+  }, [handleAddFile]);
 
   const handlePickFiles = useCallback(async () => {
     try {
@@ -2514,7 +2621,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleQuickAddContext = useCallback(() => {
     if (!currentFile?.path) {
-      setIsContextPanelOpen((prev) => !prev);
+      handlePickFiles();
       return;
     }
 
@@ -2529,9 +2636,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       return [...prev, { ...currentFile, id: targetId }];
     });
-
-    setIsContextPanelOpen(true);
-  }, [currentFile]);
+  }, [currentFile, handlePickFiles]);
 
   const handleComposerChangeClick = useCallback((file) => {
     eventBus.emit(Events.OPEN_DIFF_TAB, {
@@ -2647,17 +2752,197 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
-  const composerAreaClassName = hasPendingComposerEdits
-    ? "chatbot-composer-area chatbot-composer-area--has-edit-session"
-    : "chatbot-composer-area";
+  const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const composerAreaClassName = [
+    hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
+    isDraggingOver ? "chatbot-composer-area--drag-over" : "",
+    "chatbot-composer-area",
+  ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
     ? `Add ${currentFile.name} to context`
-    : isContextPanelOpen
-    ? "Close context panel"
-    : "Open context panel";
-  const contextToolsToggleLabel = isContextPanelOpen
-    ? "Hide context tools"
-    : "Show context tools";
+    : "Add files to context";
+
+  const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
+    return (
+      types.includes("Files") ||
+      types.some((t) => t.startsWith("public.")) ||
+      types.includes("text/uri-list")
+    );
+  }, []);
+
+  const handleComposerDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer?.types) {
+      return;
+    }
+
+    const types = Array.from(e.dataTransfer.types);
+    if (!hasSupportedDragPayload(types)) {
+      return;
+    }
+
+    e.preventDefault();
+    composerDragDepthRef.current += 1;
+    setIsDraggingOver(true);
+  }, [hasSupportedDragPayload]);
+
+  const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    if (e.dataTransfer?.types) {
+      const types = Array.from(e.dataTransfer.types);
+      // Accept OS drops (Files/public.*) and editor/explorer drops (uri/text payloads).
+      if (hasSupportedDragPayload(types)) {
+        e.preventDefault();
+        setIsDraggingOver(true);
+      }
+    }
+  }, [hasSupportedDragPayload]);
+
+  const handleComposerDragLeave = useCallback(() => {
+    if (composerDragDepthRef.current > 0) {
+      composerDragDepthRef.current -= 1;
+    }
+
+    if (composerDragDepthRef.current === 0) {
+      setIsDraggingOver(false);
+    }
+  }, []);
+
+  const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    composerDragDepthRef.current = 0;
+    setIsDraggingOver(false);
+
+    const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
+
+    // Add a file by native path (Tauri/editor drag payloads)
+    const addByNativePath = (filePath: string) => {
+      const name = filePath.split(/[\\/]/).pop() || filePath;
+      const ext = name.split(".").pop()?.toLowerCase() ?? "";
+      const isImage = IMAGE_EXTS.has(ext);
+      handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
+    };
+
+    const processTextPathPayload = (payload: string) => {
+      let handledInPayload = 0;
+      const lines = payload
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .filter((line) => !line.startsWith("#"));
+      if (lines.length === 0) return handledInPayload;
+
+      const normalizeDroppedPath = (line: string): string | null => {
+        if (line.startsWith("file://")) {
+          try {
+            const uri = new URL(line);
+            const host = uri.host;
+            let pathname = decodeURIComponent(uri.pathname || "");
+
+            // file:///C:/path -> C:/path
+            if (/^\/[A-Za-z]:\//.test(pathname)) {
+              pathname = pathname.slice(1);
+            }
+
+            // file://C:/path -> C:/path
+            if (host && /^[A-Za-z]$/.test(host) && pathname.startsWith("/")) {
+              pathname = `${host.toUpperCase()}:${pathname}`;
+            }
+
+            // file://server/share/path -> \\server\share\path
+            if (host && !/^[A-Za-z]$/.test(host)) {
+              return `\\\\${host}${pathname.replace(/\//g, "\\")}`;
+            }
+
+            return pathname || null;
+          } catch {
+            return null;
+          }
+        }
+
+        // Unix absolute path
+        if (line.startsWith("/")) {
+          return line;
+        }
+
+        // Windows absolute paths: C:\path\file or C:/path/file
+        if (/^[A-Za-z]:[\\/]/.test(line)) {
+          return line;
+        }
+
+        // Windows UNC path: \\server\share\file
+        if (line.startsWith("\\\\")) {
+          return line;
+        }
+
+        return null;
+      };
+
+      lines.forEach((line) => {
+        const normalizedPath = normalizeDroppedPath(line);
+        if (normalizedPath) {
+          addByNativePath(normalizedPath);
+          handledInPayload++;
+        }
+      });
+
+      return handledInPayload;
+    };
+
+    // Add a file via a browser File object
+    const addFileObject = (file: File) => {
+      if (!file?.name) return;
+      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+      const isImage = file.type.startsWith("image/") || IMAGE_EXTS.has(ext);
+      if (isImage) {
+        const blobUrl = URL.createObjectURL(file);
+        if (typeof window !== "undefined") {
+          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
+          (window as any).blobUrls.add(blobUrl);
+        }
+        handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
+      } else {
+        const nativePath = (file as any).path as string | undefined;
+        const path = (isTauri() && nativePath) ? nativePath : (() => {
+          const u = URL.createObjectURL(file);
+          if (typeof window !== "undefined") {
+            if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
+            (window as any).blobUrls.add(u);
+          }
+          return u;
+        })();
+        handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
+      }
+    };
+
+    // 1. DataTransferItems — catches directories and standard file drops
+    const items = e.dataTransfer?.items;
+    let fileItemCount = 0;
+    if (items && items.length > 0) {
+      Array.from(items).forEach((item) => {
+        if (item.kind !== "file") return;
+        fileItemCount++;
+        const entry = item.webkitGetAsEntry?.();
+        if (entry?.isDirectory) {
+          const dirPath = (entry as any).fullPath || entry.name;
+          handleAddFile({ name: entry.name, path: dirPath, type: "folder" });
+        } else {
+          const file = item.getAsFile();
+          if (file) addFileObject(file);
+        }
+      });
+    }
+
+    // 2. URI/text payloads from Finder and editor/file-explorer drags.
+    const uriList = e.dataTransfer?.getData("text/uri-list") || "";
+    if (uriList) processTextPathPayload(uriList);
+
+    // 3. Last resort: files list
+    if (fileItemCount === 0) {
+      const files = e.dataTransfer?.files;
+      if (files) Array.from(files).forEach(addFileObject);
+    }
+
+  }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
@@ -2716,21 +3001,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </div>
       )}
 
-      <div className="chatbot-sticky-footer">
-        {isContextPanelOpen && (
-          <div className="chatbot-context-panel-container">
-            <ContextPanel
-              filesInContext={filesInContext as any}
-              onRemoveFile={handleRemoveFile}
-              onAddFile={handleAddFile}
-              onPickFiles={handlePickFiles}
-              isExpanded={true}
-              hideToggle
-              compact
-            />
-          </div>
-        )}
-
+      <div
+        className="chatbot-sticky-footer"
+      >
         <TextField
           onSubmit={onSendMessage}
           placeholder={
@@ -2743,6 +3016,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
+          onPaste={handleComposerPaste}
+          onDragEnter={handleComposerDragEnter}
+          onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
+          onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
               {hasPendingComposerEdits ? (
@@ -2892,8 +3170,92 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     const isCurrentFile =
                       currentFile &&
                       getContextFileId(file) === getContextFileId(currentFile);
+                    const isImage = file.type === "image";
+                    const isFolder = file.type === "folder";
+                    const ext = file.name
+                      ? file.name.split(".").pop()?.toLowerCase() ?? ""
+                      : "";
+                    const extBadge =
+                      ext === "css"
+                        ? "#"
+                        : ext === "tsx" || ext === "ts"
+                        ? "TS"
+                        : ext === "jsx" || ext === "js"
+                        ? "JS"
+                        : ext === "json"
+                        ? "{}"
+                        : ext === "md"
+                        ? "MD"
+                        : ext === "html"
+                        ? "HTML"
+                        : ext === "py"
+                        ? "PY"
+                        : ext
+                        ? ext.slice(0, 3).toUpperCase()
+                        : "FILE";
 
-                    return (
+                    return isFolder ? (
+                      <div
+                        key={file.id || getContextFileId(file) || `ctx-${index}`}
+                        className="chatbot-inline-context-chip folder"
+                        title={file.path}
+                      >
+                        <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
+                        <span className="chatbot-inline-context-name">{file.name}</span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                          </svg>
+                        </button>
+                      </div>
+                    ) : isImage ? (
+                      <div
+                        key={
+                          file.id || getContextFileId(file) || `ctx-${index}`
+                        }
+                        className="chatbot-inline-context-chip image"
+                        title={file.path}
+                      >
+                        {file.path && (
+                          <img
+                            src={file.path}
+                            alt=""
+                            className="chatbot-inline-context-thumbnail"
+                          />
+                        )}
+                        <span className="chatbot-inline-context-name">
+                          {file.name}
+                        </span>
+                        <button
+                          className="chatbot-inline-context-remove"
+                          onClick={() => handleRemoveFile(index)}
+                          type="button"
+                          title="Remove from context"
+                          aria-label="Remove from context"
+                        >
+                          <svg
+                            width="10"
+                            height="10"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            xmlns="http://www.w3.org/2000/svg"
+                          >
+                            <path
+                              d="M12 4L4 12M4 4L12 12"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </button>
+                      </div>
+                    ) : (
                       <div
                         key={
                           file.id || getContextFileId(file) || `ctx-${index}`
@@ -2903,13 +3265,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         }`.trim()}
                         title={file.path}
                       >
-                        {isCurrentFile && (
-                          <CheckMark
-                            width={10}
-                            height={10}
-                            color="var(--color-accent, #007acc)"
-                          />
-                        )}
+                        <span
+                          className={`chatbot-inline-context-ext ${
+                            isCurrentFile ? "current" : ""
+                          }`.trim()}
+                        >
+                          {extBadge}
+                        </span>
                         <span className="chatbot-inline-context-name">
                           {file.name}
                         </span>
@@ -2968,12 +3330,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </svg>
                 </button>
                 <div
-                  className={`chatbot-toolbar-pill ${
+                  className={`chatbot-toolbar-agent-icon ${
                     isGenerating ? "generating" : ""
                   }`.trim()}
+                  title={isGenerating ? "Generating…" : "Agent mode"}
                 >
                   <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                  <span>{isGenerating ? "Generating" : "Agent"}</span>
                 </div>
                 <ModelSelector
                   selectedModel={selectedModel}
@@ -2982,18 +3344,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 />
               </div>
               <div className="chatbot-composer-toolbar-right">
-                <button
-                  className={`chatbot-toolbar-icon-button chatbot-toolbar-pinned-button ${
-                    isContextPanelOpen ? "active" : ""
-                  }`.trim()}
-                  onClick={() => setIsContextPanelOpen((prev) => !prev)}
-                  type="button"
-                  title={contextToolsToggleLabel}
-                  aria-label={contextToolsToggleLabel}
-                  aria-pressed={isContextPanelOpen}
-                >
-                  <Settings width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
                   onClick={isGenerating ? onStopGeneration : submit}

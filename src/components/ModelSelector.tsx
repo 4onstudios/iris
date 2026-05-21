@@ -265,6 +265,12 @@ const ModelSelector = ({
           }`.trim()}
         >
           <span className="model-selector-name">{currentModel.name}</span>
+          {compact && currentModel.tier != null && (
+            <span className="model-selector-tier">
+              {" · "}
+              {currentModel.tier >= 3 ? "High" : currentModel.tier === 2 ? "Medium" : "Fast"}
+            </span>
+          )}
           <svg
             className={`model-selector-chevron ${isOpen ? "open" : ""}`}
             width="16"
