@@ -1935,14 +1935,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           workspaceRoot &&
           (workspaceRoot.startsWith("/workspace/") || isTauri())
         ) {
-          console.group("🔍 Reading user-selected files...");
+          if (isDevelopment) {
+            console.group("🔍 Reading user-selected files...");
+          }
 
           for (const file of filesInContext) {
-            console.group(`📄 Processing: ${file.name}`);
+            if (isDevelopment) {
+              console.group(`📄 Processing: ${file.name}`);
+            }
 
             const skippedReason = getSkippedContextReason(file);
             if (skippedReason) {
-              console.log(`ℹ️ Skipping non-text entry in file context: ${skippedReason}`);
+              if (isDevelopment) {
+                console.log(
+                  `ℹ️ Skipping non-text entry in file context: ${skippedReason}`,
+                );
+              }
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
@@ -1950,20 +1958,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 content: null,
                 skippedReason,
               });
-              console.groupEnd();
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
             // If file already has content, use it
             if (file.content != null) {
-              console.log("✅ Already has content");
+              if (isDevelopment) {
+                console.log("✅ Already has content");
+              }
               filesWithContent.push({
                 name: file.name,
                 path: file.path,
                 content: file.content,
                 size: file.content.length,
               });
-              console.groupEnd();
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
@@ -1988,27 +2002,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             }
 
             // Web mode: read from file handle
-            console.log("Path:", file.path);
-            console.log("Has handle:", !!file.handle);
+            if (isDevelopment) {
+              console.log("Path:", file.path);
+              console.log("Has handle:", !!file.handle);
+            }
 
             if (file.handle && typeof file.handle.getFile === "function") {
               try {
                 const fileObj = await file.handle.getFile();
-                console.log("📥 File object retrieved, size:", fileObj.size);
+                if (isDevelopment) {
+                  console.log("📥 File object retrieved, size:", fileObj.size);
+                }
 
                 const contextFile = await buildContextFilePayload(
                   fileObj,
                   file,
                 );
-                console.log(
-                  contextFile.content != null
-                    ? "✅ Content read successfully"
-                    : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
-                );
+                if (isDevelopment) {
+                  console.log(
+                    contextFile.content != null
+                      ? "✅ Content read successfully"
+                      : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
+                  );
+                }
 
                 filesWithContent.push(contextFile);
               } catch (err: any) {
-                console.error("❌ Failed to read file:", err);
+                if (isDevelopment) {
+                  console.error("❌ Failed to read file:", err);
+                }
                 filesWithContent.push({
                   name: file.name,
                   path: file.path,
@@ -2016,7 +2038,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   error: err.message,
                 });
               }
-              console.groupEnd();
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
@@ -2050,11 +2074,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   error: err.message,
                 });
               }
-              console.groupEnd();
+              if (isDevelopment) {
+                console.groupEnd();
+              }
               continue;
             }
 
-            console.warn("⚠️ No valid handle for file");
+            if (isDevelopment) {
+              console.warn("⚠️ No valid handle for file");
+            }
             filesWithContent.push({
               name: file.name,
               path: file.path,
@@ -2062,18 +2090,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               type: file.type,
               content: file.content ?? null,
             });
-            console.groupEnd();
+            if (isDevelopment) {
+              console.groupEnd();
+            }
           }
 
-          console.log(
-            "✅ User-selected files with content:",
-            filesWithContent.length,
-          );
-          console.groupEnd();
+          if (isDevelopment) {
+            console.log(
+              "✅ User-selected files with content:",
+              filesWithContent.length,
+            );
+            console.groupEnd();
+          }
         } else {
-          console.log(
-            "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
-          );
+          if (isDevelopment) {
+            console.log(
+              "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
+            );
+          }
 
           for (const file of filesInContext) {
             const skippedReason = getSkippedContextReason(file);
@@ -2105,7 +2139,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   await buildContextFilePayload(file.fileObject, file),
                 );
               } catch (err: any) {
-                console.error("❌ Failed to process selected file:", err);
+                if (isDevelopment) {
+                  console.error("❌ Failed to process selected file:", err);
+                }
                 filesWithContent.push({
                   name: file.name,
                   path: file.path,
@@ -2730,8 +2766,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return (
       types.includes("Files") ||
       types.some((t) => t.startsWith("public.")) ||
-      types.includes("text/uri-list") ||
-      types.includes("text/plain")
+      types.includes("text/uri-list")
     );
   }, []);
 
@@ -2762,15 +2797,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [hasSupportedDragPayload]);
 
   const handleComposerDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types) {
-      return;
-    }
-
-    const types = Array.from(e.dataTransfer.types);
-    if (!hasSupportedDragPayload(types)) {
-      return;
-    }
-
     if (composerDragDepthRef.current > 0) {
       composerDragDepthRef.current -= 1;
     }
@@ -2778,9 +2804,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (composerDragDepthRef.current === 0) {
       setIsDraggingOver(false);
     }
-  }, [hasSupportedDragPayload]);
+  }, []);
 
   const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
     composerDragDepthRef.current = 0;
     setIsDraggingOver(false);
 
@@ -2912,19 +2940,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const uriList = e.dataTransfer?.getData("text/uri-list") || "";
     if (uriList) processTextPathPayload(uriList);
 
-    const plainText = e.dataTransfer?.getData("text/plain") || "";
-    if (plainText) processTextPathPayload(plainText);
-
     // 3. Last resort: files list
     if (fileItemCount === 0) {
       const files = e.dataTransfer?.files;
       if (files) Array.from(files).forEach(addFileObject);
     }
 
-    if (handledDropEntries > 0) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
   }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
