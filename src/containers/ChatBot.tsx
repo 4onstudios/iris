@@ -8,7 +8,7 @@ import ModelSelector from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Settings, Close, Folder } from "../components/icons";
+import { Send, AiAgent, Close, Folder } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -1912,6 +1912,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // ✅ Process user-selected files from context panel
         const filesWithContent = [];
+        const getSkippedContextReason = (file: AnyRecord): string | null => {
+          if (file.type === "folder") {
+            return "Folder entries are not read as text files";
+          }
+          if (file.type === "image") {
+            return "Image entries are not read as text files";
+          }
+          if (typeof file.path === "string" && file.path.startsWith("blob:")) {
+            return "Blob URL entries are not read as text files";
+          }
+          return null;
+        };
 
         if (
           workspaceRoot &&
@@ -1921,6 +1933,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           for (const file of filesInContext) {
             console.group(`📄 Processing: ${file.name}`);
+
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
+              console.log(`ℹ️ Skipping non-text entry in file context: ${skippedReason}`);
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                type: file.type,
+                content: null,
+                skippedReason,
+              });
+              console.groupEnd();
+              continue;
+            }
 
             // If file already has content, use it
             if (file.content != null) {
@@ -2036,6 +2062,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           );
 
           for (const file of filesInContext) {
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                type: file.type,
+                content: null,
+                skippedReason,
+              });
+              continue;
+            }
+
             if (file.content != null) {
               filesWithContent.push({
                 name: file.name,
@@ -2694,7 +2732,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     // Add a file by native path (Tauri/editor drag payloads)
     const addByNativePath = (filePath: string) => {
-      const name = filePath.split("/").pop() || filePath;
+      const name = filePath.split(/[\\/]/).pop() || filePath;
       const ext = name.split(".").pop()?.toLowerCase() ?? "";
       const isImage = IMAGE_EXTS.has(ext);
       handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
@@ -2708,20 +2746,56 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         .filter((line) => !line.startsWith("#"));
       if (lines.length === 0) return;
 
-      lines.forEach((line) => {
-        try {
-          if (line.startsWith("file://")) {
-            const filePath = decodeURIComponent(new URL(line).pathname);
-            if (filePath) addByNativePath(filePath);
-            return;
+      const normalizeDroppedPath = (line: string): string | null => {
+        if (line.startsWith("file://")) {
+          try {
+            const uri = new URL(line);
+            const host = uri.host;
+            let pathname = decodeURIComponent(uri.pathname || "");
+
+            // file:///C:/path -> C:/path
+            if (/^\/[A-Za-z]:\//.test(pathname)) {
+              pathname = pathname.slice(1);
+            }
+
+            // file://C:/path -> C:/path
+            if (host && /^[A-Za-z]$/.test(host) && pathname.startsWith("/")) {
+              pathname = `${host.toUpperCase()}:${pathname}`;
+            }
+
+            // file://server/share/path -> \\server\share\path
+            if (host && !/^[A-Za-z]$/.test(host)) {
+              return `\\\\${host}${pathname.replace(/\//g, "\\")}`;
+            }
+
+            return pathname || null;
+          } catch {
+            return null;
           }
-        } catch {
-          // Continue and attempt plain path parsing below.
         }
 
-        // Handle raw absolute paths that can show up in text/plain drags.
+        // Unix absolute path
         if (line.startsWith("/")) {
-          addByNativePath(line);
+          return line;
+        }
+
+        // Windows absolute paths: C:\path\file or C:/path/file
+        if (/^[A-Za-z]:[\\/]/.test(line)) {
+          return line;
+        }
+
+        // Windows UNC path: \\server\share\file
+        if (line.startsWith("\\\\")) {
+          return line;
+        }
+
+        return null;
+      };
+
+      lines.forEach((line) => {
+        const normalizedPath = normalizeDroppedPath(line);
+        if (normalizedPath) {
+          addByNativePath(normalizedPath);
         }
       });
     };
@@ -3183,21 +3257,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 />
               </div>
               <div className="chatbot-composer-toolbar-right">
-                <button
-                  className="chatbot-toolbar-icon-button chatbot-toolbar-tune-button"
-                  onClick={() => setSelectedModel(selectedModel)}
-                  type="button"
-                  title="Model settings"
-                  aria-label="Model settings"
-                >
-                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                    <line x1="2" y1="4" x2="14" y2="4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                    <line x1="5" y1="8" x2="14" y2="8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                    <line x1="8" y1="12" x2="14" y2="12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-                    <circle cx="3.5" cy="8" r="1.5" fill="currentColor"/>
-                    <circle cx="6.5" cy="12" r="1.5" fill="currentColor"/>
-                  </svg>
-                </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
                   onClick={isGenerating ? onStopGeneration : submit}
