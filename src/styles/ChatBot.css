@@ -610,6 +610,8 @@
     display: flex;
     align-items: center;
     position: relative;
+    width: 100%;
+    justify-content: space-between;
     gap: 10px;
     min-height: 32px;
     z-index: 2;
@@ -647,6 +649,14 @@
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
     flex: 0 0 auto;
+}
+
+.chatbot-toolbar-send-button {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    border-radius: 50%;
 }
 
 .chatbot-toolbar-icon-button:hover,
@@ -720,8 +730,8 @@
 }
 
 .chatbot-toolbar-send-button svg {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     stroke: currentColor;
     transition: transform 0.2s ease;
 }
