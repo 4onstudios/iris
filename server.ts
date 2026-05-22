@@ -6,7 +6,7 @@ import dotenv from "dotenv";
 import { promises as fs } from "fs";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import agentRouter from "./api/agent";
+import agentRouter, { requireDesktopAuth } from "./api/agent";
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
@@ -39,11 +39,15 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const port = Number(process.env.PORT || 8080);
-const app = express();
+export const app = express();
 const execFileAsync = promisify(execFile);
 const GIT_DIFF_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s+(.*))?$/;
 
 const toGitPath = (filePath: string) => filePath.split(path.sep).join("/");
+const isPathInsideRoot = (rootPath: string, candidatePath: string) => {
+  const relativePath = path.relative(rootPath, candidatePath);
+  return !!relativePath && !relativePath.startsWith("..") && !path.isAbsolute(relativePath);
+};
 
 const countTextLines = (content: string) => {
   if (!content) {
@@ -217,7 +221,7 @@ app.use(express.json());
 // API routes
 app.use("/api/agent", agentRouter);
 
-app.get("/api/git/file-diff", async (req: Request, res: Response) => {
+app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {
   const filePath = typeof req.query.path === "string" ? req.query.path : "";
 
   if (!filePath) {
@@ -240,12 +244,20 @@ app.get("/api/git/file-diff", async (req: Request, res: Response) => {
       return res.json({ hunks: [], tracked: false });
     }
 
-    const relativePath = path.relative(repoRoot, absolutePath);
-    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    const resolvedRepoRoot = path.resolve(repoRoot);
+    const relativePath = path.relative(resolvedRepoRoot, absolutePath);
+    if (!isPathInsideRoot(resolvedRepoRoot, absolutePath)) {
       return res.status(400).json({ error: "File path is outside the git repository" });
     }
 
     await fs.access(absolutePath);
+    const [realRepoRoot, realAbsolutePath] = await Promise.all([
+      fs.realpath(resolvedRepoRoot),
+      fs.realpath(absolutePath),
+    ]);
+    if (!isPathInsideRoot(realRepoRoot, realAbsolutePath)) {
+      return res.status(400).json({ error: "File path is outside the git repository" });
+    }
 
     const gitPath = toGitPath(relativePath);
     const { stdout: statusStdout } = await execFileAsync("git", [
@@ -264,7 +276,7 @@ app.get("/api/git/file-diff", async (req: Request, res: Response) => {
     const statusLine = statusStdout.split(/\r\n|\r|\n/).find(Boolean) || "";
     if (statusLine.startsWith("?? ")) {
       try {
-        const hunks = await buildUntrackedFileHunk(absolutePath, gitPath);
+        const hunks = await buildUntrackedFileHunk(realAbsolutePath, gitPath);
         return res.json({ hunks, tracked: false, repoRoot });
       } catch {
         return res.json({ hunks: [], tracked: false, repoRoot });
@@ -316,10 +328,12 @@ app.get("*", (_req: Request, res: Response) => {
   res.sendFile(index);
 });
 
-const server = app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
-  console.log(`Request timeout set to ${TIMEOUT_MS / 1000} seconds`);
-});
+if (process.env.NODE_ENV !== "test") {
+  const server = app.listen(port, () => {
+    console.log(`Server running on port ${port}`);
+    console.log(`Request timeout set to ${TIMEOUT_MS / 1000} seconds`);
+  });
 
-// Set timeout for all requests
-server.timeout = TIMEOUT_MS;
+  // Set timeout for all requests
+  server.timeout = TIMEOUT_MS;
+}

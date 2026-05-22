@@ -61,12 +61,12 @@ describe("fetchGitDiffHunks", () => {
       json: async () => ({ hunks }),
     });
 
-    const result = await fetchGitDiffHunks("/Users/uka.osim/iris/src/containers/CodeEditor.tsx");
+    const result = await fetchGitDiffHunks("/Users/me/iris/src/containers/CodeEditor.tsx");
 
     expect(mockInitDesktopConnection).toHaveBeenCalledTimes(1);
     expect(mockResolveApiUrl).toHaveBeenCalledWith("/api/git/file-diff");
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://127.0.0.1:8080/api/git/file-diff?path=%2FUsers%2Fuka.osim%2Firis%2Fsrc%2Fcontainers%2FCodeEditor.tsx",
+      "http://127.0.0.1:8080/api/git/file-diff?path=%2FUsers%2Fme%2Firis%2Fsrc%2Fcontainers%2FCodeEditor.tsx",
       {
         cache: "no-store",
         headers: { "X-Desktop-Token": "test-token" },
