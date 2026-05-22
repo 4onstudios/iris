@@ -7,6 +7,7 @@ type TabItem = {
   path: string;
   name?: string;
   isDiff?: boolean;
+  isDirty?: boolean;
 };
 
 type TabBarProps = {
@@ -69,13 +70,23 @@ const TabBar = ({
             <span className="tab-name">{tab.name}</span>
             {tab.isDiff && <span className="tab-badge">Changes</span>}
             <button
-              className="tab-close"
+              className={`tab-close ${tab.isDirty ? "dirty" : ""}`}
               onClick={(e) => {
                 e.stopPropagation();
                 onTabClose(tab.path);
               }}
+              title={tab.isDirty ? "Unsaved changes" : "Close"}
             >
-              <Exit width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+              {tab.isDirty ? (
+                <>
+                  <span className="tab-unsaved-dot" aria-hidden="true" />
+                  <span className="tab-close-icon" aria-hidden="true">
+                    <Exit width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  </span>
+                </>
+              ) : (
+                <Exit width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+              )}
             </button>
           </div>
         ))}

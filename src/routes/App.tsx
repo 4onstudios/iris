@@ -36,7 +36,7 @@ import {
 import {
   DEFAULT_LANGUAGE,
 } from "../library/constants";
-import { withRouter } from "../library/utilities";
+import { withRouter, updateDirtyByPathForContent } from "../library/utilities";
 import {
   createDiffSession,
   resolveDiffHunk,
@@ -218,6 +218,7 @@ const App = (props: any) => {
   const [openTabs, setOpenTabs] = useState<AppTab[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [fileContents, setFileContents] = useState<Record<string, string>>({});
+  const [dirtyByPath, setDirtyByPath] = useState<Record<string, boolean>>({});
   const [fileHandles, setFileHandles] = useState<Record<string, any>>({});
   const activeSplitDragCleanupRef = useRef<
     (() => void) | null
@@ -1527,6 +1528,14 @@ const App = (props: any) => {
       };
       fileContentsRef.current = newContents;
       setFileContents(newContents);
+      setDirtyByPath((prev) =>
+        updateDirtyByPathForContent(
+          prev,
+          rightPaneActiveTab,
+          newCode,
+          originalContentsRef.current,
+        ),
+      );
       // Sync to left pane editor if it shows the same file
       if (activeTabRef.current === rightPaneActiveTab) {
         setState((prev) => ({ ...prev, code: newCodeLines }));
@@ -2656,6 +2665,16 @@ const App = (props: any) => {
       ? path.replace("diff://", "")
       : path;
 
+    setDirtyByPath((prev) => {
+      if (!(actualFilePath in prev)) {
+        return prev;
+      }
+
+      const next = { ...prev };
+      delete next[actualFilePath];
+      return next;
+    });
+
     // Find the tab being closed
     const closingTab = openTabs.find((tab) => tab.path === path);
 
@@ -3562,6 +3581,14 @@ const App = (props: any) => {
     }
 
     trackCodeChange(currentPath, newContent);
+    setDirtyByPath((prev) =>
+      updateDirtyByPathForContent(
+        prev,
+        currentPath,
+        newContent,
+        originalContentsRef.current,
+      ),
+    );
 
     // Skip save if we're just switching tabs (not actual editing)
     if (isSwitchingTabRef.current) {
@@ -3677,6 +3704,15 @@ const App = (props: any) => {
           ...originalContentsRef.current,
           [currentFile.path]: newOriginal,
         };
+        setDirtyByPath((prev) => {
+          if (!prev[currentFile.path]) {
+            return prev;
+          }
+
+          const next = { ...prev };
+          delete next[currentFile.path];
+          return next;
+        });
         console.log("💾 Updated original content for:", currentFile.path);
         setCurrentDiffData(null); // Clear diff data
 
@@ -4098,7 +4134,10 @@ const App = (props: any) => {
                     }}
                   >
                     <TabBar
-                      openTabs={openTabs}
+                      openTabs={openTabs.map((tab) => ({
+                        ...tab,
+                        isDirty: !!dirtyByPath[tab.path],
+                      }))}
                       activeTab={activeTab}
                       onTabClick={switchTab}
                       onTabClose={closeTab}
@@ -4277,7 +4316,10 @@ const App = (props: any) => {
                       }}
                     >
                       <TabBar
-                        openTabs={rightPaneTabs}
+                        openTabs={rightPaneTabs.map((tab) => ({
+                          ...tab,
+                          isDirty: !!dirtyByPath[tab.path],
+                        }))}
                         activeTab={rightPaneActiveTab}
                         onTabClick={switchRightPaneTab}
                         onTabClose={closeRightPaneTab}

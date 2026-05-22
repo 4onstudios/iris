@@ -3,7 +3,30 @@ import type { Request, Response, NextFunction } from "express";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
+import { promises as fs } from "fs";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import agentRouter from "./api/agent";
+
+type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
+
+type GitDiffHunkPayload = {
+  id: string;
+  sessionVersion: number;
+  header: string;
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  linesAdded: number;
+  linesRemoved: number;
+  preview: string;
+  lines: Array<{ type: DiffSessionHunkLineType; content: string }>;
+  originalRangeStart: number;
+  originalRangeLines: number;
+  modifiedRangeStart: number;
+  modifiedRangeLines: number;
+};
 
 // Load environment variables
 dotenv.config();
@@ -17,6 +40,136 @@ const __dirname = path.dirname(__filename);
 
 const port = Number(process.env.PORT || 8080);
 const app = express();
+const execFileAsync = promisify(execFile);
+const GIT_DIFF_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s+(.*))?$/;
+
+const toGitPath = (filePath: string) => filePath.split(path.sep).join("/");
+
+const countTextLines = (content: string) => {
+  if (!content) {
+    return 0;
+  }
+
+  return content.split(/\r\n|\r|\n/).length;
+};
+
+const buildPreview = (content: string, fallback: string) => {
+  const trimmed = content.trim();
+  return trimmed || fallback;
+};
+
+const buildUntrackedFileHunk = async (
+  absolutePath: string,
+  relativePath: string,
+): Promise<GitDiffHunkPayload[]> => {
+  const fileContent = await fs.readFile(absolutePath, "utf8");
+  const lineCount = countTextLines(fileContent);
+
+  return [{
+    id: `${relativePath}:0:0:1`,
+    sessionVersion: 1,
+    header: "Untracked file",
+    oldStart: 0,
+    oldLines: 0,
+    newStart: 1,
+    newLines: lineCount,
+    linesAdded: lineCount,
+    linesRemoved: 0,
+    preview: "New file",
+    lines: fileContent.split(/\r\n|\r|\n/).map((line) => ({ type: "added" as const, content: line })),
+    originalRangeStart: 0,
+    originalRangeLines: 0,
+    modifiedRangeStart: 1,
+    modifiedRangeLines: lineCount,
+  }];
+};
+
+const parseGitDiffHunks = (diffText: string, relativePath: string): GitDiffHunkPayload[] => {
+  const hunks: GitDiffHunkPayload[] = [];
+  const lines = diffText.split(/\r\n|\r|\n/);
+  let currentHunk: GitDiffHunkPayload | null = null;
+
+  const finalizeCurrentHunk = () => {
+    if (!currentHunk) {
+      return;
+    }
+
+    if (!currentHunk.preview) {
+      currentHunk.preview = currentHunk.header || `Change near line ${currentHunk.newStart || currentHunk.oldStart || 1}`;
+    }
+
+    hunks.push(currentHunk);
+    currentHunk = null;
+  };
+
+  lines.forEach((line) => {
+    const headerMatch = line.match(GIT_DIFF_HUNK_HEADER);
+    if (headerMatch) {
+      finalizeCurrentHunk();
+
+      const oldStart = Number.parseInt(headerMatch[1] || "0", 10);
+      const oldLines = Number.parseInt(headerMatch[2] || "1", 10);
+      const newStart = Number.parseInt(headerMatch[3] || "0", 10);
+      const newLines = Number.parseInt(headerMatch[4] || "1", 10);
+      const headerText = headerMatch[5]?.trim() || "";
+
+      currentHunk = {
+        id: `${relativePath}:${hunks.length}:${oldStart}:${newStart}`,
+        sessionVersion: 1,
+        header: headerText,
+        oldStart,
+        oldLines,
+        newStart,
+        newLines,
+        linesAdded: 0,
+        linesRemoved: 0,
+        preview: "",
+        lines: [],
+        originalRangeStart: oldStart,
+        originalRangeLines: oldLines,
+        modifiedRangeStart: Math.max(1, newStart || oldStart || 1),
+        modifiedRangeLines: newLines,
+      };
+      return;
+    }
+
+    if (!currentHunk) {
+      return;
+    }
+
+    if (line.startsWith("+") && !line.startsWith("+++")) {
+      const content = line.slice(1);
+      currentHunk.lines.push({ type: "added", content });
+      currentHunk.linesAdded += 1;
+      if (!currentHunk.preview) {
+        currentHunk.preview = buildPreview(content, `Added near line ${currentHunk.newStart || 1}`);
+      }
+      return;
+    }
+
+    if (line.startsWith("-") && !line.startsWith("---")) {
+      const content = line.slice(1);
+      currentHunk.lines.push({ type: "removed", content });
+      currentHunk.linesRemoved += 1;
+      if (!currentHunk.preview) {
+        currentHunk.preview = buildPreview(content, `Removed near line ${currentHunk.oldStart || 1}`);
+      }
+      return;
+    }
+
+    if (line.startsWith(" ")) {
+      currentHunk.lines.push({ type: "context", content: line.slice(1) });
+      return;
+    }
+
+    if (line.startsWith("\\")) {
+      currentHunk.lines.push({ type: "meta", content: line });
+    }
+  });
+
+  finalizeCurrentHunk();
+  return hunks;
+};
 
 // Increase timeout for long-running agent operations (LSP, large codebases)
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -63,6 +216,85 @@ app.use(express.json());
 
 // API routes
 app.use("/api/agent", agentRouter);
+
+app.get("/api/git/file-diff", async (req: Request, res: Response) => {
+  const filePath = typeof req.query.path === "string" ? req.query.path : "";
+
+  if (!filePath) {
+    return res.status(400).json({ error: "Missing file path" });
+  }
+
+  try {
+    const absolutePath = path.resolve(filePath);
+    const fileDir = path.dirname(absolutePath);
+
+    const { stdout: repoRootStdout } = await execFileAsync("git", [
+      "-C",
+      fileDir,
+      "rev-parse",
+      "--show-toplevel",
+    ]);
+    const repoRoot = repoRootStdout.trim();
+
+    if (!repoRoot) {
+      return res.json({ hunks: [], tracked: false });
+    }
+
+    const relativePath = path.relative(repoRoot, absolutePath);
+    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+      return res.status(400).json({ error: "File path is outside the git repository" });
+    }
+
+    await fs.access(absolutePath);
+
+    const gitPath = toGitPath(relativePath);
+    const { stdout: statusStdout } = await execFileAsync("git", [
+      "-C",
+      repoRoot,
+      "status",
+      "--porcelain=v1",
+      "--untracked-files=all",
+      "--",
+      gitPath,
+    ], {
+      maxBuffer: 1024 * 1024,
+      encoding: "utf8",
+    });
+
+    const statusLine = statusStdout.split(/\r\n|\r|\n/).find(Boolean) || "";
+    if (statusLine.startsWith("?? ")) {
+      try {
+        const hunks = await buildUntrackedFileHunk(absolutePath, gitPath);
+        return res.json({ hunks, tracked: false, repoRoot });
+      } catch {
+        return res.json({ hunks: [], tracked: false, repoRoot });
+      }
+    }
+
+    const { stdout: diffStdout } = await execFileAsync("git", [
+      "-C",
+      repoRoot,
+      "diff",
+      "--no-ext-diff",
+      "--no-color",
+      "--unified=0",
+      "HEAD",
+      "--",
+      gitPath,
+    ], {
+      maxBuffer: 10 * 1024 * 1024,
+      encoding: "utf8",
+    });
+
+    return res.json({
+      hunks: parseGitDiffHunks(diffStdout, gitPath),
+      tracked: true,
+      repoRoot,
+    });
+  } catch {
+    return res.json({ hunks: [], tracked: false });
+  }
+});
 
 if (process.env.NODE_ENV === "production" && !process.env.TAURI_BUNDLED) {
   app.use((req: Request, res: Response, next: NextFunction) => {

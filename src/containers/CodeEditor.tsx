@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import MonacoEditor, { useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import type { DiffSessionHunk } from "../library/diffSession";
+import { type DiffSessionHunk } from "../library/diffSession";
 import {
   type EditorThemeId,
   EDITOR_THEMES,
@@ -19,6 +19,7 @@ import { eventBus, Events } from "../library/eventBus";
 import { editorZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { CheckMark } from "../components/icons";
+import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 
 type LanguageOption = {
   label: string;
@@ -33,6 +34,88 @@ type CurrentFile = {
   content?: string;
   name?: string;
   [key: string]: any;
+};
+
+export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
+  const filePath = file?.path;
+  if (!filePath || typeof filePath !== "string") {
+    return false;
+  }
+
+  if (
+    file?.isDiff ||
+    filePath.startsWith("diff://") ||
+    filePath.startsWith("blob:") ||
+    file?.type === "image" ||
+    file?.type === "video" ||
+    file?.type === "audio" ||
+    file?.type === "pdf"
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+export const getGitGutterChangeKind = (
+  hunk: Pick<DiffSessionHunk, "linesAdded" | "linesRemoved">,
+): "added" | "modified" | "deleted" => {
+  if (hunk.linesAdded === 0 && hunk.linesRemoved > 0) {
+    return "deleted";
+  }
+
+  if (hunk.linesRemoved > 0) {
+    return "modified";
+  }
+
+  return "added";
+};
+
+export const fetchGitDiffHunks = async (filePath: string): Promise<DiffSessionHunk[]> => {
+  await initDesktopConnection().catch(() => undefined);
+  const response = await fetch(`${resolveApiUrl("/api/git/file-diff")}?path=${encodeURIComponent(filePath)}`, {
+    cache: "no-store",
+    headers: agentHeaders(),
+  });
+
+  if (!response.ok) {
+    throw new Error(`git diff request failed: ${response.status}`);
+  }
+
+  const payload = await response.json();
+  return Array.isArray(payload?.hunks) ? payload.hunks : [];
+};
+
+export const areGitDiffHunksEqual = (
+  left: DiffSessionHunk[],
+  right: DiffSessionHunk[],
+): boolean => {
+  if (left === right) {
+    return true;
+  }
+
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  for (let index = 0; index < left.length; index += 1) {
+    const l = left[index];
+    const r = right[index];
+
+    if (
+      l.id !== r.id ||
+      l.newStart !== r.newStart ||
+      l.newLines !== r.newLines ||
+      l.oldStart !== r.oldStart ||
+      l.oldLines !== r.oldLines ||
+      l.modifiedRangeStart !== r.modifiedRangeStart ||
+      l.modifiedRangeLines !== r.modifiedRangeLines
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 };
 
 type CursorMovePayload = {
@@ -76,6 +159,7 @@ type CodeEditorProps = {
   // eslint-disable-next-line no-unused-vars
   onRevealPreviewContext?: (blockId: string, direction: RevealDirection) => void;
   editorZoom?: number;
+  onDirtyStateChange?: (filePath: string, isDirty: boolean) => void;
 };
 
 const SEARCH_HIGHLIGHT_DURATION =
@@ -290,6 +374,11 @@ const defineMonacoThemes = (monaco: Monaco) => {
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
         "editorGutter.background": theme.bg.secondary,
+        "editorGutter.addedBackground": theme.git.added,
+        "editorGutter.deletedBackground": theme.git.deleted,
+        "editorGutter.modifiedBackground": theme.git.modified,
+        "diffEditor.insertedLineBackground": theme.diff.addedBg,
+        "diffEditor.removedLineBackground": theme.diff.removedBg,
         "minimap.background": theme.bg.primary,
       },
     };
@@ -358,7 +447,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -381,6 +470,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [autoSave, setAutoSave] = useState(false);
   const [columnSelection, setColumnSelection] = useState(false);
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
+  const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
+  const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -412,6 +503,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const formatOnSaveRef = useRef(false);
   const autoSaveRef = useRef(false);
   const tabSizeDropdownRef = useRef<HTMLDivElement | null>(null);
+  const gitDiffsRef = useRef<DiffSessionHunk[]>([]);
+  const gitDiffPathRef = useRef<string | null>(null);
+
+  const currentCodeValue = Array.isArray(code) ? code.join("\n") : code || "";
+
+  const refreshGitTerminalDiffs = useCallback(() => {
+    setGitDiffRefreshVersion((version) => version + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!isGitDiffTrackableFile(currentFile)) {
+      return;
+    }
+
+    // Strict git-only refresh: keep querying git endpoint so markers appear
+    // once the desktop sidecar and repo state are fully ready.
+    const intervalId = window.setInterval(() => {
+      refreshGitTerminalDiffs();
+    }, 2000);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [
+    currentFile?.isDiff,
+    currentFile?.path,
+    currentFile?.type,
+    refreshGitTerminalDiffs,
+  ]);
 
   const clampDiffIndex = (index: number, nextDiffs = diffsRef.current || []): number => {
     if (!nextDiffs.length) return -1;
@@ -480,10 +600,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (!editor || !overlay || !model || !monacoNs) return;
 
     const lineDecorations: MonacoType.editor.IModelDeltaDecoration[] = [];
-    (diffsRef.current || []).forEach((hunk: DiffSessionHunk, index: number) => {
+    const displayedDiffs =
+      diffsRef.current.length > 0 ? diffsRef.current : gitDiffsRef.current;
+
+    displayedDiffs.forEach((hunk: DiffSessionHunk, index: number) => {
       const isActive = hunk.id === activeHunkId;
       const startLine = getDiffAnchorLine(hunk);
       const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
+      const changeKind = getGitGutterChangeKind(hunk);
       for (let offset = 0; offset < lineCount; offset += 1) {
         const lineNumber = Math.min(Math.max(1, startLine + offset), model.getLineCount());
         lineDecorations.push({
@@ -492,10 +616,22 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             isWholeLine: true,
             className: [
               "cm-inline-diff-line",
-              hunk.linesRemoved > 0 ? "cm-inline-diff-line-mixed" : "cm-inline-diff-line-added",
-              isActive ? "cm-inline-diff-line-active" : "",
+              changeKind === "added" ? "cm-inline-diff-line-added" : "cm-inline-diff-line-mixed",
+              diffsRef.current.length > 0 && isActive ? "cm-inline-diff-line-active" : "",
               offset === 0 ? "cm-inline-diff-line-start" : "",
-              index === (diffsRef.current || []).length - 1 && offset === lineCount - 1 ? "cm-inline-diff-line-end" : "",
+              index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-line-end" : "",
+            ].filter(Boolean).join(" "),
+            linesDecorationsClassName: [
+              "cm-inline-diff-gutter",
+              "dirty-diff-glyph",
+              changeKind === "deleted"
+                ? "dirty-diff-deleted primary"
+                : changeKind === "modified"
+                  ? "dirty-diff-modified primary"
+                  : "dirty-diff-added primary",
+              diffsRef.current.length > 0 && isActive ? "cm-inline-diff-gutter-active" : "",
+              offset === 0 ? "cm-inline-diff-gutter-start" : "",
+              index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-gutter-end" : "",
             ].filter(Boolean).join(" "),
           },
         });
@@ -629,6 +765,62 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => {
     diffsRef.current = diffs || [];
   }, [diffs]);
+
+  useEffect(() => {
+    const filePath = currentFile?.path;
+    if (!isGitDiffTrackableFile(currentFile) || !filePath || typeof filePath !== "string") {
+      gitDiffPathRef.current = null;
+      setGitTerminalDiffs([]);
+      return;
+    }
+
+    let isCancelled = false;
+
+    // Only clear when switching files; do not clear on each refresh tick.
+    if (gitDiffPathRef.current !== filePath) {
+      gitDiffPathRef.current = filePath;
+      setGitTerminalDiffs([]);
+    }
+
+    fetchGitDiffHunks(filePath)
+      .then((hunks) => {
+        if (isCancelled) {
+          return;
+        }
+
+        setGitTerminalDiffs((previous) =>
+          areGitDiffHunksEqual(previous, hunks) ? previous : hunks,
+        );
+      })
+      .catch(() => {
+        if (!isCancelled) {
+          setGitTerminalDiffs((previous) =>
+            previous.length === 0 ? previous : [],
+          );
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentFile?.isDiff, currentFile?.path, currentFile?.type, gitDiffRefreshVersion]);
+
+  useEffect(() => {
+    if (diffs.length > 0) {
+      gitDiffsRef.current = [];
+      updateDiffUI();
+      return;
+    }
+
+    if (gitTerminalDiffs.length > 0) {
+      gitDiffsRef.current = gitTerminalDiffs;
+      updateDiffUI();
+      return;
+    }
+
+    gitDiffsRef.current = [];
+    updateDiffUI();
+  }, [diffs.length, gitTerminalDiffs, updateDiffUI]);
 
   useEffect(() => {
     onResolveDiffRef.current = onResolveDiff;
@@ -816,6 +1008,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [diffs, currentDiffIndex, activeHunkId, updateDiffUI]);
 
   useEffect(() => {
+    const path = currentFile?.path;
+    if (!path || currentFile?.isDiff) {
+      return;
+    }
+
+    onDirtyStateChange?.(path, isModified);
+  }, [currentFile?.isDiff, currentFile?.path, isModified, onDirtyStateChange]);
+
+  useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
     const resizeObserver = new ResizeObserver(() => {
@@ -874,6 +1075,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         await onSaveFileRef.current();
         initialContentRef.current = editor.getValue();
         setIsModified(false);
+        refreshGitTerminalDiffs();
       } catch (_error) {
         setAlertMessage("Failed to save file.");
       } finally {
@@ -922,6 +1124,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               await onSaveFileRef.current();
               initialContentRef.current = editorRef.current?.getValue() ?? null;
               setIsModified(false);
+              refreshGitTerminalDiffs();
             } catch (_e) { /* silent fail for auto-save */ } finally {
               setIsSaving(false);
             }
@@ -978,6 +1181,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     fontFamily: "Menlo, Monaco, Courier New, monospace",
     fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
     lineNumbers: "on",
+    lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
     scrollBeyondLastLine: true,
     renderLineHighlight: "all",

@@ -1,0 +1,97 @@
+/**
+ * @jest-environment jsdom
+ */
+
+jest.mock("@monaco-editor/react", () => ({
+  __esModule: true,
+  default: () => null,
+  useMonaco: () => null,
+}));
+jest.mock("monaco-editor", () => ({}));
+jest.mock("../src/components/icons", () => ({
+  CheckMark: "CheckMark",
+}));
+jest.mock("../src/library/editorTheme", () => ({
+  EDITOR_THEMES: [],
+  resolveEditorTheme: () => "iris-dark",
+  getStoredEditorTheme: () => "iris-dark",
+  normalizeEditorTheme: (t: string) => t,
+}));
+jest.mock("../src/contexts/ThemeContext", () => ({
+  useTheme: () => ({ mode: "dark" }),
+}));
+jest.mock("../src/library/eventBus", () => ({
+  eventBus: { subscribe: jest.fn(() => jest.fn()), emit: jest.fn() },
+  Events: {},
+}));
+jest.mock("../src/components/Alert", () => () => null);
+jest.mock("../src/containers/RateLimitMessage", () => () => null);
+
+const mockInitDesktopConnection = jest.fn(async () => undefined);
+const mockAgentHeaders = jest.fn(() => ({ "X-Desktop-Token": "test-token" }));
+const mockResolveApiUrl = jest.fn((path: string) => `http://127.0.0.1:8080${path}`);
+
+jest.mock("../src/library/agentApi", () => ({
+  initDesktopConnection: (...args: unknown[]) => mockInitDesktopConnection(...args),
+  agentHeaders: (...args: unknown[]) => mockAgentHeaders(...args),
+  resolveApiUrl: (...args: unknown[]) => mockResolveApiUrl(...args),
+}));
+
+Object.defineProperty(window, "getComputedStyle", {
+  value: () => ({ getPropertyValue: () => "" }),
+});
+
+import { fetchGitDiffHunks } from "../src/containers/CodeEditor";
+
+describe("fetchGitDiffHunks", () => {
+  const fetchMock = jest.fn();
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    mockInitDesktopConnection.mockClear();
+    mockAgentHeaders.mockClear();
+    mockResolveApiUrl.mockClear();
+    (global as any).fetch = fetchMock;
+  });
+
+  it("calls git diff endpoint with no-store cache and desktop headers", async () => {
+    const hunks = [{ id: "h1", linesAdded: 1, linesRemoved: 0 } as any];
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ hunks }),
+    });
+
+    const result = await fetchGitDiffHunks("/Users/uka.osim/iris/src/containers/CodeEditor.tsx");
+
+    expect(mockInitDesktopConnection).toHaveBeenCalledTimes(1);
+    expect(mockResolveApiUrl).toHaveBeenCalledWith("/api/git/file-diff");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8080/api/git/file-diff?path=%2FUsers%2Fuka.osim%2Firis%2Fsrc%2Fcontainers%2FCodeEditor.tsx",
+      {
+        cache: "no-store",
+        headers: { "X-Desktop-Token": "test-token" },
+      },
+    );
+    expect(result).toEqual(hunks);
+  });
+
+  it("returns empty array when hunks is not an array", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ hunks: null }),
+    });
+
+    const result = await fetchGitDiffHunks("/tmp/file.ts");
+    expect(result).toEqual([]);
+  });
+
+  it("throws on non-ok response", async () => {
+    fetchMock.mockResolvedValue({
+      ok: false,
+      status: 500,
+      json: async () => ({}),
+    });
+
+    await expect(fetchGitDiffHunks("/tmp/file.ts")).rejects.toThrow("git diff request failed: 500");
+  });
+});
