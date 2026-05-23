@@ -40,4 +40,35 @@ describe("updateDirtyByPathForContent", () => {
 
     expect(next["/repo/file.ts"]).toBeUndefined();
   });
+
+  it("clears dirty when baseline is updated to the current content", () => {
+    const filePath = "/repo/file.ts";
+    const content = "accepted content";
+
+    const next = updateDirtyByPathForContent(
+      { [filePath]: true },
+      filePath,
+      content,
+      {
+        [filePath]: { content },
+      },
+    );
+
+    expect(next[filePath]).toBeUndefined();
+  });
+
+  it("keeps dirty when baseline update still differs from current content", () => {
+    const filePath = "/repo/file.ts";
+
+    const next = updateDirtyByPathForContent(
+      { [filePath]: true },
+      filePath,
+      "current content",
+      {
+        [filePath]: { content: "different baseline" },
+      },
+    );
+
+    expect(next[filePath]).toBe(true);
+  });
 });

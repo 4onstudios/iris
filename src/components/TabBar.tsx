@@ -75,6 +75,7 @@ const TabBar = ({
                 e.stopPropagation();
                 onTabClose(tab.path);
               }}
+              aria-label={`${tab.isDirty ? "Close tab. Tab has unsaved changes" : "Close tab"}${tab.name ? `: ${tab.name}` : ""}`}
               title={tab.isDirty ? "Unsaved changes" : "Close"}
             >
               {tab.isDirty ? (

@@ -142,18 +142,59 @@ const stopServer = async (child: ChildProcess): Promise<void> => {
   }
 
   await new Promise<void>((resolve, reject) => {
-    child.once("exit", () => resolve());
-    child.kill("SIGTERM");
+    let settled = false;
+    let killTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    let forceKillTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    setTimeout(() => {
-      if (child.exitCode === null) {
-        child.kill("SIGKILL");
+    const cleanup = () => {
+      child.off("exit", onExit);
+      if (killTimeoutId) {
+        clearTimeout(killTimeoutId);
       }
-      if (child.exitCode === null) {
-        reject(new Error("Failed to stop test server process"));
+      if (forceKillTimeoutId) {
+        clearTimeout(forceKillTimeoutId);
+      }
+    };
+
+    const finishResolve = () => {
+      if (settled) {
         return;
       }
+      settled = true;
+      cleanup();
       resolve();
+    };
+
+    const finishReject = (error: Error) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      reject(error);
+    };
+
+    const onExit = () => {
+      finishResolve();
+    };
+
+    child.on("exit", onExit);
+    child.kill("SIGTERM");
+
+    killTimeoutId = setTimeout(() => {
+      if (child.exitCode !== null) {
+        finishResolve();
+        return;
+      }
+
+      child.kill("SIGKILL");
+
+      // Wait for the actual exit event after SIGKILL before failing.
+      forceKillTimeoutId = setTimeout(() => {
+        if (child.exitCode === null) {
+          finishReject(new Error("Failed to stop test server process"));
+        }
+      }, 1000);
     }, 2000);
   });
 };

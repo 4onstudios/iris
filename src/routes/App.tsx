@@ -2665,16 +2665,6 @@ const App = (props: any) => {
       ? path.replace("diff://", "")
       : path;
 
-    setDirtyByPath((prev) => {
-      if (!(actualFilePath in prev)) {
-        return prev;
-      }
-
-      const next = { ...prev };
-      delete next[actualFilePath];
-      return next;
-    });
-
     // Find the tab being closed
     const closingTab = openTabs.find((tab) => tab.path === path);
 
@@ -2701,10 +2691,25 @@ const App = (props: any) => {
           ...prev,
           [actualFilePath]: newOriginal,
         }));
-        originalContentsRef.current = {
+        const nextOriginalContents = {
           ...originalContentsRef.current,
           [actualFilePath]: newOriginal,
         };
+        originalContentsRef.current = nextOriginalContents;
+
+        // Keep dirty state source-of-truth aligned to content vs baseline.
+        const currentContent =
+          typeof fileContentsRef.current[actualFilePath] === "string"
+            ? fileContentsRef.current[actualFilePath]
+            : modifiedContent;
+        setDirtyByPath((prev) =>
+          updateDirtyByPathForContent(
+            prev,
+            actualFilePath,
+            currentContent,
+            nextOriginalContents,
+          ),
+        );
       }
 
       setDiffTabs((prev) => {

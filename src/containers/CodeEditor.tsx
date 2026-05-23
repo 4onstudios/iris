@@ -506,14 +506,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const gitDiffsRef = useRef<DiffSessionHunk[]>([]);
   const gitDiffPathRef = useRef<string | null>(null);
 
-  const currentCodeValue = Array.isArray(code) ? code.join("\n") : code || "";
-
   const refreshGitTerminalDiffs = useCallback(() => {
     setGitDiffRefreshVersion((version) => version + 1);
   }, []);
 
   useEffect(() => {
-    if (!isGitDiffTrackableFile(currentFile)) {
+    if (!isGitDiffTrackableFile(currentFile) || diffs.length > 0) {
       return;
     }
 
@@ -530,6 +528,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.isDiff,
     currentFile?.path,
     currentFile?.type,
+    diffs.length,
     refreshGitTerminalDiffs,
   ]);
 
@@ -768,7 +767,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     const filePath = currentFile?.path;
-    if (!isGitDiffTrackableFile(currentFile) || !filePath || typeof filePath !== "string") {
+    if (
+      diffs.length > 0 ||
+      !isGitDiffTrackableFile(currentFile) ||
+      !filePath ||
+      typeof filePath !== "string"
+    ) {
       gitDiffPathRef.current = null;
       setGitTerminalDiffs([]);
       return;
@@ -803,7 +807,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return () => {
       isCancelled = true;
     };
-  }, [currentFile?.isDiff, currentFile?.path, currentFile?.type, gitDiffRefreshVersion]);
+  }, [currentFile?.isDiff, currentFile?.path, currentFile?.type, diffs.length, gitDiffRefreshVersion]);
 
   useEffect(() => {
     if (diffs.length > 0) {
