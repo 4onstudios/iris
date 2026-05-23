@@ -52,3 +52,42 @@ export const useInterval = (callback, delay) => {
 
   return intervalRef;
 };
+
+export const updateDirtyByPathForContent = (
+  prevDirtyByPath: Record<string, boolean>,
+  filePath: string,
+  content: string,
+  originalContentsByPath: Record<string, any>,
+): Record<string, boolean> => {
+  if (!filePath) {
+    return prevDirtyByPath;
+  }
+
+  const originalEntry = originalContentsByPath[filePath];
+  const originalContent =
+    originalEntry && typeof originalEntry.content === "string"
+      ? originalEntry.content
+      : null;
+
+  // No baseline means we cannot classify the file as unsaved yet.
+  const isDirty = originalContent !== null && content !== originalContent;
+
+  if (isDirty) {
+    if (prevDirtyByPath[filePath]) {
+      return prevDirtyByPath;
+    }
+
+    return {
+      ...prevDirtyByPath,
+      [filePath]: true,
+    };
+  }
+
+  if (!prevDirtyByPath[filePath]) {
+    return prevDirtyByPath;
+  }
+
+  const nextDirtyByPath = { ...prevDirtyByPath };
+  delete nextDirtyByPath[filePath];
+  return nextDirtyByPath;
+};

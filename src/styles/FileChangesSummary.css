@@ -93,15 +93,15 @@
 }
 
 .file-changes-actions .action-btn.keep {
-  background-color: var(--vscode-button-background, var(--color-accent-blue, #0078d4));
-  color: var(--vscode-button-foreground, #ffffff);
+  background-color: var(--iris-button-background, var(--color-accent-blue, #0078d4));
+  color: var(--iris-button-foreground, #ffffff);
   border-color: transparent;
   font-weight: 500;
   padding: 0 8px;
 }
 
 .file-changes-actions .action-btn.keep:hover {
-  background-color: var(--vscode-button-hoverBackground, var(--color-accent-blue-hover, #006cc1));
+  background-color: var(--iris-button-hoverBackground, var(--color-accent-blue-hover, #006cc1));
   border-color: transparent;
 }
 
@@ -111,7 +111,7 @@
 }
 
 .file-changes-actions .action-btn.undo:hover {
-  background-color: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+  background-color: var(--iris-button-hoverBackground, var(--color-bg-hover));
   color: var(--color-text-primary);
 }
 
@@ -123,7 +123,7 @@
 }
 
 .file-changes-actions .action-btn.icon-btn:hover {
-  background-color: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+  background-color: var(--iris-button-hoverBackground, var(--color-bg-hover));
   color: var(--color-text-primary);
 }
 

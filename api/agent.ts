@@ -1019,7 +1019,7 @@ function isLoopback(req: Request): boolean {
  * This gates the mutable /keys endpoint so arbitrary web pages or local
  * processes cannot change API keys on behalf of the user.
  */
-function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
+export function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
   const token = process.env.IRIS_DESKTOP_TOKEN;
 
   if (!process.env.TAURI_BUNDLED || !token) {
