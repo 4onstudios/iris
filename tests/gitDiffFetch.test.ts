@@ -32,16 +32,16 @@ const mockAgentHeaders = jest.fn(() => ({ "X-Desktop-Token": "test-token" }));
 const mockResolveApiUrl = jest.fn((path: string) => `http://127.0.0.1:8080${path}`);
 
 jest.mock("../src/library/agentApi", () => ({
-  initDesktopConnection: (...args: unknown[]) => mockInitDesktopConnection(...args),
-  agentHeaders: (...args: unknown[]) => mockAgentHeaders(...args),
-  resolveApiUrl: (...args: unknown[]) => mockResolveApiUrl(...args),
+  initDesktopConnection: () => mockInitDesktopConnection(),
+  agentHeaders: () => mockAgentHeaders(),
+  resolveApiUrl: (path: string) => mockResolveApiUrl(path),
 }));
 
 Object.defineProperty(window, "getComputedStyle", {
   value: () => ({ getPropertyValue: () => "" }),
 });
 
-import { fetchGitDiffHunks } from "../src/containers/CodeEditor";
+import { fetchGitDiffHunks, getGitDiffPollIntervalMs } from "../src/containers/CodeEditor";
 
 describe("fetchGitDiffHunks", () => {
   const fetchMock = jest.fn();
@@ -93,5 +93,20 @@ describe("fetchGitDiffHunks", () => {
     });
 
     await expect(fetchGitDiffHunks("/tmp/file.ts")).rejects.toThrow("git diff request failed: 500");
+  });
+});
+
+describe("getGitDiffPollIntervalMs", () => {
+  it("returns base interval at level 0 and clamps invalid low levels", () => {
+    expect(getGitDiffPollIntervalMs(0)).toBe(2000);
+    expect(getGitDiffPollIntervalMs(-3)).toBe(2000);
+  });
+
+  it("doubles interval as backoff grows and caps at max", () => {
+    expect(getGitDiffPollIntervalMs(1)).toBe(4000);
+    expect(getGitDiffPollIntervalMs(2)).toBe(8000);
+    expect(getGitDiffPollIntervalMs(3)).toBe(16000);
+    expect(getGitDiffPollIntervalMs(4)).toBe(30000);
+    expect(getGitDiffPollIntervalMs(99)).toBe(30000);
   });
 });

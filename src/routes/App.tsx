@@ -3683,6 +3683,10 @@ const App = (props: any) => {
           ...prev,
           [currentFile.path]: content,
         }));
+        fileContentsRef.current = {
+          ...fileContentsRef.current,
+          [currentFile.path]: content,
+        };
 
         // Update the editor state to match saved content
         setState((prevState) => ({

@@ -86,6 +86,18 @@ export const fetchGitDiffHunks = async (filePath: string): Promise<DiffSessionHu
   return Array.isArray(payload?.hunks) ? payload.hunks : [];
 };
 
+const GIT_DIFF_POLL_BASE_INTERVAL_MS = 2000;
+const GIT_DIFF_POLL_MAX_INTERVAL_MS = 30000;
+const GIT_DIFF_POLL_MAX_BACKOFF_LEVEL = 4;
+
+export const getGitDiffPollIntervalMs = (backoffLevel: number): number => {
+  const normalizedLevel = Math.max(0, Math.min(backoffLevel, GIT_DIFF_POLL_MAX_BACKOFF_LEVEL));
+  return Math.min(
+    GIT_DIFF_POLL_BASE_INTERVAL_MS * (2 ** normalizedLevel),
+    GIT_DIFF_POLL_MAX_INTERVAL_MS,
+  );
+};
+
 export const areGitDiffHunksEqual = (
   left: DiffSessionHunk[],
   right: DiffSessionHunk[],
@@ -472,6 +484,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
   const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
+  const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -515,11 +528,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       return;
     }
 
-    // Strict git-only refresh: keep querying git endpoint so markers appear
-    // once the desktop sidecar and repo state are fully ready.
+    const intervalMs = getGitDiffPollIntervalMs(gitDiffPollBackoffLevel);
+
+    // Back off polling when the file repeatedly reports no git diffs to avoid
+    // unnecessary steady-state git endpoint load while keeping periodic refreshes.
     const intervalId = window.setInterval(() => {
       refreshGitTerminalDiffs();
-    }, 2000);
+    }, intervalMs);
 
     return () => {
       window.clearInterval(intervalId);
@@ -529,6 +544,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.path,
     currentFile?.type,
     diffs.length,
+    gitDiffPollBackoffLevel,
     refreshGitTerminalDiffs,
   ]);
 
@@ -775,6 +791,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     ) {
       gitDiffPathRef.current = null;
       setGitTerminalDiffs([]);
+      setGitDiffPollBackoffLevel(0);
       return;
     }
 
@@ -784,6 +801,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (gitDiffPathRef.current !== filePath) {
       gitDiffPathRef.current = filePath;
       setGitTerminalDiffs([]);
+      setGitDiffPollBackoffLevel(0);
     }
 
     fetchGitDiffHunks(filePath)
@@ -791,6 +809,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         if (isCancelled) {
           return;
         }
+
+        setGitDiffPollBackoffLevel((previousLevel) => {
+          if (hunks.length > 0) {
+            return previousLevel === 0 ? previousLevel : 0;
+          }
+
+          return previousLevel >= GIT_DIFF_POLL_MAX_BACKOFF_LEVEL
+            ? previousLevel
+            : previousLevel + 1;
+        });
 
         setGitTerminalDiffs((previous) =>
           areGitDiffHunksEqual(previous, hunks) ? previous : hunks,
