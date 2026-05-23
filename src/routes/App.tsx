@@ -3691,7 +3691,6 @@ const App = (props: any) => {
         }));
 
         console.log("✅ File saved:", result.path);
-        alert("✅ File saved successfully!");
 
         // Update original content after successful save
         const newOriginal = {
