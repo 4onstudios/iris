@@ -28,7 +28,7 @@ jest.mock("../src/components/Alert", () => () => null);
 jest.mock("../src/containers/RateLimitMessage", () => () => null);
 
 const mockInitDesktopConnection = jest.fn(async () => undefined);
-const mockAgentHeaders = jest.fn(() => ({ "X-Desktop-Token": "test-token" }));
+const mockAgentHeaders: jest.Mock<Record<string, string>, []> = jest.fn(() => ({ "X-Desktop-Token": "test-token" }));
 const mockResolveApiUrl = jest.fn((path: string) => `http://127.0.0.1:8080${path}`);
 
 jest.mock("../src/library/agentApi", () => ({
@@ -93,6 +93,16 @@ describe("fetchGitDiffHunks", () => {
     });
 
     await expect(fetchGitDiffHunks("/tmp/file.ts")).rejects.toThrow("git diff request failed: 500");
+  });
+
+  it("short-circuits when desktop token is unavailable", async () => {
+    mockAgentHeaders.mockReturnValue({} as Record<string, string>);
+
+    const result = await fetchGitDiffHunks("/tmp/file.ts");
+
+    expect(mockInitDesktopConnection).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result).toEqual([]);
   });
 });
 

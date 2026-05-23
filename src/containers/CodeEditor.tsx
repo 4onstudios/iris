@@ -73,9 +73,14 @@ export const getGitGutterChangeKind = (
 
 export const fetchGitDiffHunks = async (filePath: string): Promise<DiffSessionHunk[]> => {
   await initDesktopConnection().catch(() => undefined);
+  const desktopHeaders = agentHeaders();
+  if (!desktopHeaders["X-Desktop-Token"]) {
+    return [];
+  }
+
   const response = await fetch(`${resolveApiUrl("/api/git/file-diff")}?path=${encodeURIComponent(filePath)}`, {
     cache: "no-store",
-    headers: agentHeaders(),
+    headers: desktopHeaders,
   });
 
   if (!response.ok) {

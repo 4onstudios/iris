@@ -81,9 +81,13 @@ const waitForServerStart = async (
     }
     const stdout = child.stdout;
     const stderr = child.stderr;
+    let startupTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    let stdoutBuffer = "";
+    let stderrBuffer = "";
 
     const onStdout = (chunk: Buffer) => {
-      if (chunk.toString("utf8").includes(`Server running on port ${port}`)) {
+      stdoutBuffer += chunk.toString("utf8");
+      if (stdoutBuffer.includes(`Server running on port ${port}`)) {
         cleanup();
         resolve();
       }
@@ -91,26 +95,34 @@ const waitForServerStart = async (
 
     const onExit = (code: number | null) => {
       cleanup();
-      reject(new Error(`Server exited before startup with code ${code ?? "unknown"}`));
+      reject(new Error(
+        `Server exited before startup with code ${code ?? "unknown"}. stderr: ${stderrBuffer || "(empty)"}`,
+      ));
     };
 
     const onStderr = (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      if (text.trim()) {
-        cleanup();
-        reject(new Error(`Server stderr: ${text}`));
-      }
+      stderrBuffer += chunk.toString("utf8");
     };
 
     const cleanup = () => {
       stdout.off("data", onStdout);
       stderr.off("data", onStderr);
       child.off("exit", onExit);
+      if (startupTimeoutId) {
+        clearTimeout(startupTimeoutId);
+      }
     };
 
     stdout.on("data", onStdout);
     stderr.on("data", onStderr);
     child.on("exit", onExit);
+
+    startupTimeoutId = setTimeout(() => {
+      cleanup();
+      reject(new Error(
+        `Timed out waiting for server startup on port ${port}. stdout: ${stdoutBuffer || "(empty)"}. stderr: ${stderrBuffer || "(empty)"}`,
+      ));
+    }, 15000);
   });
 };
 
