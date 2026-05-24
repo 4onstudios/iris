@@ -18,7 +18,7 @@ import { fileSystem } from "../library/tauri";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
-import "xterm/css/xterm.css";
+import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
 
@@ -155,6 +155,19 @@ const TerminalPanel = forwardRef<any, any>(
   const fitAddonRef = useRef<FitAddon | null>(null);
   const { logs } = useObservability();
 
+  // Guard fit() calls to prevent ResizeObserver loops when the terminal
+  // container is detached or has zero dimensions (e.g. during workspace switch).
+  const safeFit = useCallback(() => {
+    try {
+      const container = terminalRef.current;
+      if (!fitAddonRef.current || !container || !container.isConnected) return;
+      if (container.clientWidth === 0 || container.clientHeight === 0) return;
+      fitAddonRef.current.fit();
+    } catch (_) {
+      /* terminal may already be disposed */
+    }
+  }, []);
+
   const applyTerminalTypography = useCallback(() => {
     if (!xtermRef.current) {
       return;
@@ -162,8 +175,65 @@ const TerminalPanel = forwardRef<any, any>(
 
     xtermRef.current.options.fontFamily = getTerminalFontFamily();
     xtermRef.current.options.fontSize = getTerminalFontSize(uiZoom);
-    fitAddonRef.current?.fit();
-  }, [uiZoom]);
+    safeFit();
+  }, [uiZoom, safeFit]);
+
+  const addOutput = useCallback((content, type = "output") => {
+    setHistory((prev) => [
+      ...prev,
+      {
+        id: Date.now() + Math.random(),
+        content,
+        type,
+        timestamp: new Date(),
+      },
+    ]);
+  }, []);
+
+  const validateAndSetPath = useCallback(
+    async (path: string) => {
+      // Basic type validation
+      if (typeof path !== "string" || path.trim().length === 0) {
+        console.error("❌ Invalid working directory path:", path);
+        setWorkspaceError("Invalid workspace directory path");
+        addOutput("Error: Invalid workspace directory", "error");
+        return false;
+      }
+
+      // Check if path is absolute using Tauri's cross-platform path API
+      // Handles Unix paths (/path), Windows drive letters (C:\path), and UNC paths (\\server\share)
+      const pathIsAbsolute = await isAbsolute(path);
+      if (!pathIsAbsolute) {
+        console.error("❌ Working directory must be an absolute path:", path);
+        setWorkspaceError("Working directory must be an absolute path");
+        addOutput("Error: Working directory must be an absolute path", "error");
+        return false;
+      }
+
+      // Verify directory exists using Tauri fs API
+      try {
+        const exists = await fileSystem.exists(path);
+        if (!exists) {
+          console.error("❌ Working directory does not exist:", path);
+          setWorkspaceError(`Directory not found: ${path}`);
+          addOutput(`Error: Directory not found: ${path}`, "error");
+          return false;
+        }
+      } catch (err) {
+        // If we can't check existence, log warning but proceed
+        // The backend will do final validation
+        console.warn("⚠️ Could not verify directory existence:", err);
+      }
+
+      // All validations passed
+      setWorkingDir(path);
+      workingDirRef.current = path;
+      setCurrentDir(path);
+      setWorkspaceError(null);
+      return true;
+    },
+    [addOutput],
+  );
 
   // Dismiss security warning helper
   const dismissSecurityWarning = useCallback(() => {
@@ -303,18 +373,6 @@ const TerminalPanel = forwardRef<any, any>(
       }
     };
   }, [securityWarningDismissed, useRealTerminal, isOpen]);
-
-  const addOutput = useCallback((content, type = "output") => {
-    setHistory((prev) => [
-      ...prev,
-      {
-        id: Date.now() + Math.random(),
-        content,
-        type,
-        timestamp: new Date(),
-      },
-    ]);
-  }, []);
 
   // Initialize terminal with Tauri backend - memoized to prevent closure issues
   const initializeTerminal = useCallback(
@@ -560,58 +618,17 @@ const TerminalPanel = forwardRef<any, any>(
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
-    const validateAndSetPath = async (path: string) => {
-      // Basic type validation
-      if (typeof path !== "string" || path.trim().length === 0) {
-        console.error("❌ Invalid working directory path:", path);
-        setWorkspaceError("Invalid workspace directory path");
-        addOutput("Error: Invalid workspace directory", "error");
-        return;
-      }
-
-      // Check if path is absolute using Tauri's cross-platform path API
-      // Handles Unix paths (/path), Windows drive letters (C:\path), and UNC paths (\\server\share)
-      const pathIsAbsolute = await isAbsolute(path);
-      if (!pathIsAbsolute) {
-        console.error("❌ Working directory must be an absolute path:", path);
-        setWorkspaceError("Working directory must be an absolute path");
-        addOutput("Error: Working directory must be an absolute path", "error");
-        return;
-      }
-
-      // Verify directory exists using Tauri fs API
-      try {
-        const exists = await fileSystem.exists(path);
-        if (!exists) {
-          console.error("❌ Working directory does not exist:", path);
-          setWorkspaceError(`Directory not found: ${path}`);
-          addOutput(`Error: Directory not found: ${path}`, "error");
-          return;
-        }
-      } catch (err) {
-        // If we can't check existence, log warning but proceed
-        // The backend will do final validation
-        console.warn("⚠️ Could not verify directory existence:", err);
-      }
-
-      // All validations passed
-      setWorkingDir(path);
-      workingDirRef.current = path;
-      setCurrentDir(path);
-      setWorkspaceError(null);
-    };
-
     const path = localStorage.getItem("tauriDirectoryPath");
     console.log("📂 Terminal workingDir from localStorage:", path);
     if (path) {
-      validateAndSetPath(path);
+      void validateAndSetPath(path);
     } else {
       console.warn("⚠️ No workspace directory set");
       setWorkspaceError(
         "No workspace directory selected. Please open a folder to use the terminal.",
       );
     }
-  }, [isOpen, addOutput]);
+  }, [isOpen, validateAndSetPath]);
 
   // Initialize xterm.js when using real terminal
   useEffect(() => {
@@ -632,57 +649,56 @@ const TerminalPanel = forwardRef<any, any>(
 
     if (existingSession) {
       // Check if terminal is already attached to current container
-      if (existingSession.currentContainer === terminalRef.current) {
+      if (existingSession.currentContainer === terminalRef.current && existingSession.term) {
         // Terminal already attached to this container - just reuse it
         const { term, fitAddon } = existingSession;
 
-        fitAddon.fit();
         xtermRef.current = term;
         fitAddonRef.current = fitAddon;
+        safeFit();
         setConnected(true);
         return;
       }
 
-      // Different container - dispose old terminal and create new one
-      // This prevents xterm.js internal state issues with reattachment
       const { term, onDataDisposable, terminalId } = existingSession;
 
-      // Pause backend output before disposing frontend listener
-      // This ensures no events are lost during reconnection
-      if (terminalId) {
-        invoke("pause_terminal_output", { terminalId }).catch((err) => {
-          console.warn("Failed to pause terminal output:", err);
+      // If the session has a live xterm instance on a different container,
+      // dispose it and prepare to reconnect to the same backend PTY.
+      if (term) {
+        // Pause backend output before disposing frontend listener
+        if (terminalId) {
+          invoke("pause_terminal_output", { terminalId }).catch((err) => {
+            console.warn("Failed to pause terminal output:", err);
+          });
+        }
+
+        const pendingUnlisten = existingSession.unlisten;
+
+        if (onDataDisposable) onDataDisposable.dispose();
+        term.dispose();
+
+        console.log(
+          "🔄 Creating new xterm instance for existing backend session",
+        );
+
+        terminalSessions.set(sessionKey, {
+          ...existingSession,
+          term: null,
+          fitAddon: null,
+          currentContainer: null,
+          onDataDisposable: null,
+          unlisten: null,
+          reuseTerminalId: terminalId,
+          pendingUnlisten: pendingUnlisten,
         });
+      } else if (terminalId) {
+        // Session exists but xterm was already disposed (e.g. from cleanup).
+        // Mark the backend terminal for reconnection so we don't create a
+        // duplicate PTY.
+        existingSession.reuseTerminalId = terminalId;
       }
-
-      // IMPORTANT: Keep the old event listener alive until the new one is attached
-      // This prevents losing events during the reconnection window
-      // The unlisten function will be stored in pendingUnlisten and cleaned up
-      // after the new listener is registered in initializeTerminal
-      const pendingUnlisten = existingSession.unlisten;
-
-      // Clean up old terminal instance (but NOT the event listener yet)
-      if (onDataDisposable) onDataDisposable.dispose();
-      term.dispose();
-
-      // Keep the backend terminal session alive by not calling close_terminal
-      // We'll create a new xterm instance and reconnect to the existing backend session
-      console.log(
-        "🔄 Creating new xterm instance for existing backend session",
-      );
-
-      // Clear the session so we create a new frontend terminal below
-      // but preserve the terminalId to reconnect and pendingUnlisten for cleanup
-      terminalSessions.set(sessionKey, {
-        ...existingSession,
-        term: null,
-        fitAddon: null,
-        currentContainer: null,
-        onDataDisposable: null,
-        unlisten: null,
-        reuseTerminalId: terminalId, // Mark for reuse
-        pendingUnlisten: pendingUnlisten, // Keep old listener until new one is ready
-      });
+      // If term is null and no terminalId, session is stale — fall through
+      // to create a completely new terminal below.
     }
 
     // Prevent race condition - check if creation is in progress
@@ -725,7 +741,23 @@ const TerminalPanel = forwardRef<any, any>(
 
     // Open terminal
     term.open(terminalRef.current);
-    fitAddon.fit();
+
+    // Defer the initial fit to the next animation frame so the browser has
+    // completed layout and the container has non-zero dimensions.
+    // Without this, safeFit() bails because clientHeight is still 0,
+    // which leaves the PTY at 0 cols/rows and the shell prompt never renders.
+    requestAnimationFrame(() => {
+      safeFit();
+      // After fit, tell the backend about the real dimensions
+      const currentSession = terminalSessions.get(sessionKey);
+      if (currentSession?.terminalId && term.cols > 0 && term.rows > 0) {
+        invoke("resize_terminal", {
+          terminalId: currentSession.terminalId,
+          rows: term.rows,
+          cols: term.cols,
+        }).catch(console.error);
+      }
+    });
 
     // Initialize Tauri terminal with timeout protection
     let initTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -751,6 +783,8 @@ const TerminalPanel = forwardRef<any, any>(
         // Check if component is still mounted before updating state
         if (!isMounted) {
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
+          // Still release the creation lock so next open isn't blocked
+          terminalCreationLocks.delete(sessionKey);
           return;
         }
 
@@ -759,6 +793,19 @@ const TerminalPanel = forwardRef<any, any>(
         if (session) {
           session.terminalId = id;
           console.log("✅ Session updated with terminalId:", id);
+
+          // Now that the backend session exists, fit the terminal and
+          // send the real dimensions so the shell prompt renders correctly.
+          requestAnimationFrame(() => {
+            safeFit();
+            if (id && term.cols > 0 && term.rows > 0) {
+              invoke("resize_terminal", {
+                terminalId: id,
+                rows: term.rows,
+                cols: term.cols,
+              }).catch(console.error);
+            }
+          });
         } else {
           console.error("❌ No session found for key:", sessionKey);
         }
@@ -772,6 +819,8 @@ const TerminalPanel = forwardRef<any, any>(
         // Check if component is still mounted before updating state
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
+          // Still release the creation lock so next open isn't blocked
+          terminalCreationLocks.delete(sessionKey);
           return;
         }
 
@@ -816,11 +865,12 @@ const TerminalPanel = forwardRef<any, any>(
         return result;
       });
 
-    // Handle resize
+    // Handle resize — use safeFit to avoid ResizeObserver loops
+    // when the terminal container is detached during workspace switches.
     const handleResize = () => {
-      fitAddon.fit();
+      safeFit();
       const session = terminalSessions.get(sessionKey);
-      if (session && session.terminalId) {
+      if (session && session.terminalId && terminalRef.current?.isConnected) {
         invoke("resize_terminal", {
           terminalId: session.terminalId,
           rows: term.rows,
@@ -831,62 +881,106 @@ const TerminalPanel = forwardRef<any, any>(
 
     window.addEventListener("resize", handleResize);
 
-    // Cleanup
+    // Use a ResizeObserver on the container so that when the terminal
+    // transitions from 0-height to visible (workspace switch, panel expand),
+    // we fit xterm and notify the PTY of the real dimensions.
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && terminalRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        handleResize();
+      });
+      resizeObserver.observe(terminalRef.current);
+    }
+
+    // Cleanup — runs when isOpen, workingDir, etc. change or component unmounts.
     return () => {
       // Mark component as unmounted to prevent async operations from updating state
       isMounted = false;
 
       window.removeEventListener("resize", handleResize);
-      // Keep terminal alive but mark container as detached
+      if (resizeObserver) {
+        resizeObserver.disconnect();
+        resizeObserver = null;
+      }
+      // Release the creation lock so the next init isn't blocked.
+      terminalCreationLocks.delete(sessionKey);
+
       const session = terminalSessions.get(sessionKey);
-      if (session) {
+      if (!session) return;
+
+      if (isOpen) {
+        // Effect re-running while panel is still open (e.g. workingDir changed).
+        // Fully tear down the old backend session so the new effect iteration
+        // starts fresh for the new workspace directory.
+        cleanupTerminalSession(sessionKey).catch((err) =>
+          console.error("Cleanup error during workspace change:", err),
+        );
+      } else {
+        // Panel is closing — keep the backend session alive for fast reopen,
+        // but mark the container as detached.
         session.currentContainer = null;
-        // Don't dispose handlers on unmount - keep them for reuse
       }
     };
     // Note: addOutput and initializeTerminal are memoized with useCallback and stable
-  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal]);
+  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal, safeFit]);
 
   // Update working dir when workspace changes
   useEffect(() => {
-    const handleStorageChange = () => {
-      const path = localStorage.getItem("tauriDirectoryPath");
+    const handleWorkspaceChange = async (event?: Event) => {
+      const customPath =
+        event && "detail" in event
+          ? (event as CustomEvent<{ path?: string }>).detail?.path
+          : undefined;
+      const path =
+        typeof customPath === "string" && customPath.trim().length > 0
+          ? customPath
+          : localStorage.getItem("tauriDirectoryPath");
+
+      if (!path) {
+        console.warn("⚠️ Workspace changed but no path is available");
+        setWorkspaceError(
+          "No workspace directory selected. Please open a folder to use the terminal.",
+        );
+        return;
+      }
+
       // Use ref for guaranteed fresh value (avoids stale closure)
       const currentWorkingDir = workingDirRef.current;
-      if (path && path !== currentWorkingDir) {
+
+      if (path !== currentWorkingDir) {
         console.log("🔄 Workspace changed to:", path);
 
-        // Capture old working directory from ref (guaranteed fresh)
-        const oldWorkingDir = currentWorkingDir;
-
-        // Close terminal panel when workspace changes (only if currently open)
-        if (isOpen) {
-          onClose();
+        // Validate and set the new workspace path. This updates workingDir
+        // state which triggers the init effect. The init effect handles
+        // cleanup of the old session (via its own cleanup function) and
+        // creation of the new one — keeping both in a single synchronous
+        // React effect avoids the async race that caused the terminal to
+        // crash on workspace switches.
+        const didSetPath = await validateAndSetPath(path);
+        if (!didSetPath) {
+          return;
         }
-
-        setWorkingDir(path);
-        workingDirRef.current = path;
-        setCurrentDir(path);
-
-        // Clear old terminal session using captured old value
-        const oldSessionKey = oldWorkingDir || "default";
-        cleanupTerminalSession(oldSessionKey).catch((err) =>
-          console.error("Cleanup error during workspace change:", err),
-        );
       }
+    };
+
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key && event.key !== "tauriDirectoryPath") {
+        return;
+      }
+      void handleWorkspaceChange(event);
     };
 
     // Listen for cross-tab storage changes
     window.addEventListener("storage", handleStorageChange);
 
     // Listen for same-tab workspace changes via custom event (efficient, immediate response)
-    window.addEventListener("workspaceChanged", handleStorageChange);
+    window.addEventListener("workspaceChanged", handleWorkspaceChange);
 
     return () => {
       window.removeEventListener("storage", handleStorageChange);
-      window.removeEventListener("workspaceChanged", handleStorageChange);
+      window.removeEventListener("workspaceChanged", handleWorkspaceChange);
     };
-  }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
+  }, [cleanupTerminalSession, validateAndSetPath]);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
