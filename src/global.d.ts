@@ -4,10 +4,8 @@ declare module "*.css" {
   export default value;
 }
 
-declare module "xterm/css/xterm.css" {
-  const value: string;
-  export default value;
-}
+declare module "xterm/css/xterm.css" {}
+declare module "../styles/Xterm.css" {}
 declare module "*.png" {
   const value: string;
   export default value;

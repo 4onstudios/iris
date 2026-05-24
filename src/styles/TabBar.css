@@ -138,6 +138,37 @@
   background-color: var(--color-bg-hover);
 }
 
+.tab-close.dirty {
+  opacity: 1;
+  color: var(--color-git-modified, var(--color-accent, #0078d4));
+}
+
+.tab-close.dirty .tab-unsaved-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: currentColor;
+  display: inline-block;
+}
+
+.tab-close.dirty .tab-close-icon {
+  display: none;
+}
+
+.tab-close.dirty:hover .tab-unsaved-dot,
+.tab.active .tab-close.dirty:hover .tab-unsaved-dot,
+.tab-close.dirty:focus-visible .tab-unsaved-dot {
+  display: none;
+}
+
+.tab-close.dirty:hover .tab-close-icon,
+.tab.active .tab-close.dirty:hover .tab-close-icon,
+.tab-close.dirty:focus-visible .tab-close-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Diff tab styling */
 .tab.diff-tab {
   background-color: var(--color-diff-addedBg);

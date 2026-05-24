@@ -1654,6 +1654,9 @@ export const getCSSVariables = (mode: string = DEFAULT_THEME_MODE) => {
     --color-git-added: ${theme.git.added};
     --color-git-modified: ${theme.git.modified};
     --color-git-deleted: ${theme.git.deleted};
+    --iris-editorGutter-addedBackground: ${theme.git.added};
+    --iris-editorGutter-modifiedBackground: ${theme.git.modified};
+    --iris-editorGutter-deletedBackground: ${theme.git.deleted};
     
     /* UI Elements */
     --color-border: ${theme.border};

@@ -318,11 +318,11 @@
 }
 
 .chatbot-edit-session-stat.added {
-    color: var(--vscode-chat-linesAddedForeground, var(--color-git-added, #3fb950));
+    color: var(--iris-chat-linesAddedForeground, var(--color-git-added, #3fb950));
 }
 
 .chatbot-edit-session-stat.removed {
-    color: var(--vscode-chat-linesRemovedForeground, var(--color-git-deleted, #f85149));
+    color: var(--iris-chat-linesRemovedForeground, var(--color-git-deleted, #f85149));
 }
 
 .chatbot-edit-session-actions {
@@ -348,27 +348,27 @@
     white-space: nowrap;
     transition: background 0.1s, color 0.1s, border-color 0.1s;
     background: transparent;
-    color: var(--vscode-button-secondaryForeground, var(--color-text-secondary));
+    color: var(--iris-button-secondaryForeground, var(--color-text-secondary));
 }
 
 .chatbot-edit-session-button:hover {
-    background: var(--vscode-toolbar-hoverBackground, var(--color-bg-hover));
+    background: var(--iris-toolbar-hoverBackground, var(--color-bg-hover));
     border-color: transparent;
-    color: var(--vscode-button-secondaryForeground, var(--color-text-primary));
+    color: var(--iris-button-secondaryForeground, var(--color-text-primary));
 }
 
 .chatbot-edit-session-button.keep {
-    background: var(--vscode-button-background, var(--color-button-primary));
+    background: var(--iris-button-background, var(--color-button-primary));
     border-color: transparent;
-    color: var(--vscode-button-foreground, #ffffff);
+    color: var(--iris-button-foreground, #ffffff);
     font-weight: 500;
     padding: 0 8px;
 }
 
 .chatbot-edit-session-button.keep:hover {
-    background: var(--vscode-button-hoverBackground, var(--color-button-primary-hover));
+    background: var(--iris-button-hoverBackground, var(--color-button-primary-hover));
     border-color: transparent;
-    color: var(--vscode-button-foreground, #ffffff);
+    color: var(--iris-button-foreground, #ffffff);
 }
 
 .chatbot-edit-session-button.undo {
@@ -376,7 +376,7 @@
 }
 
 .chatbot-edit-session-button.undo:hover {
-    background: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+    background: var(--iris-button-hoverBackground, var(--color-bg-hover));
     color: var(--color-text-primary);
 }
 
@@ -388,7 +388,7 @@
 }
 
 .chatbot-edit-session-button.icon:hover {
-    background: var(--vscode-button-hoverBackground, var(--color-bg-hover));
+    background: var(--iris-button-hoverBackground, var(--color-bg-hover));
     color: var(--color-text-primary);
 }
 
@@ -426,7 +426,7 @@
 }
 
 .chatbot-edit-session-file-item:hover {
-    background: var(--vscode-list-hoverBackground, var(--color-bg-hover));
+    background: var(--iris-list-hoverBackground, var(--color-bg-hover));
     color: var(--color-text-primary);
 }
 
@@ -459,7 +459,7 @@
 }
 
 .chatbot-edit-session-file-undo:hover {
-    background: var(--vscode-button-secondaryHoverBackground, var(--color-bg-hover));
+    background: var(--iris-button-secondaryHoverBackground, var(--color-bg-hover));
     color: var(--color-text-primary);
 }
 
@@ -610,6 +610,8 @@
     display: flex;
     align-items: center;
     position: relative;
+    width: 100%;
+    justify-content: space-between;
     gap: 10px;
     min-height: 32px;
     z-index: 2;
@@ -647,6 +649,14 @@
     cursor: pointer;
     transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
     flex: 0 0 auto;
+}
+
+.chatbot-toolbar-send-button {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    padding: 0;
+    border-radius: 50%;
 }
 
 .chatbot-toolbar-icon-button:hover,
@@ -720,8 +730,8 @@
 }
 
 .chatbot-toolbar-send-button svg {
-    width: 18px;
-    height: 18px;
+    width: 16px;
+    height: 16px;
     stroke: currentColor;
     transition: transform 0.2s ease;
 }
