@@ -92,7 +92,6 @@ import {
   unregisterWindowWorkspace,
   loadWindowState,
   saveWindowState,
-  clearWindowState,
 } from "../library/desktopWorkspace";
 import { ICON_SIZE } from "../library/iconSizes";
 
