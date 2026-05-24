@@ -16,6 +16,7 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
+import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
@@ -1886,11 +1887,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         console.log("Workspacerootpath", workspaceRootPath);
 
         if (isTauri()) {
-          const savedPath = localStorage.getItem("tauriDirectoryPath");
+          const savedPath = getDesktopWorkspacePath();
           if (savedPath) {
             workspaceRootPath = savedPath;
             console.log(
-              "🖥️ Using Tauri workspace path from localStorage:",
+              "🖥️ Using Tauri workspace path from desktop workspace state:",
               savedPath,
             );
           }

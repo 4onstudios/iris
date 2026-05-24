@@ -9,6 +9,9 @@ import { act } from "react-dom/test-utils";
 const mockLoadDirectoryHandle = jest.fn();
 const mockUpdateWorkspace = jest.fn();
 const mockEventBusSubscribe = jest.fn(() => jest.fn());
+const mockIsTauri = jest.fn(() => false);
+const mockDialogOpen = jest.fn();
+const mockOpenDesktopWorkspaceWindow = jest.fn();
 
 jest.mock("../src/styles/FileExplorer.css", () => ({}), { virtual: true });
 
@@ -34,7 +37,7 @@ jest.mock("../src/contexts/WorkspaceContext", () => ({
 }));
 
 jest.mock("../src/library/tauri", () => ({
-  isTauri: () => false,
+  isTauri: (...args: unknown[]) => mockIsTauri(...args),
   tauriPath: {
     homeDir: jest.fn(async () => "/Users/test"),
   },
@@ -42,8 +45,16 @@ jest.mock("../src/library/tauri", () => ({
     readDir: jest.fn(),
   },
   dialog: {
-    open: jest.fn(),
+    open: (...args: unknown[]) => mockDialogOpen(...args),
   },
+}));
+
+jest.mock("../src/library/desktopWorkspace", () => ({
+  getDesktopWorkspacePath: jest.fn(() => null),
+  setDesktopWorkspacePath: jest.fn(),
+  clearDesktopWorkspacePath: jest.fn(),
+  openDesktopWorkspaceWindow: (...args: unknown[]) =>
+    mockOpenDesktopWorkspaceWindow(...args),
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -116,6 +127,9 @@ describe("FileExplorer refresh bootstrap", () => {
     document.body.appendChild(container);
 
     jest.clearAllMocks();
+    mockIsTauri.mockReturnValue(false);
+    mockDialogOpen.mockReset();
+    mockOpenDesktopWorkspaceWindow.mockReset();
     localStorage.clear();
 
     mockLoadDirectoryHandle.mockResolvedValue(null);
@@ -172,5 +186,48 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(persistedHandle.queryPermission).toHaveBeenCalledWith({ mode: "readwrite" });
     expect(mockUpdateWorkspace).toHaveBeenCalledWith("/workspace/project", "project");
     expect(container.textContent).toContain("hello.ts");
+  });
+
+  it("opens a new desktop window when a native folder is selected", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/Users/test/project");
+    mockOpenDesktopWorkspaceWindow.mockResolvedValue(true);
+    const closeAllTabs = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs,
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    expect(openFolderButton).toBeTruthy();
+
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    expect(mockDialogOpen).toHaveBeenCalledWith({
+      directory: true,
+      multiple: false,
+      title: "Select Folder",
+    });
+    expect(mockOpenDesktopWorkspaceWindow).toHaveBeenCalledWith(
+      "/Users/test/project",
+    );
+    expect(closeAllTabs).not.toHaveBeenCalled();
   });
 });

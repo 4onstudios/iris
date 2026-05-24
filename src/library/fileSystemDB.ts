@@ -182,9 +182,12 @@ export const loadAllFileHandles = async (): Promise<
 };
 
 // Save open tabs to localStorage (without handles)
+// For desktop: uses per-window keys if windowId is provided
+// For web: uses global keys (windowId ignored)
 export const saveOpenTabs = (
   tabs: Array<{ name: string; path: string; type: string; isDiff?: boolean }>,
-  activeTab: string | null
+  activeTab: string | null,
+  windowId?: string
 ) => {
   // Strip handles before saving
   const tabsToSave = tabs.map((tab) => ({
@@ -194,23 +197,37 @@ export const saveOpenTabs = (
     isDiff: tab.isDiff || false, // Preserve diff tab indicator
   }));
 
-  localStorage.setItem("openTabs", JSON.stringify(tabsToSave));
-  localStorage.setItem("activeTab", activeTab);
+  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+
+  localStorage.setItem(tabsKey, JSON.stringify(tabsToSave));
+  localStorage.setItem(activeKey, activeTab);
 };
 
 // Load open tabs from localStorage
-export const loadOpenTabs = (): OpenTabsState => {
-  const tabs = localStorage.getItem("openTabs");
-  const activeTab = localStorage.getItem("activeTab");
+// For desktop: loads per-window keys if windowId is provided
+// For web: loads global keys (windowId ignored)
+export const loadOpenTabs = (windowId?: string): OpenTabsState => {
+  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+
+  const tabs = localStorage.getItem(tabsKey);
+  const activeTab = localStorage.getItem(activeKey);
   return {
     openTabs: tabs ? (JSON.parse(tabs) as PersistedTab[]) : [],
     activeTab: activeTab || null,
   };
 };
 
-export const clearOpenTabsState = () => {
-  localStorage.removeItem("openTabs");
-  localStorage.removeItem("activeTab");
+// Clear open tabs state
+// For desktop: clears per-window keys if windowId is provided
+// For web: clears global keys (windowId ignored)
+export const clearOpenTabsState = (windowId?: string) => {
+  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+
+  localStorage.removeItem(tabsKey);
+  localStorage.removeItem(activeKey);
 };
 
 // Clear only file handles (keep directory)

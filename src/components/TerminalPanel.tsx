@@ -15,6 +15,7 @@ import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { fileSystem, isTauri } from "../library/tauri";
+import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
@@ -711,8 +712,8 @@ const TerminalPanel = forwardRef(
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
-    const path = localStorage.getItem("tauriDirectoryPath");
-    console.log("📂 Terminal workingDir from localStorage:", path);
+    const path = getDesktopWorkspacePath();
+    console.log("📂 Terminal workingDir from desktop workspace state:", path);
     if (path) {
       workspacePathRequestIdRef.current += 1;
       void validateAndSetPath(path, workspacePathRequestIdRef.current);
@@ -1037,7 +1038,7 @@ const TerminalPanel = forwardRef(
           ? normalizeWorkspacePath(customEvent.detail.path)
           : null;
       const persistedPath = normalizeWorkspacePath(
-        localStorage.getItem("tauriDirectoryPath") || "",
+        getDesktopWorkspacePath() || "",
       );
       const path =
         eventPath && isLikelyAbsolutePath(eventPath)
@@ -1078,21 +1079,10 @@ const TerminalPanel = forwardRef(
       })();
     };
 
-    const handleStorageChange = (event: StorageEvent) => {
-      if (event.key && event.key !== "tauriDirectoryPath") {
-        return;
-      }
-      handleWorkspaceChange(event);
-    };
-
-    // Listen for cross-tab storage changes
-    window.addEventListener("storage", handleStorageChange);
-
     // Listen for same-tab workspace changes via custom event (efficient, immediate response)
     window.addEventListener("workspaceChanged", handleWorkspaceChange);
 
     return () => {
-      window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("workspaceChanged", handleWorkspaceChange);
     };
   }, [cleanupTerminalSession, validateAndSetPath]);
