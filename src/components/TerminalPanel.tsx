@@ -127,8 +127,11 @@ const isTerminalInitTimeoutError = (error: unknown) => {
   return message.includes("Terminal initialization timed out");
 };
 
-const TerminalPanel = forwardRef<any, any>(
-  ({ isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }, ref) => {
+const TerminalPanel = forwardRef(
+  (
+    { isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }: any,
+    ref: any,
+  ) => {
   const { mode: themeMode } = useTheme();
   const [history, setHistory] = useState<{ id: number; content: string; type: string; timestamp: Date }[]>([]);
   const [currentInput, setCurrentInput] = useState("");
@@ -926,48 +929,42 @@ const TerminalPanel = forwardRef<any, any>(
 
   // Update working dir when workspace changes
   useEffect(() => {
-    const handleWorkspaceChange = async (event?: Event) => {
-      const customPath =
-        event && "detail" in event
-          ? (event as CustomEvent<{ path?: string }>).detail?.path
-          : undefined;
+    const handleWorkspaceChange = (event?: Event) => {
+      const customEvent = event as CustomEvent<{ path?: string }> | undefined;
       const path =
-        typeof customPath === "string" && customPath.trim().length > 0
-          ? customPath
-          : localStorage.getItem("tauriDirectoryPath");
+        customEvent?.detail?.path || localStorage.getItem("tauriDirectoryPath");
+      const currentWorkingDir = workingDirRef.current;
 
-      if (!path) {
-        console.warn("⚠️ Workspace changed but no path is available");
-        setWorkspaceError(
-          "No workspace directory selected. Please open a folder to use the terminal.",
-        );
+      if (!path || path === currentWorkingDir) {
         return;
       }
 
-      // Use ref for guaranteed fresh value (avoids stale closure)
-      const currentWorkingDir = workingDirRef.current;
+      console.log("🔄 Workspace changed to:", path);
+      const oldWorkingDir = currentWorkingDir;
 
-      if (path !== currentWorkingDir) {
-        console.log("🔄 Workspace changed to:", path);
-
-        // Validate and set the new workspace path. This updates workingDir
-        // state which triggers the init effect. The init effect handles
-        // cleanup of the old session (via its own cleanup function) and
-        // creation of the new one — keeping both in a single synchronous
-        // React effect avoids the async race that caused the terminal to
-        // crash on workspace switches.
-        const didSetPath = await validateAndSetPath(path);
-        if (!didSetPath) {
+      void (async () => {
+        const isValidPath = await validateAndSetPath(path);
+        if (!isValidPath) {
           return;
         }
-      }
+
+        const oldSessionKey = oldWorkingDir || "default";
+        const newSessionKey = workingDirRef.current || "default";
+        if (oldSessionKey === newSessionKey) {
+          return;
+        }
+
+        cleanupTerminalSession(oldSessionKey).catch((err) =>
+          console.error("Cleanup error during workspace change:", err),
+        );
+      })();
     };
 
     const handleStorageChange = (event: StorageEvent) => {
       if (event.key && event.key !== "tauriDirectoryPath") {
         return;
       }
-      void handleWorkspaceChange(event);
+      handleWorkspaceChange(event);
     };
 
     // Listen for cross-tab storage changes
