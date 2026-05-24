@@ -6,7 +6,7 @@ jest.mock("xterm", () => ({
   Terminal: jest.fn(),
 }));
 
-jest.mock("xterm/css/xterm.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/Xterm.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/TerminalPanel.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/TerminalSecurity.css", () => ({}), { virtual: true });
 
