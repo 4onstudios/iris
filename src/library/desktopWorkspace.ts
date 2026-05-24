@@ -91,8 +91,8 @@ export const consumeFreshDesktopWorkspaceLaunch = (): boolean => {
 
 /**
  * Open a workspace in a desktop window.
- * If the workspace is already open in another window, focuses that window instead.
- * Otherwise, creates a new window.
+ * Checks whether the workspace appears to already be open in another window,
+ * then continues with opening a desktop window for the workspace.
  */
 export const openDesktopWorkspaceWindow = async (
   workspacePath: string,
