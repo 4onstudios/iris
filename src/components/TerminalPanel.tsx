@@ -849,8 +849,10 @@ const TerminalPanel = forwardRef<any, any>(
 
   // Update working dir when workspace changes
   useEffect(() => {
-    const handleStorageChange = () => {
-      const path = localStorage.getItem("tauriDirectoryPath");
+    const handleStorageChange = (event?: Event) => {
+      const customEvent = event as CustomEvent<{ path?: string }> | undefined;
+      const nextPathFromEvent = customEvent?.detail?.path;
+      const path = nextPathFromEvent || localStorage.getItem("tauriDirectoryPath");
       // Use ref for guaranteed fresh value (avoids stale closure)
       const currentWorkingDir = workingDirRef.current;
       if (path && path !== currentWorkingDir) {
@@ -858,11 +860,6 @@ const TerminalPanel = forwardRef<any, any>(
 
         // Capture old working directory from ref (guaranteed fresh)
         const oldWorkingDir = currentWorkingDir;
-
-        // Close terminal panel when workspace changes (only if currently open)
-        if (isOpen) {
-          onClose();
-        }
 
         setWorkingDir(path);
         workingDirRef.current = path;
@@ -886,7 +883,7 @@ const TerminalPanel = forwardRef<any, any>(
       window.removeEventListener("storage", handleStorageChange);
       window.removeEventListener("workspaceChanged", handleStorageChange);
     };
-  }, [workingDir, useRealTerminal, onClose, isOpen, cleanupTerminalSession]);
+  }, [cleanupTerminalSession]);
 
   // Simulated terminal functions (fallback)
   useEffect(() => {
