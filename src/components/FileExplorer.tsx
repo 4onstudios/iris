@@ -838,18 +838,56 @@ const FileExplorer = () => {
   };
 
   const refreshCurrentFolder = async () => {
-    if (!fileStructure) {
+    console.log("🔄 Refreshing current folder...");
+
+    if (isTauriApp) {
+      const targetPath = directoryPath || localStorage.getItem("tauriDirectoryPath");
+
+      if (!targetPath) {
+        alert("No folder is currently open");
+        return;
+      }
+
+      if (!(await ensureTauriWorkspaceSelectionAllowed(targetPath))) {
+        return;
+      }
+
+      await loadTauriFolder(targetPath);
+      return;
+    }
+
+    let targetHandle = directoryHandle;
+
+    if (!targetHandle) {
+      const persistedHandle = await loadDirectoryHandle();
+      if (persistedHandle) {
+        targetHandle = persistedHandle;
+        setDirectoryHandle(persistedHandle);
+      }
+    }
+
+    if (!targetHandle) {
       alert("No folder is currently open");
       return;
     }
 
-    console.log("🔄 Refreshing current folder...");
+    if (typeof targetHandle.queryPermission === "function") {
+      let permission = await targetHandle.queryPermission({ mode: "readwrite" });
 
-    if (isTauriApp && directoryPath) {
-      await loadTauriFolder(directoryPath);
-    } else if (directoryHandle) {
-      await loadFolderFromHandle(directoryHandle);
+      if (
+        permission !== "granted" &&
+        typeof targetHandle.requestPermission === "function"
+      ) {
+        permission = await targetHandle.requestPermission({ mode: "readwrite" });
+      }
+
+      if (permission !== "granted") {
+        alert("Folder access is not granted. Please open the folder again.");
+        return;
+      }
     }
+
+    await loadFolderFromHandle(targetHandle);
   };
 
   useEffect(() => {
@@ -1319,16 +1357,14 @@ const FileExplorer = () => {
         <span className="file-explorer-title">EXPLORER</span>
 
         <div className="file-explorer-buttons">
-          {fileStructure && (
-            <button
-              className="refresh-btn"
-              onClick={refreshCurrentFolder}
-              title="Refresh folder"
-              disabled={isLoading}
-            >
-              <Refresh width={ICON_SIZE.control} height={ICON_SIZE.control} />
-            </button>
-          )}
+          <button
+            className="refresh-btn"
+            onClick={refreshCurrentFolder}
+            title="Refresh folder"
+            disabled={isLoading}
+          >
+            <Refresh width={ICON_SIZE.control} height={ICON_SIZE.control} />
+          </button>
           <button
             className="open-folder-btn"
             onClick={() => {

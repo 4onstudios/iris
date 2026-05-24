@@ -14,7 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
-import { fileSystem } from "../library/tauri";
+import { fileSystem, isTauri } from "../library/tauri";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
@@ -106,6 +106,51 @@ const getTerminalFontFamily = () => {
 const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
 const TERMINAL_INIT_TIMEOUT_MS = 90000;
 
+const normalizeWorkspacePath = (path: string): string => {
+  let normalized = path.trim();
+
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith("'") && normalized.endsWith("'"))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+
+  if (normalized.startsWith("file://")) {
+    try {
+      const fileUrl = new URL(normalized);
+      normalized = decodeURIComponent(fileUrl.pathname);
+    } catch (error) {
+      console.warn("⚠️ Failed to parse file URL workspace path:", error);
+    }
+  }
+
+  return normalized;
+};
+
+const isLikelyAbsolutePath = (path: string): boolean => {
+  if (!path) {
+    return false;
+  }
+
+  // Unix absolute path
+  if (path.startsWith("/")) {
+    return true;
+  }
+
+  // Windows drive letter absolute path, e.g. C:\\repo
+  if (/^[A-Za-z]:[\\/]/.test(path)) {
+    return true;
+  }
+
+  // UNC path, e.g. \\\\server\\share
+  if (path.startsWith("\\\\")) {
+    return true;
+  }
+
+  return false;
+};
+
 const getTerminalFontSizeBasePx = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
   const rawValue = rootStyles
@@ -143,6 +188,7 @@ const TerminalPanel = forwardRef(
   const [workingDir, setWorkingDir] = useState<string | null>(null);
   const workingDirRef = useRef<string | null>(workingDir);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const workspacePathRequestIdRef = useRef(0);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
       return (
@@ -150,6 +196,9 @@ const TerminalPanel = forwardRef(
       );
     },
   );
+
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -194,9 +243,19 @@ const TerminalPanel = forwardRef(
   }, []);
 
   const validateAndSetPath = useCallback(
-    async (path: string) => {
+    async (path: string, requestId?: number) => {
+      const isStaleRequest = () =>
+        typeof requestId === "number" &&
+        requestId !== workspacePathRequestIdRef.current;
+
+      if (isStaleRequest()) {
+        return false;
+      }
+
+      const normalizedPath = normalizeWorkspacePath(path);
+
       // Basic type validation
-      if (typeof path !== "string" || path.trim().length === 0) {
+      if (typeof normalizedPath !== "string" || normalizedPath.length === 0) {
         console.error("❌ Invalid working directory path:", path);
         setWorkspaceError("Invalid workspace directory path");
         addOutput("Error: Invalid workspace directory", "error");
@@ -205,21 +264,43 @@ const TerminalPanel = forwardRef(
 
       // Check if path is absolute using Tauri's cross-platform path API
       // Handles Unix paths (/path), Windows drive letters (C:\path), and UNC paths (\\server\share)
-      const pathIsAbsolute = await isAbsolute(path);
+      let pathIsAbsolute = false;
+      try {
+        pathIsAbsolute = await isAbsolute(normalizedPath);
+      } catch (err) {
+        console.warn(
+          "⚠️ Could not verify absolute path via Tauri API, using fallback heuristic:",
+          err,
+        );
+        pathIsAbsolute = isLikelyAbsolutePath(normalizedPath);
+      }
+
       if (!pathIsAbsolute) {
-        console.error("❌ Working directory must be an absolute path:", path);
+        console.error(
+          "❌ Working directory must be an absolute path:",
+          normalizedPath,
+        );
         setWorkspaceError("Working directory must be an absolute path");
         addOutput("Error: Working directory must be an absolute path", "error");
         return false;
       }
 
+      if (isStaleRequest()) {
+        return false;
+      }
+
       // Verify directory exists using Tauri fs API
       try {
-        const exists = await fileSystem.exists(path);
+        const exists = await fileSystem.exists(normalizedPath);
+
+        if (isStaleRequest()) {
+          return false;
+        }
+
         if (!exists) {
-          console.error("❌ Working directory does not exist:", path);
-          setWorkspaceError(`Directory not found: ${path}`);
-          addOutput(`Error: Directory not found: ${path}`, "error");
+          console.error("❌ Working directory does not exist:", normalizedPath);
+          setWorkspaceError(`Directory not found: ${normalizedPath}`);
+          addOutput(`Error: Directory not found: ${normalizedPath}`, "error");
           return false;
         }
       } catch (err) {
@@ -229,9 +310,9 @@ const TerminalPanel = forwardRef(
       }
 
       // All validations passed
-      setWorkingDir(path);
-      workingDirRef.current = path;
-      setCurrentDir(path);
+      setWorkingDir(normalizedPath);
+      workingDirRef.current = normalizedPath;
+      setCurrentDir(normalizedPath);
       setWorkspaceError(null);
       return true;
     },
@@ -472,7 +553,7 @@ const TerminalPanel = forwardRef(
               const bufferedCount = await invoke<number>(
                 "resume_terminal_output",
                 {
-                terminalId: id,
+                  terminalId: id,
                 },
               );
               if (bufferedCount > 0) {
@@ -480,6 +561,15 @@ const TerminalPanel = forwardRef(
                   `▶️ Resumed terminal output, flushed ${bufferedCount} buffered chunks`,
                 );
               }
+
+              // Reconnected terminals keep the backend PTY alive, but the old
+              // xterm screen buffer is gone after we dispose the previous
+              // frontend instance. Ask the shell to redraw its prompt so the
+              // current path and cursor become visible again.
+              await invoke("write_to_terminal", {
+                terminalId: id,
+                data: "\f",
+              });
             } catch (err) {
               console.warn("Failed to resume terminal output:", err);
             }
@@ -624,7 +714,8 @@ const TerminalPanel = forwardRef(
     const path = localStorage.getItem("tauriDirectoryPath");
     console.log("📂 Terminal workingDir from localStorage:", path);
     if (path) {
-      void validateAndSetPath(path);
+      workspacePathRequestIdRef.current += 1;
+      void validateAndSetPath(path, workspacePathRequestIdRef.current);
     } else {
       console.warn("⚠️ No workspace directory set");
       setWorkspaceError(
@@ -732,14 +823,15 @@ const TerminalPanel = forwardRef(
 
     // Store session globally with all fields explicitly initialized
     // This prevents partially initialized state if initializeTerminal fails
+    const priorSession = terminalSessions.get(sessionKey);
     terminalSessions.set(sessionKey, {
+      ...(priorSession || {}),
       term,
       fitAddon,
-      terminalId: null,
       currentContainer: terminalRef.current,
       onDataDisposable: null,
       unlisten: null,
-      pendingUnlisten: null,
+      terminalId: priorSession?.terminalId || null,
     });
 
     // Open terminal
@@ -785,6 +877,15 @@ const TerminalPanel = forwardRef(
 
         // Check if component is still mounted before updating state
         if (!isMounted) {
+          const session = terminalSessions.get(sessionKey);
+          if (session && id) {
+            session.terminalId = id;
+          } else if (id) {
+            invoke("close_terminal", { terminalId: id }).catch((closeErr) =>
+              console.error("Failed to close hidden terminal session:", closeErr),
+            );
+          }
+
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
           // Still release the creation lock so next open isn't blocked
           terminalCreationLocks.delete(sessionKey);
@@ -911,7 +1012,7 @@ const TerminalPanel = forwardRef(
       const session = terminalSessions.get(sessionKey);
       if (!session) return;
 
-      if (isOpen) {
+      if (isOpenRef.current) {
         // Effect re-running while panel is still open (e.g. workingDir changed).
         // Fully tear down the old backend session so the new effect iteration
         // starts fresh for the new workspace directory.
@@ -931,8 +1032,19 @@ const TerminalPanel = forwardRef(
   useEffect(() => {
     const handleWorkspaceChange = (event?: Event) => {
       const customEvent = event as CustomEvent<{ path?: string }> | undefined;
+      const eventPath =
+        typeof customEvent?.detail?.path === "string"
+          ? normalizeWorkspacePath(customEvent.detail.path)
+          : null;
+      const persistedPath = normalizeWorkspacePath(
+        localStorage.getItem("tauriDirectoryPath") || "",
+      );
       const path =
-        customEvent?.detail?.path || localStorage.getItem("tauriDirectoryPath");
+        eventPath && isLikelyAbsolutePath(eventPath)
+          ? eventPath
+          : isLikelyAbsolutePath(persistedPath)
+            ? persistedPath
+            : null;
       const currentWorkingDir = workingDirRef.current;
 
       if (!path || path === currentWorkingDir) {
@@ -941,9 +1053,15 @@ const TerminalPanel = forwardRef(
 
       console.log("🔄 Workspace changed to:", path);
       const oldWorkingDir = currentWorkingDir;
+      workspacePathRequestIdRef.current += 1;
+      const requestId = workspacePathRequestIdRef.current;
 
       void (async () => {
-        const isValidPath = await validateAndSetPath(path);
+        const isValidPath = await validateAndSetPath(path, requestId);
+        if (requestId !== workspacePathRequestIdRef.current) {
+          return;
+        }
+
         if (!isValidPath) {
           return;
         }
@@ -1186,12 +1304,30 @@ const TerminalPanel = forwardRef(
     }
   };
 
-  const handleClear = () => {
-    if (useRealTerminal && xtermRef.current) {
-      xtermRef.current.clear();
-    } else {
-      setHistory([]);
+  const handleClear = async () => {
+    if (useRealTerminal) {
+      const sessionKey = workingDirRef.current || workingDir || "default";
+      const session = terminalSessions.get(sessionKey);
+
+      if (session?.terminalId) {
+        try {
+          await invoke("write_to_terminal", {
+            terminalId: session.terminalId,
+            data: "\u0015\fpwd\n",
+          });
+          return;
+        } catch (error) {
+          console.warn("Failed to refresh terminal prompt and path:", error);
+        }
+      }
+
+      if (xtermRef.current) {
+        xtermRef.current.clear();
+        return;
+      }
     }
+
+    setHistory([]);
   };
 
   if (!isOpen) return null;
@@ -1217,7 +1353,7 @@ const TerminalPanel = forwardRef(
               <Zap width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
-          {useRealTerminal && (
+          {useRealTerminal && !isTauri() && (
             <button
               className="terminal-control-btn"
               title="Switch to Simulated Terminal"

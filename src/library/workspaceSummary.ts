@@ -59,4 +59,4 @@ export const shouldShowEmptyWorkspaceState = ({
   currentFile?: unknown;
   activeTab?: string | null;
 }): boolean =>
-  summary.hasRoot && summary.isDefinitelyEmpty && !currentFile && !activeTab;
+  summary.hasRoot && !currentFile && !activeTab;

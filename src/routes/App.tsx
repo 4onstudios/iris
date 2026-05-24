@@ -203,7 +203,7 @@ const showEditorNotification = (message: string) => {
 const App = (props: any) => {
   const [state, setState] = useState<AppState>({
     language: DEFAULT_LANGUAGE,
-    code: ["# Paste your code here"],
+    code: [""],
     errorMessage: "",
     diffs: [],
     selectedModel: "gpt-3.5-turbo",
@@ -503,7 +503,7 @@ const App = (props: any) => {
         diffResolutionInFlightRef.current = {};
         setState((prevState) => ({
           ...prevState,
-          code: ["# Paste your code here"],
+          code: [""],
           diffs: [],
         }));
       }
@@ -2779,7 +2779,7 @@ const App = (props: any) => {
         setCurrentFile(null);
         setState((prevState) => ({
           ...prevState,
-          code: ["# Paste your code here"],
+          code: [""],
         }));
       }
     }
@@ -3885,6 +3885,13 @@ const App = (props: any) => {
       activeTab,
     });
 
+  const welcomeTitle = workspaceSummary.isDefinitelyEmpty
+    ? "Empty folder opened"
+    : "Welcome to AIRIS";
+  const welcomeSubtitle = workspaceSummary.isDefinitelyEmpty
+    ? "Create your first file to start editing in AIRIS."
+    : "No file is currently open. Open one to start editing.";
+
   // Keyboard shortcuts
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -3959,7 +3966,10 @@ const App = (props: any) => {
         setIsObservabilityOpen((prev) => !prev);
       }
       // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
-      if ((e.metaKey || e.ctrlKey) && e.key === "`") {
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        (e.key === "`" || e.code === "Backquote")
+      ) {
         e.preventDefault();
         setIsTerminalOpen((prev) => !prev);
       }
@@ -4064,17 +4074,17 @@ const App = (props: any) => {
               setFileHandles({});
               setState((prev) => ({
                 ...prev,
-                code: ["# Paste your code here"],
+                code: [""],
               }));
             },
           }}
         >
           <div className="app">
             <Header
-              onToggleChatBot={() => setIsChatBotVisible(!isChatBotVisible)}
-              onToggleSidebar={() => setIsSidebarVisible(!isSidebarVisible)}
-              onToggleTerminal={() => setIsTerminalOpen(!isTerminalOpen)}
-              onToggleSettings={() => setIsSettingsOpen(!isSettingsOpen)}
+              onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
+              onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
+              onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
+              onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
               onUpdateApp={handleAppUpdate}
             />
 
@@ -4210,8 +4220,8 @@ const App = (props: any) => {
                           />
                         </div>
                         <div className="workspace-empty-hints">
-                          <div className="workspace-empty-title">Empty folder opened</div>
-                          <div className="workspace-empty-subtitle">Create your first file to start editing in AIRIS.</div>
+                          <div className="workspace-empty-title">{welcomeTitle}</div>
+                          <div className="workspace-empty-subtitle">{welcomeSubtitle}</div>
                           <div className="workspace-empty-shortcuts">
                             <div className="workspace-empty-shortcut-row">
                               <span>Open Chat</span>
@@ -4378,12 +4388,15 @@ const App = (props: any) => {
                   )}
                 </div>
 
-                {/* Terminal Panel — scoped under editor only, VS Code style */}
-                {isTerminalOpen && (
-                  <div
-                    className="terminal-container"
-                    style={{ height: `${terminalHeight}px` }}
-                  >
+                {/* Terminal Panel — always mounted so xterm state survives toggle cycles */}
+                <div
+                  className="terminal-container"
+                  style={{
+                    height: isTerminalOpen ? `${terminalHeight}px` : 0,
+                    overflow: isTerminalOpen ? undefined : "hidden",
+                    display: isTerminalOpen ? undefined : "none",
+                  }}
+                >
                     <div
                       className="terminal-resize-handle"
                       onMouseDown={(e) => {
@@ -4419,7 +4432,6 @@ const App = (props: any) => {
                       />
                     </Suspense>
                   </div>
-                )}
                 </div>{/* end editor-column */}
 
                 {/* Conditionally render ChatBot */}
