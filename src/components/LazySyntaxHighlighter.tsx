@@ -17,6 +17,7 @@ import {
   initDesktopConnection,
   resolveApiUrl,
 } from "../library/agentApi";
+import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 
 type LazySyntaxHighlighterProps = {
   children: string | string[];
@@ -249,7 +250,7 @@ const getWorkspaceRootForSemanticTokens = (): string | undefined => {
     return undefined;
   }
 
-  const tauriRoot = window.localStorage.getItem("tauriDirectoryPath") || undefined;
+  const tauriRoot = getDesktopWorkspacePath() || undefined;
   if (tauriRoot) {
     return tauriRoot;
   }

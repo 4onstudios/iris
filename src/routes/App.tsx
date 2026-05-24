@@ -84,6 +84,16 @@ import {
   getWorkspaceSummaryFromRoot,
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
+import {
+  consumeFreshDesktopWorkspaceLaunch,
+  getDesktopWorkspacePath,
+  getWindowId,
+  registerWindowWorkspace,
+  unregisterWindowWorkspace,
+  loadWindowState,
+  saveWindowState,
+  clearWindowState,
+} from "../library/desktopWorkspace";
 import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/App.css";
@@ -178,7 +188,7 @@ const getClientWorkspaceRoot = (): string | undefined => {
     return undefined;
   }
 
-  const tauriRoot = window.localStorage.getItem("tauriDirectoryPath") || undefined;
+  const tauriRoot = getDesktopWorkspacePath() || undefined;
   if (tauriRoot) {
     return tauriRoot;
   }
@@ -214,7 +224,11 @@ const App = (props: any) => {
     isRateLimited: false,
   });
 
-  const [persistedData] = useState(() => loadOpenTabs());
+  const [persistedData] = useState(() => {
+    return consumeFreshDesktopWorkspaceLaunch()
+      ? { openTabs: [], activeTab: null }
+      : loadOpenTabs(isTauri() ? getWindowId() : undefined);
+  });
   const [openTabs, setOpenTabs] = useState<AppTab[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [fileContents, setFileContents] = useState<Record<string, string>>({});
@@ -323,6 +337,49 @@ const App = (props: any) => {
     }
   }, []);
 
+  // Register this window's workspace on mount, unregister on unmount
+  // This enables window reuse detection (e.g., preventing duplicate windows for same workspace)
+  // Also load and restore window state (zoom, UI settings) from previous session (desktop only)
+  useEffect(() => {
+    const currentWorkspace = getDesktopWorkspacePath();
+
+    if (isTauri()) {
+      const windowId = getWindowId();
+      if (currentWorkspace) {
+        registerWindowWorkspace(currentWorkspace);
+      }
+
+      // Restore window state from previous session
+      const windowState = loadWindowState(windowId);
+      if (windowState) {
+        if (typeof windowState.uiZoom === "number") {
+          setUiZoom(windowState.uiZoom);
+        }
+        if (typeof windowState.editorZoom === "number") {
+          setEditorZoom(windowState.editorZoom);
+        }
+        if (typeof windowState.isTerminalOpen === "boolean") {
+          setIsTerminalOpen(windowState.isTerminalOpen);
+        }
+        if (typeof windowState.terminalHeight === "number") {
+          setTerminalHeight(windowState.terminalHeight);
+        }
+        if (typeof windowState.isSidebarVisible === "boolean") {
+          setIsSidebarVisible(windowState.isSidebarVisible);
+        }
+        if (typeof windowState.isSplitView === "boolean") {
+          setIsSplitView(windowState.isSplitView);
+        }
+      }
+    }
+
+    return () => {
+      // Unregister without argument so it uses the current workspace path at cleanup time,
+      // not the one captured at mount. This handles workspace changes during window lifetime.
+      unregisterWindowWorkspace();
+    };
+  }, []);
+
   useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
     // Keep workbench/UI sizing separate from editor font sizing so the editor
@@ -350,6 +407,21 @@ const App = (props: any) => {
       document.documentElement.style.removeProperty("--app-editor-zoom");
     };
   }, [editorZoom]);
+
+  // Save window state (zoom, UI settings) for restoration on next app launch (desktop only)
+  useEffect(() => {
+    if (isTauri()) {
+      const windowId = getWindowId();
+      saveWindowState(windowId, {
+        uiZoom,
+        editorZoom,
+        isTerminalOpen,
+        terminalHeight,
+        isSidebarVisible,
+        isSplitView,
+      });
+    }
+  }, [uiZoom, editorZoom, isTerminalOpen, terminalHeight, isSidebarVisible, isSplitView]);
 
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
@@ -474,7 +546,14 @@ const App = (props: any) => {
       if (hasWorkspaceChanged) {
         workspaceChangeVersionRef.current += 1;
         setIsRestoringFiles(false);
-        clearOpenTabsState();
+        
+        // Unregister from old workspace, register with new one
+        unregisterWindowWorkspace();
+        if (nextWorkspaceRoot) {
+          registerWindowWorkspace(nextWorkspaceRoot);
+        }
+
+        clearOpenTabsState(isTauri() ? getWindowId() : undefined);
         cleanupBlobUrlsForTabs(openTabsRef.current, "workspace change");
         cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "workspace change");
         setOpenTabs([]);
@@ -966,7 +1045,7 @@ const App = (props: any) => {
         type: tab.type || "code",
         isDiff: tab.isDiff,
       }));
-      saveOpenTabs(tabsToPersist, activeToSave);
+      saveOpenTabs(tabsToPersist, activeToSave, isTauri() ? getWindowId() : undefined);
     }
   }, [openTabs, activeTab]);
 
