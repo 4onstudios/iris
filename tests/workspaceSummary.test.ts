@@ -70,14 +70,14 @@ describe("workspaceSummary", () => {
     expect(show).toBe(false);
   });
 
-  it("does not show empty workspace state when workspace has files", () => {
+  it("shows welcome state when workspace has files but no tab is open", () => {
     const show = shouldShowEmptyWorkspaceState({
       summary: { hasRoot: true, fileCount: 2, isDefinitelyEmpty: false },
       currentFile: null,
       activeTab: null,
     });
 
-    expect(show).toBe(false);
+    expect(show).toBe(true);
   });
 
   it("collects file paths from nested workspace tree", () => {
@@ -114,10 +114,10 @@ describe("workspaceSummary", () => {
       activeTab: null,
     });
 
-    expect(show).toBe(false);
+    expect(show).toBe(true);
   });
 
-  it("does not show empty workspace state for folder-only partially scanned trees", () => {
+  it("shows welcome state for folder-only partially scanned trees when no tab is open", () => {
     const summary = getWorkspaceSummaryFromRoot({
       type: "folder",
       children: [
@@ -135,6 +135,6 @@ describe("workspaceSummary", () => {
         currentFile: null,
         activeTab: null,
       }),
-    ).toBe(false);
+    ).toBe(true);
   });
 });
