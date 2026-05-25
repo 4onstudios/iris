@@ -548,7 +548,12 @@ const App = (props: any) => {
         setIsRestoringFiles(false);
         
         // Unregister from old workspace, register with new one
-        unregisterWindowWorkspace();
+        // Use previousIdentity.rootPath because setDesktopWorkspacePath() already updated
+        // the stored workspace to nextWorkspaceRoot, so reading current workspace would
+        // return the new one, leaving the old one registered.
+        if (previousIdentity.rootPath) {
+          unregisterWindowWorkspace(previousIdentity.rootPath);
+        }
         if (nextWorkspaceRoot) {
           registerWindowWorkspace(nextWorkspaceRoot);
         }
