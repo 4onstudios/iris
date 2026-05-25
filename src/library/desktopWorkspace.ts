@@ -363,7 +363,8 @@ export const saveWindowState = (
   windowId: string,
   state: Partial<WindowState>,
 ): void => {
-  if (!windowId || !canUseLocalStorage()) {
+  // Desktop-only feature: no-op in web mode
+  if (!isTauri() || !windowId || !canUseLocalStorage()) {
     return;
   }
 
@@ -381,10 +382,12 @@ export const saveWindowState = (
 
 /**
  * Load window state from localStorage.
- * Called on app startup to restore UI state.
+ * Called on app startup to restore UI state (desktop-only).
+ * Returns null in web mode (no-op).
  */
 export const loadWindowState = (windowId: string): WindowState | null => {
-  if (!windowId || !canUseLocalStorage()) {
+  // Desktop-only feature: no-op in web mode
+  if (!isTauri() || !windowId || !canUseLocalStorage()) {
     return null;
   }
 
@@ -408,7 +411,8 @@ export const loadWindowState = (windowId: string): WindowState | null => {
  * Called when Settings > Clear All Data is clicked.
  */
 export const clearWindowState = (windowId?: string): void => {
-  if (!canUseLocalStorage()) {
+  // Desktop-only feature: no-op in web mode
+  if (!isTauri() || !canUseLocalStorage()) {
     return;
   }
 
