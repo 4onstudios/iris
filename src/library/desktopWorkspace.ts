@@ -160,19 +160,36 @@ export const openDesktopWorkspaceWindow = async (
 };
 
 /**
- * Generate a unique window ID for this window.
- * Used for per-window tab/session persistence.
- * Window ID is stored in sessionStorage (per-window lifetime).
+ * Get a stable, persistent window ID for this window.
+ * Used for per-window tab/session persistence that survives app restarts.
+ *
+ * In Tauri mode: Returns the window's label (stable across app restarts).
+ * In web mode: Returns undefined (uses global keys instead).
+ *
+ * Why window label instead of sessionStorage:
+ * sessionStorage is cleared when the window closes, breaking restart recovery.
+ * The Tauri window label is stable for the window's lifetime and can be queried
+ * from the window API, allowing us to restore per-window state after app restart.
  */
-export const getWindowId = (): string => {
+export const getWindowId = (): string | undefined => {
+  if (!isTauri()) {
+    return undefined;
+  }
+
+  // In Tauri mode, use the window label (stable per-window identifier)
+  // The label is set when the window is created and survives app restarts
+  if (typeof window !== "undefined" && (window as any).__TAURI_LABEL__) {
+    return (window as any).__TAURI_LABEL__;
+  }
+
+  // Fallback for cases where __TAURI_LABEL__ is not available
+  // This should rarely happen, but we generate a new ID in that case
   if (!canUseSessionStorage()) {
-    // Fallback for non-Tauri/non-browser environments
     return "default-window";
   }
 
   let windowId = window.sessionStorage.getItem(WINDOW_ID_STORAGE_KEY);
   if (!windowId) {
-    // Generate a new window ID: timestamp + random string
     windowId = `window-${Date.now()}-${Math.random()
       .toString(36)
       .slice(2, 9)}`;
@@ -183,7 +200,8 @@ export const getWindowId = (): string => {
 };
 
 /**
- * Clear the window ID (useful for cleanup/testing)
+ * Clear the sessionStorage fallback ID (useful for cleanup/testing).
+ * Note: The primary identifier (window label) cannot be cleared and survives app restarts.
  */
 export const clearWindowId = () => {
   if (canUseSessionStorage()) {
