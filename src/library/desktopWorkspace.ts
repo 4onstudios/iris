@@ -129,7 +129,7 @@ export const openDesktopWorkspaceWindow = async (
     .toString(36)
     .slice(2, 8)}`;
 
-  return await new Promise<boolean>((resolve, reject) => {
+  return await new Promise<boolean>((resolve) => {
     const nextWindow = new WebviewWindow(label, {
       url: `/?${query.toString()}`,
       title: `AIRIS - ${folderName}`,
@@ -147,7 +147,11 @@ export const openDesktopWorkspaceWindow = async (
         return;
       }
 
-      reject(error instanceof Error ? error : new Error(String(error)));
+      console.warn(
+        "Failed to open workspace window:",
+        error instanceof Error ? error.message : String(error),
+      );
+      resolve(false);
     };
 
     nextWindow.once("tauri://created", () => finish(true));

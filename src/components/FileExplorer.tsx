@@ -961,16 +961,9 @@ const FileExplorer = () => {
             return;
           }
 
-          try {
-            const openedInNewWindow = await openDesktopWorkspaceWindow(selected);
-            if (openedInNewWindow) {
-              return;
-            }
-          } catch (windowError) {
-            console.warn(
-              "Failed to open selected workspace in a new window, falling back to current window:",
-              windowError,
-            );
+          const openedInNewWindow = await openDesktopWorkspaceWindow(selected);
+          if (openedInNewWindow) {
+            return;
           }
 
           // Close all open tabs when opening new folder
