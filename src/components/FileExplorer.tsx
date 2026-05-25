@@ -21,6 +21,12 @@ import {
   getWorkspaceBoundaryErrorMessage,
   getWorkspaceSelectionErrorMessage,
 } from "../library/fileOpenErrors";
+import {
+  clearDesktopWorkspacePath,
+  getDesktopWorkspacePath,
+  openDesktopWorkspaceWindow,
+  setDesktopWorkspacePath,
+} from "../library/desktopWorkspace";
 import { tauriPath } from "../library/tauri";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { tauriImport } from "../library/tauriImport";
@@ -192,7 +198,7 @@ const FileExplorer = () => {
   useEffect(() => {
     const loadPreviousFolder = async () => {
       if (isTauriApp) {
-        const savedPath = localStorage.getItem("tauriDirectoryPath");
+        const savedPath = getDesktopWorkspacePath();
         console.log("Tauri saved path:", savedPath);
 
         if (savedPath) {
@@ -200,7 +206,7 @@ const FileExplorer = () => {
           if (await ensureTauriWorkspaceSelectionAllowed(savedPath)) {
             await loadTauriFolder(savedPath);
           } else {
-            localStorage.removeItem("tauriDirectoryPath");
+            clearDesktopWorkspacePath();
           }
         } else {
           console.log("❌ No saved Tauri folder");
@@ -439,7 +445,7 @@ const FileExplorer = () => {
         `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`,
       );
 
-      localStorage.setItem("tauriDirectoryPath", folderPath);
+      setDesktopWorkspacePath(folderPath);
 
       // Dispatch custom event for same-tab components (more efficient than polling)
       window.dispatchEvent(
@@ -841,7 +847,7 @@ const FileExplorer = () => {
     console.log("🔄 Refreshing current folder...");
 
     if (isTauriApp) {
-      const targetPath = directoryPath || localStorage.getItem("tauriDirectoryPath");
+      const targetPath = directoryPath || getDesktopWorkspacePath();
 
       if (!targetPath) {
         alert("No folder is currently open");
@@ -952,6 +958,11 @@ const FileExplorer = () => {
 
         if (selected && typeof selected === "string") {
           if (!(await ensureTauriWorkspaceSelectionAllowed(selected))) {
+            return;
+          }
+
+          const openedInNewWindow = await openDesktopWorkspaceWindow(selected);
+          if (openedInNewWindow) {
             return;
           }
 

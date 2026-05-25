@@ -7,6 +7,7 @@ import "./index.css";
 import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
+import { primeDesktopWorkspaceFromLaunch } from "./library/desktopWorkspace";
 import App from "./routes/App";
 
 interface ErrorBoundaryState {
@@ -184,6 +185,8 @@ const rootElement = document.getElementById("root");
 if (!rootElement) {
   throw new Error("Root element not found");
 }
+
+primeDesktopWorkspaceFromLaunch();
 
 ReactDOM.render(
   <ErrorBoundary>
