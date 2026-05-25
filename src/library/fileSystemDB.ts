@@ -1,3 +1,5 @@
+import { isTauri } from "./tauri";
+
 const DB_NAME = "CodeEditorFS";
 const DB_VERSION = 3;
 const DIR_STORE = "directoryHandles";
@@ -182,8 +184,8 @@ export const loadAllFileHandles = async (): Promise<
 };
 
 // Save open tabs to localStorage (without handles)
-// For desktop: uses per-window keys if windowId is provided
-// For web: uses global keys (windowId ignored)
+// For desktop (Tauri): uses per-window keys if windowId is provided
+// For web: always uses global keys (windowId is ignored/not used)
 export const saveOpenTabs = (
   tabs: Array<{ name: string; path: string; type: string; isDiff?: boolean }>,
   activeTab: string | null,
@@ -197,19 +199,21 @@ export const saveOpenTabs = (
     isDiff: tab.isDiff || false, // Preserve diff tab indicator
   }));
 
-  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
-  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+  // Only use per-window keys in Tauri mode; web always uses global keys
+  const tabsKey = (isTauri() && windowId) ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = (isTauri() && windowId) ? `activeTab_${windowId}` : "activeTab";
 
   localStorage.setItem(tabsKey, JSON.stringify(tabsToSave));
   localStorage.setItem(activeKey, activeTab);
 };
 
 // Load open tabs from localStorage
-// For desktop: loads per-window keys if windowId is provided
-// For web: loads global keys (windowId ignored)
+// For desktop (Tauri): loads per-window keys if windowId is provided
+// For web: always loads global keys (windowId is ignored/not used)
 export const loadOpenTabs = (windowId?: string): OpenTabsState => {
-  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
-  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+  // Only use per-window keys in Tauri mode; web always uses global keys
+  const tabsKey = (isTauri() && windowId) ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = (isTauri() && windowId) ? `activeTab_${windowId}` : "activeTab";
 
   const tabs = localStorage.getItem(tabsKey);
   const activeTab = localStorage.getItem(activeKey);
@@ -220,11 +224,12 @@ export const loadOpenTabs = (windowId?: string): OpenTabsState => {
 };
 
 // Clear open tabs state
-// For desktop: clears per-window keys if windowId is provided
-// For web: clears global keys (windowId ignored)
+// For desktop (Tauri): clears per-window keys if windowId is provided
+// For web: always clears global keys (windowId is ignored/not used)
 export const clearOpenTabsState = (windowId?: string) => {
-  const tabsKey = windowId ? `openTabs_${windowId}` : "openTabs";
-  const activeKey = windowId ? `activeTab_${windowId}` : "activeTab";
+  // Only use per-window keys in Tauri mode; web always uses global keys
+  const tabsKey = (isTauri() && windowId) ? `openTabs_${windowId}` : "openTabs";
+  const activeKey = (isTauri() && windowId) ? `activeTab_${windowId}` : "activeTab";
 
   localStorage.removeItem(tabsKey);
   localStorage.removeItem(activeKey);
