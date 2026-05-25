@@ -11,7 +11,7 @@ import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPref
 import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
-import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../library/desktopWorkspace";
+import { clearDesktopWorkspacePath, clearWindowState } from "../library/desktopWorkspace";
 import { isTauri } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import {
