@@ -204,6 +204,13 @@ const getContextFileId = (file: AnyRecord | null | undefined): string => {
   return p || file.name || "";
 };
 
+const isReleaseNotesContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  const path = file?.path;
+  return typeof path === "string" && path.startsWith("release://");
+};
+
 const getContextFilePathFromHandle = async (
   handle: AnyRecord,
   selectedFile: AnyRecord,
@@ -520,6 +527,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [messages]);
 
+  useEffect(() => {
+    setFilesInContext((prev) => {
+      const filtered = prev.filter((f) => !isReleaseNotesContextEntry(f));
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [filesInContext]);
+
   // Auto-add current file to context when it changes
   // Auto-add current file to context when it changes
   useEffect(() => {
@@ -529,6 +543,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     if (currentFile && currentFile.path) {
+      setFilesInContext((prev) => {
+        const filtered = prev.filter((f) => !isReleaseNotesContextEntry(f));
+        return filtered.length === prev.length ? prev : filtered;
+      });
+
+      if (isReleaseNotesContextEntry(currentFile)) {
+        return;
+      }
+
       const currentId = getContextFileId(currentFile);
       setFilesInContext((prev) => {
         const existingIndex = prev.findIndex(
@@ -1923,6 +1946,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
           if (
             typeof file.path === "string" &&
+            file.path.startsWith("release://")
+          ) {
+            return "Release notes are app documentation, not workspace files";
+          }
+          if (
+            typeof file.path === "string" &&
             file.path.startsWith("blob:") &&
             !(file.fileObject instanceof File) &&
             !(file.handle && typeof file.handle.getFile === "function")
@@ -2463,6 +2492,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    if (isReleaseNotesContextEntry(file)) {
+      return;
+    }
+
     setFilesInContext((prev) => {
       const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
@@ -2595,6 +2628,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             return;
           }
 
+          if (isReleaseNotesContextEntry(file)) {
+            return;
+          }
+
           const incoming = file.id
             ? file
             : { ...file, id: getContextFileId(file) };
@@ -2623,6 +2660,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const handleQuickAddContext = useCallback(() => {
     if (!currentFile?.path) {
       handlePickFiles();
+      return;
+    }
+
+    if (isReleaseNotesContextEntry(currentFile)) {
       return;
     }
 

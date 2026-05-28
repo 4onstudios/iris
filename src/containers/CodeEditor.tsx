@@ -44,7 +44,9 @@ export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
 
   if (
     file?.isDiff ||
+    file?.skipGitDiffTracking ||
     filePath.startsWith("diff://") ||
+    filePath.startsWith("release://") ||
     filePath.startsWith("blob:") ||
     file?.type === "image" ||
     file?.type === "video" ||
@@ -1103,6 +1105,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       setColumnSelection(prev => !prev);
     });
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, async () => {
+      if (currentFileRef.current?.readOnly) return;
       if (!onSaveFileRef.current) return;
       if (formatOnSaveRef.current) {
         try { await editor.getAction("editor.action.formatDocument")?.run(); } catch (_e) { /* formatter unavailable */ }
@@ -1155,6 +1158,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (autoSaveRef.current && !suppressChangeRef.current) {
         if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = window.setTimeout(async () => {
+          if (currentFileRef.current?.readOnly) {
+            return;
+          }
           if (onSaveFileRef.current) {
             setIsSaving(true);
             try {
@@ -1228,7 +1234,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     folding: true,
     guides: { indentation: true, bracketPairs: true },
     rulers: showRuler ? [80] : [],
-    readOnly: Boolean(isRateLimited),
+    readOnly: Boolean(isRateLimited || currentFile?.readOnly),
     stickyScroll: { enabled: true, defaultModel: "outlineModel" },
     smoothScrolling: true,
     linkedEditing: true,

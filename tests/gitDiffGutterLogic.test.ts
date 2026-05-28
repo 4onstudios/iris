@@ -50,6 +50,7 @@ describe("isGitDiffTrackableFile", () => {
 
   it("returns false for diff/blob pseudo paths", () => {
     expect(isGitDiffTrackableFile({ path: "diff://foo.ts" } as any)).toBe(false);
+    expect(isGitDiffTrackableFile({ path: "release://v1.2.3.md" } as any)).toBe(false);
     expect(isGitDiffTrackableFile({ path: "blob:abc123" } as any)).toBe(false);
   });
 
@@ -62,6 +63,16 @@ describe("isGitDiffTrackableFile", () => {
 
   it("returns false when file is a diff tab", () => {
     expect(isGitDiffTrackableFile({ path: "/repo/src/app.ts", isDiff: true } as any)).toBe(false);
+  });
+
+  it("returns false when explicit diff tracking skip flag is set", () => {
+    expect(
+      isGitDiffTrackableFile({
+        path: "/repo/src/app.ts",
+        type: "code",
+        skipGitDiffTracking: true,
+      } as any),
+    ).toBe(false);
   });
 });
 
