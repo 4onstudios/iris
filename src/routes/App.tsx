@@ -360,25 +360,28 @@ const App = (props: any) => {
       }
 
       // Restore window state from previous session
-      const windowState = loadWindowState(windowId);
-      if (windowState) {
-        if (typeof windowState.uiZoom === "number") {
-          setUiZoom(windowState.uiZoom);
-        }
-        if (typeof windowState.editorZoom === "number") {
-          setEditorZoom(windowState.editorZoom);
-        }
-        if (typeof windowState.isTerminalOpen === "boolean") {
-          setIsTerminalOpen(windowState.isTerminalOpen);
-        }
-        if (typeof windowState.terminalHeight === "number") {
-          setTerminalHeight(windowState.terminalHeight);
-        }
-        if (typeof windowState.isSidebarVisible === "boolean") {
-          setIsSidebarVisible(windowState.isSidebarVisible);
-        }
-        if (typeof windowState.isSplitView === "boolean") {
-          setIsSplitView(windowState.isSplitView);
+      if (windowId) {
+        const resolvedWindowId: string = windowId;
+        const windowState = loadWindowState(resolvedWindowId);
+        if (windowState) {
+          if (typeof windowState.uiZoom === "number") {
+            setUiZoom(windowState.uiZoom);
+          }
+          if (typeof windowState.editorZoom === "number") {
+            setEditorZoom(windowState.editorZoom);
+          }
+          if (typeof windowState.isTerminalOpen === "boolean") {
+            setIsTerminalOpen(windowState.isTerminalOpen);
+          }
+          if (typeof windowState.terminalHeight === "number") {
+            setTerminalHeight(windowState.terminalHeight);
+          }
+          if (typeof windowState.isSidebarVisible === "boolean") {
+            setIsSidebarVisible(windowState.isSidebarVisible);
+          }
+          if (typeof windowState.isSplitView === "boolean") {
+            setIsSplitView(windowState.isSplitView);
+          }
         }
       }
     }
@@ -422,14 +425,17 @@ const App = (props: any) => {
   useEffect(() => {
     if (isTauri()) {
       const windowId = getWindowId();
-      saveWindowState(windowId, {
-        uiZoom,
-        editorZoom,
-        isTerminalOpen,
-        terminalHeight,
-        isSidebarVisible,
-        isSplitView,
-      });
+      if (windowId) {
+        const resolvedWindowId: string = windowId;
+        saveWindowState(resolvedWindowId, {
+          uiZoom,
+          editorZoom,
+          isTerminalOpen,
+          terminalHeight,
+          isSidebarVisible,
+          isSplitView,
+        });
+      }
     }
   }, [uiZoom, editorZoom, isTerminalOpen, terminalHeight, isSidebarVisible, isSplitView]);
 
@@ -1050,11 +1056,14 @@ const App = (props: any) => {
 
       // If no regular tabs to save, skip persistence entirely
       if (regularTabs.length === 0) {
+        clearOpenTabsState(isTauri() ? getWindowId() : undefined);
         return;
       }
 
-      // Don't save a diff tab as active - find the last regular tab instead
-      const activeToSave = activeTab?.startsWith("diff://")
+      // Don't save a session-only tab (diff/release notes) as active
+      const isSessionOnlyActiveTab =
+        activeTab?.startsWith("diff://") || isReleaseNotesTabPath(activeTab);
+      const activeToSave = isSessionOnlyActiveTab
         ? regularTabs[regularTabs.length - 1].path
         : activeTab;
       const tabsToPersist = regularTabs.map((tab) => ({
