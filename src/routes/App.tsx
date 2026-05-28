@@ -85,6 +85,15 @@ import {
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
 import {
+  buildReleaseTagCandidates,
+  buildReleaseNotesMarkdown,
+  buildReleaseNotesTabPath,
+  isSameReleaseVersion,
+  isReleaseNotesTabPath,
+  normalizeVersionTag,
+  RELEASE_NOTES_STORAGE_KEY,
+} from "../library/releaseNotes";
+import {
   consumeFreshDesktopWorkspaceLaunch,
   getDesktopWorkspacePath,
   getWindowId,
@@ -92,7 +101,6 @@ import {
   unregisterWindowWorkspace,
   loadWindowState,
   saveWindowState,
-  clearWindowState,
 } from "../library/desktopWorkspace";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -110,6 +118,7 @@ const LazyObservabilityDashboard = lazy(
 const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
+const GITHUB_RELEASES_API = "https://api.github.com/repos/osimuka/iris/releases";
 
 type AppTab = {
   name?: string;
@@ -245,8 +254,9 @@ const App = (props: any) => {
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
-      persistedData.openTabs.filter((t) => !t.path?.startsWith("diff://"))
-        .length > 0,
+      persistedData.openTabs.filter(
+        (t) => !t.path?.startsWith("diff://") && !isReleaseNotesTabPath(t.path),
+      ).length > 0,
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
@@ -623,9 +633,10 @@ const App = (props: any) => {
   /* Sync current file and cursor info with workspace context */
   useEffect(() => {
     if (currentFile) {
-      const fileWithCursor = cursorInfo
-        ? { ...currentFile, cursorInfo }
-        : currentFile;
+      const fileWithCursor = {
+        ...currentFile,
+        ...(cursorInfo ? { cursorInfo } : {}),
+      };
       updateCurrentFile(fileWithCursor);
     }
   }, [currentFile, cursorInfo, updateCurrentFile]);
@@ -1033,7 +1044,9 @@ const App = (props: any) => {
     if (openTabs.length > 0) {
       // Only save regular tabs, not diff tabs (diff tabs are session-only)
       // Use path prefix as the canonical check - diff:// paths are always diff tabs
-      const regularTabs = openTabs.filter((t) => !t.path.startsWith("diff://"));
+      const regularTabs = openTabs.filter(
+        (t) => !t.path.startsWith("diff://") && !isReleaseNotesTabPath(t.path),
+      );
 
       // If no regular tabs to save, skip persistence entirely
       if (regularTabs.length === 0) {
@@ -1066,7 +1079,8 @@ const App = (props: any) => {
 
       // Filter out diff tabs - they are session-only and shouldn't be restored
       const regularTabs = persistedData.openTabs.filter(
-        (tab) => !tab.path?.startsWith("diff://"),
+        (tab) =>
+          !tab.path?.startsWith("diff://") && !isReleaseNotesTabPath(tab.path),
       );
 
       if (shouldSkipRestore()) {
@@ -4101,11 +4115,212 @@ const App = (props: any) => {
 
   // Show loading indicator while restoring
   const regularTabsCount = persistedData.openTabs.filter(
-    (t) => !t.path?.startsWith("diff://"),
+    (t) => !t.path?.startsWith("diff://") && !isReleaseNotesTabPath(t.path),
   ).length;
+
+  const openReleaseNotesTab = useCallback(
+    (markdown: string, appVersion: string, tagName?: string) => {
+      const normalizedTag = tagName?.trim() || normalizeVersionTag(appVersion) || appVersion;
+      const tabPath = buildReleaseNotesTabPath(normalizedTag || "latest");
+      const tabName = `Release Notes (${normalizedTag || appVersion})`;
+
+      const releaseTab = {
+        name: tabName,
+        path: tabPath,
+        type: "code",
+        content: markdown,
+        readOnly: true,
+        isReleaseNotes: true,
+      };
+
+      setOpenTabs((prev) => {
+        const existing = prev.find((tab) => tab.path === tabPath);
+        if (existing) {
+          return prev.map((tab) =>
+            tab.path === tabPath ? { ...tab, ...releaseTab, content: markdown } : tab,
+          );
+        }
+
+        return [...prev, releaseTab];
+      });
+
+      setFileContents((prev) => ({
+        ...prev,
+        [tabPath]: markdown,
+      }));
+
+      setActiveTab(tabPath);
+      setCurrentFile(releaseTab);
+      setState((prevState) => ({
+        ...prevState,
+        language: detectLanguageFromFilename("RELEASE_NOTES.md"),
+        code: markdown.split("\n"),
+      }));
+    },
+    [],
+  );
+
+  const fetchReleaseForVersion = useCallback(async (appVersion: string) => {
+    const normalizedTag = normalizeVersionTag(appVersion);
+    const tagCandidates = buildReleaseTagCandidates(appVersion);
+    const apiCandidates = tagCandidates.map(
+      (tag) => `${GITHUB_RELEASES_API}/tags/${encodeURIComponent(tag)}`,
+    );
+
+    for (const apiUrl of apiCandidates) {
+      try {
+        const response = await fetch(apiUrl, {
+          headers: {
+            Accept: "application/vnd.github+json",
+          },
+        });
+
+        if (!response.ok) {
+          continue;
+        }
+
+        const release = await response.json();
+        if (release && typeof release === "object") {
+          return release;
+        }
+      } catch (error) {
+        console.warn(`[update] Failed to load release metadata from ${apiUrl}:`, error);
+      }
+    }
+
+    try {
+      const listResponse = await fetch(`${GITHUB_RELEASES_API}?per_page=30`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+        },
+      });
+
+      if (listResponse.ok) {
+        const releases = await listResponse.json();
+        if (Array.isArray(releases)) {
+          const matched = releases.find((release) =>
+            typeof release?.tag_name === "string" &&
+            isSameReleaseVersion(release.tag_name, appVersion),
+          );
+
+          if (matched && typeof matched === "object") {
+            return matched;
+          }
+        }
+      }
+    } catch (error) {
+      console.warn("[update] Failed to load release list for version matching:", error);
+    }
+
+    try {
+      const latestResponse = await fetch(`${GITHUB_RELEASES_API}/latest`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+        },
+      });
+
+      if (latestResponse.ok) {
+        const latestRelease = await latestResponse.json();
+        if (
+          latestRelease &&
+          typeof latestRelease === "object" &&
+          typeof latestRelease.tag_name === "string" &&
+          isSameReleaseVersion(latestRelease.tag_name, appVersion)
+        ) {
+          return latestRelease;
+        }
+      }
+    } catch (error) {
+      console.warn("[update] Failed to load latest release metadata:", error);
+    }
+
+    return {
+      tag_name: normalizedTag,
+      name: `Iris ${normalizedTag}`,
+      body: "Release notes for this installed version are unavailable right now. Open the source link below for details.",
+      html_url: `https://github.com/osimuka/iris/releases/tag/${encodeURIComponent(normalizedTag)}`,
+    };
+  }, []);
+
+  const fetchLatestRelease = useCallback(async () => {
+    try {
+      const latestResponse = await fetch(`${GITHUB_RELEASES_API}/latest`, {
+        headers: {
+          Accept: "application/vnd.github+json",
+        },
+      });
+
+      if (latestResponse.ok) {
+        const latestRelease = await latestResponse.json();
+        if (latestRelease && typeof latestRelease === "object") {
+          return latestRelease;
+        }
+      }
+    } catch (error) {
+      console.warn("[update] Failed to load latest release metadata:", error);
+    }
+
+    return {
+      tag_name: "latest",
+      name: "Iris Latest Release",
+      body: "Latest release notes are unavailable right now. Open the source link below for details.",
+      html_url: LATEST_RELEASE_URL,
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri()) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const checkForAppUpdate = async () => {
+      try {
+        const { getVersion } = await tauriImport("@tauri-apps/api/app");
+        const currentVersion = await getVersion();
+
+        if (!currentVersion) {
+          return;
+        }
+
+        const lastSeenVersion = window.localStorage.getItem(RELEASE_NOTES_STORAGE_KEY);
+
+        if (lastSeenVersion && lastSeenVersion !== currentVersion) {
+          const release = await fetchReleaseForVersion(currentVersion);
+          if (cancelled) {
+            return;
+          }
+
+          const markdown = buildReleaseNotesMarkdown(release, currentVersion);
+          openReleaseNotesTab(markdown, currentVersion, release.tag_name);
+        }
+
+        window.localStorage.setItem(RELEASE_NOTES_STORAGE_KEY, currentVersion);
+      } catch (error) {
+        console.warn("[update] Unable to check current app version:", error);
+      }
+    };
+
+    checkForAppUpdate();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchReleaseForVersion, openReleaseNotesTab]);
 
   const handleAppUpdate = useCallback(async () => {
     try {
+      const latestRelease = await fetchLatestRelease();
+      const latestVersion =
+        typeof latestRelease.tag_name === "string" && latestRelease.tag_name.trim()
+          ? latestRelease.tag_name.trim()
+          : "latest";
+      const markdown = buildReleaseNotesMarkdown(latestRelease, latestVersion);
+      openReleaseNotesTab(markdown, latestVersion, latestRelease.tag_name);
+    } catch (error) {
+      console.warn("[update] Failed to open in-app latest release notes:", error);
+
       if (isTauri()) {
         const { open } = await tauriImport("@tauri-apps/api/shell");
         await open(LATEST_RELEASE_URL);
@@ -4113,11 +4328,8 @@ const App = (props: any) => {
       }
 
       window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
-    } catch (error) {
-      console.warn("[update] Failed to open release page:", error);
-      window.open(LATEST_RELEASE_URL, "_blank", "noopener,noreferrer");
     }
-  }, []);
+  }, [fetchLatestRelease, openReleaseNotesTab]);
 
   if (isRestoringFiles && regularTabsCount > 0) {
     return (

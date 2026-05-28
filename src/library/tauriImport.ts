@@ -23,6 +23,8 @@ export const tauriImport = (moduleName: string): Promise<any> => {
         return import("@tauri-apps/api/path");
       case "@tauri-apps/api/window":
         return import("@tauri-apps/api/window");
+      case "@tauri-apps/api/app":
+        return import("@tauri-apps/api/app");
       default:
         return Promise.reject(new Error(`Unknown Tauri module: ${moduleName}`));
     }
