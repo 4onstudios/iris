@@ -1506,7 +1506,9 @@ const App = (props: any) => {
     setRightPaneActiveTab(path);
     setRightPaneCurrentFile(tab);
     const content = fileContentsRef.current[path] || "";
-    const lang = detectLanguageFromFilename(tab.name);
+    const lang = detectLanguageFromFilename(
+      isReleaseNotesTabPath(tab.path) ? tab.path : tab.name,
+    );
     setRightPaneState({ code: content.split("\n"), language: lang, diffs: [] });
   };
 
@@ -3002,7 +3004,9 @@ const App = (props: any) => {
       // tracks active/focused panes, avoiding duplicate FILE_SELECT events.
 
       // Auto-detect language from filename
-      const detectedLanguage = detectLanguageFromFilename(tab.name);
+      const detectedLanguage = detectLanguageFromFilename(
+        isReleaseNotesTabPath(tab.path) ? tab.path : tab.name,
+      );
       const isBinaryPreview = isBinaryPreviewFile(tab.name);
       const applyBinaryPreviewTabState = (
         previewUrl: string,
@@ -4140,6 +4144,7 @@ const App = (props: any) => {
         content: markdown,
         readOnly: true,
         isReleaseNotes: true,
+        skipGitDiffTracking: true,
       };
 
       setOpenTabs((prev) => {

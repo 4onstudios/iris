@@ -44,7 +44,9 @@ export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
 
   if (
     file?.isDiff ||
+    file?.skipGitDiffTracking ||
     filePath.startsWith("diff://") ||
+    filePath.startsWith("release://") ||
     filePath.startsWith("blob:") ||
     file?.type === "image" ||
     file?.type === "video" ||
