@@ -4283,7 +4283,7 @@ const App = (props: any) => {
   }, []);
 
   useEffect(() => {
-    if (!isTauri()) {
+    if (!isTauri() || isRestoringFiles) {
       return;
     }
 
@@ -4321,7 +4321,7 @@ const App = (props: any) => {
     return () => {
       cancelled = true;
     };
-  }, [fetchReleaseForVersion, openReleaseNotesTab]);
+  }, [fetchReleaseForVersion, openReleaseNotesTab, isRestoringFiles]);
 
   const handleAppUpdate = useCallback(async () => {
     try {
