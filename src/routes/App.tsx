@@ -3735,6 +3735,14 @@ const App = (props: any) => {
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const saveCurrentFile = async () => {
+    if (
+      currentFile?.readOnly ||
+      currentFile?.path?.startsWith("diff://") ||
+      isReleaseNotesTabPath(currentFile?.path)
+    ) {
+      return false;
+    }
+
     if (!currentFile || !currentFile.handle) {
       alert("No file open or file system access not available");
       return;
