@@ -1288,12 +1288,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.blobUrl ||
     currentFile?.path;
 
-  const markdownContent =
-    typeof currentFile?.content === "string"
-      ? currentFile.content
-      : Array.isArray(code)
-      ? code.join("\n")
-      : code || "";
+  const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
 
   if (currentFile?.type === "image") {
     return <div className="file-viewer"><div className="image-viewer"><img src={previewSrc} alt={currentFile.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} /><div className="image-info"><p>{currentFile.name}</p><p>Image file</p></div></div></div>;

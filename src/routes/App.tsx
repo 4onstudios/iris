@@ -144,6 +144,15 @@ const getMarkdownPreviewSourcePath = (path: string): string =>
     ? path.slice(MARKDOWN_PREVIEW_PREFIX.length)
     : path;
 
+const isMarkdownPreviewTabPath = (path?: string | null): boolean =>
+  typeof path === "string" && path.startsWith(MARKDOWN_PREVIEW_PREFIX);
+
+const isSessionOnlyTabPath = (path?: string | null): boolean =>
+  typeof path === "string" &&
+  (path.startsWith("diff://") ||
+    isReleaseNotesTabPath(path) ||
+    isMarkdownPreviewTabPath(path));
+
 const getWorkspaceSummary = () =>
   getWorkspaceSummaryFromRoot(
     (window.workspaceStructure || window.tauriWorkspaceStructure) || null,
@@ -269,7 +278,7 @@ const App = (props: any) => {
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
       persistedData.openTabs.filter(
-        (t) => !t.path?.startsWith("diff://") && !isReleaseNotesTabPath(t.path),
+        (t) => !isSessionOnlyTabPath(t.path),
       ).length > 0,
   );
   const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
@@ -647,7 +656,7 @@ const App = (props: any) => {
       return;
     }
 
-    eventBus.emit(Events.FILE_SELECT, selectedPath);
+    eventBus.emit(Events.FILE_SELECT, getMarkdownPreviewSourcePath(selectedPath));
   }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
 
   /* Sync current file and cursor info with workspace context */
@@ -942,8 +951,12 @@ const App = (props: any) => {
 
     const checkFileChanges = async () => {
       for (const tab of openTabs) {
-        // Skip diff tabs and non-file tabs
-        if (tab.path.startsWith("diff://") || !tab.handle?.isTauri) {
+        // Skip session-only tabs and non-file tabs
+        if (
+          isSessionOnlyTabPath(tab.path) ||
+          tab.skipGitDiffTracking ||
+          !tab.handle?.isTauri
+        ) {
           continue;
         }
 
@@ -1065,7 +1078,7 @@ const App = (props: any) => {
       // Only save regular tabs, not diff tabs (diff tabs are session-only)
       // Use path prefix as the canonical check - diff:// paths are always diff tabs
       const regularTabs = openTabs.filter(
-        (t) => !t.path.startsWith("diff://") && !isReleaseNotesTabPath(t.path),
+        (t) => !isSessionOnlyTabPath(t.path),
       );
 
       // If no regular tabs to save, skip persistence entirely
@@ -1075,8 +1088,7 @@ const App = (props: any) => {
       }
 
       // Don't save a session-only tab (diff/release notes) as active
-      const isSessionOnlyActiveTab =
-        activeTab?.startsWith("diff://") || isReleaseNotesTabPath(activeTab);
+      const isSessionOnlyActiveTab = isSessionOnlyTabPath(activeTab);
       const activeToSave = isSessionOnlyActiveTab
         ? regularTabs[regularTabs.length - 1].path
         : activeTab;
@@ -1100,10 +1112,9 @@ const App = (props: any) => {
         isRestoreCancelled ||
         restoreVersion !== workspaceChangeVersionRef.current;
 
-      // Filter out diff tabs - they are session-only and shouldn't be restored
+      // Filter out session-only tabs - they are session-only and shouldn't be restored
       const regularTabs = persistedData.openTabs.filter(
-        (tab) =>
-          !tab.path?.startsWith("diff://") && !isReleaseNotesTabPath(tab.path),
+        (tab) => !isSessionOnlyTabPath(tab.path),
       );
 
       if (shouldSkipRestore()) {
