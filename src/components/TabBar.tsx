@@ -121,6 +121,7 @@ const TabBar = ({
             onClick={() => onTabClick(tab.path)}
             onContextMenu={(event) => {
               event.preventDefault();
+              event.stopPropagation();
               setContextMenu({
                 x: event.clientX,
                 y: event.clientY,

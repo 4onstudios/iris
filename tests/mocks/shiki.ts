@@ -1,1 +1,9 @@
-export const codeToHtml = async (code: string) => `<pre>${code}</pre>`;
+const escapeHtml = (value: string): string =>
+	value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/\"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+
+export const codeToHtml = async (code: string) => `<pre>${escapeHtml(code)}</pre>`;
