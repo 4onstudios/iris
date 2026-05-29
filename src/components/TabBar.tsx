@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Exit } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/TabBar.css";
@@ -8,6 +8,7 @@ type TabItem = {
   name?: string;
   isDiff?: boolean;
   isDirty?: boolean;
+  isPreview?: boolean;
 };
 
 type TabBarProps = {
@@ -22,6 +23,23 @@ type TabBarProps = {
   isFocused?: boolean;
   isRightPane?: boolean;
   onClosePane?: (() => void) | undefined;
+  // eslint-disable-next-line no-unused-vars
+  onOpenAsPreview?: (path: string) => void;
+  // eslint-disable-next-line no-unused-vars
+  onCloseOtherTabs?: (path: string) => void;
+  // eslint-disable-next-line no-unused-vars
+  onCloseTabsToRight?: (path: string) => void;
+  // eslint-disable-next-line no-unused-vars
+  onAddFileToChat?: (path: string) => void;
+};
+
+type TabContextMenuState = {
+  x: number;
+  y: number;
+  tabPath: string;
+  isMarkdown: boolean;
+  isPreview: boolean;
+  isRelease: boolean;
 };
 
 const SplitEditorIcon = () => (
@@ -52,8 +70,44 @@ const TabBar = ({
   isFocused = false,
   isRightPane = false,
   onClosePane = undefined,
+  onOpenAsPreview = undefined,
+  onCloseOtherTabs = undefined,
+  onCloseTabsToRight = undefined,
+  onAddFileToChat = undefined,
 }: TabBarProps) => {
   const showEmptyBar = openTabs.length === 0;
+  const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(
+    null,
+  );
+
+  useEffect(() => {
+    if (!contextMenu) {
+      return undefined;
+    }
+
+    const handleWindowClick = () => {
+      setContextMenu(null);
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setContextMenu(null);
+      }
+    };
+
+    window.addEventListener("click", handleWindowClick);
+    window.addEventListener("contextmenu", handleWindowClick);
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      window.removeEventListener("click", handleWindowClick);
+      window.removeEventListener("contextmenu", handleWindowClick);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [contextMenu]);
+
+  const isMarkdownTab = (tab: TabItem): boolean =>
+    /\.(md|markdown|mdx)$/i.test(tab.name || tab.path || "");
 
   return (
     <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
@@ -65,10 +119,22 @@ const TabBar = ({
               tab.isDiff ? "diff-tab" : ""
             }`}
             onClick={() => onTabClick(tab.path)}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              setContextMenu({
+                x: event.clientX,
+                y: event.clientY,
+                tabPath: tab.path,
+                isMarkdown: isMarkdownTab(tab),
+                isPreview: Boolean(tab.isPreview),
+                isRelease: tab.path.startsWith("release://"),
+              });
+            }}
           >
             {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
             <span className="tab-name">{tab.name}</span>
             {tab.isDiff && <span className="tab-badge">Changes</span>}
+            {tab.isPreview && <span className="tab-badge tab-badge-preview">Preview</span>}
             <button
               className={`tab-close ${tab.isDirty ? "dirty" : ""}`}
               onClick={(e) => {
@@ -114,6 +180,81 @@ const TabBar = ({
           </button>
         )}
       </div>
+      {contextMenu && (
+        <div
+          className="tab-context-menu"
+          style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {(() => {
+            const tabIndex = openTabs.findIndex((tab) => tab.path === contextMenu.tabPath);
+            const canCloseOthers = tabIndex !== -1 && openTabs.length > 1;
+            const canCloseRight = tabIndex !== -1 && tabIndex < openTabs.length - 1;
+
+            return (
+              <>
+                {contextMenu.isMarkdown && !contextMenu.isPreview && onOpenAsPreview && (
+                  <button
+                    className="tab-context-menu-item"
+                    onClick={() => {
+                      onOpenAsPreview(contextMenu.tabPath);
+                      setContextMenu(null);
+                    }}
+                  >
+                    Open as Preview
+                  </button>
+                )}
+                {!contextMenu.isPreview &&
+                  !contextMenu.isRelease &&
+                  onAddFileToChat && (
+                    <button
+                      className="tab-context-menu-item"
+                      onClick={() => {
+                        onAddFileToChat(contextMenu.tabPath);
+                        setContextMenu(null);
+                      }}
+                    >
+                      Add File to Chat
+                    </button>
+                  )}
+                {onCloseOtherTabs && (
+                  <button
+                    className="tab-context-menu-item"
+                    onClick={() => {
+                      onCloseOtherTabs(contextMenu.tabPath);
+                      setContextMenu(null);
+                    }}
+                    disabled={!canCloseOthers}
+                  >
+                    Close Other Tabs
+                  </button>
+                )}
+                {onCloseTabsToRight && (
+                  <button
+                    className="tab-context-menu-item"
+                    onClick={() => {
+                      onCloseTabsToRight(contextMenu.tabPath);
+                      setContextMenu(null);
+                    }}
+                    disabled={!canCloseRight}
+                  >
+                    Close Tabs to the Right
+                  </button>
+                )}
+              </>
+            );
+          })()}
+          <button
+            className="tab-context-menu-item"
+            onClick={() => {
+              onTabClose(contextMenu.tabPath);
+              setContextMenu(null);
+            }}
+          >
+            Close Tab
+          </button>
+        </div>
+      )}
     </div>
   );
 };

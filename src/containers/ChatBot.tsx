@@ -2499,10 +2499,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setFilesInContext((prev) => {
       const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
-      const alreadyExists = prev.some(
+      const existingIndex = prev.findIndex(
         (f) => getContextFileId(f) === incomingId,
       );
-      if (alreadyExists) {
+
+      if (existingIndex !== -1) {
+        const existingFile = prev[existingIndex];
+
+        // If the file is currently auto-added (tracking the active editor file),
+        // promote it to a pinned/manual context file so it remains visible.
+        if (existingFile?.isAuto) {
+          const next = [...prev];
+          next[existingIndex] = {
+            ...existingFile,
+            ...incoming,
+            isAuto: false,
+          };
+          return next;
+        }
+
         // If we created a temporary object URL for this incoming entry,
         // release it when de-duplicating to avoid leaking blob URLs.
         revokeTrackedBlobUrl(incoming.path);
@@ -2512,6 +2527,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return [...prev, incoming];
     });
   }, [revokeTrackedBlobUrl]);
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.ADD_FILE_TO_CHAT, (payload) => {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+
+      const file = payload as AnyRecord;
+      if (!file.path || !file.name) {
+        return;
+      }
+
+      handleAddFile(file);
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [handleAddFile]);
 
   const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = e.clipboardData?.items;

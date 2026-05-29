@@ -130,6 +130,20 @@ type AppTab = {
   [key: string]: any;
 };
 
+type OpenFileOptions = {
+  preferMarkdownPreview?: boolean;
+};
+
+const MARKDOWN_PREVIEW_PREFIX = "preview://";
+
+const getMarkdownPreviewTabPath = (sourcePath: string): string =>
+  `${MARKDOWN_PREVIEW_PREFIX}${sourcePath}`;
+
+const getMarkdownPreviewSourcePath = (path: string): string =>
+  path.startsWith(MARKDOWN_PREVIEW_PREFIX)
+    ? path.slice(MARKDOWN_PREVIEW_PREFIX.length)
+    : path;
+
 const getWorkspaceSummary = () =>
   getWorkspaceSummaryFromRoot(
     (window.workspaceStructure || window.tauriWorkspaceStructure) || null,
@@ -1554,10 +1568,11 @@ const App = (props: any) => {
     setFocusedPane("right");
   };
 
-  const openFileInRightPane = async (file: any) => {
+  const openFileInRightPane = async (file: any, options?: OpenFileOptions) => {
     const { name, path, content, handle } = file;
     const fileType = getFileType(name);
     const isCodeFile = fileType === "code";
+    const preferMarkdownPreview = Boolean(options?.preferMarkdownPreview);
 
     // Load content if not already cached
     let fileContent = fileContentsRef.current[path];
@@ -1595,6 +1610,7 @@ const App = (props: any) => {
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
           : (file.imageUrl ?? file.previewUrl ?? null),
+      preferMarkdownPreview,
     };
     const existing = rightPaneTabsRef.current.find((t) => t.path === path);
     if (!existing) {
@@ -1868,12 +1884,13 @@ const App = (props: any) => {
 
   // ─── End split editor ─────────────────────────────────────────────────────
 
-  const openFile = async (file: any) => {
+  const openFile = async (file: any, options?: OpenFileOptions) => {
     const { name, path, content, handle } = file;
+    const preferMarkdownPreview = Boolean(options?.preferMarkdownPreview);
 
     // Route to right pane when it is the focused pane
     if (isSplitViewRef.current && focusedPaneRef.current === "right") {
-      await openFileInRightPane(file);
+      await openFileInRightPane(file, options);
       return;
     }
 
@@ -1965,7 +1982,14 @@ const App = (props: any) => {
 
           // Update the tab with the handle
           const updatedTabs = openTabs.map((tab) =>
-            tab.path === path ? { ...tab, handle, ...binaryUrlPatch } : tab,
+            tab.path === path
+              ? {
+                  ...tab,
+                  handle,
+                  ...binaryUrlPatch,
+                  preferMarkdownPreview,
+                }
+              : tab,
           );
           setOpenTabs(updatedTabs);
 
@@ -1993,7 +2017,13 @@ const App = (props: any) => {
             };
           }
 
-          const updatedTab = { ...existingTab, handle, type: fileType, ...binaryUrlPatch };
+          const updatedTab = {
+            ...existingTab,
+            handle,
+            type: fileType,
+            ...binaryUrlPatch,
+            preferMarkdownPreview,
+          };
 
           setCurrentFile(updatedTab);
           setActiveTab(path);
@@ -2054,8 +2084,8 @@ const App = (props: any) => {
       const existingFileType = getFileType(name);
       setCurrentFile(
         existingFileType === "code"
-          ? existingTab
-          : { ...existingTab, content: null },
+          ? { ...existingTab, preferMarkdownPreview }
+          : { ...existingTab, content: null, preferMarkdownPreview },
       );
       setActiveTab(path);
 
@@ -2179,6 +2209,7 @@ const App = (props: any) => {
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
           : (file.imageUrl ?? previewUrl ?? null),
+      preferMarkdownPreview,
     };
 
     setOpenTabs([...openTabs, newTab]);
@@ -2907,6 +2938,333 @@ const App = (props: any) => {
     const newFileContents = { ...fileContents };
     delete newFileContents[path];
     setFileContents(newFileContents);
+  };
+
+  const readCodeContentForTab = async (tab: any): Promise<string> => {
+    const sourcePath = getMarkdownPreviewSourcePath(tab.previewSourcePath || tab.path);
+
+    if (typeof fileContentsRef.current[sourcePath] === "string") {
+      return fileContentsRef.current[sourcePath];
+    }
+
+    if (typeof tab.content === "string") {
+      return tab.content;
+    }
+
+    if (tab.handle?.isTauri) {
+      const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+      return await readTextFile(tab.handle.path);
+    }
+
+    if (tab.handle && !tab.handle.isTauri) {
+      const fileData = tab.handle instanceof File ? tab.handle : await tab.handle.getFile();
+      return await fileData.text();
+    }
+
+    try {
+      return await fetchFileContent(sourcePath);
+    } catch {
+      return "";
+    }
+  };
+
+  const openTabAsPreview = async (path: string) => {
+    const sourcePath = getMarkdownPreviewSourcePath(path);
+    const sourceTab =
+      openTabs.find((tab) => tab.path === sourcePath) ||
+      openTabs.find((tab) => tab.path === path);
+
+    if (!sourceTab) {
+      return;
+    }
+
+    const previewPath = getMarkdownPreviewTabPath(sourcePath);
+    const existingPreviewTab = openTabs.find((tab) => tab.path === previewPath);
+
+    if (existingPreviewTab) {
+      await switchTab(previewPath);
+      return;
+    }
+
+    const previewContent = await readCodeContentForTab(sourceTab);
+    const detectedLanguage = detectLanguageFromFilename(sourceTab.name);
+    const previewTab = {
+      ...sourceTab,
+      path: previewPath,
+      previewSourcePath: sourcePath,
+      isPreview: true,
+      readOnly: true,
+      preferMarkdownPreview: true,
+      isDirty: false,
+      content: previewContent,
+    };
+
+    setOpenTabs((prev) => [...prev, previewTab]);
+    setFileContents((prev) => {
+      const next = { ...prev, [previewPath]: previewContent };
+      fileContentsRef.current = next;
+      return next;
+    });
+    setActiveTab(previewPath);
+    setCurrentFile(previewTab);
+    activeTabRef.current = previewPath;
+    currentFileRef.current = previewTab;
+    setState((prevState) => ({
+      ...prevState,
+      language: detectedLanguage,
+      code: previewContent.split("\n"),
+    }));
+  };
+
+  const openRightPaneTabAsPreview = async (path: string) => {
+    const sourcePath = getMarkdownPreviewSourcePath(path);
+    const sourceTab =
+      rightPaneTabsRef.current.find((tab) => tab.path === sourcePath) ||
+      rightPaneTabsRef.current.find((tab) => tab.path === path);
+
+    if (!sourceTab) {
+      return;
+    }
+
+    const previewPath = getMarkdownPreviewTabPath(sourcePath);
+    const existingPreviewTab = rightPaneTabsRef.current.find(
+      (tab) => tab.path === previewPath,
+    );
+
+    if (existingPreviewTab) {
+      switchRightPaneTab(previewPath);
+      return;
+    }
+
+    const previewContent = await readCodeContentForTab(sourceTab);
+    const lang = detectLanguageFromFilename(sourceTab.name);
+    const previewTab = {
+      ...sourceTab,
+      path: previewPath,
+      previewSourcePath: sourcePath,
+      isPreview: true,
+      readOnly: true,
+      preferMarkdownPreview: true,
+      isDirty: false,
+      content: previewContent,
+    };
+
+    const updatedTabs = [...rightPaneTabsRef.current, previewTab];
+    rightPaneTabsRef.current = updatedTabs;
+    setRightPaneTabs(updatedTabs);
+    setFileContents((prev) => {
+      const next = { ...prev, [previewPath]: previewContent };
+      fileContentsRef.current = next;
+      return next;
+    });
+    rightPaneIsSwitchingRef.current = true;
+    setRightPaneActiveTab(previewPath);
+    setRightPaneCurrentFile(previewTab);
+    setRightPaneState({
+      code: previewContent.split("\n"),
+      language: lang,
+      diffs: [],
+    });
+  };
+
+  const openFileAsPreview = async (file: any) => {
+    if (isSplitViewRef.current && focusedPaneRef.current === "right") {
+      await openFileInRightPane(file);
+      await openRightPaneTabAsPreview(file.path);
+      return;
+    }
+
+    await openFile(file);
+    await openTabAsPreview(file.path);
+  };
+
+  const addTabFileToChat = (path: string) => {
+    const tab = openTabsRef.current.find((item) => item.path === path);
+    if (!tab) {
+      return;
+    }
+
+    const sourcePath = getMarkdownPreviewSourcePath(tab.previewSourcePath || tab.path);
+    if (!sourcePath || sourcePath.startsWith("release://")) {
+      return;
+    }
+
+    eventBus.emit(Events.ADD_FILE_TO_CHAT, {
+      name: tab.name || sourcePath.split(/[\\/]/).pop() || sourcePath,
+      path: sourcePath,
+      type: tab.type,
+      handle: tab.handle,
+      size: tab.size,
+      lastModified: tab.lastModified,
+      fileObject: tab.fileObject,
+    });
+  };
+
+  const addRightPaneTabFileToChat = (path: string) => {
+    const tab = rightPaneTabsRef.current.find((item) => item.path === path);
+    if (!tab) {
+      return;
+    }
+
+    const sourcePath = getMarkdownPreviewSourcePath(tab.previewSourcePath || tab.path);
+    if (!sourcePath || sourcePath.startsWith("release://")) {
+      return;
+    }
+
+    eventBus.emit(Events.ADD_FILE_TO_CHAT, {
+      name: tab.name || sourcePath.split(/[\\/]/).pop() || sourcePath,
+      path: sourcePath,
+      type: tab.type,
+      handle: tab.handle,
+      size: tab.size,
+      lastModified: tab.lastModified,
+      fileObject: tab.fileObject,
+    });
+  };
+
+  const closeTabsByPathList = (pathsToClose: string[]) => {
+    if (!pathsToClose.length) {
+      return;
+    }
+
+    const toClose = new Set(pathsToClose);
+    const closedTabs = openTabsRef.current.filter((tab) => toClose.has(tab.path));
+    const nextTabs = openTabsRef.current.filter((tab) => !toClose.has(tab.path));
+
+    closedTabs.forEach((tab) => {
+      if (toBlobObjectUrl(tab?.blobUrl)) {
+        revokeBlobUrl(tab.blobUrl);
+      }
+      trackFileClose(tab.path);
+    });
+
+    setOpenTabs(nextTabs);
+    openTabsRef.current = nextTabs;
+
+    setFileContents((prev) => {
+      const next = { ...prev };
+      pathsToClose.forEach((path) => {
+        delete next[path];
+      });
+      fileContentsRef.current = next;
+      return next;
+    });
+
+    setFileHandles((prev) => {
+      const next = { ...prev };
+      pathsToClose.forEach((path) => {
+        delete next[path];
+      });
+      return next;
+    });
+
+    setDirtyByPath((prev) => {
+      const next = { ...prev };
+      pathsToClose.forEach((path) => {
+        delete next[path];
+      });
+      return next;
+    });
+
+    if (activeTabRef.current && toClose.has(activeTabRef.current)) {
+      const fallbackTab = nextTabs[nextTabs.length - 1];
+      if (fallbackTab) {
+        setActiveTab(fallbackTab.path);
+        setCurrentFile(fallbackTab);
+        activeTabRef.current = fallbackTab.path;
+        currentFileRef.current = fallbackTab;
+
+        const fallbackContent = fileContentsRef.current[fallbackTab.path] || "";
+        const detectedLanguage = detectLanguageFromFilename(
+          isReleaseNotesTabPath(fallbackTab.path)
+            ? fallbackTab.path
+            : fallbackTab.name,
+        );
+
+        setState((prevState) => ({
+          ...prevState,
+          language: detectedLanguage,
+          code: fallbackContent.split("\n"),
+        }));
+      } else {
+        setActiveTab(null);
+        setCurrentFile(null);
+        activeTabRef.current = null;
+        currentFileRef.current = null;
+        setState((prevState) => ({
+          ...prevState,
+          code: [""],
+        }));
+      }
+    }
+
+    if (isSplitViewRef.current) {
+      const rightNextTabs = rightPaneTabsRef.current.filter(
+        (tab) => !toClose.has(tab.path),
+      );
+      if (rightNextTabs.length !== rightPaneTabsRef.current.length) {
+        rightPaneTabsRef.current = rightNextTabs;
+        setRightPaneTabs(rightNextTabs);
+        if (
+          rightPaneActiveTab &&
+          toClose.has(rightPaneActiveTab)
+        ) {
+          if (rightNextTabs.length > 0) {
+            switchRightPaneTab(rightNextTabs[rightNextTabs.length - 1].path);
+          } else {
+            closeSplitView();
+          }
+        }
+      }
+    }
+  };
+
+  const closeOtherTabs = (path: string) => {
+    const pathsToClose = openTabsRef.current
+      .filter((tab) => tab.path !== path)
+      .map((tab) => tab.path);
+    closeTabsByPathList(pathsToClose);
+  };
+
+  const closeTabsToRight = (path: string) => {
+    const index = openTabsRef.current.findIndex((tab) => tab.path === path);
+    if (index < 0) {
+      return;
+    }
+    const pathsToClose = openTabsRef.current
+      .slice(index + 1)
+      .map((tab) => tab.path);
+    closeTabsByPathList(pathsToClose);
+  };
+
+  const closeOtherRightPaneTabs = (path: string) => {
+    const keep = rightPaneTabsRef.current.find((tab) => tab.path === path);
+    if (!keep) {
+      return;
+    }
+
+    const nextTabs = [keep];
+    rightPaneTabsRef.current = nextTabs;
+    setRightPaneTabs(nextTabs);
+    switchRightPaneTab(path);
+  };
+
+  const closeRightPaneTabsToRight = (path: string) => {
+    const index = rightPaneTabsRef.current.findIndex((tab) => tab.path === path);
+    if (index < 0) {
+      return;
+    }
+
+    const nextTabs = rightPaneTabsRef.current.slice(0, index + 1);
+    rightPaneTabsRef.current = nextTabs;
+    setRightPaneTabs(nextTabs);
+
+    if (
+      rightPaneActiveTab &&
+      !nextTabs.some((tab) => tab.path === rightPaneActiveTab)
+    ) {
+      switchRightPaneTab(path);
+    }
   };
 
   const switchTab = useCallback(
@@ -4380,6 +4738,7 @@ const App = (props: any) => {
         <FileContext.Provider
           value={{
             openFile,
+            openFileAsPreview,
             currentFile,
             saveCurrentFile,
             closeAllTabs: () => {
@@ -4477,6 +4836,10 @@ const App = (props: any) => {
                       activeTab={activeTab}
                       onTabClick={switchTab}
                       onTabClose={closeTab}
+                      onOpenAsPreview={openTabAsPreview}
+                      onAddFileToChat={addTabFileToChat}
+                      onCloseOtherTabs={closeOtherTabs}
+                      onCloseTabsToRight={closeTabsToRight}
                       onSplit={openSplitView}
                       isSplitActive={isSplitView}
                       isFocused={isSplitView && focusedPane === "left"}
@@ -4659,6 +5022,10 @@ const App = (props: any) => {
                         activeTab={rightPaneActiveTab}
                         onTabClick={switchRightPaneTab}
                         onTabClose={closeRightPaneTab}
+                        onOpenAsPreview={openRightPaneTabAsPreview}
+                        onAddFileToChat={addRightPaneTabFileToChat}
+                        onCloseOtherTabs={closeOtherRightPaneTabs}
+                        onCloseTabsToRight={closeRightPaneTabsToRight}
                         isSplitActive={isSplitView}
                         isFocused={focusedPane === "right"}
                         isRightPane={true}

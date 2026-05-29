@@ -165,6 +165,7 @@ export const Events = {
   OPEN_SEARCH_PANEL: "ui:search:open",
   OPEN_FILE_BY_PATH: "ui:file:open_by_path",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
+  ADD_FILE_TO_CHAT: "ui:file:add_to_chat",
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
