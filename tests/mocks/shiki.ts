@@ -1,0 +1,1 @@
+export const codeToHtml = async (code: string) => `<pre>${code}</pre>`;
