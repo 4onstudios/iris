@@ -651,12 +651,15 @@ const App = (props: any) => {
   useEffect(() => {
     const selectedPath =
       isSplitView && focusedPane === "right" ? rightPaneActiveTab : activeTab;
+    const normalizedSelectedPath = selectedPath
+      ? getMarkdownPreviewSourcePath(selectedPath)
+      : null;
 
-    if (!selectedPath || selectedPath.startsWith("diff://")) {
+    if (!normalizedSelectedPath || isSessionOnlyTabPath(normalizedSelectedPath)) {
       return;
     }
 
-    eventBus.emit(Events.FILE_SELECT, getMarkdownPreviewSourcePath(selectedPath));
+    eventBus.emit(Events.FILE_SELECT, normalizedSelectedPath);
   }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
 
   /* Sync current file and cursor info with workspace context */

@@ -114,7 +114,16 @@ const TabBar = ({
       return undefined;
     }
 
-    const handleWindowClick = () => {
+    const isEventInsideMenu = (target: EventTarget | null): boolean => {
+      const menuElement = contextMenuRef.current;
+      return !!(menuElement && target instanceof Node && menuElement.contains(target));
+    };
+
+    const handleWindowPointerEvent = (event: MouseEvent) => {
+      if (isEventInsideMenu(event.target)) {
+        return;
+      }
+
       setContextMenu(null);
     };
 
@@ -124,13 +133,13 @@ const TabBar = ({
       }
     };
 
-    window.addEventListener("click", handleWindowClick);
-    window.addEventListener("contextmenu", handleWindowClick);
+    window.addEventListener("click", handleWindowPointerEvent, { capture: true });
+    window.addEventListener("contextmenu", handleWindowPointerEvent, { capture: true });
     window.addEventListener("keydown", handleEscape);
 
     return () => {
-      window.removeEventListener("click", handleWindowClick);
-      window.removeEventListener("contextmenu", handleWindowClick);
+      window.removeEventListener("click", handleWindowPointerEvent, { capture: true });
+      window.removeEventListener("contextmenu", handleWindowPointerEvent, { capture: true });
       window.removeEventListener("keydown", handleEscape);
     };
   }, [contextMenu]);
