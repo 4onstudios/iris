@@ -18,6 +18,7 @@ type Tab = {
   path: string;
   name: string;
   isPreview?: boolean;
+  isDiff?: boolean;
 };
 
 const findTabByName = (container: HTMLDivElement, name: string): HTMLElement => {
@@ -194,5 +195,20 @@ describe("TabBar context menu", () => {
 
     expect(closeOthers.disabled).toBe(true);
     expect(closeRight.disabled).toBe(true);
+  });
+
+  it("hides preview and chat actions for diff tabs", async () => {
+    await renderTabBar([
+      { path: "diff://README.md", name: "README.md", isDiff: true },
+      { path: "notes.ts", name: "notes.ts" },
+    ]);
+
+    await openContextMenuForTab(container, "README.md");
+
+    const menuTexts = Array.from(container.querySelectorAll(".tab-context-menu-item"))
+      .map((node) => node.textContent?.trim());
+
+    expect(menuTexts).not.toContain("Open as Preview");
+    expect(menuTexts).not.toContain("Add File to Chat");
   });
 });

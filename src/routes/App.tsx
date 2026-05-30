@@ -3172,7 +3172,7 @@ const App = (props: any) => {
     }
 
     const sourcePath = getMarkdownPreviewSourcePath(tab.previewSourcePath || tab.path);
-    if (!sourcePath || sourcePath.startsWith("release://")) {
+    if (!sourcePath || isSessionOnlyTabPath(sourcePath)) {
       return;
     }
 
@@ -3194,7 +3194,7 @@ const App = (props: any) => {
     }
 
     const sourcePath = getMarkdownPreviewSourcePath(tab.previewSourcePath || tab.path);
-    if (!sourcePath || sourcePath.startsWith("release://")) {
+    if (!sourcePath || isSessionOnlyTabPath(sourcePath)) {
       return;
     }
 

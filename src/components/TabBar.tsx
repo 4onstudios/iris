@@ -40,6 +40,7 @@ type TabContextMenuState = {
   isMarkdown: boolean;
   isPreview: boolean;
   isRelease: boolean;
+  isDiff: boolean;
 };
 
 const SplitEditorIcon = () => (
@@ -157,6 +158,7 @@ const TabBar = ({
                 isMarkdown: isMarkdownTab(tab),
                 isPreview: Boolean(tab.isPreview),
                 isRelease: tab.path.startsWith("release://"),
+                isDiff: Boolean(tab.isDiff) || tab.path.startsWith("diff://"),
               });
             }}
           >
@@ -226,7 +228,10 @@ const TabBar = ({
 
             return (
               <>
-                {contextMenu.isMarkdown && !contextMenu.isPreview && onOpenAsPreview && (
+                {contextMenu.isMarkdown &&
+                  !contextMenu.isPreview &&
+                  !contextMenu.isDiff &&
+                  onOpenAsPreview && (
                   <button
                     className="tab-context-menu-item"
                     onClick={() => {
@@ -238,6 +243,7 @@ const TabBar = ({
                   </button>
                 )}
                 {!contextMenu.isPreview &&
+                  !contextMenu.isDiff &&
                   !contextMenu.isRelease &&
                   onAddFileToChat && (
                     <button
