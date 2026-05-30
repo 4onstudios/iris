@@ -2914,8 +2914,12 @@ const App = (props: any) => {
     // Track file close event
     trackFileClose(path);
 
-    // If closing active tab, switch to another tab
-    if (activeTabRef.current === path) {
+    // If the active tab was removed (either directly or as a paired diff tab), switch to another tab.
+    const activeTabStillOpen =
+      !!activeTabRef.current &&
+      nextOpenTabs.some((tab) => tab.path === activeTabRef.current);
+
+    if (!activeTabStillOpen) {
       if (nextOpenTabs.length > 0) {
         const fallbackTab = nextOpenTabs[nextOpenTabs.length - 1];
         const newActiveTab = fallbackTab.path;
@@ -2923,13 +2927,12 @@ const App = (props: any) => {
         activeTabRef.current = newActiveTab;
         const newActiveFile = fallbackTab;
         currentFileRef.current = newActiveFile;
+        const fallbackContent = fileContentsRef.current[newActiveTab] || "";
 
-        if (fileContentsRef.current[newActiveTab]) {
-          setState((prevState) => ({
-            ...prevState,
-            code: fileContentsRef.current[newActiveTab].split("\n"),
-          }));
-        }
+        setState((prevState) => ({
+          ...prevState,
+          code: fallbackContent.split("\n"),
+        }));
         setCurrentFile(newActiveFile);
       } else {
         setActiveTab(null);

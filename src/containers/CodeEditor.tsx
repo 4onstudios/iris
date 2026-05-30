@@ -1375,7 +1375,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                         return (
                           <img
                             src={src}
-                            alt={alt || "Markdown image"}
+                            alt={alt ?? "Markdown image"}
                             loading="lazy"
                             className="markdown-preview-image"
                           />
