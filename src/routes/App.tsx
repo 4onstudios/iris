@@ -2986,13 +2986,21 @@ const App = (props: any) => {
     }
 
     if (tab.handle?.isTauri) {
-      const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
-      return await readTextFile(tab.handle.path);
+      try {
+        const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+        return await readTextFile(tab.handle.path);
+      } catch (error) {
+        console.warn(`Failed to read Tauri file for preview: ${sourcePath}`, error);
+      }
     }
 
     if (tab.handle && !tab.handle.isTauri) {
-      const fileData = tab.handle instanceof File ? tab.handle : await tab.handle.getFile();
-      return await fileData.text();
+      try {
+        const fileData = tab.handle instanceof File ? tab.handle : await tab.handle.getFile();
+        return await fileData.text();
+      } catch (error) {
+        console.warn(`Failed to read file handle for preview: ${sourcePath}`, error);
+      }
     }
 
     try {
@@ -3029,6 +3037,13 @@ const App = (props: any) => {
     );
     if (previewAddedDuringLoad) {
       await switchTab(previewPath);
+      return;
+    }
+
+    const sourceTabStillOpen = openTabsRef.current.some(
+      (tab) => tab.path === sourcePath,
+    );
+    if (!sourceTabStillOpen) {
       return;
     }
 
