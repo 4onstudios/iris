@@ -2817,7 +2817,7 @@ const App = (props: any) => {
       : path;
 
     // Find the tab being closed
-    const closingTab = openTabs.find((tab) => tab.path === path);
+    const closingTab = openTabsRef.current.find((tab) => tab.path === path);
 
     // Revoke blob URL if it exists to prevent memory leaks
     if (closingTab && toBlobObjectUrl(closingTab?.blobUrl)) {
@@ -2890,6 +2890,8 @@ const App = (props: any) => {
 
     // Don't delete diff from database - keep it for later
     // removing the paired diff tab for this file if closing a normal file
+    let nextOpenTabs = openTabsRef.current.filter((tab) => tab.path !== path);
+
     if (!path.startsWith("diff://")) {
       const pairedDiffPath = `diff://${actualFilePath}`;
       setDiffTabs((prev) => {
@@ -2902,32 +2904,38 @@ const App = (props: any) => {
         delete next[actualFilePath];
         return next;
       });
-      // Remove the paired diff tab from openTabs if it exists
-      setOpenTabs((prev) => prev.filter((t) => t.path !== pairedDiffPath));
+      // Remove the paired diff tab from open tabs if it exists.
+      nextOpenTabs = nextOpenTabs.filter((tab) => tab.path !== pairedDiffPath);
     }
-    const newOpenTabs = openTabs.filter((tab) => tab.path !== path);
-    setOpenTabs(newOpenTabs);
+
+    setOpenTabs(nextOpenTabs);
+    openTabsRef.current = nextOpenTabs;
 
     // Track file close event
     trackFileClose(path);
 
     // If closing active tab, switch to another tab
-    if (activeTab === path) {
-      if (newOpenTabs.length > 0) {
-        const newActiveTab = newOpenTabs[newOpenTabs.length - 1].path;
+    if (activeTabRef.current === path) {
+      if (nextOpenTabs.length > 0) {
+        const fallbackTab = nextOpenTabs[nextOpenTabs.length - 1];
+        const newActiveTab = fallbackTab.path;
         setActiveTab(newActiveTab);
-        const newActiveFile = newOpenTabs[newOpenTabs.length - 1];
+        activeTabRef.current = newActiveTab;
+        const newActiveFile = fallbackTab;
+        currentFileRef.current = newActiveFile;
 
-        if (fileContents[newActiveTab]) {
+        if (fileContentsRef.current[newActiveTab]) {
           setState((prevState) => ({
             ...prevState,
-            code: fileContents[newActiveTab].split("\n"),
+            code: fileContentsRef.current[newActiveTab].split("\n"),
           }));
         }
         setCurrentFile(newActiveFile);
       } else {
         setActiveTab(null);
+        activeTabRef.current = null;
         setCurrentFile(null);
+        currentFileRef.current = null;
         setState((prevState) => ({
           ...prevState,
           code: [""],
@@ -2946,9 +2954,24 @@ const App = (props: any) => {
     }
 
     // Clean up file contents
-    const newFileContents = { ...fileContents };
-    delete newFileContents[path];
-    setFileContents(newFileContents);
+    setFileContents((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      fileContentsRef.current = next;
+      return next;
+    });
+
+    setFileHandles((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+
+    setDirtyByPath((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
   };
 
   const readCodeContentForTab = async (tab: any): Promise<string> => {
@@ -3141,95 +3164,13 @@ const App = (props: any) => {
     }
 
     const toClose = new Set(pathsToClose);
-    const closedTabs = openTabsRef.current.filter((tab) => toClose.has(tab.path));
-    const nextTabs = openTabsRef.current.filter((tab) => !toClose.has(tab.path));
+    const orderedPathsToClose = openTabsRef.current
+      .filter((tab) => toClose.has(tab.path))
+      .map((tab) => tab.path);
 
-    closedTabs.forEach((tab) => {
-      if (toBlobObjectUrl(tab?.blobUrl)) {
-        revokeBlobUrl(tab.blobUrl);
-      }
-      trackFileClose(tab.path);
+    orderedPathsToClose.forEach((path) => {
+      closeTab(path);
     });
-
-    setOpenTabs(nextTabs);
-    openTabsRef.current = nextTabs;
-
-    setFileContents((prev) => {
-      const next = { ...prev };
-      pathsToClose.forEach((path) => {
-        delete next[path];
-      });
-      fileContentsRef.current = next;
-      return next;
-    });
-
-    setFileHandles((prev) => {
-      const next = { ...prev };
-      pathsToClose.forEach((path) => {
-        delete next[path];
-      });
-      return next;
-    });
-
-    setDirtyByPath((prev) => {
-      const next = { ...prev };
-      pathsToClose.forEach((path) => {
-        delete next[path];
-      });
-      return next;
-    });
-
-    if (activeTabRef.current && toClose.has(activeTabRef.current)) {
-      const fallbackTab = nextTabs[nextTabs.length - 1];
-      if (fallbackTab) {
-        setActiveTab(fallbackTab.path);
-        setCurrentFile(fallbackTab);
-        activeTabRef.current = fallbackTab.path;
-        currentFileRef.current = fallbackTab;
-
-        const fallbackContent = fileContentsRef.current[fallbackTab.path] || "";
-        const detectedLanguage = detectLanguageFromFilename(
-          isReleaseNotesTabPath(fallbackTab.path)
-            ? fallbackTab.path
-            : fallbackTab.name,
-        );
-
-        setState((prevState) => ({
-          ...prevState,
-          language: detectedLanguage,
-          code: fallbackContent.split("\n"),
-        }));
-      } else {
-        setActiveTab(null);
-        setCurrentFile(null);
-        activeTabRef.current = null;
-        currentFileRef.current = null;
-        setState((prevState) => ({
-          ...prevState,
-          code: [""],
-        }));
-      }
-    }
-
-    if (isSplitViewRef.current) {
-      const rightNextTabs = rightPaneTabsRef.current.filter(
-        (tab) => !toClose.has(tab.path),
-      );
-      if (rightNextTabs.length !== rightPaneTabsRef.current.length) {
-        rightPaneTabsRef.current = rightNextTabs;
-        setRightPaneTabs(rightNextTabs);
-        if (
-          rightPaneActiveTab &&
-          toClose.has(rightPaneActiveTab)
-        ) {
-          if (rightNextTabs.length > 0) {
-            switchRightPaneTab(rightNextTabs[rightNextTabs.length - 1].path);
-          } else {
-            closeSplitView();
-          }
-        }
-      }
-    }
   };
 
   const closeOtherTabs = (path: string) => {

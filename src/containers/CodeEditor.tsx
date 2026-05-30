@@ -525,6 +525,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const declarationDecorationTimerRef = useRef<number | null>(null);
   const declarationDecorationIdleCallbackRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
+  const markdownPreviewByPathRef = useRef<Record<string, boolean>>({});
   const formatOnSaveRef = useRef(false);
   const autoSaveRef = useRef(false);
   const tabSizeDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -569,7 +570,22 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       return;
     }
 
-    setShowMarkdownPreview(Boolean(currentFile?.preferMarkdownPreview));
+    const filePath = currentFile?.path;
+    const defaultPreviewState = Boolean(currentFile?.preferMarkdownPreview);
+
+    if (!filePath) {
+      setShowMarkdownPreview(defaultPreviewState);
+      return;
+    }
+
+    const rememberedPreviewState = markdownPreviewByPathRef.current[filePath];
+    if (typeof rememberedPreviewState === "boolean") {
+      setShowMarkdownPreview(rememberedPreviewState);
+      return;
+    }
+
+    markdownPreviewByPathRef.current[filePath] = defaultPreviewState;
+    setShowMarkdownPreview(defaultPreviewState);
   }, [isMarkdownFile, currentFile?.path, currentFile?.preferMarkdownPreview]);
 
   const clampDiffIndex = (index: number, nextDiffs = diffsRef.current || []): number => {
@@ -1352,9 +1368,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                         );
                       },
                       img({ src, alt }) {
+                        if (!src) {
+                          return null;
+                        }
+
                         return (
                           <img
-                            src={src || ""}
+                            src={src}
                             alt={alt || "Markdown image"}
                             loading="lazy"
                             className="markdown-preview-image"
@@ -1369,7 +1389,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               </div>
             ) : (
               <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-                <MonacoEditor language={mapLanguageToMonaco(language.value)} value={Array.isArray(code) ? code.join("\n") : code || ""} onMount={handleEditorMount} options={editorOptions} />
+                <MonacoEditor language={mapLanguageToMonaco(language.value)} value={markdownContent} onMount={handleEditorMount} options={editorOptions} />
                 <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
               </div>
             )}
@@ -1396,7 +1416,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           {isMarkdownFile && (
             <span
               className={["status-item", showMarkdownPreview && "status-item-active"].filter(Boolean).join(" ")}
-              onClick={() => setShowMarkdownPreview((value) => !value)}
+              onClick={() =>
+                setShowMarkdownPreview((value) => {
+                  const nextValue = !value;
+                  const filePath = currentFile?.path;
+
+                  if (filePath) {
+                    markdownPreviewByPathRef.current[filePath] = nextValue;
+                  }
+
+                  return nextValue;
+                })
+              }
               title={showMarkdownPreview ? "Markdown Preview: On — click to edit" : "Markdown Preview: Off — click to preview"}
             >
               MD Preview
