@@ -374,6 +374,34 @@
   margin: 4px 0;
 }
 
+.markdown-file-viewer {
+  align-items: flex-start;
+  justify-content: center;
+  overflow: auto;
+  padding: 20px;
+}
+
+.markdown-file-preview {
+  width: min(920px, 100%);
+  color: var(--color-text-primary);
+  line-height: 1.6;
+}
+
+.markdown-file-preview pre {
+  margin: 0;
+}
+
+.markdown-preview-code {
+  margin: 12px 0;
+}
+
+.markdown-preview-image {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--color-border-light);
+}
+
 /* Alerts */
 .debugPaywall {
   position: absolute;

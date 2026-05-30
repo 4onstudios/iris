@@ -8,6 +8,42 @@
   position: relative;
 }
 
+.tab-context-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 180px;
+  background: var(--color-bg-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.25);
+  padding: 4px;
+}
+
+.tab-context-menu-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.tab-context-menu-item:hover {
+  background: var(--color-bg-hover);
+}
+
+.tab-context-menu-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tab-context-menu-item:disabled:hover {
+  background: transparent;
+}
+
 .tab-bar-wrapper.pane-focused {
   border-bottom-color: var(--color-accent, #0078d4);
 }
@@ -193,6 +229,10 @@
   font-size: var(--app-tab-badge-font-size);
   font-weight: 600;
   flex-shrink: 0;
+}
+
+.tab-badge.tab-badge-preview {
+  background-color: var(--color-accent, #0078d4);
 }
 
 /* Scrollbar styling */

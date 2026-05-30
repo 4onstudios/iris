@@ -51,7 +51,12 @@ type ContextMenuState = {
   x: number;
   y: number;
   path: string;
+  name: string;
   isFolder: boolean;
+};
+
+type OpenFileOptions = {
+  openInPreviewTab?: boolean;
 };
 
 type TauriDirEntry = {
@@ -93,7 +98,7 @@ const FileExplorer = () => {
   const [fileHandleCache, setFileHandleCache] = useState<Record<string, CachedHandle>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
-  const { openFile, closeAllTabs } = useContext(FileContext);
+  const { openFile, openFileAsPreview, closeAllTabs } = useContext(FileContext);
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const isTauriApp = isTauri();
@@ -300,6 +305,7 @@ const FileExplorer = () => {
   const handleContextMenu = (
     e: React.MouseEvent,
     path: string,
+    name: string,
     isFolder: boolean,
   ) => {
     e.preventDefault();
@@ -307,9 +313,13 @@ const FileExplorer = () => {
       x: e.clientX,
       y: e.clientY,
       path: path,
+      name,
       isFolder: isFolder,
     });
   };
+
+  const isMarkdownFilename = (filename: string): boolean =>
+    /\.(md|markdown|mdx)$/i.test(filename);
 
   const loadTauriFolder = async (folderPath: string) => {
     // console.group("📂 loadTauriFolder");
@@ -629,7 +639,7 @@ const FileExplorer = () => {
     console.groupEnd();
   };
 
-  const handleFileClick = async (file: ExplorerNode) => {
+  const handleFileClick = async (file: ExplorerNode, options?: OpenFileOptions) => {
     console.log("📄 handleFileClick", file.name, file.path);
 
     if (isTauriApp && file.path && !isWithinActiveWorkspace(file.path)) {
@@ -803,6 +813,11 @@ const FileExplorer = () => {
       const fileConfig = getFileConfig(file.name);
       const fileViewerType = resolveFileViewerType(file.name);
 
+      const openFileHandler =
+        options?.openInPreviewTab && typeof openFileAsPreview === "function"
+          ? openFileAsPreview
+          : openFile;
+
       // Handle previewable binary files differently
       if (isBinaryPreviewFile(file.name)) {
         let previewUrl: string | null = null;
@@ -811,7 +826,7 @@ const FileExplorer = () => {
           previewUrl = `file://${file.path}`;
         }
 
-        openFile({
+        openFileHandler({
           name: file.name,
           path: file.path,
           content: previewUrl,
@@ -825,7 +840,7 @@ const FileExplorer = () => {
           blobUrl: isTauriApp ? null : previewUrl,
         });
       } else {
-        openFile({
+        openFileHandler({
           name: file.name,
           path: file.path,
           content: content,
@@ -1164,7 +1179,7 @@ const FileExplorer = () => {
           onClick={() => {
             handleFileClick(node);
           }}
-          onContextMenu={(e) => handleContextMenu(e, node.path, false)}
+          onContextMenu={(e) => handleContextMenu(e, node.path, node.name, false)}
           draggable="true"
           onDragStart={(e) => handleDragStart(e, node)}
         >
@@ -1191,7 +1206,7 @@ const FileExplorer = () => {
           onClick={() => {
             toggleFolder(node.path);
           }}
-          onContextMenu={(e) => handleContextMenu(e, node.path, true)}
+          onContextMenu={(e) => handleContextMenu(e, node.path, node.name, true)}
         >
           <ChevronRight
             className={`folder-chevron ${isExpanded ? "expanded" : ""}`}
@@ -1344,6 +1359,27 @@ const FileExplorer = () => {
               }}
             >
               New Folder
+            </div>
+            <hr style={{ margin: "5px 0" }} />
+          </>
+        )}
+        {!contextMenu.isFolder && isMarkdownFilename(contextMenu.name) && (
+          <>
+            <div
+              className="context-menu-item"
+              onClick={() => {
+                void handleFileClick(
+                  {
+                    name: contextMenu.name,
+                    path: contextMenu.path,
+                    type: "file",
+                  },
+                  { openInPreviewTab: true },
+                );
+                setContextMenu(null);
+              }}
+            >
+              Open Markdown Preview
             </div>
             <hr style={{ margin: "5px 0" }} />
           </>
