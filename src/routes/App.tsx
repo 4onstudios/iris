@@ -3004,16 +3004,17 @@ const App = (props: any) => {
 
   const openTabAsPreview = async (path: string) => {
     const sourcePath = getMarkdownPreviewSourcePath(path);
+    const leftTabs = openTabsRef.current;
     const sourceTab =
-      openTabs.find((tab) => tab.path === sourcePath) ||
-      openTabs.find((tab) => tab.path === path);
+      leftTabs.find((tab) => tab.path === sourcePath) ||
+      leftTabs.find((tab) => tab.path === path);
 
     if (!sourceTab) {
       return;
     }
 
     const previewPath = getMarkdownPreviewTabPath(sourcePath);
-    const existingPreviewTab = openTabs.find((tab) => tab.path === previewPath);
+    const existingPreviewTab = leftTabs.find((tab) => tab.path === previewPath);
 
     if (existingPreviewTab) {
       await switchTab(previewPath);
@@ -3021,6 +3022,16 @@ const App = (props: any) => {
     }
 
     const previewContent = await readCodeContentForTab(sourceTab);
+
+    // Re-check after async content loading to avoid races with concurrent tab updates.
+    const previewAddedDuringLoad = openTabsRef.current.find(
+      (tab) => tab.path === previewPath,
+    );
+    if (previewAddedDuringLoad) {
+      await switchTab(previewPath);
+      return;
+    }
+
     const detectedLanguage = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3034,7 +3045,15 @@ const App = (props: any) => {
       content: previewContent,
     };
 
-    setOpenTabs((prev) => [...prev, previewTab]);
+    setOpenTabs((prev) => {
+      if (prev.some((tab) => tab.path === previewPath)) {
+        return prev;
+      }
+
+      const next = [...prev, previewTab];
+      openTabsRef.current = next;
+      return next;
+    });
     setFileContents((prev) => {
       const next = { ...prev, [previewPath]: previewContent };
       fileContentsRef.current = next;
@@ -3053,16 +3072,17 @@ const App = (props: any) => {
 
   const openRightPaneTabAsPreview = async (path: string) => {
     const sourcePath = getMarkdownPreviewSourcePath(path);
+    const rightTabs = rightPaneTabsRef.current;
     const sourceTab =
-      rightPaneTabsRef.current.find((tab) => tab.path === sourcePath) ||
-      rightPaneTabsRef.current.find((tab) => tab.path === path);
+      rightTabs.find((tab) => tab.path === sourcePath) ||
+      rightTabs.find((tab) => tab.path === path);
 
     if (!sourceTab) {
       return;
     }
 
     const previewPath = getMarkdownPreviewTabPath(sourcePath);
-    const existingPreviewTab = rightPaneTabsRef.current.find(
+    const existingPreviewTab = rightTabs.find(
       (tab) => tab.path === previewPath,
     );
 
@@ -3072,6 +3092,15 @@ const App = (props: any) => {
     }
 
     const previewContent = await readCodeContentForTab(sourceTab);
+
+    const previewAddedDuringLoad = rightPaneTabsRef.current.find(
+      (tab) => tab.path === previewPath,
+    );
+    if (previewAddedDuringLoad) {
+      switchRightPaneTab(previewPath);
+      return;
+    }
+
     const lang = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3085,7 +3114,11 @@ const App = (props: any) => {
       content: previewContent,
     };
 
-    const updatedTabs = [...rightPaneTabsRef.current, previewTab];
+    const updatedTabs = rightPaneTabsRef.current.some(
+      (tab) => tab.path === previewPath,
+    )
+      ? rightPaneTabsRef.current
+      : [...rightPaneTabsRef.current, previewTab];
     rightPaneTabsRef.current = updatedTabs;
     setRightPaneTabs(updatedTabs);
     setFileContents((prev) => {

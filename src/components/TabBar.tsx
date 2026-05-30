@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Exit } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/TabBar.css";
@@ -79,6 +79,34 @@ const TabBar = ({
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(
     null,
   );
+  const [contextMenuPosition, setContextMenuPosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setContextMenuPosition(null);
+      return;
+    }
+
+    const menuElement = contextMenuRef.current;
+    if (!menuElement) {
+      return;
+    }
+
+    const EDGE_PADDING_PX = 8;
+    const { width, height } = menuElement.getBoundingClientRect();
+    const maxX = Math.max(EDGE_PADDING_PX, window.innerWidth - width - EDGE_PADDING_PX);
+    const maxY = Math.max(EDGE_PADDING_PX, window.innerHeight - height - EDGE_PADDING_PX);
+    const nextX = Math.min(Math.max(contextMenu.x, EDGE_PADDING_PX), maxX);
+    const nextY = Math.min(Math.max(contextMenu.y, EDGE_PADDING_PX), maxY);
+
+    if (!contextMenuPosition || contextMenuPosition.x !== nextX || contextMenuPosition.y !== nextY) {
+      setContextMenuPosition({ x: nextX, y: nextY });
+    }
+  }, [contextMenu, contextMenuPosition]);
 
   useEffect(() => {
     if (!contextMenu) {
@@ -183,8 +211,12 @@ const TabBar = ({
       </div>
       {contextMenu && (
         <div
+          ref={contextMenuRef}
           className="tab-context-menu"
-          style={{ top: `${contextMenu.y}px`, left: `${contextMenu.x}px` }}
+          style={{
+            top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
+            left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
+          }}
           onClick={(event) => event.stopPropagation()}
         >
           {(() => {
