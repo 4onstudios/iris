@@ -51,7 +51,8 @@ export function convertPlainTextPasteToMarkdown(text: string): string | null {
   const lines = trimmed.split("\n");
   const hasIndentation = lines.some((line) => /^\s{2,}|^\t+/.test(line));
   if (hasIndentation || looksLikeCode(trimmed)) {
-    return `\`\`\`\n${trimmed.replace(/\n+$/g, "")}\n\`\`\``;
+    const fence = trimmed.includes("```") ? "````" : "```";
+    return `${fence}\n${trimmed.replace(/\n+$/g, "")}\n${fence}`;
   }
 
   return trimmed;
