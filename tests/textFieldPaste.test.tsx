@@ -73,7 +73,7 @@ describe("TextField paste handling", () => {
     });
 
     expect(onPasteMarkdown).toHaveBeenCalledTimes(1);
-    expect((textarea as HTMLTextAreaElement).value).toBe("```\nconsole.log('hi');\n```");
+    expect((textarea as HTMLTextAreaElement).value).toBe("~~~\nconsole.log('hi');\n~~~");
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });

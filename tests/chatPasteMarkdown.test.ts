@@ -26,7 +26,31 @@ describe("convertHtmlPasteToMarkdown", () => {
       "<pre><code>const answer = 42;</code></pre>",
     );
 
-    expect(markdown).toBe("```\nconst answer = 42;\n```");
+    expect(markdown).toBe("~~~\nconst answer = 42;\n~~~");
+  });
+
+  it("does not break html code blocks that contain triple backticks", () => {
+    const markdown = convertHtmlPasteToMarkdown(
+      "<pre><code>Here is markdown: ```js\\nconsole.log(1);\\n```</code></pre>",
+    );
+
+    expect(markdown).toBe("~~~\nHere is markdown: ```js\\nconsole.log(1);\\n```\n~~~");
+  });
+
+  it("ignores non-content metadata and style tags in clipboard html", () => {
+    const markdown = convertHtmlPasteToMarkdown(
+      "<html><head><style>p{color:red}</style><title>Doc</title><meta charset='utf-8'></head><body><p>Hello</p></body></html>",
+    );
+
+    expect(markdown).toBe("Hello");
+  });
+
+  it("escapes markdown metacharacters in visible html text nodes", () => {
+    const markdown = convertHtmlPasteToMarkdown(
+      "<p>Use *literal* _text_ `code` [label]</p>",
+    );
+
+    expect(markdown).toBe("Use \\*literal\\* \\_text\\_ \\`code\\` \\[label\\]");
   });
 
   it("returns null for empty html", () => {
@@ -40,7 +64,13 @@ describe("convertHtmlPasteToMarkdown", () => {
   it("wraps multi-line code-like text in a fenced block", () => {
     expect(
       convertPlainTextPasteToMarkdown("const answer = 42;\nreturn answer;"),
-    ).toBe("```\nconst answer = 42;\nreturn answer;\n```");
+    ).toBe("~~~\nconst answer = 42;\nreturn answer;\n~~~");
+  });
+
+  it("uses a longer tilde fence when content contains triple tildes", () => {
+    expect(
+      convertPlainTextPasteToMarkdown("function demo() {\n  return \"~~~\";\n}"),
+    ).toBe("~~~~\nfunction demo() {\n  return \"~~~\";\n}\n~~~~");
   });
 
   it("passes markdown-like lists through unchanged", () => {
