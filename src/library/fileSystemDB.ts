@@ -70,6 +70,23 @@ const initDB = (): Promise<IDBDatabase> => {
   });
 };
 
+const waitForRequest = <T = unknown>(request: IDBRequest<T>): Promise<T> => {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+};
+
+const waitForTransactionComplete = (
+  transaction: IDBTransaction,
+): Promise<void> => {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+};
+
 // Save directory handle to IndexedDB
 export const saveDirectoryHandle = async (
   directoryHandle: FileSystemDirectoryHandle
@@ -79,12 +96,15 @@ export const saveDirectoryHandle = async (
     const transaction = db.transaction([DIR_STORE], "readwrite");
     const store = transaction.objectStore(DIR_STORE);
 
-    await store.put({
+    await waitForRequest(
+      store.put({
       id: "rootDirectory",
       handle: directoryHandle,
       name: directoryHandle.name,
       timestamp: Date.now(),
-    });
+      }),
+    );
+    await waitForTransactionComplete(transaction);
 
     console.log("Directory handle saved to IndexedDB");
   } catch (err) {
@@ -134,11 +154,14 @@ export const saveFileHandle = async (
     const transaction = db.transaction([FILE_STORE], "readwrite");
     const store = transaction.objectStore(FILE_STORE);
 
-    await store.put({
+    await waitForRequest(
+      store.put({
       path: path,
       handle: fileHandle,
       timestamp: Date.now(),
-    });
+      }),
+    );
+    await waitForTransactionComplete(transaction);
 
     console.log("✅ Saved file handle:", path);
   } catch (err) {
@@ -209,11 +232,14 @@ export const saveExtensionStatus = async (
     const transaction = db.transaction([EXTENSION_STATUS_STORE], "readwrite");
     const store = transaction.objectStore(EXTENSION_STATUS_STORE);
 
-    await store.put({
+    await waitForRequest(
+      store.put({
       id: extensionId,
       status,
       timestamp: Date.now(),
-    });
+      }),
+    );
+    await waitForTransactionComplete(transaction);
   } catch (err) {
     console.error("Error saving extension status:", extensionId, err);
   }
