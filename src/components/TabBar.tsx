@@ -41,6 +41,7 @@ type TabContextMenuState = {
   isPreview: boolean;
   isRelease: boolean;
   isDiff: boolean;
+  isExtension: boolean;
 };
 
 const SplitEditorIcon = () => (
@@ -168,6 +169,7 @@ const TabBar = ({
                 isPreview: Boolean(tab.isPreview),
                 isRelease: tab.path.startsWith("release://"),
                 isDiff: Boolean(tab.isDiff) || tab.path.startsWith("diff://"),
+                isExtension: tab.path.startsWith("extension://"),
               });
             }}
           >
@@ -254,6 +256,7 @@ const TabBar = ({
                 {!contextMenu.isPreview &&
                   !contextMenu.isDiff &&
                   !contextMenu.isRelease &&
+                  !contextMenu.isExtension &&
                   onAddFileToChat && (
                     <button
                       className="tab-context-menu-item"

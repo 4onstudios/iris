@@ -7,6 +7,7 @@ export type ExtensionAddon = {
   description: string;
   docsUrl: string;
   status: ExtensionStatus;
+  supportsInstallCheck?: boolean;
 };
 
 export const EXTENSION_TAB_PREFIX = "extension://";
@@ -45,24 +46,7 @@ export const EXTENSIONS: ExtensionAddon[] = [
     description:
       "Spec-driven development workflow for requirements, planning, tasks, and implementation.",
     docsUrl: "https://github.com/github/spec-kit",
-    status: "Installed",
-  },
-  {
-    id: "jira-bridge",
-    name: "Jira Bridge",
-    publisher: "community",
-    description:
-      "Sync generated implementation tasks with Jira issues and project boards.",
-    docsUrl: "https://developer.atlassian.com/cloud/jira/platform/",
     status: "Available",
-  },
-  {
-    id: "qa-gates",
-    name: "QA Gates",
-    publisher: "community",
-    description:
-      "Add checklist and quality-gate templates for release readiness workflows.",
-    docsUrl: "https://github.com/github/spec-kit#available-slash-commands",
-    status: "Available",
+    supportsInstallCheck: true,
   },
 ];

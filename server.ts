@@ -42,6 +42,9 @@ const port = Number(process.env.PORT || 8080);
 export const app = express();
 const execFileAsync = promisify(execFile);
 const GIT_DIFF_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s+(.*))?$/;
+const EXTENSION_VERIFICATION_COMMANDS: Record<string, { command: string; args: string[] }> = {
+  "spec-kit": { command: "specify", args: ["version"] },
+};
 
 const toGitPath = (filePath: string) => filePath.split(path.sep).join("/");
 const isPathInsideRoot = (rootPath: string, candidatePath: string) => {
@@ -60,6 +63,21 @@ const countTextLines = (content: string) => {
 const buildPreview = (content: string, fallback: string) => {
   const trimmed = content.trim();
   return trimmed || fallback;
+};
+
+const verifyExtensionInstalled = async (
+  verification: { command: string; args: string[] },
+): Promise<boolean> => {
+  try {
+    await execFileAsync(verification.command, verification.args, {
+      timeout: 3000,
+      maxBuffer: 64 * 1024,
+      encoding: "utf8",
+    });
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const buildUntrackedFileHunk = async (
@@ -220,6 +238,24 @@ app.use(express.json());
 
 // API routes
 app.use("/api/agent", agentRouter);
+
+app.post("/api/extensions/check-installed", requireDesktopAuth, async (req: Request, res: Response) => {
+  const extensionId =
+    typeof req.body?.extensionId === "string" ? req.body.extensionId.trim() : "";
+
+  if (!extensionId) {
+    return res.status(400).json({ error: "Missing extensionId" });
+  }
+
+  const verification = EXTENSION_VERIFICATION_COMMANDS[extensionId];
+  if (!verification) {
+    return res.status(400).json({ error: "Unsupported extensionId" });
+  }
+
+  const installed = await verifyExtensionInstalled(verification);
+
+  return res.json({ extensionId, installed });
+});
 
 app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {
   const filePath = typeof req.query.path === "string" ? req.query.path : "";

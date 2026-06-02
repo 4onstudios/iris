@@ -1,10 +1,16 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { eventBus, Events } from "../library/eventBus";
 import { EXTENSIONS, type ExtensionAddon } from "../addons/extensions";
+import {
+  loadExtensionStatuses,
+  saveExtensionStatus,
+} from "../library/fileSystemDB";
+import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../library/agentApi";
+import { isTauri } from "../library/tauri";
 
 type ParsedFilter = {
   showInstalled: boolean;
-  showAvailable: boolean;
+  showNotInstalled: boolean;
   searchTerms: string[];
 };
 
@@ -16,22 +22,132 @@ const parseFilterQuery = (query: string): ParsedFilter => {
     .filter(Boolean);
 
   const showInstalled = tokens.includes("@installed");
-  const showAvailable = tokens.includes("@available");
+  const showNotInstalled = tokens.includes("@not-installed") || tokens.includes("@available");
 
   const searchTerms = tokens
-    .filter((token) => token !== "@installed" && token !== "@available")
+    .filter(
+      (token) =>
+        token !== "@installed" &&
+        token !== "@not-installed" &&
+        token !== "@available",
+    )
     .map((token) => token.replace(/^[^a-z0-9]+|[^a-z0-9]+$/gi, ""))
     .filter(Boolean);
 
   return {
     showInstalled,
-    showAvailable,
+    showNotInstalled,
     searchTerms,
   };
 };
 
 const ExtensionsPanel = () => {
   const [query, setQuery] = useState("");
+  const [statusOverrides, setStatusOverrides] = useState<
+    Record<string, "Installed" | "Available">
+  >({});
+  const [checkingIds, setCheckingIds] = useState<Record<string, boolean>>({});
+
+  const checkExtensionInstalled = async (extensionId: string): Promise<boolean | null> => {
+    if (!isTauri()) {
+      return null;
+    }
+
+    try {
+      await initDesktopConnection();
+      const response = await fetch(resolveApiUrl("/api/extensions/check-installed"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...agentHeaders(),
+        },
+        body: JSON.stringify({ extensionId }),
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      const payload = (await response.json()) as { installed?: boolean };
+      return payload.installed === true;
+    } catch {
+      return null;
+    }
+  };
+
+  const runInstallCheck = async (extension: ExtensionAddon) => {
+    if (!extension.supportsInstallCheck) {
+      return;
+    }
+
+    setCheckingIds((previous) => ({
+      ...previous,
+      [extension.id]: true,
+    }));
+
+    const installed = await checkExtensionInstalled(extension.id);
+
+    if (installed !== null) {
+      const nextStatus: "Installed" | "Available" = installed ? "Installed" : "Available";
+
+      setStatusOverrides((previous) => ({
+        ...previous,
+        [extension.id]: nextStatus,
+      }));
+
+      await saveExtensionStatus(extension.id, nextStatus);
+    }
+
+    setCheckingIds((previous) => ({
+      ...previous,
+      [extension.id]: false,
+    }));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const hydrateStatuses = async () => {
+      const persistedStatuses = await loadExtensionStatuses();
+      if (cancelled) {
+        return;
+      }
+
+      setStatusOverrides(persistedStatuses);
+
+      const checkableExtensions = EXTENSIONS.filter((extension) => extension.supportsInstallCheck);
+      await Promise.all(
+        checkableExtensions.map(async (extension) => {
+          const installed = await checkExtensionInstalled(extension.id);
+          if (installed === null || cancelled) {
+            return;
+          }
+
+          const nextStatus: "Installed" | "Available" = installed ? "Installed" : "Available";
+          setStatusOverrides((previous) => ({
+            ...previous,
+            [extension.id]: nextStatus,
+          }));
+          await saveExtensionStatus(extension.id, nextStatus);
+        }),
+      );
+    };
+
+    void hydrateStatuses();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const extensions = useMemo(
+    () =>
+      EXTENSIONS.map((extension) => ({
+        ...extension,
+        status: statusOverrides[extension.id] ?? extension.status,
+      })),
+    [statusOverrides],
+  );
 
   const openExtensionTab = (extension: ExtensionAddon) => {
     eventBus.emit(Events.OPEN_EXTENSION_TAB, extension);
@@ -39,14 +155,14 @@ const ExtensionsPanel = () => {
 
   const filteredExtensions = useMemo(() => {
     const parsed = parseFilterQuery(query);
-    const requiresStatusFilter = parsed.showInstalled || parsed.showAvailable;
+    const requiresStatusFilter = parsed.showInstalled || parsed.showNotInstalled;
 
-    return EXTENSIONS.filter((extension) => {
+    return extensions.filter((extension) => {
       if (requiresStatusFilter) {
         const isInstalled = extension.status === "Installed";
         const statusMatch =
           (parsed.showInstalled && isInstalled) ||
-          (parsed.showAvailable && !isInstalled);
+          (parsed.showNotInstalled && !isInstalled);
         if (!statusMatch) {
           return false;
         }
@@ -69,9 +185,9 @@ const ExtensionsPanel = () => {
       // Every term must match somewhere in the extension metadata.
       return parsed.searchTerms.every((term) => haystack.includes(term));
     });
-  }, [query]);
+  }, [extensions, query]);
 
-  const appendToken = (token: "@installed" | "@available") => {
+  const appendToken = (token: "@installed" | "@not-installed") => {
     setQuery((previous) => {
       const normalized = previous.toLowerCase();
       if (normalized.includes(token)) {
@@ -91,7 +207,7 @@ const ExtensionsPanel = () => {
         type="text"
         value={query}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search extensions (@installed, @available)"
+        placeholder="Search extensions (@installed, @not-installed)"
         aria-label="Filter extensions"
       />
 
@@ -106,45 +222,79 @@ const ExtensionsPanel = () => {
         <button
           type="button"
           className="extensions-filter-token"
-          onClick={() => appendToken("@available")}
+          onClick={() => appendToken("@not-installed")}
         >
-          @available
+          @not-installed
         </button>
       </div>
 
       <div className="extensions-list" role="list">
         {filteredExtensions.map((extension) => (
-          <button
+          <div
             key={extension.id}
-            type="button"
             className="extension-item"
             role="listitem"
-            onClick={() => openExtensionTab(extension)}
           >
-            <div className="extension-item-head">
-              <div className="extension-item-title">{extension.name}</div>
-              <span
-                className={`extension-status ${
-                  extension.status === "Installed"
-                    ? "extension-status-installed"
-                    : "extension-status-available"
-                }`}
-              >
-                {extension.status}
-              </span>
-            </div>
-            <div className="extension-item-publisher">{extension.publisher}</div>
-            <div className="extension-item-description">{extension.description}</div>
-            <a
-              className="extension-item-docs"
-              href={extension.docsUrl}
-              target="_blank"
-              rel="noreferrer"
-              onClick={(event) => event.stopPropagation()}
+            <div
+              className="extension-item-main"
+              role="button"
+              tabIndex={0}
+              onClick={() => openExtensionTab(extension)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  openExtensionTab(extension);
+                }
+              }}
             >
-              Docs: {extension.docsUrl}
-            </a>
-          </button>
+              <div className="extension-item-head">
+                <div className="extension-item-title">{extension.name}</div>
+                <span
+                  className={`extension-status ${
+                    extension.status === "Installed"
+                      ? "extension-status-installed"
+                      : "extension-status-available"
+                  }`}
+                >
+                  {extension.status === "Installed" ? "Installed" : "Not Installed"}
+                </span>
+              </div>
+              <div className="extension-item-publisher">{extension.publisher}</div>
+              <div className="extension-item-description">{extension.description}</div>
+            </div>
+
+            <div className="extension-item-actions">
+              <button
+                type="button"
+                className="extension-action-btn"
+                onClick={() => openExtensionTab(extension)}
+              >
+                Open Details
+              </button>
+
+              <a
+                className="extension-item-docs"
+                href={extension.docsUrl}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Docs
+              </a>
+
+              {extension.supportsInstallCheck ? (
+                <button
+                  type="button"
+                  className="extension-action-btn"
+                  disabled={!!checkingIds[extension.id]}
+                  onClick={() => {
+                    void runInstallCheck(extension);
+                  }}
+                >
+                  {checkingIds[extension.id] ? "Checking..." : "Check Install"}
+                </button>
+              ) : null}
+            </div>
+          </div>
         ))}
 
         {filteredExtensions.length === 0 ? (
@@ -154,7 +304,7 @@ const ExtensionsPanel = () => {
         ) : null}
       </div>
       <div className="extensions-footnote">
-        Click an addon to open details in a tab. Use @installed or @available to filter.
+        Click the addon to open details. Use Check Install to verify status.
       </div>
     </div>
   );
