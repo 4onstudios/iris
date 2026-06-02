@@ -166,6 +166,7 @@ export const Events = {
   OPEN_FILE_BY_PATH: "ui:file:open_by_path",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
   ADD_FILE_TO_CHAT: "ui:file:add_to_chat",
+  OPEN_EXTENSION_TAB: "ui:extension:open_tab",
 
   // Editor events
   EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",

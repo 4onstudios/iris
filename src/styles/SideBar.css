@@ -1,3 +1,5 @@
+    @import "./ExtensionsPanel.css";
+
     /* Container and Layout */
     .sidebar-container {
       display: flex;
@@ -130,24 +132,6 @@
       color: var(--color-text-tertiary);
     }
 
-    /* Settings List */
-    .settings-list {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .settings-item {
-      font-size: var(--app-sidebar-font-size);
-      padding: 6px 8px;
-      border-radius: 4px;
-      cursor: pointer;
-    }
-
-    .settings-item:hover {
-      background-color: var(--color-primary);
-    }
-
     /* Icon Bar */
     .sidebar-icons {
       width: 48px;
@@ -168,6 +152,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      position: relative;
     }
 
     .icon-button:hover {
@@ -178,4 +163,26 @@
       background: none;
       border-right-color: var(--color-primary);
       color: var(--color-primary);
+    }
+
+    .icon-badge {
+      position: absolute;
+      right: 8px;
+      top: 8px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 16px;
+      background: #1976d2;
+      color: #fff;
+      text-align: center;
+      box-sizing: border-box;
+      pointer-events: none;
+    }
+
+    .icon-badge-warning {
+      background: #d97706;
     }
