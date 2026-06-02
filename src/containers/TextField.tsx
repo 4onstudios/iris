@@ -23,6 +23,7 @@ type TextFieldProps = {
   textareaClassName?: string;
   rows?: number;
   onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
+  onPasteMarkdown?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => string | null | undefined;
   onDragEnter?: React.DragEventHandler<HTMLDivElement>;
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
@@ -41,6 +42,7 @@ const TextField = ({
   textareaClassName = "",
   rows = 3,
   onPaste,
+  onPasteMarkdown,
   onDragEnter,
   onDragOver,
   onDragLeave,
@@ -72,6 +74,35 @@ const TextField = ({
   const onChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
     setValue(event.target.value);
   }, []);
+
+  const insertTextAtSelection = useCallback((text: string) => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      setValue((prev) => `${prev}${text}`);
+      return;
+    }
+
+    const start = textarea.selectionStart ?? textarea.value.length;
+    const end = textarea.selectionEnd ?? textarea.value.length;
+    textarea.setRangeText(text, start, end, "end");
+    setValue(textarea.value);
+  }, []);
+
+  const handlePaste = useCallback(
+    (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      onPaste?.(event);
+      if (event.defaultPrevented) {
+        return;
+      }
+
+      const transformedText = onPasteMarkdown?.(event);
+      if (typeof transformedText === "string") {
+        event.preventDefault();
+        insertTextAtSelection(transformedText);
+      }
+    },
+    [insertTextAtSelection, onPaste, onPasteMarkdown],
+  );
 
   const hasValue = value.trim() !== "";
 
@@ -147,7 +178,7 @@ const TextField = ({
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
-          onPaste={onPaste}
+          onPaste={handlePaste}
           disabled={disabled}
         />
 

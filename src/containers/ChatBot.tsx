@@ -30,6 +30,7 @@ import {
   createUndoCloseDiffPayload,
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
+import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -2573,6 +2574,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [handleAddFile]);
 
+  const handleComposerPasteMarkdown = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    return convertClipboardPasteToMarkdown(
+      e.clipboardData?.getData("text/html") || undefined,
+      e.clipboardData?.getData("text/plain") || undefined,
+    );
+  }, []);
+
   const handlePickFiles = useCallback(async () => {
     try {
       let filesToAdd = [];
@@ -3093,6 +3101,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
           onPaste={handleComposerPaste}
+          onPasteMarkdown={handleComposerPasteMarkdown}
           onDragEnter={handleComposerDragEnter}
           onDragOver={handleComposerDragOver}
           onDragLeave={handleComposerDragLeave}
