@@ -4734,12 +4734,15 @@ const App = (props: any) => {
         return;
       }
 
+      const docsUrl =
+        typeof extension.docsUrl === "string" ? extension.docsUrl.trim() : "";
+
       openExtensionTab({
         id: extension.id,
         name: extension.name,
         publisher: extension.publisher || "unknown",
         description: extension.description || "No description provided.",
-        docsUrl: typeof extension.docsUrl === "string" ? extension.docsUrl : "",
+        docsUrl,
         status: extension.status || "Available",
       });
     });
