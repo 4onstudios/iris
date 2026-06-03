@@ -16,9 +16,8 @@
       "fs": {
         "all": true,
         "scope": [
-          "$HOME/**",
-          "$HOME/**/.*",
-          "$HOME/**/.*/**"
+          "$HOME/*",
+          "$HOME/*/**"
         ]
       },
       "dialog": {
@@ -45,12 +44,7 @@
         "all": true
       },
       "protocol": {
-        "asset": true,
-        "assetScope": [
-          "$HOME/**",
-          "$HOME/**/.*",
-          "$HOME/**/.*/**"
-        ]
+        "asset": false
       },
       "window": {
         "all": true,
@@ -86,7 +80,7 @@
       ]
     },
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:; frame-src 'self' http: https:;"
     },
     "windows": [
       {

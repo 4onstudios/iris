@@ -858,16 +858,24 @@ const FileExplorer = () => {
 
         if (isTauriApp) {
           try {
-            const tauriModule = await tauriImport("@tauri-apps/api/tauri");
-            previewUrl =
-              typeof tauriModule?.convertFileSrc === "function"
-                ? tauriModule.convertFileSrc(file.path)
-                : null;
+            const { readBinaryFile } = await tauriImport("@tauri-apps/api/fs");
+            const data = await readBinaryFile(file.path);
+            const binary = data instanceof Uint8Array ? data : new Uint8Array(data);
+            previewUrl = URL.createObjectURL(new Blob([binary]));
+            if (!window.blobUrls) {
+              window.blobUrls = new Set();
+            }
+            window.blobUrls.add(previewUrl);
           } catch (error) {
-            console.warn("[file-explorer] Failed to convert Tauri preview path:", error);
+            console.warn("[file-explorer] Failed to read Tauri preview file:", error);
             previewUrl = null;
           }
         }
+
+        const blobUrl =
+          typeof previewUrl === "string" && previewUrl.startsWith("blob:")
+            ? previewUrl
+            : null;
 
         openFileHandler({
           name: file.name,
@@ -880,7 +888,7 @@ const FileExplorer = () => {
           isImage: isImageFile(file.name),
           imageUrl: isImageFile(file.name) ? previewUrl : null,
           previewUrl,
-          blobUrl: isTauriApp ? null : previewUrl,
+          blobUrl,
         });
       } else {
         openFileHandler({

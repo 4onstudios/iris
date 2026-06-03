@@ -163,11 +163,14 @@ const isMarkdownPreviewTabPath = (path?: string | null): boolean =>
 const isMarkdownPreviewSource = (nameOrPath?: string | null): boolean =>
   typeof nameOrPath === "string" && /\.(md|markdown|mdx)$/i.test(nameOrPath);
 
-const isSvgPreviewSource = (nameOrPath?: string | null): boolean =>
+const hasSvgExtension = (nameOrPath?: string | null): boolean =>
   typeof nameOrPath === "string" && /\.svg$/i.test(nameOrPath);
 
+const isSvgPreviewSource = (nameOrPath?: string | null): boolean =>
+  hasSvgExtension(nameOrPath);
+
 const isSvgFile = (nameOrPath?: string | null): boolean =>
-  typeof nameOrPath === "string" && /\.svg$/i.test(nameOrPath);
+  hasSvgExtension(nameOrPath);
 
 const isSessionOnlyTabPath = (path?: string | null): boolean =>
   typeof path === "string" &&
@@ -306,12 +309,14 @@ const getTauriPreviewUrl = async (filePath: string): Promise<string> => {
   }
 
   try {
-    const tauriModule = await tauriImport("@tauri-apps/api/tauri");
-    if (typeof tauriModule?.convertFileSrc === "function") {
-      return tauriModule.convertFileSrc(normalizedPath);
-    }
+    const { readBinaryFile } = await tauriImport("@tauri-apps/api/fs");
+    const data = await readBinaryFile(normalizedPath);
+    const binary = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const blobUrl = URL.createObjectURL(new Blob([binary]));
+    registerBlobUrl(blobUrl);
+    return blobUrl;
   } catch (error) {
-    console.warn("[image-preview] Failed to convert Tauri file path:", error);
+    console.warn("[image-preview] Failed to read Tauri binary preview:", error);
   }
 
   return "";
@@ -319,25 +324,38 @@ const getTauriPreviewUrl = async (filePath: string): Promise<string> => {
 
 const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
 
+const isImagePreviewDebugEnabled =
+  typeof process !== "undefined" &&
+  typeof process.env !== "undefined" &&
+  process.env.NODE_ENV !== "production";
+
+const imagePreviewDebugLog = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.log(...args);
+  }
+};
+
+const imagePreviewDebugWarn = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.warn(...args);
+  }
+};
+
+const imagePreviewDebugError = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.error(...args);
+  }
+};
+
 const collectImagePreviewCandidates = async (file: any): Promise<string[]> => {
   const seen = new Set<string>();
   const candidates: string[] = [];
-
-  // Load Tauri's convertFileSrc if in desktop mode
-  let converter: ((path: string) => string) | null = null;
-  if (typeof window !== "undefined" && (window as any).__TAURI__) {
-    try {
-      console.log("[image-preview] Loading Tauri convertFileSrc...");
-      const tauriModule = await import("@tauri-apps/api/tauri");
-      converter = tauriModule.convertFileSrc;
-      console.log("[image-preview] Tauri convertFileSrc loaded successfully");
-    } catch (error) {
-      console.error("[image-preview] Failed to load Tauri module:", error);
-    }
-  }
+  const localPathCandidates: string[] = [];
+  const isTauriDesktop =
+    typeof window !== "undefined" && Boolean((window as any).__TAURI__);
 
   const isValidUrl = (url: string): boolean => {
-    // Must have a scheme (http:, https:, blob:, data:, asset:, etc.)
+    // Must have a scheme (http:, https:, blob:, data:, etc.)
     return URL_SCHEME_RE.test(url);
   };
 
@@ -354,62 +372,53 @@ const collectImagePreviewCandidates = async (file: any): Promise<string[]> => {
     // Never pass file:// URLs directly to img src. Convert in Tauri, skip elsewhere.
     if (trimmed.startsWith("file://")) {
       const localPath = toLocalPathFromFileUrl(trimmed);
-      if (localPath && converter) {
-        const converted = converter(localPath);
-        console.log(`[image-preview] file:// conversion: ${localPath} → ${converted}`);
-        
-        // Only accept if it has a valid scheme
-        if (converted && isValidUrl(converted) && !seen.has(converted)) {
-          seen.add(converted);
-          candidates.push(converted);
-        } else {
-          console.warn(`[image-preview] Rejected invalid conversion result: ${converted}`);
-        }
+      if (localPath && isTauriDesktop) {
+        localPathCandidates.push(localPath);
       }
       return;
     }
 
-    // If it's already a valid URL with a scheme (blob:, http:, https:, asset:, etc.), use it
+    // If it's already a valid URL with a scheme (blob:, http:, https:, etc.), use it
     if (isValidUrl(trimmed)) {
       seen.add(trimmed);
       candidates.push(trimmed);
-      console.log(`[image-preview] Accepted URL with scheme: ${trimmed}`);
+      imagePreviewDebugLog(`[image-preview] Accepted URL with scheme: ${trimmed}`);
       return;
     }
 
     // No scheme: must be a bare filesystem path
-    if (converter) {
-      // In Tauri, convert to asset protocol URL
-      const converted = converter(trimmed);
-      console.log(`[image-preview] Path conversion: ${trimmed} → ${converted}`);
-      
-      // CRITICAL: Only accept if the result has a valid scheme (asset://, etc.)
-      if (converted && isValidUrl(converted) && !seen.has(converted)) {
-        seen.add(converted);
-        candidates.push(converted);
-      } else {
-        console.warn(`[image-preview] Rejected bare path or invalid conversion: input=${trimmed}, output=${converted}`);
-      }
-      // NEVER add the bare path to candidates
+    if (isTauriDesktop) {
+      localPathCandidates.push(trimmed);
     } else {
       // Not in Tauri - don't add bare paths at all
-      console.warn(`[image-preview] Skipping bare path (converter not available): ${trimmed}`);
+      imagePreviewDebugWarn(`[image-preview] Skipping bare path (Tauri not available): ${trimmed}`);
     }
   };
 
-  console.log("[image-preview] Processing file:", {
+  imagePreviewDebugLog("[image-preview] Processing file:", {
     name: file?.name,
     path: file?.path,
     imageUrl: file?.imageUrl,
     previewUrl: file?.previewUrl,
-    hasConverter: !!converter
+    isTauriDesktop,
   });
 
   addCandidate(file?.imageUrl);
   addCandidate(file?.previewUrl);
   addCandidate(file?.path);
 
-  console.log(`[image-preview] Generated ${candidates.length} candidate URLs:`, candidates);
+  // Only resolve local filesystem paths if no direct URL candidate exists.
+  if (!candidates.length && isTauriDesktop) {
+    for (const localPath of localPathCandidates) {
+      const previewUrl = await getTauriPreviewUrl(localPath);
+      if (previewUrl && isValidUrl(previewUrl) && !seen.has(previewUrl)) {
+        seen.add(previewUrl);
+        candidates.push(previewUrl);
+      }
+    }
+  }
+
+  imagePreviewDebugLog(`[image-preview] Generated ${candidates.length} candidate URLs:`, candidates);
   return candidates;
 };
 
@@ -428,7 +437,7 @@ const ImagePreviewAsset = ({ file }: { file: any }) => {
     collectImagePreviewCandidates(file).then((urls) => {
       if (!mounted) return;
       
-      console.log(`[image-preview] Rendering image for ${file?.name}:`, {
+      imagePreviewDebugLog(`[image-preview] Rendering image for ${file?.name}:`, {
         path: file?.path,
         imageUrl: file?.imageUrl,
         previewUrl: file?.previewUrl,
@@ -440,7 +449,7 @@ const ImagePreviewAsset = ({ file }: { file: any }) => {
       setIsLoadingCandidates(false);
     }).catch((error) => {
       if (!mounted) return;
-      console.error("[image-preview] Failed to collect candidates:", error);
+      imagePreviewDebugError("[image-preview] Failed to collect candidates:", error);
       setCandidateUrls([]);
       setIsLoadingCandidates(false);
       setHasLoadError(true);
@@ -454,7 +463,7 @@ const ImagePreviewAsset = ({ file }: { file: any }) => {
   const currentSrc = candidateUrls[candidateIndex] ?? "";
 
   const handleImageError = useCallback(() => {
-    console.warn(`[image-preview] Failed to load candidate ${candidateIndex}: ${currentSrc}`);
+    imagePreviewDebugWarn(`[image-preview] Failed to load candidate ${candidateIndex}: ${currentSrc}`);
     setCandidateIndex((prev) => {
       const next = prev + 1;
       if (next < candidateUrls.length) {
@@ -1449,7 +1458,7 @@ const App = (props: any) => {
                 handle,
                 isImage: isImageFile(tab.name),
                 previewUrl,
-                blobUrl: null,
+                blobUrl: toBlobObjectUrl(previewUrl),
                 imageUrl: isImageFile(tab.name) ? previewUrl : null,
                 content: isBinaryPreview ? null : content,
               };
@@ -2241,7 +2250,7 @@ const App = (props: any) => {
               ? {
                   content: null,
                   previewUrl,
-                  blobUrl: handle.isTauri ? null : previewUrl,
+                  blobUrl: toBlobObjectUrl(previewUrl),
                   isImage: isImageFile(name),
                   imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
                 }
@@ -3781,7 +3790,7 @@ const App = (props: any) => {
           ...(handleOverride ? { handle: handleOverride } : {}),
           content: null,
           previewUrl,
-          blobUrl: effectiveHandle?.isTauri ? null : toBlobObjectUrl(previewUrl),
+          blobUrl: toBlobObjectUrl(previewUrl),
           isImage: isImageFile(tab.name),
           imageUrl: isImageFile(tab.name) ? previewUrl : null,
         };

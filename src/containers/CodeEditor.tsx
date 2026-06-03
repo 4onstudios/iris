@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import MonacoEditor, { useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -1331,7 +1331,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.blobUrl;
 
   const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
-  const svgPreviewDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markdownContent)}`;
+  const svgPreviewDataUri = useMemo(() => {
+    if (!isSvgFile || !showSvgPreview) {
+      return "";
+    }
+
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markdownContent)}`;
+  }, [isSvgFile, showSvgPreview, markdownContent]);
+
+  const toggleSvgPreview = () => {
+    setShowSvgPreview((value) => {
+      const nextValue = !value;
+      const filePath = currentFile?.path;
+
+      if (filePath) {
+        svgPreviewByPathRef.current[filePath] = nextValue;
+      }
+
+      return nextValue;
+    });
+  };
+
+  const handleSvgPreviewToggleKeyDown = (
+    event: React.KeyboardEvent<HTMLSpanElement>,
+  ) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggleSvgPreview();
+    }
+  };
 
   if (currentFile?.type === "image") {
     return <div className="file-viewer"><div className="image-viewer"><img src={previewSrc} alt={currentFile.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} /><div className="image-info"><p>{currentFile.name}</p><p>Image file</p></div></div></div>;
@@ -1476,18 +1504,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           {isSvgFile && (
             <span
               className={["status-item", showSvgPreview && "status-item-active"].filter(Boolean).join(" ")}
-              onClick={() =>
-                setShowSvgPreview((value) => {
-                  const nextValue = !value;
-                  const filePath = currentFile?.path;
-
-                  if (filePath) {
-                    svgPreviewByPathRef.current[filePath] = nextValue;
-                  }
-
-                  return nextValue;
-                })
-              }
+              role="button"
+              tabIndex={0}
+              aria-pressed={showSvgPreview}
+              onClick={toggleSvgPreview}
+              onKeyDown={handleSvgPreviewToggleKeyDown}
               title={showSvgPreview ? "SVG Preview: On — click to edit" : "SVG Preview: Off — click to preview"}
             >
               SVG Preview
