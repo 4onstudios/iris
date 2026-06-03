@@ -3063,13 +3063,13 @@ const App = (props: any) => {
             return (
               <>
               <div className="image-preview-toolbar" role="toolbar" aria-label="Image preview controls">
-                <button type="button" onClick={() => zoomOut()} aria-label="Zoom out">
+                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomOut()} aria-label="Zoom out">
                   -
                 </button>
                 <button type="button" onClick={() => resetTransform()} aria-label="Reset zoom">
                   Reset
                 </button>
-                <button type="button" onClick={() => zoomIn()} aria-label="Zoom in">
+                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomIn()} aria-label="Zoom in">
                   +
                 </button>
               </div>
