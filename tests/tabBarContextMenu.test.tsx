@@ -53,9 +53,9 @@ const openContextMenuForTab = async (
   });
 };
 
-const getMenuButton = (container: HTMLDivElement, label: string): HTMLButtonElement => {
+const getMenuButton = (label: string): HTMLButtonElement => {
   const button = Array.from(
-    container.querySelectorAll<HTMLButtonElement>(".tab-context-menu-item"),
+    document.querySelectorAll<HTMLButtonElement>(".tab-context-menu-item"),
   ).find((node) => node.textContent?.trim() === label);
 
   if (!button) {
@@ -120,20 +120,20 @@ describe("TabBar context menu", () => {
     ]);
 
     await openContextMenuForTab(container, "README.md");
-    expect(container.querySelector(".tab-context-menu")).not.toBeNull();
+    expect(document.querySelector(".tab-context-menu")).not.toBeNull();
 
     await act(async () => {
       window.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
-    expect(container.querySelector(".tab-context-menu")).toBeNull();
+    expect(document.querySelector(".tab-context-menu")).toBeNull();
 
     await openContextMenuForTab(container, "README.md");
-    expect(container.querySelector(".tab-context-menu")).not.toBeNull();
+    expect(document.querySelector(".tab-context-menu")).not.toBeNull();
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
-    expect(container.querySelector(".tab-context-menu")).toBeNull();
+    expect(document.querySelector(".tab-context-menu")).toBeNull();
   });
 
   it("invokes context actions with the selected tab path", async () => {
@@ -156,31 +156,31 @@ describe("TabBar context menu", () => {
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Open Markdown Preview").click();
+      getMenuButton("Open Markdown Preview").click();
     });
     expect(callbacks.onOpenAsPreview).toHaveBeenCalledWith("README.md");
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Add File to Chat").click();
+      getMenuButton("Add File to Chat").click();
     });
     expect(callbacks.onAddFileToChat).toHaveBeenCalledWith("README.md");
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Close Other Tabs").click();
+      getMenuButton("Close Other Tabs").click();
     });
     expect(callbacks.onCloseOtherTabs).toHaveBeenCalledWith("README.md");
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Close Tabs to the Right").click();
+      getMenuButton("Close Tabs to the Right").click();
     });
     expect(callbacks.onCloseTabsToRight).toHaveBeenCalledWith("README.md");
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Close Tab").click();
+      getMenuButton("Close Tab").click();
     });
     expect(callbacks.onTabClose).toHaveBeenCalledWith("README.md");
   });
@@ -193,7 +193,7 @@ describe("TabBar context menu", () => {
 
     await openContextMenuForTab(container, "logo.svg");
 
-    const menuTexts = Array.from(container.querySelectorAll(".tab-context-menu-item"))
+    const menuTexts = Array.from(document.querySelectorAll(".tab-context-menu-item"))
       .map((node) => node.textContent?.trim());
 
     expect(menuTexts).toContain("Open SVG Preview");
@@ -204,8 +204,8 @@ describe("TabBar context menu", () => {
 
     await openContextMenuForTab(container, "README.md");
 
-    const closeOthers = getMenuButton(container, "Close Other Tabs");
-    const closeRight = getMenuButton(container, "Close Tabs to the Right");
+    const closeOthers = getMenuButton("Close Other Tabs");
+    const closeRight = getMenuButton("Close Tabs to the Right");
 
     expect(closeOthers.disabled).toBe(true);
     expect(closeRight.disabled).toBe(true);
@@ -219,7 +219,7 @@ describe("TabBar context menu", () => {
 
     await openContextMenuForTab(container, "README.md");
 
-    const menuTexts = Array.from(container.querySelectorAll(".tab-context-menu-item"))
+    const menuTexts = Array.from(document.querySelectorAll(".tab-context-menu-item"))
       .map((node) => node.textContent?.trim());
 
     expect(menuTexts).not.toContain("Open Markdown Preview");

@@ -1,4 +1,4 @@
-import React, { useState, useContext, useRef, useEffect } from "react";
+import React, { useState, useContext, useRef, useEffect, useLayoutEffect } from "react";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
@@ -87,6 +87,10 @@ const loadExpandedFoldersFromStorage = (): Set<string> => {
 
 const FileExplorer = () => {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [contextMenuPosition, setContextMenuPosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   // Load expanded folders from localStorage
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     loadExpandedFoldersFromStorage,
@@ -101,7 +105,31 @@ const FileExplorer = () => {
   const { openFile, openFileAsPreview, closeAllTabs } = useContext(FileContext);
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const isTauriApp = isTauri();
+
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setContextMenuPosition(null);
+      return;
+    }
+
+    const menuElement = contextMenuRef.current;
+    if (!menuElement) {
+      return;
+    }
+
+    const EDGE_PADDING_PX = 8;
+    const { width, height } = menuElement.getBoundingClientRect();
+    const maxX = Math.max(EDGE_PADDING_PX, window.innerWidth - width - EDGE_PADDING_PX);
+    const maxY = Math.max(EDGE_PADDING_PX, window.innerHeight - height - EDGE_PADDING_PX);
+    const nextX = Math.min(Math.max(contextMenu.x, EDGE_PADDING_PX), maxX);
+    const nextY = Math.min(Math.max(contextMenu.y, EDGE_PADDING_PX), maxY);
+
+    if (!contextMenuPosition || contextMenuPosition.x !== nextX || contextMenuPosition.y !== nextY) {
+      setContextMenuPosition({ x: nextX, y: nextY });
+    }
+  }, [contextMenu, contextMenuPosition]);
 
   const ensureTauriWorkspaceSelectionAllowed = async (
     targetPath: string,
@@ -1347,11 +1375,12 @@ const FileExplorer = () => {
 
     return (
       <div
+        ref={contextMenuRef}
         className="context-menu"
         style={{
           position: "fixed",
-          top: `${contextMenu.y}px`,
-          left: `${contextMenu.x}px`,
+          top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
+          left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
         }}
         onMouseLeave={() => setContextMenu(null)}
       >
