@@ -31,6 +31,7 @@ import {
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
+import { isExtensionTabPath } from "../addons/extensions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -210,6 +211,23 @@ const isReleaseNotesContextEntry = (
 ): boolean => {
   const path = file?.path;
   return typeof path === "string" && path.startsWith("release://");
+};
+
+const isExtensionContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  const p = file?.path;
+  return isExtensionTabPath(typeof p === "string" ? p : null);
+};
+
+const CONTEXT_EXCLUSION_MATCHERS: Array<
+  (file: AnyRecord | null | undefined) => boolean
+> = [isReleaseNotesContextEntry, isExtensionContextEntry];
+
+const isExcludedContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  return CONTEXT_EXCLUSION_MATCHERS.some((matcher) => matcher(file));
 };
 
 const getContextFilePathFromHandle = async (
@@ -530,7 +548,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   useEffect(() => {
     setFilesInContext((prev) => {
-      const filtered = prev.filter((f) => !isReleaseNotesContextEntry(f));
+      const filtered = prev.filter((f) => !isExcludedContextEntry(f));
       return filtered.length === prev.length ? prev : filtered;
     });
   }, [filesInContext]);
@@ -545,11 +563,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     if (currentFile && currentFile.path) {
       setFilesInContext((prev) => {
-        const filtered = prev.filter((f) => !isReleaseNotesContextEntry(f));
+        const filtered = prev.filter((f) => !isExcludedContextEntry(f));
         return filtered.length === prev.length ? prev : filtered;
       });
 
-      if (isReleaseNotesContextEntry(currentFile)) {
+      if (isExcludedContextEntry(currentFile)) {
         return;
       }
 
@@ -2493,7 +2511,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    if (isReleaseNotesContextEntry(file)) {
+    if (isExcludedContextEntry(file)) {
       return;
     }
 
@@ -2670,7 +2688,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             return;
           }
 
-          if (isReleaseNotesContextEntry(file)) {
+          if (isExcludedContextEntry(file)) {
             return;
           }
 
@@ -2705,7 +2723,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    if (isReleaseNotesContextEntry(currentFile)) {
+    if (isExcludedContextEntry(currentFile)) {
       return;
     }
 

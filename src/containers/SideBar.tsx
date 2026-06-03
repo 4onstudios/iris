@@ -5,10 +5,30 @@ import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
 import ObservabilityPanel from "../components/ObservabilityPanel";
 import SearchPanel from "../components/SearchPanel";
+import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";
 
-const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
-  const [activeTab, setActiveTab] = useState("files");
+type SidebarProps = {
+  isExpanded?: boolean;
+  onExpandedChange?: (expanded: boolean) => void;
+};
+
+type SidebarTabId =
+  | "files"
+  | "search"
+  | "observability"
+  | "source"
+  | "extensions";
+
+const isSidebarTabId = (value: unknown): value is SidebarTabId =>
+  value === "files" ||
+  value === "search" ||
+  value === "observability" ||
+  value === "source" ||
+  value === "extensions";
+
+const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps) => {
+  const [activeTab, setActiveTab] = useState<SidebarTabId>("files");
 
   // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
   const [isExpanded, setIsExpanded] = useState(() => {
@@ -28,7 +48,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
     const savedState = localStorage.getItem("sidebarState");
     if (savedState) {
       const { tab } = JSON.parse(savedState);
-      if (tab) {
+      if (isSidebarTabId(tab)) {
         setActiveTab(tab);
       }
     }
@@ -53,7 +73,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
     return () => unsubscribe();
   }, [onExpandedChange]);
 
-  const tabs = [
+  const tabs: Array<{ id: SidebarTabId; icon: React.ElementType; label: string }> = [
     { id: "files", icon: Files, label: "Explorer" },
     { id: "search", icon: Search, label: "Search" },
     { id: "observability", icon: Activity, label: "Observability" },
@@ -61,7 +81,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
     { id: "extensions", icon: Integrate, label: "Extensions" },
   ];
 
-  const handleTabClick = (tabId) => {
+  const handleTabClick = (tabId: SidebarTabId) => {
     let newExpanded;
     if (activeTab === tabId && isExpanded) {
       // Clicking the same active tab collapses sidebar
@@ -151,46 +171,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }) => {
           {/* Extensions Tab */}
           {activeTab === "extensions" && isExpanded && (
             <div className="sidebar-tab-content" data-tab="extensions">
-              <div className="sidebar-content">
-                <div className="sidebar-title">EXTENSIONS</div>
-                <div className="empty-state">
-                  <div style={{ marginBottom: "8px" }}>
-                    No extensions installed
-                  </div>
-                  <div style={{ fontSize: "12px", opacity: "0.7" }}>
-                    Browse the extension marketplace
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Settings Tab */}
-          {activeTab === "settings" && isExpanded && (
-            <div className="sidebar-tab-content" data-tab="settings">
-              <div className="sidebar-content">
-                <div className="sidebar-title">SETTINGS</div>
-                <div className="settings-list">
-                  <div className="settings-item">
-                    <div className="settings-item-label">Theme</div>
-                    <div className="settings-item-description">
-                      Choose your color theme
-                    </div>
-                  </div>
-                  <div className="settings-item">
-                    <div className="settings-item-label">Font Size</div>
-                    <div className="settings-item-description">
-                      Adjust editor font size
-                    </div>
-                  </div>
-                  <div className="settings-item">
-                    <div className="settings-item-label">Key Bindings</div>
-                    <div className="settings-item-description">
-                      Customize keyboard shortcuts
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <ExtensionsPanel />
             </div>
           )}
         </div>

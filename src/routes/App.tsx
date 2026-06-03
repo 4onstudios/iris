@@ -94,6 +94,12 @@ import {
   RELEASE_NOTES_STORAGE_KEY,
 } from "../library/releaseNotes";
 import {
+  buildExtensionTabMarkdown,
+  getExtensionTabPath,
+  isExtensionTabPath,
+  type ExtensionAddon,
+} from "../addons/extensions";
+import {
   consumeFreshDesktopWorkspaceLaunch,
   getDesktopWorkspacePath,
   getWindowId,
@@ -151,12 +157,34 @@ const isSessionOnlyTabPath = (path?: string | null): boolean =>
   typeof path === "string" &&
   (path.startsWith("diff://") ||
     isReleaseNotesTabPath(path) ||
-    isMarkdownPreviewTabPath(path));
+    isMarkdownPreviewTabPath(path) ||
+    isExtensionTabPath(path));
 
 const getWorkspaceSummary = () =>
   getWorkspaceSummaryFromRoot(
     (window.workspaceStructure || window.tauriWorkspaceStructure) || null,
   );
+
+const isLikelyEmbeddableHtmlUrl = (url?: string): boolean => {
+  if (!url) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "file:") {
+      return true;
+    }
+
+    if (typeof window !== "undefined" && parsed.origin === window.location.origin) {
+      return true;
+    }
+
+    return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+};
 
 type AppState = {
   language: {
@@ -2813,6 +2841,95 @@ const App = (props: any) => {
     );
   };
 
+  const renderHtmlPreview = (file: any) => {
+    const hasHtmlPreviewUrl =
+      typeof file?.htmlUrl === "string" && file.htmlUrl.trim().length > 0;
+
+    if (!file?.isHtmlPage || !hasHtmlPreviewUrl) {
+      return null;
+    }
+
+    const htmlUrl = file.htmlUrl.trim();
+
+    const openExternal = async () => {
+      if (isTauri()) {
+        const { open } = await tauriImport("@tauri-apps/api/shell");
+        await open(htmlUrl);
+        return;
+      }
+
+      window.open(htmlUrl, "_blank", "noopener,noreferrer");
+    };
+
+    if (!file?.htmlEmbeddable) {
+      return (
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            justifyContent: "center",
+            height: "100%",
+            gap: "10px",
+            padding: "20px",
+            textAlign: "center",
+          }}
+        >
+          <h3 style={{ margin: 0 }}>{file.name}</h3>
+          <p style={{ margin: 0, color: "var(--color-text-secondary)", maxWidth: "640px" }}>
+            This page cannot be embedded in-app because the site blocks iframe rendering.
+            Open it externally to view the full HTML content.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              void openExternal();
+            }}
+            style={{
+              border: "1px solid var(--color-border)",
+              background: "var(--color-bg-secondary)",
+              color: "var(--color-text-primary)",
+              borderRadius: "6px",
+              padding: "8px 12px",
+              cursor: "pointer",
+            }}
+          >
+            Open Externally
+          </button>
+          <div style={{ fontSize: "12px", color: "var(--color-text-tertiary)", wordBreak: "break-all" }}>
+            {htmlUrl}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+        <div
+          style={{
+            padding: "10px 12px",
+            borderBottom: "1px solid var(--color-border)",
+            fontSize: "12px",
+            color: "var(--color-text-secondary)",
+          }}
+        >
+          <strong style={{ color: "var(--color-text-primary)" }}>{file.name}</strong>
+          <span style={{ marginLeft: "8px" }}>
+            <a href={htmlUrl} target="_blank" rel="noopener noreferrer">
+              Open externally
+            </a>
+          </span>
+        </div>
+        <iframe
+          title={file.name || "Extension page"}
+          src={htmlUrl}
+          style={{ border: "none", width: "100%", height: "100%", background: "#fff" }}
+          referrerPolicy="no-referrer"
+        />
+      </div>
+    );
+  };
+
   const closeTab = (path: string) => {
     // Get the actual file path if this is a diff tab
     const actualFilePath = path.startsWith("diff://")
@@ -4548,6 +4665,91 @@ const App = (props: any) => {
     [],
   );
 
+  const openExtensionTab = useCallback(
+    (extension: ExtensionAddon) => {
+      if (!extension?.id || !extension?.name) {
+        return;
+      }
+
+      const tabPath = getExtensionTabPath(extension.id);
+      const tabName = `Extensions: ${extension.name}`;
+      const docsUrl =
+        typeof extension.docsUrl === "string" ? extension.docsUrl.trim() : "";
+      const hasDocsUrl = docsUrl.length > 0;
+      const markdown = buildExtensionTabMarkdown({
+        ...extension,
+        docsUrl: hasDocsUrl ? docsUrl : "Not provided",
+      });
+      const htmlEmbeddable = hasDocsUrl && isLikelyEmbeddableHtmlUrl(docsUrl);
+
+      const extensionTab = {
+        name: tabName,
+        path: tabPath,
+        type: "code",
+        content: markdown,
+        readOnly: true,
+        isExtensionTab: true,
+        isHtmlPage: hasDocsUrl,
+        htmlUrl: hasDocsUrl ? docsUrl : undefined,
+        htmlEmbeddable,
+        skipGitDiffTracking: true,
+      };
+
+      setOpenTabs((prev) => {
+        const existing = prev.find((tab) => tab.path === tabPath);
+        if (existing) {
+          return prev.map((tab) =>
+            tab.path === tabPath ? { ...tab, ...extensionTab, content: markdown } : tab,
+          );
+        }
+
+        return [...prev, extensionTab];
+      });
+
+      setFileContents((prev) => ({
+        ...prev,
+        [tabPath]: markdown,
+      }));
+
+      setActiveTab(tabPath);
+      setCurrentFile(extensionTab);
+      setState((prevState) => ({
+        ...prevState,
+        language: detectLanguageFromFilename("EXTENSION.md"),
+        code: markdown.split("\n"),
+      }));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.OPEN_EXTENSION_TAB, (payload) => {
+      if (!payload || typeof payload !== "object") {
+        return;
+      }
+
+      const extension = payload as Partial<ExtensionAddon>;
+
+      if (!extension.id || !extension.name) {
+        return;
+      }
+
+      const docsUrl =
+        typeof extension.docsUrl === "string" ? extension.docsUrl.trim() : "";
+
+      openExtensionTab({
+        id: extension.id,
+        name: extension.name,
+        publisher: extension.publisher || "unknown",
+        description: extension.description || "No description provided.",
+        docsUrl,
+        status: extension.status || "Available",
+      });
+    });
+
+    return () => unsubscribe();
+  }, [openExtensionTab]);
+
   const fetchReleaseForVersion = useCallback(async (appVersion: string) => {
     const normalizedTag = normalizeVersionTag(appVersion);
     const tagCandidates = buildReleaseTagCandidates(appVersion);
@@ -4900,6 +5102,12 @@ const App = (props: any) => {
                       />
                     ) : currentFile && currentFile.isImage ? (
                       renderImagePreview(currentFile)
+                    ) :
+                      currentFile &&
+                      currentFile.isHtmlPage &&
+                      typeof currentFile.htmlUrl === "string" &&
+                      currentFile.htmlUrl.trim().length > 0 ? (
+                      renderHtmlPreview(currentFile)
                     ) : showEmptyWorkspaceState ? (
                       <div className="workspace-empty-state" role="status" aria-live="polite">
                         <div className="workspace-empty-logo" aria-hidden="true">
@@ -5041,6 +5249,11 @@ const App = (props: any) => {
                       />
                       {rightPaneCurrentFile?.isImage ? (
                         renderImagePreview(rightPaneCurrentFile)
+                      ) :
+                        rightPaneCurrentFile?.isHtmlPage &&
+                        typeof rightPaneCurrentFile?.htmlUrl === "string" &&
+                        rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
+                        renderHtmlPreview(rightPaneCurrentFile)
                       ) : rightPaneCurrentFile ? (
                         <CodeEditor
                           code={rightPaneState.code}
