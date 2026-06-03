@@ -321,6 +321,12 @@ const FileExplorer = () => {
   const isMarkdownFilename = (filename: string): boolean =>
     /\.(md|markdown|mdx)$/i.test(filename);
 
+  const isSvgFilename = (filename: string): boolean =>
+    /\.svg$/i.test(filename);
+
+  const shouldTreatAsBinaryPreview = (filename: string): boolean =>
+    isBinaryPreviewFile(filename) && !isSvgFilename(filename);
+
   const loadTauriFolder = async (folderPath: string) => {
     // console.group("📂 loadTauriFolder");
     // console.log("🎯 Target path:", folderPath);
@@ -662,7 +668,7 @@ const FileExplorer = () => {
 
         try {
           // Don't read previewable binary files as text
-          if (isBinaryPreviewFile(file.name)) {
+          if (shouldTreatAsBinaryPreview(file.name)) {
             content = null;
           } else {
             const textContent = await tauriFS.readFile(file.path);
@@ -689,7 +695,7 @@ const FileExplorer = () => {
         // Safari
         // Safari mode
         const cachedFile = fileHandleCache[file.path] as File;
-        if (isBinaryPreviewFile(file.name)) {
+        if (shouldTreatAsBinaryPreview(file.name)) {
           content = null;
         } else {
           const textContent = await cachedFile.text();
@@ -733,7 +739,7 @@ const FileExplorer = () => {
           const fileData = await fileHandle.getFile();
 
           // Don't read previewable binary files as text
-          if (isBinaryPreviewFile(file.name)) {
+          if (shouldTreatAsBinaryPreview(file.name)) {
             content = null;
           } else {
             const textContent = await fileData.text();
@@ -777,7 +783,7 @@ const FileExplorer = () => {
                 );
                 const fileData = await fileHandle.getFile();
 
-                if (isBinaryPreviewFile(file.name)) {
+                if (shouldTreatAsBinaryPreview(file.name)) {
                   content = null;
                 } else {
                   const textContent = await fileData.text();
@@ -819,7 +825,7 @@ const FileExplorer = () => {
           : openFile;
 
       // Handle previewable binary files differently
-      if (isBinaryPreviewFile(file.name)) {
+      if (shouldTreatAsBinaryPreview(file.name)) {
         let previewUrl: string | null = null;
 
         if (isTauriApp) {
@@ -1372,7 +1378,8 @@ const FileExplorer = () => {
             <hr style={{ margin: "5px 0" }} />
           </>
         )}
-        {!contextMenu.isFolder && isMarkdownFilename(contextMenu.name) && (
+        {!contextMenu.isFolder &&
+          (isMarkdownFilename(contextMenu.name) || isSvgFilename(contextMenu.name)) && (
           <>
             <div
               className="context-menu-item"
@@ -1388,11 +1395,13 @@ const FileExplorer = () => {
                 setContextMenu(null);
               }}
             >
-              Open Markdown Preview
+              {isSvgFilename(contextMenu.name)
+                ? "Open SVG Preview"
+                : "Open Markdown Preview"}
             </div>
             <hr style={{ margin: "5px 0" }} />
           </>
-        )}
+          )}
         <div
           className="context-menu-item"
           onClick={() => {

@@ -156,7 +156,7 @@ describe("TabBar context menu", () => {
 
     await openContextMenuForTab(container, "README.md");
     await act(async () => {
-      getMenuButton(container, "Open as Preview").click();
+      getMenuButton(container, "Open Markdown Preview").click();
     });
     expect(callbacks.onOpenAsPreview).toHaveBeenCalledWith("README.md");
 
@@ -185,6 +185,20 @@ describe("TabBar context menu", () => {
     expect(callbacks.onTabClose).toHaveBeenCalledWith("README.md");
   });
 
+  it("shows preview action for SVG tabs", async () => {
+    await renderTabBar([
+      { path: "logo.svg", name: "logo.svg" },
+      { path: "notes.ts", name: "notes.ts" },
+    ]);
+
+    await openContextMenuForTab(container, "logo.svg");
+
+    const menuTexts = Array.from(container.querySelectorAll(".tab-context-menu-item"))
+      .map((node) => node.textContent?.trim());
+
+    expect(menuTexts).toContain("Open SVG Preview");
+  });
+
   it("disables close actions when there are no eligible tabs", async () => {
     await renderTabBar([{ path: "README.md", name: "README.md" }]);
 
@@ -208,7 +222,8 @@ describe("TabBar context menu", () => {
     const menuTexts = Array.from(container.querySelectorAll(".tab-context-menu-item"))
       .map((node) => node.textContent?.trim());
 
-    expect(menuTexts).not.toContain("Open as Preview");
+    expect(menuTexts).not.toContain("Open Markdown Preview");
+    expect(menuTexts).not.toContain("Open SVG Preview");
     expect(menuTexts).not.toContain("Add File to Chat");
   });
 });

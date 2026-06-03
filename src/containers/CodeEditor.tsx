@@ -494,6 +494,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [columnSelection, setColumnSelection] = useState(false);
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
+  const [showSvgPreview, setShowSvgPreview] = useState(false);
   const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
   const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
@@ -526,6 +527,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const declarationDecorationIdleCallbackRef = useRef<number | null>(null);
   const autoSaveTimerRef = useRef<number | null>(null);
   const markdownPreviewByPathRef = useRef<Record<string, boolean>>({});
+  const svgPreviewByPathRef = useRef<Record<string, boolean>>({});
   const formatOnSaveRef = useRef(false);
   const autoSaveRef = useRef(false);
   const tabSizeDropdownRef = useRef<HTMLDivElement | null>(null);
@@ -563,6 +565,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const markdownFileName = currentFile?.name || currentFile?.path || "";
   const isMarkdownFile = /\.(md|markdown|mdx)$/i.test(markdownFileName) || language.value === "markdown";
+  const isSvgFile = /\.svg$/i.test(markdownFileName) || language.value === "svg";
 
   useEffect(() => {
     if (!isMarkdownFile) {
@@ -587,6 +590,30 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     markdownPreviewByPathRef.current[filePath] = defaultPreviewState;
     setShowMarkdownPreview(defaultPreviewState);
   }, [isMarkdownFile, currentFile?.path, currentFile?.preferMarkdownPreview]);
+
+  useEffect(() => {
+    if (!isSvgFile) {
+      setShowSvgPreview(false);
+      return;
+    }
+
+    const filePath = currentFile?.path;
+    const defaultPreviewState = Boolean(currentFile?.preferSvgPreview);
+
+    if (!filePath) {
+      setShowSvgPreview(defaultPreviewState);
+      return;
+    }
+
+    const rememberedPreviewState = svgPreviewByPathRef.current[filePath];
+    if (typeof rememberedPreviewState === "boolean") {
+      setShowSvgPreview(rememberedPreviewState);
+      return;
+    }
+
+    svgPreviewByPathRef.current[filePath] = defaultPreviewState;
+    setShowSvgPreview(defaultPreviewState);
+  }, [isSvgFile, currentFile?.path, currentFile?.preferSvgPreview]);
 
   const clampDiffIndex = (index: number, nextDiffs = diffsRef.current || []): number => {
     if (!nextDiffs.length) return -1;
@@ -1304,6 +1331,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.blobUrl;
 
   const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
+  const svgPreviewDataUri = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markdownContent)}`;
 
   if (currentFile?.type === "image") {
     return <div className="file-viewer"><div className="image-viewer"><img src={previewSrc} alt={currentFile.name} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} /><div className="image-info"><p>{currentFile.name}</p><p>Image file</p></div></div></div>;
@@ -1386,6 +1414,19 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                   </ReactMarkdown>
                 </div>
               </div>
+            ) : isSvgFile && showSvgPreview ? (
+              <div className="file-viewer markdown-file-viewer">
+                <div
+                  className="markdown-file-preview"
+                  style={{ display: "flex", alignItems: "center", justifyContent: "center" }}
+                >
+                  <img
+                    src={svgPreviewDataUri}
+                    alt={currentFile?.name || "SVG preview"}
+                    style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }}
+                  />
+                </div>
+              </div>
             ) : (
               <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
                 <MonacoEditor language={mapLanguageToMonaco(language.value)} value={markdownContent} onMount={handleEditorMount} options={editorOptions} />
@@ -1430,6 +1471,26 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               title={showMarkdownPreview ? "Markdown Preview: On — click to edit" : "Markdown Preview: Off — click to preview"}
             >
               MD Preview
+            </span>
+          )}
+          {isSvgFile && (
+            <span
+              className={["status-item", showSvgPreview && "status-item-active"].filter(Boolean).join(" ")}
+              onClick={() =>
+                setShowSvgPreview((value) => {
+                  const nextValue = !value;
+                  const filePath = currentFile?.path;
+
+                  if (filePath) {
+                    svgPreviewByPathRef.current[filePath] = nextValue;
+                  }
+
+                  return nextValue;
+                })
+              }
+              title={showSvgPreview ? "SVG Preview: On — click to edit" : "SVG Preview: Off — click to preview"}
+            >
+              SVG Preview
             </span>
           )}
           <span className="status-item language-selector" onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}>{language.label}</span>

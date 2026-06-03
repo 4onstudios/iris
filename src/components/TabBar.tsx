@@ -37,7 +37,7 @@ type TabContextMenuState = {
   x: number;
   y: number;
   tabPath: string;
-  isMarkdown: boolean;
+  previewType: "none" | "markdown" | "svg";
   isPreview: boolean;
   isRelease: boolean;
   isDiff: boolean;
@@ -145,8 +145,18 @@ const TabBar = ({
     };
   }, [contextMenu]);
 
-  const isMarkdownTab = (tab: TabItem): boolean =>
-    /\.(md|markdown|mdx)$/i.test(tab.name || tab.path || "");
+  const getPreviewType = (tab: TabItem): "none" | "markdown" | "svg" => {
+    const target = tab.name || tab.path || "";
+    if (/\.svg$/i.test(target)) {
+      return "svg";
+    }
+
+    if (/\.(md|markdown|mdx)$/i.test(target)) {
+      return "markdown";
+    }
+
+    return "none";
+  };
 
   return (
     <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
@@ -165,7 +175,7 @@ const TabBar = ({
                 x: event.clientX,
                 y: event.clientY,
                 tabPath: tab.path,
-                isMarkdown: isMarkdownTab(tab),
+                previewType: getPreviewType(tab),
                 isPreview: Boolean(tab.isPreview),
                 isRelease: tab.path.startsWith("release://"),
                 isDiff: Boolean(tab.isDiff) || tab.path.startsWith("diff://"),
@@ -239,7 +249,7 @@ const TabBar = ({
 
             return (
               <>
-                {contextMenu.isMarkdown &&
+                {contextMenu.previewType !== "none" &&
                   !contextMenu.isPreview &&
                   !contextMenu.isDiff &&
                   onOpenAsPreview && (
@@ -250,7 +260,9 @@ const TabBar = ({
                       setContextMenu(null);
                     }}
                   >
-                    Open as Preview
+                    {contextMenu.previewType === "svg"
+                      ? "Open SVG Preview"
+                      : "Open Markdown Preview"}
                   </button>
                 )}
                 {!contextMenu.isPreview &&

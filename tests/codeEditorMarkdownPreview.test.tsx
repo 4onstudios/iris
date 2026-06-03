@@ -232,4 +232,30 @@ describe("CodeEditor markdown preview", () => {
       "asset://localhost/Users/me/vector.svg",
     );
   });
+
+  it("defaults to SVG preview mode when currentFile.preferSvgPreview is true", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          language={{ label: "SVG", value: "svg", compilerId: null, mode: null }}
+          code={[
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">',
+            '<circle cx="5" cy="5" r="4" fill="red" />',
+            "</svg>",
+          ]}
+          currentFile={{
+            path: "icons/logo.svg",
+            name: "logo.svg",
+            preferSvgPreview: true,
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector('.markdown-file-preview img');
+    expect(imageNode).not.toBeNull();
+    expect(imageNode?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+  });
 });

@@ -160,6 +160,15 @@ const getMarkdownPreviewSourcePath = (path: string): string =>
 const isMarkdownPreviewTabPath = (path?: string | null): boolean =>
   typeof path === "string" && path.startsWith(MARKDOWN_PREVIEW_PREFIX);
 
+const isMarkdownPreviewSource = (nameOrPath?: string | null): boolean =>
+  typeof nameOrPath === "string" && /\.(md|markdown|mdx)$/i.test(nameOrPath);
+
+const isSvgPreviewSource = (nameOrPath?: string | null): boolean =>
+  typeof nameOrPath === "string" && /\.svg$/i.test(nameOrPath);
+
+const isSvgFile = (nameOrPath?: string | null): boolean =>
+  typeof nameOrPath === "string" && /\.svg$/i.test(nameOrPath);
+
 const isSessionOnlyTabPath = (path?: string | null): boolean =>
   typeof path === "string" &&
   (path.startsWith("diff://") ||
@@ -3027,6 +3036,10 @@ const App = (props: any) => {
   };
 
   const getFileType = (filename?: string) => {
+    if (isSvgFile(filename)) {
+      return "code";
+    }
+
     return resolveFileViewerType(filename);
   };
 
@@ -3419,6 +3432,14 @@ const App = (props: any) => {
       return;
     }
 
+    const sourceIdentifier = sourceTab.name || sourcePath;
+    const preferMarkdownPreview = isMarkdownPreviewSource(sourceIdentifier);
+    const preferSvgPreview = isSvgPreviewSource(sourceIdentifier);
+
+    if (!preferMarkdownPreview && !preferSvgPreview) {
+      return;
+    }
+
     const detectedLanguage = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3427,7 +3448,8 @@ const App = (props: any) => {
       isPreview: true,
       skipGitDiffTracking: true,
       readOnly: true,
-      preferMarkdownPreview: true,
+      preferMarkdownPreview,
+      preferSvgPreview,
       isDirty: false,
       content: previewContent,
     };
@@ -3488,6 +3510,14 @@ const App = (props: any) => {
       return;
     }
 
+    const sourceIdentifier = sourceTab.name || sourcePath;
+    const preferMarkdownPreview = isMarkdownPreviewSource(sourceIdentifier);
+    const preferSvgPreview = isSvgPreviewSource(sourceIdentifier);
+
+    if (!preferMarkdownPreview && !preferSvgPreview) {
+      return;
+    }
+
     const lang = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3496,7 +3526,8 @@ const App = (props: any) => {
       isPreview: true,
       skipGitDiffTracking: true,
       readOnly: true,
-      preferMarkdownPreview: true,
+      preferMarkdownPreview,
+      preferSvgPreview,
       isDirty: false,
       content: previewContent,
     };
@@ -4754,12 +4785,19 @@ const App = (props: any) => {
         if (
           isSplitViewRef.current &&
           focusedPaneRef.current === "right" &&
-          rightPaneCurrentFileRef.current?.isImage
+          rightPaneCurrentFileRef.current?.isImage &&
+          !isSvgFile(
+            rightPaneCurrentFileRef.current?.name ||
+              rightPaneCurrentFileRef.current?.path,
+          )
         ) {
           return rightImageZoomControlsRef.current;
         }
 
-        if (currentFileRef.current?.isImage) {
+        if (
+          currentFileRef.current?.isImage &&
+          !isSvgFile(currentFileRef.current?.name || currentFileRef.current?.path)
+        ) {
           return leftImageZoomControlsRef.current;
         }
 
@@ -5386,7 +5424,9 @@ const App = (props: any) => {
                           "accepted"
                         }
                       />
-                    ) : currentFile && currentFile.isImage ? (
+                    ) : currentFile &&
+                      currentFile.isImage &&
+                      !isSvgFile(currentFile.name || currentFile.path) ? (
                       renderImagePreview(currentFile, "left")
                     ) :
                       currentFile &&
@@ -5533,7 +5573,10 @@ const App = (props: any) => {
                         isRightPane={true}
                         onClosePane={closeSplitView}
                       />
-                      {rightPaneCurrentFile?.isImage ? (
+                      {rightPaneCurrentFile?.isImage &&
+                      !isSvgFile(
+                        rightPaneCurrentFile.name || rightPaneCurrentFile.path,
+                      ) ? (
                         renderImagePreview(rightPaneCurrentFile, "right")
                       ) :
                         rightPaneCurrentFile?.isHtmlPage &&
