@@ -276,7 +276,7 @@ const ExtensionsPanel = () => {
                 className="extension-item-docs"
                 href={extension.docsUrl}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
               >
                 Docs
               </a>

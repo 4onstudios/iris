@@ -2842,18 +2842,23 @@ const App = (props: any) => {
   };
 
   const renderHtmlPreview = (file: any) => {
-    if (!file?.isHtmlPage || !file?.htmlUrl) {
+    const hasHtmlPreviewUrl =
+      typeof file?.htmlUrl === "string" && file.htmlUrl.trim().length > 0;
+
+    if (!file?.isHtmlPage || !hasHtmlPreviewUrl) {
       return null;
     }
+
+    const htmlUrl = file.htmlUrl.trim();
 
     const openExternal = async () => {
       if (isTauri()) {
         const { open } = await tauriImport("@tauri-apps/api/shell");
-        await open(file.htmlUrl);
+        await open(htmlUrl);
         return;
       }
 
-      window.open(file.htmlUrl, "_blank", "noopener,noreferrer");
+      window.open(htmlUrl, "_blank", "noopener,noreferrer");
     };
 
     if (!file?.htmlEmbeddable) {
@@ -2892,7 +2897,7 @@ const App = (props: any) => {
             Open Externally
           </button>
           <div style={{ fontSize: "12px", color: "var(--color-text-tertiary)", wordBreak: "break-all" }}>
-            {file.htmlUrl}
+            {htmlUrl}
           </div>
         </div>
       );
@@ -2910,14 +2915,14 @@ const App = (props: any) => {
         >
           <strong style={{ color: "var(--color-text-primary)" }}>{file.name}</strong>
           <span style={{ marginLeft: "8px" }}>
-            <a href={file.htmlUrl} target="_blank" rel="noreferrer">
+            <a href={htmlUrl} target="_blank" rel="noopener noreferrer">
               Open externally
             </a>
           </span>
         </div>
         <iframe
           title={file.name || "Extension page"}
-          src={file.htmlUrl}
+          src={htmlUrl}
           style={{ border: "none", width: "100%", height: "100%", background: "#fff" }}
           referrerPolicy="no-referrer"
         />
@@ -4668,8 +4673,14 @@ const App = (props: any) => {
 
       const tabPath = getExtensionTabPath(extension.id);
       const tabName = `Extensions: ${extension.name}`;
-      const markdown = buildExtensionTabMarkdown(extension);
-      const htmlEmbeddable = isLikelyEmbeddableHtmlUrl(extension.docsUrl);
+      const docsUrl =
+        typeof extension.docsUrl === "string" ? extension.docsUrl.trim() : "";
+      const hasDocsUrl = docsUrl.length > 0;
+      const markdown = buildExtensionTabMarkdown({
+        ...extension,
+        docsUrl: hasDocsUrl ? docsUrl : "Not provided",
+      });
+      const htmlEmbeddable = hasDocsUrl && isLikelyEmbeddableHtmlUrl(docsUrl);
 
       const extensionTab = {
         name: tabName,
@@ -4678,8 +4689,8 @@ const App = (props: any) => {
         content: markdown,
         readOnly: true,
         isExtensionTab: true,
-        isHtmlPage: true,
-        htmlUrl: extension.docsUrl,
+        isHtmlPage: hasDocsUrl,
+        htmlUrl: hasDocsUrl ? docsUrl : undefined,
         htmlEmbeddable,
         skipGitDiffTracking: true,
       };
@@ -4728,7 +4739,7 @@ const App = (props: any) => {
         name: extension.name,
         publisher: extension.publisher || "unknown",
         description: extension.description || "No description provided.",
-        docsUrl: extension.docsUrl,
+        docsUrl: typeof extension.docsUrl === "string" ? extension.docsUrl : "",
         status: extension.status || "Available",
       });
     });
@@ -5088,7 +5099,11 @@ const App = (props: any) => {
                       />
                     ) : currentFile && currentFile.isImage ? (
                       renderImagePreview(currentFile)
-                    ) : currentFile && currentFile.isHtmlPage ? (
+                    ) :
+                      currentFile &&
+                      currentFile.isHtmlPage &&
+                      typeof currentFile.htmlUrl === "string" &&
+                      currentFile.htmlUrl.trim().length > 0 ? (
                       renderHtmlPreview(currentFile)
                     ) : showEmptyWorkspaceState ? (
                       <div className="workspace-empty-state" role="status" aria-live="polite">
@@ -5231,7 +5246,10 @@ const App = (props: any) => {
                       />
                       {rightPaneCurrentFile?.isImage ? (
                         renderImagePreview(rightPaneCurrentFile)
-                      ) : rightPaneCurrentFile?.isHtmlPage ? (
+                      ) :
+                        rightPaneCurrentFile?.isHtmlPage &&
+                        typeof rightPaneCurrentFile?.htmlUrl === "string" &&
+                        rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
                         renderHtmlPreview(rightPaneCurrentFile)
                       ) : rightPaneCurrentFile ? (
                         <CodeEditor
