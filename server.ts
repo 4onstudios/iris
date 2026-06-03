@@ -4,7 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
 import { promises as fs } from "fs";
-import { execFile } from "child_process";
+import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import agentRouter, { requireDesktopAuth } from "./api/agent";
 
@@ -41,6 +41,7 @@ const __dirname = path.dirname(__filename);
 const port = Number(process.env.PORT || 8080);
 export const app = express();
 const execFileAsync = promisify(execFile);
+const execAsync = promisify(exec);
 const GIT_DIFF_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s+(.*))?$/;
 const EXTENSION_VERIFICATION_COMMANDS: Record<string, { command: string; args: string[] }> = {
   "spec-kit": { command: "specify", args: ["version"] },
@@ -69,11 +70,21 @@ const verifyExtensionInstalled = async (
   verification: { command: string; args: string[] },
 ): Promise<boolean> => {
   try {
-    await execFileAsync(verification.command, verification.args, {
-      timeout: 3000,
-      maxBuffer: 64 * 1024,
-      encoding: "utf8",
-    });
+    if (process.platform === "win32") {
+      // On Windows, .cmd/.bat scripts require shell execution.
+      const command = [verification.command, ...verification.args].join(" ");
+      await execAsync(command, {
+        timeout: 3000,
+        maxBuffer: 64 * 1024,
+        encoding: "utf8",
+      });
+    } else {
+      await execFileAsync(verification.command, verification.args, {
+        timeout: 3000,
+        maxBuffer: 64 * 1024,
+        encoding: "utf8",
+      });
+    }
     return true;
   } catch {
     return false;
