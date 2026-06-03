@@ -1,4 +1,4 @@
-import React, { useState, useContext, useRef, useEffect } from "react";
+import React, { useState, useContext, useRef, useEffect, useLayoutEffect } from "react";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
@@ -87,6 +87,10 @@ const loadExpandedFoldersFromStorage = (): Set<string> => {
 
 const FileExplorer = () => {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [contextMenuPosition, setContextMenuPosition] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
   // Load expanded folders from localStorage
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(
     loadExpandedFoldersFromStorage,
@@ -101,7 +105,31 @@ const FileExplorer = () => {
   const { openFile, openFileAsPreview, closeAllTabs } = useContext(FileContext);
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const isTauriApp = isTauri();
+
+  useLayoutEffect(() => {
+    if (!contextMenu) {
+      setContextMenuPosition(null);
+      return;
+    }
+
+    const menuElement = contextMenuRef.current;
+    if (!menuElement) {
+      return;
+    }
+
+    const EDGE_PADDING_PX = 8;
+    const { width, height } = menuElement.getBoundingClientRect();
+    const maxX = Math.max(EDGE_PADDING_PX, window.innerWidth - width - EDGE_PADDING_PX);
+    const maxY = Math.max(EDGE_PADDING_PX, window.innerHeight - height - EDGE_PADDING_PX);
+    const nextX = Math.min(Math.max(contextMenu.x, EDGE_PADDING_PX), maxX);
+    const nextY = Math.min(Math.max(contextMenu.y, EDGE_PADDING_PX), maxY);
+
+    if (!contextMenuPosition || contextMenuPosition.x !== nextX || contextMenuPosition.y !== nextY) {
+      setContextMenuPosition({ x: nextX, y: nextY });
+    }
+  }, [contextMenu, contextMenuPosition]);
 
   const ensureTauriWorkspaceSelectionAllowed = async (
     targetPath: string,
@@ -320,6 +348,12 @@ const FileExplorer = () => {
 
   const isMarkdownFilename = (filename: string): boolean =>
     /\.(md|markdown|mdx)$/i.test(filename);
+
+  const isSvgFilename = (filename: string): boolean =>
+    /\.svg$/i.test(filename);
+
+  const shouldTreatAsBinaryPreview = (filename: string): boolean =>
+    isBinaryPreviewFile(filename) && !isSvgFilename(filename);
 
   const loadTauriFolder = async (folderPath: string) => {
     // console.group("📂 loadTauriFolder");
@@ -662,7 +696,7 @@ const FileExplorer = () => {
 
         try {
           // Don't read previewable binary files as text
-          if (isBinaryPreviewFile(file.name)) {
+          if (shouldTreatAsBinaryPreview(file.name)) {
             content = null;
           } else {
             const textContent = await tauriFS.readFile(file.path);
@@ -689,7 +723,7 @@ const FileExplorer = () => {
         // Safari
         // Safari mode
         const cachedFile = fileHandleCache[file.path] as File;
-        if (isBinaryPreviewFile(file.name)) {
+        if (shouldTreatAsBinaryPreview(file.name)) {
           content = null;
         } else {
           const textContent = await cachedFile.text();
@@ -733,7 +767,7 @@ const FileExplorer = () => {
           const fileData = await fileHandle.getFile();
 
           // Don't read previewable binary files as text
-          if (isBinaryPreviewFile(file.name)) {
+          if (shouldTreatAsBinaryPreview(file.name)) {
             content = null;
           } else {
             const textContent = await fileData.text();
@@ -777,7 +811,7 @@ const FileExplorer = () => {
                 );
                 const fileData = await fileHandle.getFile();
 
-                if (isBinaryPreviewFile(file.name)) {
+                if (shouldTreatAsBinaryPreview(file.name)) {
                   content = null;
                 } else {
                   const textContent = await fileData.text();
@@ -819,12 +853,29 @@ const FileExplorer = () => {
           : openFile;
 
       // Handle previewable binary files differently
-      if (isBinaryPreviewFile(file.name)) {
+      if (shouldTreatAsBinaryPreview(file.name)) {
         let previewUrl: string | null = null;
 
         if (isTauriApp) {
-          previewUrl = `file://${file.path}`;
+          try {
+            const { readBinaryFile } = await tauriImport("@tauri-apps/api/fs");
+            const data = await readBinaryFile(file.path);
+            const binary = data instanceof Uint8Array ? data : new Uint8Array(data);
+            previewUrl = URL.createObjectURL(new Blob([binary]));
+            if (!window.blobUrls) {
+              window.blobUrls = new Set();
+            }
+            window.blobUrls.add(previewUrl);
+          } catch (error) {
+            console.warn("[file-explorer] Failed to read Tauri preview file:", error);
+            previewUrl = null;
+          }
         }
+
+        const blobUrl =
+          typeof previewUrl === "string" && previewUrl.startsWith("blob:")
+            ? previewUrl
+            : null;
 
         openFileHandler({
           name: file.name,
@@ -837,7 +888,7 @@ const FileExplorer = () => {
           isImage: isImageFile(file.name),
           imageUrl: isImageFile(file.name) ? previewUrl : null,
           previewUrl,
-          blobUrl: isTauriApp ? null : previewUrl,
+          blobUrl,
         });
       } else {
         openFileHandler({
@@ -1332,11 +1383,12 @@ const FileExplorer = () => {
 
     return (
       <div
+        ref={contextMenuRef}
         className="context-menu"
         style={{
           position: "fixed",
-          top: `${contextMenu.y}px`,
-          left: `${contextMenu.x}px`,
+          top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
+          left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
         }}
         onMouseLeave={() => setContextMenu(null)}
       >
@@ -1363,7 +1415,8 @@ const FileExplorer = () => {
             <hr style={{ margin: "5px 0" }} />
           </>
         )}
-        {!contextMenu.isFolder && isMarkdownFilename(contextMenu.name) && (
+        {!contextMenu.isFolder &&
+          (isMarkdownFilename(contextMenu.name) || isSvgFilename(contextMenu.name)) && (
           <>
             <div
               className="context-menu-item"
@@ -1379,11 +1432,13 @@ const FileExplorer = () => {
                 setContextMenu(null);
               }}
             >
-              Open Markdown Preview
+              {isSvgFilename(contextMenu.name)
+                ? "Open SVG Preview"
+                : "Open Markdown Preview"}
             </div>
             <hr style={{ margin: "5px 0" }} />
           </>
-        )}
+          )}
         <div
           className="context-menu-item"
           onClick={() => {

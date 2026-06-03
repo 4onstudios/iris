@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Exit } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/TabBar.css";
@@ -37,7 +38,7 @@ type TabContextMenuState = {
   x: number;
   y: number;
   tabPath: string;
-  isMarkdown: boolean;
+  previewType: "none" | "markdown" | "svg";
   isPreview: boolean;
   isRelease: boolean;
   isDiff: boolean;
@@ -145,8 +146,18 @@ const TabBar = ({
     };
   }, [contextMenu]);
 
-  const isMarkdownTab = (tab: TabItem): boolean =>
-    /\.(md|markdown|mdx)$/i.test(tab.name || tab.path || "");
+  const getPreviewType = (tab: TabItem): "none" | "markdown" | "svg" => {
+    const target = tab.name || tab.path || "";
+    if (/\.svg$/i.test(target)) {
+      return "svg";
+    }
+
+    if (/\.(md|markdown|mdx)$/i.test(target)) {
+      return "markdown";
+    }
+
+    return "none";
+  };
 
   return (
     <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
@@ -165,7 +176,7 @@ const TabBar = ({
                 x: event.clientX,
                 y: event.clientY,
                 tabPath: tab.path,
-                isMarkdown: isMarkdownTab(tab),
+                previewType: getPreviewType(tab),
                 isPreview: Boolean(tab.isPreview),
                 isRelease: tab.path.startsWith("release://"),
                 isDiff: Boolean(tab.isDiff) || tab.path.startsWith("diff://"),
@@ -222,90 +233,94 @@ const TabBar = ({
           </button>
         )}
       </div>
-      {contextMenu && (
-        <div
-          ref={contextMenuRef}
-          className="tab-context-menu"
-          style={{
-            top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
-            left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
-          }}
-          onClick={(event) => event.stopPropagation()}
-        >
-          {(() => {
-            const tabIndex = openTabs.findIndex((tab) => tab.path === contextMenu.tabPath);
-            const canCloseOthers = tabIndex !== -1 && openTabs.length > 1;
-            const canCloseRight = tabIndex !== -1 && tabIndex < openTabs.length - 1;
+      {contextMenu &&
+        createPortal(
+          <div
+            ref={contextMenuRef}
+            className="tab-context-menu"
+            style={{
+              top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
+              left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {(() => {
+              const tabIndex = openTabs.findIndex((tab) => tab.path === contextMenu.tabPath);
+              const canCloseOthers = tabIndex !== -1 && openTabs.length > 1;
+              const canCloseRight = tabIndex !== -1 && tabIndex < openTabs.length - 1;
 
-            return (
-              <>
-                {contextMenu.isMarkdown &&
-                  !contextMenu.isPreview &&
-                  !contextMenu.isDiff &&
-                  onOpenAsPreview && (
-                  <button
-                    className="tab-context-menu-item"
-                    onClick={() => {
-                      onOpenAsPreview(contextMenu.tabPath);
-                      setContextMenu(null);
-                    }}
-                  >
-                    Open as Preview
-                  </button>
-                )}
-                {!contextMenu.isPreview &&
-                  !contextMenu.isDiff &&
-                  !contextMenu.isRelease &&
-                  !contextMenu.isExtension &&
-                  onAddFileToChat && (
+              return (
+                <>
+                  {contextMenu.previewType !== "none" &&
+                    !contextMenu.isPreview &&
+                    !contextMenu.isDiff &&
+                    onOpenAsPreview && (
                     <button
                       className="tab-context-menu-item"
                       onClick={() => {
-                        onAddFileToChat(contextMenu.tabPath);
+                        onOpenAsPreview(contextMenu.tabPath);
                         setContextMenu(null);
                       }}
                     >
-                      Add File to Chat
+                      {contextMenu.previewType === "svg"
+                        ? "Open SVG Preview"
+                        : "Open Markdown Preview"}
                     </button>
                   )}
-                {onCloseOtherTabs && (
-                  <button
-                    className="tab-context-menu-item"
-                    onClick={() => {
-                      onCloseOtherTabs(contextMenu.tabPath);
-                      setContextMenu(null);
-                    }}
-                    disabled={!canCloseOthers}
-                  >
-                    Close Other Tabs
-                  </button>
-                )}
-                {onCloseTabsToRight && (
-                  <button
-                    className="tab-context-menu-item"
-                    onClick={() => {
-                      onCloseTabsToRight(contextMenu.tabPath);
-                      setContextMenu(null);
-                    }}
-                    disabled={!canCloseRight}
-                  >
-                    Close Tabs to the Right
-                  </button>
-                )}
-              </>
-            );
-          })()}
-          <button
-            className="tab-context-menu-item"
-            onClick={() => {
-              onTabClose(contextMenu.tabPath);
-              setContextMenu(null);
-            }}
-          >
-            Close Tab
-          </button>
-        </div>
-      )}
+                  {!contextMenu.isPreview &&
+                    !contextMenu.isDiff &&
+                    !contextMenu.isRelease &&
+                    !contextMenu.isExtension &&
+                    onAddFileToChat && (
+                      <button
+                        className="tab-context-menu-item"
+                        onClick={() => {
+                          onAddFileToChat(contextMenu.tabPath);
+                          setContextMenu(null);
+                        }}
+                      >
+                        Add File to Chat
+                      </button>
+                    )}
+                  {onCloseOtherTabs && (
+                    <button
+                      className="tab-context-menu-item"
+                      onClick={() => {
+                        onCloseOtherTabs(contextMenu.tabPath);
+                        setContextMenu(null);
+                      }}
+                      disabled={!canCloseOthers}
+                    >
+                      Close Other Tabs
+                    </button>
+                  )}
+                  {onCloseTabsToRight && (
+                    <button
+                      className="tab-context-menu-item"
+                      onClick={() => {
+                        onCloseTabsToRight(contextMenu.tabPath);
+                        setContextMenu(null);
+                      }}
+                      disabled={!canCloseRight}
+                    >
+                      Close Tabs to the Right
+                    </button>
+                  )}
+                </>
+              );
+            })()}
+            <button
+              className="tab-context-menu-item"
+              onClick={() => {
+                onTabClose(contextMenu.tabPath);
+                setContextMenu(null);
+              }}
+            >
+              Close Tab
+            </button>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

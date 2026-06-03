@@ -141,4 +141,121 @@ describe("CodeEditor markdown preview", () => {
     expect(lazySyntaxNode?.getAttribute("data-language")).toBe("ts");
     expect(lazySyntaxNode?.textContent).toContain("const value = 1;");
   });
+
+  it("uses previewUrl for image previews instead of the raw file path", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          code={[]}
+          currentFile={{
+            path: "/Users/me/example.png",
+            name: "example.png",
+            type: "image",
+            previewUrl: "asset://localhost/Users/me/example.png",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector(".image-viewer img");
+    expect(imageNode).not.toBeNull();
+    expect(imageNode?.getAttribute("src")).toBe(
+      "asset://localhost/Users/me/example.png",
+    );
+  });
+
+  it("does not fall back to the raw file path for image previews", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          code={[]}
+          currentFile={{
+            path: "/Users/me/raw-only.png",
+            name: "raw-only.png",
+            type: "image",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector(".image-viewer img");
+    expect(imageNode).not.toBeNull();
+    expect(imageNode?.getAttribute("src")).not.toBe("/Users/me/raw-only.png");
+  });
+
+  it("renders gif previews through the preview URL", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          code={[]}
+          currentFile={{
+            path: "/Users/me/animated.gif",
+            name: "animated.gif",
+            type: "image",
+            previewUrl: "asset://localhost/Users/me/animated.gif",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector(".image-viewer img");
+    expect(imageNode?.getAttribute("src")).toBe(
+      "asset://localhost/Users/me/animated.gif",
+    );
+  });
+
+  it("renders svg previews through the preview URL", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          code={[]}
+          currentFile={{
+            path: "/Users/me/vector.svg",
+            name: "vector.svg",
+            type: "image",
+            previewUrl: "asset://localhost/Users/me/vector.svg",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector(".image-viewer img");
+    expect(imageNode?.getAttribute("src")).toBe(
+      "asset://localhost/Users/me/vector.svg",
+    );
+  });
+
+  it("defaults to SVG preview mode when currentFile.preferSvgPreview is true", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          language={{ label: "SVG", value: "svg", compilerId: null, mode: null }}
+          code={[
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">',
+            '<circle cx="5" cy="5" r="4" fill="red" />',
+            "</svg>",
+          ]}
+          currentFile={{
+            path: "icons/logo.svg",
+            name: "logo.svg",
+            preferSvgPreview: true,
+          }}
+        />,
+        container,
+      );
+    });
+
+    const imageNode = container.querySelector('.markdown-file-preview img');
+    expect(imageNode).not.toBeNull();
+    expect(imageNode?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+  });
 });

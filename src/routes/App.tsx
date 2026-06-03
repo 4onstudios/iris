@@ -8,6 +8,7 @@ import React, {
   lazy,
   Suspense,
 } from "react";
+import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
 
 import withAuth from "../auth/withAuth";
 import Header from "../containers/Header";
@@ -136,6 +137,12 @@ type AppTab = {
   [key: string]: any;
 };
 
+type ImageZoomControls = {
+  zoomIn: () => void;
+  zoomOut: () => void;
+  resetTransform: () => void;
+};
+
 type OpenFileOptions = {
   preferMarkdownPreview?: boolean;
 };
@@ -152,6 +159,18 @@ const getMarkdownPreviewSourcePath = (path: string): string =>
 
 const isMarkdownPreviewTabPath = (path?: string | null): boolean =>
   typeof path === "string" && path.startsWith(MARKDOWN_PREVIEW_PREFIX);
+
+const isMarkdownPreviewSource = (nameOrPath?: string | null): boolean =>
+  typeof nameOrPath === "string" && /\.(md|markdown|mdx)$/i.test(nameOrPath);
+
+const hasSvgExtension = (nameOrPath?: string | null): boolean =>
+  typeof nameOrPath === "string" && /\.svg$/i.test(nameOrPath);
+
+const isSvgPreviewSource = (nameOrPath?: string | null): boolean =>
+  hasSvgExtension(nameOrPath);
+
+const isSvgFile = (nameOrPath?: string | null): boolean =>
+  hasSvgExtension(nameOrPath);
 
 const isSessionOnlyTabPath = (path?: string | null): boolean =>
   typeof path === "string" &&
@@ -270,6 +289,218 @@ const showEditorNotification = (message: string) => {
   eventBus.emit(Events.EDITOR_ALERT, { message });
 };
 
+const toLocalPathFromFileUrl = (fileUrl: string): string | null => {
+  try {
+    const parsed = new URL(fileUrl);
+    if (parsed.protocol !== "file:") {
+      return null;
+    }
+
+    return decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+};
+
+const getTauriPreviewUrl = async (filePath: string): Promise<string> => {
+  const normalizedPath = filePath.trim();
+  if (!normalizedPath) {
+    return "";
+  }
+
+  try {
+    const { readBinaryFile } = await tauriImport("@tauri-apps/api/fs");
+    const data = await readBinaryFile(normalizedPath);
+    const binary = data instanceof Uint8Array ? data : new Uint8Array(data);
+    const blobUrl = URL.createObjectURL(new Blob([binary]));
+    registerBlobUrl(blobUrl);
+    return blobUrl;
+  } catch (error) {
+    console.warn("[image-preview] Failed to read Tauri binary preview:", error);
+  }
+
+  return "";
+};
+
+const URL_SCHEME_RE = /^[a-zA-Z][a-zA-Z\d+\-.]*:/;
+
+const isImagePreviewDebugEnabled =
+  typeof process !== "undefined" &&
+  typeof process.env !== "undefined" &&
+  process.env.NODE_ENV !== "production";
+
+const imagePreviewDebugLog = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.log(...args);
+  }
+};
+
+const imagePreviewDebugWarn = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.warn(...args);
+  }
+};
+
+const imagePreviewDebugError = (...args: unknown[]) => {
+  if (isImagePreviewDebugEnabled) {
+    console.error(...args);
+  }
+};
+
+const collectImagePreviewCandidates = async (file: any): Promise<string[]> => {
+  const seen = new Set<string>();
+  const candidates: string[] = [];
+  const localPathCandidates: string[] = [];
+  const isTauriDesktop =
+    typeof window !== "undefined" && Boolean((window as any).__TAURI__);
+
+  const isValidUrl = (url: string): boolean => {
+    // Must have a scheme (http:, https:, blob:, data:, etc.)
+    return URL_SCHEME_RE.test(url);
+  };
+
+  const addCandidate = (value: unknown) => {
+    if (typeof value !== "string") {
+      return;
+    }
+
+    const trimmed = value.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      return;
+    }
+
+    // Never pass file:// URLs directly to img src. Convert in Tauri, skip elsewhere.
+    if (trimmed.startsWith("file://")) {
+      const localPath = toLocalPathFromFileUrl(trimmed);
+      if (localPath && isTauriDesktop) {
+        localPathCandidates.push(localPath);
+      }
+      return;
+    }
+
+    // If it's already a valid URL with a scheme (blob:, http:, https:, etc.), use it
+    if (isValidUrl(trimmed)) {
+      seen.add(trimmed);
+      candidates.push(trimmed);
+      imagePreviewDebugLog(`[image-preview] Accepted URL with scheme: ${trimmed}`);
+      return;
+    }
+
+    // No scheme: must be a bare filesystem path
+    if (isTauriDesktop) {
+      localPathCandidates.push(trimmed);
+    } else {
+      // Not in Tauri - don't add bare paths at all
+      imagePreviewDebugWarn(`[image-preview] Skipping bare path (Tauri not available): ${trimmed}`);
+    }
+  };
+
+  imagePreviewDebugLog("[image-preview] Processing file:", {
+    name: file?.name,
+    path: file?.path,
+    imageUrl: file?.imageUrl,
+    previewUrl: file?.previewUrl,
+    isTauriDesktop,
+  });
+
+  addCandidate(file?.imageUrl);
+  addCandidate(file?.previewUrl);
+  addCandidate(file?.path);
+
+  // Only resolve local filesystem paths if no direct URL candidate exists.
+  if (!candidates.length && isTauriDesktop) {
+    for (const localPath of localPathCandidates) {
+      const previewUrl = await getTauriPreviewUrl(localPath);
+      if (previewUrl && isValidUrl(previewUrl) && !seen.has(previewUrl)) {
+        seen.add(previewUrl);
+        candidates.push(previewUrl);
+      }
+    }
+  }
+
+  imagePreviewDebugLog(`[image-preview] Generated ${candidates.length} candidate URLs:`, candidates);
+  return candidates;
+};
+
+const ImagePreviewAsset = ({ file }: { file: any }) => {
+  const [candidateIndex, setCandidateIndex] = useState(0);
+  const [hasLoadError, setHasLoadError] = useState(false);
+  const [candidateUrls, setCandidateUrls] = useState<string[]>([]);
+  const [isLoadingCandidates, setIsLoadingCandidates] = useState(true);
+
+  useEffect(() => {
+    let mounted = true;
+    setIsLoadingCandidates(true);
+    setCandidateIndex(0);
+    setHasLoadError(false);
+
+    collectImagePreviewCandidates(file).then((urls) => {
+      if (!mounted) return;
+      
+      imagePreviewDebugLog(`[image-preview] Rendering image for ${file?.name}:`, {
+        path: file?.path,
+        imageUrl: file?.imageUrl,
+        previewUrl: file?.previewUrl,
+        candidates: urls,
+        isTauri: isTauri()
+      });
+      
+      setCandidateUrls(urls);
+      setIsLoadingCandidates(false);
+    }).catch((error) => {
+      if (!mounted) return;
+      imagePreviewDebugError("[image-preview] Failed to collect candidates:", error);
+      setCandidateUrls([]);
+      setIsLoadingCandidates(false);
+      setHasLoadError(true);
+    });
+
+    return () => {
+      mounted = false;
+    };
+  }, [file?.imageUrl, file?.previewUrl, file?.path]);
+
+  const currentSrc = candidateUrls[candidateIndex] ?? "";
+
+  const handleImageError = useCallback(() => {
+    imagePreviewDebugWarn(`[image-preview] Failed to load candidate ${candidateIndex}: ${currentSrc}`);
+    setCandidateIndex((prev) => {
+      const next = prev + 1;
+      if (next < candidateUrls.length) {
+        return next;
+      }
+
+      setHasLoadError(true);
+      return prev;
+    });
+  }, [candidateUrls.length, candidateIndex, currentSrc]);
+
+  const canRenderImage = Boolean(currentSrc) && !hasLoadError && !isLoadingCandidates;
+
+  return (
+    <div className="image-preview-stage">
+      {isLoadingCandidates ? (
+        <div className="image-preview-hint">Loading image...</div>
+      ) : null}
+      {canRenderImage ? (
+        <img
+          src={currentSrc}
+          alt={file.name}
+          className="image-preview-image"
+          onLoad={() => setHasLoadError(false)}
+          onError={handleImageError}
+        />
+      ) : null}
+      {!isLoadingCandidates && (hasLoadError || !candidateUrls.length) ? (
+        <div className="image-preview-error" style={{ display: "block" }}>
+          <p>Unable to display image</p>
+          <p>{file.name}</p>
+        </div>
+      ) : null}
+    </div>
+  );
+};
+
 const App = (props: any) => {
   const [state, setState] = useState<AppState>({
     language: DEFAULT_LANGUAGE,
@@ -343,7 +574,10 @@ const App = (props: any) => {
   const rightPaneIsSwitchingRef = useRef(false);
   const isSplitViewRef = useRef(false);
   const focusedPaneRef = useRef("left");
+  const rightPaneCurrentFileRef = useRef<any>(rightPaneCurrentFile);
   const rightPaneTabsRef = useRef<AppTab[]>([]);
+  const leftImageZoomControlsRef = useRef<ImageZoomControls | null>(null);
+  const rightImageZoomControlsRef = useRef<ImageZoomControls | null>(null);
   const splitContainerRef = useRef<any>(null);
   const splitDragBoundsRef = useRef<any>(null);
 
@@ -541,6 +775,10 @@ const App = (props: any) => {
   useEffect(() => {
     rightPaneTabsRef.current = rightPaneTabs;
   }, [rightPaneTabs]);
+
+  useEffect(() => {
+    rightPaneCurrentFileRef.current = rightPaneCurrentFile;
+  }, [rightPaneCurrentFile]);
 
   // Listen for file contents requests from SearchPanel (uses ref to avoid recreating subscription)
   useEffect(() => {
@@ -985,6 +1223,7 @@ const App = (props: any) => {
         // Skip session-only tabs and non-file tabs
         if (
           isSessionOnlyTabPath(tab.path) ||
+          isBinaryPreviewFile(tab.name) ||
           tab.skipGitDiffTracking ||
           !tab.handle?.isTauri
         ) {
@@ -1184,7 +1423,9 @@ const App = (props: any) => {
               // For Tauri, the handle is just the file path
               const handle = { path: tab.path, isTauri: true };
               const isBinaryPreview = isBinaryPreviewFile(tab.name);
-              const previewUrl = isBinaryPreview ? `file://${tab.path}` : null;
+              const previewUrl = isBinaryPreview
+                ? await getTauriPreviewUrl(tab.path)
+                : null;
 
               let content;
               if (isBinaryPreview) {
@@ -1215,8 +1456,9 @@ const App = (props: any) => {
               const updatedTab = {
                 ...tab,
                 handle,
+                isImage: isImageFile(tab.name),
                 previewUrl,
-                blobUrl: null,
+                blobUrl: toBlobObjectUrl(previewUrl),
                 imageUrl: isImageFile(tab.name) ? previewUrl : null,
                 content: isBinaryPreview ? null : content,
               };
@@ -1451,6 +1693,7 @@ const App = (props: any) => {
             const updatedTab = {
               ...tab,
               handle,
+              isImage: isImageFile(tab.name),
               previewUrl,
               blobUrl,
               imageUrl: isImageFile(tab.name) ? previewUrl : null,
@@ -1645,13 +1888,14 @@ const App = (props: any) => {
       path,
       handle,
       type: fileType,
+      isImage: isImageFile(name),
       content: isCodeFile ? fileContent : null,
       previewUrl: isCodeFile ? file.previewUrl ?? null : (file.previewUrl ?? null),
       blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(file.previewUrl),
       imageUrl:
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
-          : (file.imageUrl ?? file.previewUrl ?? null),
+          : (file.previewUrl ?? file.imageUrl ?? null),
       preferMarkdownPreview,
     };
     const existing = rightPaneTabsRef.current.find((t) => t.path === path);
@@ -1965,7 +2209,7 @@ const App = (props: any) => {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               fileContent = await readTextFile(handle.path);
             } else {
-              previewUrl = `file://${handle.path}`;
+              previewUrl = await getTauriPreviewUrl(handle.path);
             }
           } else {
             // Web mode
@@ -2006,7 +2250,8 @@ const App = (props: any) => {
               ? {
                   content: null,
                   previewUrl,
-                  blobUrl: handle.isTauri ? null : previewUrl,
+                  blobUrl: toBlobObjectUrl(previewUrl),
+                  isImage: isImageFile(name),
                   imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
                 }
               : {};
@@ -2181,7 +2426,7 @@ const App = (props: any) => {
     }
 
     if (!isCodeFile && !previewUrl && handle?.isTauri) {
-      previewUrl = `file://${handle.path}`;
+      previewUrl = await getTauriPreviewUrl(handle.path);
     }
 
     if (!isCodeFile && !previewUrl && handle && !handle.isTauri) {
@@ -2244,13 +2489,14 @@ const App = (props: any) => {
       path,
       type: fileType,
       handle,
+      isImage: isImageFile(name),
       content: isCodeFile ? fileContent : null,
       previewUrl: previewUrl ?? file.previewUrl ?? null,
       blobUrl: toBlobObjectUrl(file.blobUrl) ?? toBlobObjectUrl(previewUrl),
       imageUrl:
         isCodeFile || !isImageFile(name)
           ? file.imageUrl ?? null
-          : (file.imageUrl ?? previewUrl ?? null),
+          : (previewUrl ?? file.imageUrl ?? null),
       preferMarkdownPreview,
     };
 
@@ -2799,12 +3045,26 @@ const App = (props: any) => {
   };
 
   const getFileType = (filename?: string) => {
+    if (isSvgFile(filename)) {
+      return "code";
+    }
+
     return resolveFileViewerType(filename);
   };
 
   // Render image preview for image files
-  const renderImagePreview = (file: any) => {
-    if (!file.isImage || !file.imageUrl) return null;
+  const renderImagePreview = (file: any, pane: "left" | "right" = "left") => {
+    const controlsRef =
+      pane === "right" ? rightImageZoomControlsRef : leftImageZoomControlsRef;
+
+    const hasImageCandidate = Boolean(
+      file?.imageUrl || file?.previewUrl || file?.path,
+    );
+
+    if (!file.isImage || !hasImageCandidate) {
+      controlsRef.current = null;
+      return null;
+    }
 
     return (
       <div className="image-preview-container">
@@ -2812,31 +3072,42 @@ const App = (props: any) => {
           <h3>{file.name}</h3>
           <p>Image • {file.path}</p>
         </div>
-        <div className="image-preview">
-          <img
-            src={file.imageUrl}
-            alt={file.name}
-            style={{
-              maxWidth: "100%",
-              maxHeight: "80vh",
-              objectFit: "contain",
-            }}
-            onError={(e) => {
-              const image = e.target as HTMLImageElement;
-              image.style.display = "none";
-              (image.nextSibling as HTMLElement | null)?.style.setProperty(
-                "display",
-                "block",
-              );
-            }}
-          />
-          <div
-            style={{ display: "none", padding: "20px", textAlign: "center" }}
-          >
-            <p>Unable to display image</p>
-            <p>{file.name}</p>
-          </div>
-        </div>
+        <TransformWrapper
+          minScale={0.2}
+          maxScale={8}
+          centerOnInit={true}
+          doubleClick={{ disabled: false, mode: "zoomIn", step: 1.3 }}
+          wheel={{ step: 0.12 }}
+        >
+          {({ zoomIn, zoomOut, resetTransform }) => {
+            controlsRef.current = { zoomIn, zoomOut, resetTransform };
+
+            return (
+              <>
+              <div className="image-preview-toolbar" role="toolbar" aria-label="Image preview controls">
+                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomOut()} aria-label="Zoom out">
+                  -
+                </button>
+                <button type="button" onClick={() => resetTransform()} aria-label="Reset zoom">
+                  Reset
+                </button>
+                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomIn()} aria-label="Zoom in">
+                  +
+                </button>
+              </div>
+              <div className="image-preview">
+                <TransformComponent
+                  wrapperClass="image-preview-transform-wrapper"
+                  contentClass="image-preview-transform-content"
+                >
+                  <ImagePreviewAsset file={file} />
+                </TransformComponent>
+                <div className="image-preview-hint">Scroll to zoom • Drag to pan • Double-click to zoom</div>
+              </div>
+              </>
+            );
+          }}
+        </TransformWrapper>
       </div>
     );
   };
@@ -3170,6 +3441,14 @@ const App = (props: any) => {
       return;
     }
 
+    const sourceIdentifier = sourceTab.name || sourcePath;
+    const preferMarkdownPreview = isMarkdownPreviewSource(sourceIdentifier);
+    const preferSvgPreview = isSvgPreviewSource(sourceIdentifier);
+
+    if (!preferMarkdownPreview && !preferSvgPreview) {
+      return;
+    }
+
     const detectedLanguage = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3178,7 +3457,8 @@ const App = (props: any) => {
       isPreview: true,
       skipGitDiffTracking: true,
       readOnly: true,
-      preferMarkdownPreview: true,
+      preferMarkdownPreview,
+      preferSvgPreview,
       isDirty: false,
       content: previewContent,
     };
@@ -3239,6 +3519,14 @@ const App = (props: any) => {
       return;
     }
 
+    const sourceIdentifier = sourceTab.name || sourcePath;
+    const preferMarkdownPreview = isMarkdownPreviewSource(sourceIdentifier);
+    const preferSvgPreview = isSvgPreviewSource(sourceIdentifier);
+
+    if (!preferMarkdownPreview && !preferSvgPreview) {
+      return;
+    }
+
     const lang = detectLanguageFromFilename(sourceTab.name);
     const previewTab = {
       ...sourceTab,
@@ -3247,7 +3535,8 @@ const App = (props: any) => {
       isPreview: true,
       skipGitDiffTracking: true,
       readOnly: true,
-      preferMarkdownPreview: true,
+      preferMarkdownPreview,
+      preferSvgPreview,
       isDirty: false,
       content: previewContent,
     };
@@ -3501,7 +3790,8 @@ const App = (props: any) => {
           ...(handleOverride ? { handle: handleOverride } : {}),
           content: null,
           previewUrl,
-          blobUrl: effectiveHandle?.isTauri ? null : toBlobObjectUrl(previewUrl),
+          blobUrl: toBlobObjectUrl(previewUrl),
+          isImage: isImageFile(tab.name),
           imageUrl: isImageFile(tab.name) ? previewUrl : null,
         };
 
@@ -3595,7 +3885,7 @@ const App = (props: any) => {
           // Handle Tauri files
           if (tab.handle.isTauri) {
             if (isBinaryPreview) {
-              content = `file://${tab.handle.path}`;
+              content = await getTauriPreviewUrl(tab.handle.path);
             } else {
               const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
               content = await readTextFile(tab.handle.path);
@@ -3667,7 +3957,7 @@ const App = (props: any) => {
 
               let content;
               if (isBinaryPreview) {
-                content = `file://${path}`;
+                content = await getTauriPreviewUrl(path);
               } else {
                 const { readTextFile } = await tauriImport(
                   "@tauri-apps/api/fs",
@@ -4500,7 +4790,50 @@ const App = (props: any) => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
+      const activeImageControls = (() => {
+        if (
+          isSplitViewRef.current &&
+          focusedPaneRef.current === "right" &&
+          rightPaneCurrentFileRef.current?.isImage &&
+          !isSvgFile(
+            rightPaneCurrentFileRef.current?.name ||
+              rightPaneCurrentFileRef.current?.path,
+          )
+        ) {
+          return rightImageZoomControlsRef.current;
+        }
+
+        if (
+          currentFileRef.current?.isImage &&
+          !isSvgFile(currentFileRef.current?.name || currentFileRef.current?.path)
+        ) {
+          return leftImageZoomControlsRef.current;
+        }
+
+        return null;
+      })();
+
       if (isModifierPressed) {
+        if (activeImageControls && !e.altKey) {
+          if (isZoomInShortcut(e)) {
+            e.preventDefault();
+            activeImageControls.zoomIn();
+            return;
+          }
+
+          if (isZoomOutShortcut(e)) {
+            e.preventDefault();
+            activeImageControls.zoomOut();
+            return;
+          }
+
+          if (isZoomResetShortcut(e)) {
+            e.preventDefault();
+            activeImageControls.resetTransform();
+            return;
+          }
+        }
+
         const isEditorOnlyZoom = e.altKey;
 
         if (isZoomInShortcut(e)) {
@@ -5100,8 +5433,10 @@ const App = (props: any) => {
                           "accepted"
                         }
                       />
-                    ) : currentFile && currentFile.isImage ? (
-                      renderImagePreview(currentFile)
+                    ) : currentFile &&
+                      currentFile.isImage &&
+                      !isSvgFile(currentFile.name || currentFile.path) ? (
+                      renderImagePreview(currentFile, "left")
                     ) :
                       currentFile &&
                       currentFile.isHtmlPage &&
@@ -5247,8 +5582,11 @@ const App = (props: any) => {
                         isRightPane={true}
                         onClosePane={closeSplitView}
                       />
-                      {rightPaneCurrentFile?.isImage ? (
-                        renderImagePreview(rightPaneCurrentFile)
+                      {rightPaneCurrentFile?.isImage &&
+                      !isSvgFile(
+                        rightPaneCurrentFile.name || rightPaneCurrentFile.path,
+                      ) ? (
+                        renderImagePreview(rightPaneCurrentFile, "right")
                       ) :
                         rightPaneCurrentFile?.isHtmlPage &&
                         typeof rightPaneCurrentFile?.htmlUrl === "string" &&
