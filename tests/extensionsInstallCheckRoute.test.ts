@@ -5,7 +5,6 @@
 import fs from "fs/promises";
 import http from "http";
 import net from "net";
-import os from "os";
 import path from "path";
 import { spawn, type ChildProcess } from "child_process";
 
@@ -234,7 +233,8 @@ describe("POST /api/extensions/check-installed", () => {
   let tempPathDir: string;
 
   beforeEach(async () => {
-    tempPathDir = await fs.mkdtemp(path.join(os.tmpdir(), "iris-ext-check-"));
+    // Use a workspace-local temp dir because some CI runners mount /tmp as noexec.
+    tempPathDir = await fs.mkdtemp(path.join(process.cwd(), ".tmp-iris-ext-check-"));
   });
 
   afterEach(async () => {
