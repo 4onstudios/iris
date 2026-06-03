@@ -1301,8 +1301,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.content ||
     currentFile?.previewUrl ||
     currentFile?.imageUrl ||
-    currentFile?.blobUrl ||
-    currentFile?.path;
+    currentFile?.blobUrl;
 
   const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
 

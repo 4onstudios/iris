@@ -44,6 +44,14 @@
       "path": {
         "all": true
       },
+      "protocol": {
+        "asset": true,
+        "assetScope": [
+          "$HOME/**",
+          "$HOME/**/.*",
+          "$HOME/**/.*/**"
+        ]
+      },
       "window": {
         "all": true,
         "close": true,

@@ -823,7 +823,16 @@ const FileExplorer = () => {
         let previewUrl: string | null = null;
 
         if (isTauriApp) {
-          previewUrl = `file://${file.path}`;
+          try {
+            const tauriModule = await tauriImport("@tauri-apps/api/tauri");
+            previewUrl =
+              typeof tauriModule?.convertFileSrc === "function"
+                ? tauriModule.convertFileSrc(file.path)
+                : null;
+          } catch (error) {
+            console.warn("[file-explorer] Failed to convert Tauri preview path:", error);
+            previewUrl = null;
+          }
         }
 
         openFileHandler({
