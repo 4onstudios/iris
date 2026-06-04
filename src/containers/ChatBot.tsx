@@ -25,12 +25,15 @@ import {
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
+import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
+import { consumeAgentChatSse } from "./utils/chatSseStream";
+import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -54,6 +57,7 @@ type ChatToolResult = {
 type ChatMessagePayload = {
   id?: string;
   message?: string;
+  thoughtSteps?: string[];
   isUserSubmitted?: boolean;
   isComplete?: boolean;
   isLoading?: boolean;
@@ -306,29 +310,17 @@ const buildContextFilePayload = async (
 
 const formatAssistantDisplayMessage = (
   responseText: unknown,
-  thoughtSteps: unknown[] = [],
 ): string => {
   const safeResponse = typeof responseText === "string" ? responseText : "";
-  const safeThoughts = Array.isArray(thoughtSteps)
+  return safeResponse;
+};
+
+const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
+  Array.isArray(thoughtSteps)
     ? thoughtSteps
         .map((step: unknown) => (typeof step === "string" ? step.trim() : ""))
-        .filter((step) => step.length > 0)
+        .filter((step: string) => step.length > 0)
     : [];
-
-  if (safeThoughts.length === 0) {
-    return safeResponse;
-  }
-
-  const thoughtsMarkdown = safeThoughts
-    .map((step, index) => `- **Step ${index + 1}:** ${step}`)
-    .join("\n");
-
-  if (!safeResponse.trim()) {
-    return `**Agent Thoughts**\n\n${thoughtsMarkdown}`;
-  }
-
-  return `**Agent Thoughts**\n\n${thoughtsMarkdown}\n\n---\n\n${safeResponse}`;
-};
 
 const getToolResultValue = (rawResult: any): AnyRecord => {
   if (!rawResult || typeof rawResult !== "object") {
@@ -642,10 +634,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     text: string,
     newMessages: ChatMessagePayload[],
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+    thoughtSteps: string[] = [],
   ) => {
     const chars = text.split("");
-    const chunkSize = 5; // Display 5 characters at a time for smoother appearance
-    const delayMs = 15; // Shorter delay for more natural feel
+    const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
+    const delayMs = 20; // Balanced delay for natural typing feel
 
     let displayedText = "";
 
@@ -657,6 +650,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ...newMessages.slice(0, newMessages.length - 1),
         {
           message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
+          thoughtSteps,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: true,
@@ -673,12 +667,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ...newMessages.slice(0, newMessages.length - 1),
       {
         message: text,
+        thoughtSteps,
         isUserSubmitted: false,
         isComplete: false,
         isLoading: false,
         isStreaming: false,
       },
     ]);
+  };
+
+  const simulateThoughtStepsStreaming = async (
+    thoughtSteps: string[],
+    newMessages: ChatMessagePayload[],
+    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+  ) => {
+    if (!thoughtSteps || thoughtSteps.length === 0) {
+      return;
+    }
+
+    const delayMs = 180;
+    const streamedThoughts: string[] = [];
+
+    for (const step of thoughtSteps) {
+      streamedThoughts.push(step);
+
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: "",
+          thoughtSteps: [...streamedThoughts],
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ]);
+
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   };
 
   // Add this function to handle iterative AI conversations with tool execution
@@ -971,7 +997,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         // In Tauri mode, use the desktop backend loopback URL because there's no proxy
         const apiUrl = resolveApiUrl("/api/agent/chat");
 
-        // Streaming disabled for now - use standard axios request
         // Get maxSteps from settings
         let maxSteps = 25; // Default
         try {
@@ -1000,10 +1025,65 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             enabledSkills: !skillsLoading && allSkills.length > 0
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
+            mcpServers: getEnabledMcpServersFromStorage(),
+            stream: true,
           }),
           signal: abortSignal,
         });
-        const responseData = await _agentRes.json().catch(() => ({}));
+
+        const contentType = _agentRes.headers.get("content-type") || "";
+        const isSse = contentType.includes("text/event-stream");
+
+        let responseData: AnyRecord = {};
+        let usedLiveSseRendering = false;
+
+        if (isSse && _agentRes.body) {
+          usedLiveSseRendering = true;
+          let thoughtText = "";
+          let answerText = "";
+
+          // Helper to smoothly animate a delta chunk character-by-character
+          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
+            const chars = chunk.split("");
+            const chunkSize = 3;
+            const delayMs = 20;
+
+            for (let i = 0; i < chars.length; i += chunkSize) {
+              const miniChunk = chars.slice(i, i + chunkSize).join("");
+              if (isThought) {
+                thoughtText += miniChunk;
+              } else {
+                answerText += miniChunk;
+              }
+
+              setMessages([
+                ...newMessages.slice(0, newMessages.length - 1),
+                {
+                  message: answerText + "▋",
+                  thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
+                  isUserSubmitted: false,
+                  isComplete: false,
+                  isLoading: true,
+                  isStreaming: true,
+                },
+              ]);
+
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
+          };
+
+          responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
+            onThoughtDelta: async (delta: string) => {
+              await streamDeltaChunk(delta, true);
+            },
+            onTextDelta: async (delta: string) => {
+              await streamDeltaChunk(delta, false);
+            },
+          });
+        } else {
+          responseData = await _agentRes.json().catch(() => ({}));
+        }
+
         const response = { status: _agentRes.status, data: responseData as AnyRecord };
 
         if (!_agentRes.ok) {
@@ -1259,6 +1339,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         let aiResponse: string = response.data.response;
         const thoughtSteps = response.data.thoughtSteps || [];
+        const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
         const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
         const maxStepsReached = response.data.maxStepsReached || false;
@@ -1274,10 +1355,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Always track the latest AI response
-        const displayResponse = formatAssistantDisplayMessage(
-          aiResponse,
-          thoughtSteps,
-        );
+        const displayResponse = formatAssistantDisplayMessage(aiResponse);
 
         if (displayResponse && displayResponse.trim().length > 0) {
           lastAIResponse = displayResponse;
@@ -1293,6 +1371,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         console.log(
           `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`,
         );
+
+        if (usedLiveSseRendering) {
+          // Final update without cursor after SSE streaming completes
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: displayResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: false,
+              isStreaming: false,
+            },
+          ]);
+        }
 
         // Process executed tool results (tools that already ran on server)
         // Update message with executed tool results for UI to process (e.g., diff tabs)
@@ -1437,23 +1530,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             content: aiResponse,
             toolCalls: [],
           });
-
-          // STOP immediately and wait for user input
-          // Don't update UI here - let the calling code handle it with waitingForUserInput flag
-          console.log("🛑 STOPPED - Waiting for user input");
-          continueLoop = false;
-          console.groupEnd();
-          return {
-            success: true,
-            response: aiResponse,
-            conversationHistory: conversationMessages,
-            waitingForUserInput: true, // Keep interactive - waiting for user to choose
-            toolResults: extractToolResults(conversationMessages),
-          };
         }
 
-        // ✨ Simulate streaming by displaying text progressively
-        await simulateStreaming(displayResponse, newMessages, setMessages);
+        // ✨ Simulate streaming only for non-SSE responses
+        if (!usedLiveSseRendering) {
+          await simulateThoughtStepsStreaming(
+            normalizedThoughtSteps,
+            newMessages,
+            setMessages,
+          );
+
+          await simulateStreaming(
+            displayResponse,
+            newMessages,
+            setMessages,
+            normalizedThoughtSteps,
+          );
+        }
 
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
@@ -1651,6 +1744,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ...newMessages.slice(0, newMessages.length - 1),
             {
               message: aiResponse,
+              thoughtSteps: normalizedThoughtSteps,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: true,
@@ -1659,6 +1753,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]);
 
           let result;
+          const isMcpTool = name.startsWith("mcp_");
+
+          if (isDevelopment) {
+            console.log("🔍 Tool classification:", {
+              name,
+              isMcpTool,
+              isTauriMode: isTauri(),
+            });
+          }
 
           // Check if this is a tool that should be executed locally
           // In web mode OR Tauri mode, certain tools must run on the frontend
@@ -1726,6 +1829,58 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result = await localTools[name](enhancedArgs);
             console.log("✅ Tool executed");
             console.log("📤 Result:", result);
+          } else if (isMcpTool && isTauri()) {
+            console.log("🧩 Executing MCP tool via desktop backend...");
+            console.log("📦 Tool details:", {
+              toolName: name,
+              argsKeys: Object.keys(args || {}),
+              workspaceRoot,
+              mcpServersCount: getEnabledMcpServersFromStorage()?.length || 0,
+            });
+
+            try {
+              const mcpResponse = await fetch(resolveApiUrl("/api/agent/mcp/call"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json", ...agentHeaders() },
+                body: JSON.stringify({
+                  toolName: name,
+                  args: args || {},
+                  workspaceRoot,
+                  mcpServers: getEnabledMcpServersFromStorage(),
+                }),
+                signal: abortSignal,
+              });
+
+              console.log("📡 MCP response status:", mcpResponse.status);
+
+              result = await mcpResponse.json().catch((parseError) => {
+                console.error("❌ Failed to parse MCP response:", parseError);
+                return {
+                  success: false,
+                  error: `Failed to parse response: ${parseError.message}`,
+                };
+              });
+
+              if (!mcpResponse.ok && (!result || typeof result !== "object")) {
+                result = {
+                  success: false,
+                  error: `HTTP error ${mcpResponse.status}`,
+                };
+              }
+
+              console.log("✅ MCP tool request completed");
+              console.log("📤 Result:", result);
+
+              if (result && !result.success) {
+                console.warn("⚠️ MCP tool execution failed:", result.error || "Unknown error");
+              }
+            } catch (fetchError) {
+              console.error("❌ MCP tool fetch failed:", fetchError);
+              result = {
+                success: false,
+                error: `Network error: ${(fetchError as Error).message}`,
+              };
+            }
           } else {
             console.log("⚠️ Tool not available for local execution:", name);
             result = {
@@ -1749,6 +1904,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ...newMessages.slice(0, newMessages.length - 1),
           {
             message: `${displayResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
+            thoughtSteps: normalizedThoughtSteps,
             isUserSubmitted: false,
             isComplete: false,
             isLoading: true,
@@ -2433,8 +2589,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         id,
         isUserSubmitted,
         message,
+        thoughtSteps,
         isComplete,
         isLoading,
+        isStreaming,
         toolResults,
         codeReferences,
         type,
@@ -2473,6 +2631,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
+          isStreaming={isStreaming}
+          thoughtSteps={thoughtSteps}
           toolResults={toolResults}
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}

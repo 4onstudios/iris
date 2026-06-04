@@ -92,6 +92,7 @@ type ChatMessageProps = {
   isUserSubmitted?: boolean;
   isComplete?: boolean;
   isLastMessage?: boolean;
+  thoughtSteps?: string[];
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
@@ -101,6 +102,7 @@ type ChatMessageProps = {
     // eslint-disable-next-line no-unused-vars
     | ((...args: [string, (number | string | null)?]) => void)
     | undefined;
+  [key: string]: unknown;
 };
 
 const getToolResultValue = (
@@ -382,6 +384,7 @@ const ChatMessage = ({
   isUserSubmitted = false,
   isComplete = false,
   isLastMessage = false,
+  thoughtSteps = [],
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
@@ -396,8 +399,10 @@ const ChatMessage = ({
   const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState<
     Record<string, "success" | "error">
   >({});
+  const [isFreshChunk, setIsFreshChunk] = useState(false);
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef<string | null>(null);
+  const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
 
@@ -418,6 +423,31 @@ const ChatMessage = ({
   }, []);
 
   const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
+
+  useEffect(() => {
+    if (isUserSubmitted || !isLoading) {
+      return;
+    }
+
+    const content = typeof children === "string" ? children : "";
+    const thoughts = Array.isArray(thoughtSteps) ? thoughtSteps.join("||") : "";
+    const nextSignature = `${content}__${thoughts}`;
+
+    if (nextSignature === streamedSignatureRef.current) {
+      return;
+    }
+
+    streamedSignatureRef.current = nextSignature;
+    setIsFreshChunk(true);
+
+    const timeoutId = window.setTimeout(() => {
+      setIsFreshChunk(false);
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [children, thoughtSteps, isLoading, isUserSubmitted]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -613,7 +643,17 @@ const ChatMessage = ({
       );
     }
 
-    if (isLoading) {
+    const visibleThoughtSteps = !isUserSubmitted
+      ? thoughtSteps
+          .map((step) => (typeof step === "string" ? step.trim() : ""))
+          .filter((step) => step.length > 0)
+      : [];
+
+    const hasMessageContent =
+      typeof children === "string" && children.trim().length > 0;
+
+    // Show the generic thinking state only when there is no streamed content yet.
+    if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
           <span className="thinking-text">Thinking</span>
@@ -627,10 +667,30 @@ const ChatMessage = ({
     }
 
     return (
-      <div className="messageContent markdown-body">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkBreaks]}
-          components={{
+      <div
+        className={`messageContent ${isLoading ? "streaming" : ""} ${
+          isFreshChunk ? "chunk-ease-in" : ""
+        }`.trim()}
+      >
+        {visibleThoughtSteps.length > 0 && (
+          <details className="assistant-thoughts" open>
+            <summary className="assistant-thoughts-summary">
+              Thought Process ({visibleThoughtSteps.length} step
+              {visibleThoughtSteps.length === 1 ? "" : "s"})
+            </summary>
+            <ol className="assistant-thoughts-list">
+              {visibleThoughtSteps.map((step, index) => (
+                <li key={`thought-${index}`} className="assistant-thoughts-item">
+                  {step}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
+        <div className="markdown-body">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkBreaks]}
+            components={{
             // Enhanced code block with file path detection
             code({ inline, className, children, ...props }: any) {
               const declaredLanguage = getLanguageFromClassName(className);
@@ -753,10 +813,11 @@ const ChatMessage = ({
             p({ children, ...props }: any) {
               return <p {...props}>{children}</p>;
             },
-          }}
-        >
-          {typeof children === "string" ? children : ""}
-        </ReactMarkdown>
+            }}
+          >
+            {typeof children === "string" ? children : ""}
+          </ReactMarkdown>
+        </div>
       </div>
     );
   };
