@@ -2,11 +2,18 @@ import express from "express";
 import http from "http";
 
 const mockCreateCodingAgent = jest.fn();
+const mockExecuteMcpToolByKey = jest.fn();
+const mockListMcpServerTools = jest.fn();
 
 jest.mock("../src/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
   buildSkillsBlock: jest.fn(async () => ""),
   getSkillsList: jest.fn(async () => []),
+}));
+
+jest.mock("../src/agent/tools/mcpTools", () => ({
+  executeMcpToolByKey: (...args: unknown[]) => mockExecuteMcpToolByKey(...args),
+  listMcpServerTools: (...args: unknown[]) => mockListMcpServerTools(...args),
 }));
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -21,6 +28,7 @@ const postJson = async (
   baseUrl: string,
   apiPath: string,
   payload: Record<string, unknown>,
+  headers: Record<string, string> = {},
 ): Promise<{ status: number; body: any }> => {
   const url = new URL(`${baseUrl}${apiPath}`);
   const body = JSON.stringify(payload);
@@ -35,6 +43,7 @@ const postJson = async (
         headers: {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body).toString(),
+          ...headers,
         },
       },
       (res) => {
@@ -95,12 +104,16 @@ const stopServer = async (server: http.Server): Promise<void> => {
 
 describe("MCP chat gating", () => {
   const originalTauriBundled = process.env.TAURI_BUNDLED;
+  const originalDesktopToken = process.env.IRIS_DESKTOP_TOKEN;
 
   beforeEach(() => {
     mockCreateCodingAgent.mockReset();
+    mockExecuteMcpToolByKey.mockReset();
+    mockListMcpServerTools.mockReset();
     mockCreateCodingAgent.mockResolvedValue({
       generate: jest.fn(async () => ({ text: "ok", steps: [], toolCalls: [] })),
     });
+    mockListMcpServerTools.mockResolvedValue([]);
   });
 
   afterAll(() => {
@@ -108,6 +121,12 @@ describe("MCP chat gating", () => {
       delete process.env.TAURI_BUNDLED;
     } else {
       process.env.TAURI_BUNDLED = originalTauriBundled;
+    }
+
+    if (originalDesktopToken === undefined) {
+      delete process.env.IRIS_DESKTOP_TOKEN;
+    } else {
+      process.env.IRIS_DESKTOP_TOKEN = originalDesktopToken;
     }
   });
 
@@ -167,6 +186,232 @@ describe("MCP chat gating", () => {
       expect(mockCreateCodingAgent).toHaveBeenCalled();
       expect(mockCreateCodingAgent.mock.calls[0][2]).toMatchObject({
         mcpServers: [],
+      });
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("does not forward mcpServers when desktop auth header is missing", async () => {
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/desktop-spoofed",
+        isTauri: true,
+        mcpServers: [
+          {
+            id: "server-c",
+            name: "C",
+            command: "npx",
+            args: ["-y", "server-c"],
+            enabled: true,
+          },
+        ],
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockCreateCodingAgent).toHaveBeenCalled();
+      expect(mockCreateCodingAgent.mock.calls[0][2]).toMatchObject({
+        mcpServers: [],
+      });
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("forwards mcpServers only when desktop auth is valid", async () => {
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(
+        baseUrl,
+        "/api/agent/chat",
+        {
+          message: "hello",
+          modelId: "gpt-4o",
+          workspaceRoot: "/tmp/desktop-authorized",
+          isTauri: true,
+          mcpServers: [
+            {
+              id: "server-d",
+              name: "D",
+              command: "npx",
+              args: ["-y", "server-d"],
+              enabled: true,
+            },
+          ],
+        },
+        { "x-desktop-token": "desktop-secret" },
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockCreateCodingAgent).toHaveBeenCalled();
+      expect(mockCreateCodingAgent.mock.calls[0][2]).toMatchObject({
+        mcpServers: [
+          {
+            id: "server-d",
+            name: "D",
+            command: "npx",
+            args: ["-y", "server-d"],
+            enabled: true,
+          },
+        ],
+      });
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("rebuilds the agent for each authenticated MCP chat request", async () => {
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const payload = {
+        message: "hello",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/desktop-authorized",
+        isTauri: true,
+        mcpServers: [
+          {
+            id: "server-d",
+            name: "Blender",
+            command: "npx",
+            args: ["-y", "blender-mcp"],
+            enabled: true,
+          },
+        ],
+      };
+
+      const first = await postJson(
+        baseUrl,
+        "/api/agent/chat",
+        payload,
+        { "x-desktop-token": "desktop-secret" },
+      );
+      const second = await postJson(
+        baseUrl,
+        "/api/agent/chat",
+        payload,
+        { "x-desktop-token": "desktop-secret" },
+      );
+
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
+      expect(mockCreateCodingAgent).toHaveBeenCalledTimes(2);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("inspects authenticated MCP servers during chat requests", async () => {
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    mockListMcpServerTools.mockResolvedValue([
+      { name: "create_tree", description: "Create a tree" },
+      { name: "create_scene", description: "Create a scene" },
+    ]);
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(
+        baseUrl,
+        "/api/agent/chat",
+        {
+          message: "what tools are available on blender",
+          modelId: "gpt-4o",
+          workspaceRoot: "/tmp/desktop-authorized",
+          isTauri: true,
+          mcpServers: [
+            {
+              id: "server-d",
+              name: "Blender",
+              command: "npx",
+              args: ["-y", "blender-mcp"],
+              enabled: true,
+            },
+          ],
+        },
+        { "x-desktop-token": "desktop-secret" },
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockListMcpServerTools).toHaveBeenCalledWith(
+        {
+          id: "server-d",
+          name: "Blender",
+          command: "npx",
+          args: ["-y", "blender-mcp"],
+          env: {},
+          enabled: true,
+        },
+        "/tmp/desktop-authorized",
+      );
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("executes mcp tool calls through the desktop-authenticated backend endpoint", async () => {
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    mockExecuteMcpToolByKey.mockResolvedValue({
+      success: true,
+      server: "Blender",
+      tool: "create_tree",
+      content: [{ type: "text", text: "ok" }],
+    });
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(
+        baseUrl,
+        "/api/agent/mcp/call",
+        {
+          toolName: "mcp_Blender_create_tree",
+          args: { command_type: "create_tree" },
+          workspaceRoot: "/tmp/desktop-authorized",
+          mcpServers: [
+            {
+              id: "server-d",
+              name: "Blender",
+              command: "npx",
+              args: ["-y", "blender-mcp"],
+              enabled: true,
+            },
+          ],
+        },
+        { "x-desktop-token": "desktop-secret" },
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockExecuteMcpToolByKey).toHaveBeenCalledWith(
+        [
+          {
+            id: "server-d",
+            name: "Blender",
+            command: "npx",
+            args: ["-y", "blender-mcp"],
+            env: {},
+            enabled: true,
+          },
+        ],
+        "/tmp/desktop-authorized",
+        "mcp_Blender_create_tree",
+        { command_type: "create_tree" },
+      );
+      expect(response.body).toMatchObject({
+        success: true,
+        server: "Blender",
+        tool: "create_tree",
       });
     } finally {
       await stopServer(server);

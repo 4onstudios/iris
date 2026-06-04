@@ -63,7 +63,7 @@ import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 import type { McpServerConfig } from "../library/mcpSettings";
-import { buildMcpTools } from "./tools/mcpTools";
+import { buildMcpTools, generateMcpToolsDocs } from "./tools/mcpTools";
 
 type AgentFactoryOptions = {
   id?: string;
@@ -435,6 +435,39 @@ export const createCodingAgent = async (
 
   // Discover MCP tools once for this agent instance.
   const mcpTools = await buildMcpTools(mcpServers, basePath);
+  console.log("🧩 MCP Tools registered:", Object.keys(mcpTools));
+  if (Object.keys(mcpTools).length > 0) {
+    console.log("✅ MCP tools available to agent:", Object.keys(mcpTools).join(", "));
+    
+    // Persist MCP tool documentation to workspace for semantic search
+    // Only document connected servers; remove docs if no servers available
+    if (workspace && mcpServers.length > 0) {
+      const mcpDocsPath = path.join(basePath, ".mcp-tools.md");
+      try {
+        const mcpDocs = await generateMcpToolsDocs(mcpServers, basePath);
+        
+        if (mcpDocs) {
+          // Write documentation for connected servers
+          await fs.writeFile(mcpDocsPath, mcpDocs, "utf8");
+          console.log("📚 MCP tool documentation persisted to:", mcpDocsPath);
+          console.log("🔍 MCP tools documentation ready for workspace queries");
+        } else {
+          // No connected servers - remove stale documentation if it exists
+          try {
+            await fs.unlink(mcpDocsPath);
+            console.log("🗑️ Removed stale MCP documentation (no servers connected)");
+          } catch (err) {
+            // File might not exist, that's fine
+          }
+        }
+      } catch (err) {
+        const error = err as Error;
+        console.warn("⚠️ Failed to persist MCP tool docs:", error.message);
+      }
+    }
+  } else {
+    console.log("⚠️ No MCP tools registered (mcpServers:", mcpServers.length, ")");
+  }
 
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
@@ -654,6 +687,42 @@ You have access to a complete development toolkit:
 6. Use getSymbolsLSP for accurate file outline
 7. Use getCodeCompletion when writing/suggesting code to show available options
 </code_intelligence>
+
+<external_mcp_tools>**🧩 MCP (Model Context Protocol) External Tools**
+
+You may have access to **MCP tools** that connect to external applications (Blender, databases, cloud services, etc.).
+
+**Identifying MCP Tools:**
+- Pattern: \`mcp_ServerName_toolName\` (e.g., \`mcp_Blender_create_tree\`, \`mcp_Blender_get_state\`)
+- Check your available tools for any starting with \`mcp_\`
+
+**How to Use MCP Tools:**
+1. Read tool description - shows what it does and input schema
+2. Pass arguments as JSON object matching the schema
+3. Call directly like any other tool
+
+**Examples:**
+\`\`\`javascript
+// Blender 3D modeling operations
+mcp_Blender_create_tree({ "tree_type": "oak" })
+mcp_Blender_create_scene({ "scene_name": "Forest" })
+mcp_Blender_get_state({})  // Empty for status check
+
+// Database operations
+mcp_Database_query({ "sql": "SELECT * FROM users" })
+\`\`\`
+
+**When to Use:**
+- User mentions external app: "create in Blender", "query database"
+- Task requires specialized capability beyond files/terminal
+- Tool name matches the requested operation
+
+**Critical Rules:**
+✅ Call MCP tools directly when needed - no permission required
+✅ Match input schema exactly as shown in tool description
+❌ Don't ask "would you like me to..." - just execute
+❌ Don't say tools unavailable - check tool list first
+</external_mcp_tools>
 
 <file_operations>
 • \`readFile\` - Read file contents for analysis, debugging, understanding

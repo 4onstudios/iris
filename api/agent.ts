@@ -14,7 +14,13 @@ import {
   toStableMcpFingerprint,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
-import { listMcpServerTools } from "../src/agent/tools/mcpTools";
+import { executeMcpToolByKey, listMcpServerTools } from "../src/agent/tools/mcpTools";
+import { 
+  initializeLanguageModelTools,
+  getAvailableTools,
+  invokeTool as invokeLanguageModelTool,
+} from "../src/agent/tools/languageModelToolsIntegration";
+import { initializeNativeTools } from "../src/agent/tools/nativeTools";
 
 const router = express.Router();
 
@@ -67,6 +73,13 @@ type CommandConfirmationRequestBody = {
   toolArgs?: Record<string, unknown>;
 };
 
+type McpCallRequestBody = {
+  toolName?: string;
+  args?: Record<string, unknown>;
+  workspaceRoot?: string;
+  mcpServers?: unknown;
+};
+
 type ReadFileRequestBody = {
   filePath?: string;
   workspaceRoot?: string;
@@ -117,6 +130,13 @@ type ExecutedToolResult = {
   name: string;
   args: Record<string, unknown>;
   result: any;
+};
+
+type McpDiscoverySummary = {
+  name: string;
+  command: string;
+  toolNames: string[];
+  error?: string;
 };
 
 // Cache environment snapshots per workspace to avoid regenerating
@@ -211,6 +231,20 @@ async function getOrCreateAgent(
   workspacePath: string,
   mcpServers: McpServerConfig[] = [],
 ) {
+  // Initialize Language Model Tools system with MCP servers
+  try {
+    await initializeLanguageModelTools(mcpServers, workspacePath);
+    console.log("✅ Language Model Tools initialized");
+  } catch (error) {
+    console.warn("⚠️ Failed to initialize Language Model Tools:", error);
+  }
+
+  if (mcpServers.length > 0) {
+    return (await createCodingAgent(modelId, workspacePath, {
+      mcpServers,
+    })) as GeneratedAgent;
+  }
+
   const mcpFingerprint = toStableMcpFingerprint(mcpServers);
   const key = `${modelId}:${workspacePath}:${mcpFingerprint}`;
   if (agentCache.has(key)) {
@@ -233,6 +267,64 @@ async function getOrCreateAgent(
   agentCache.set(key, agent);
   return agent;
 }
+
+const inspectMcpServersForChat = async (
+  servers: McpServerConfig[],
+  workspacePath: string,
+): Promise<McpDiscoverySummary[]> => {
+  const summaries: McpDiscoverySummary[] = [];
+
+  for (const server of servers) {
+    try {
+      const tools = await listMcpServerTools(server, workspacePath);
+      summaries.push({
+        name: server.name,
+        command: server.command,
+        toolNames: tools.map((tool) => tool.name),
+      });
+    } catch (error) {
+      const err = error as Error;
+      summaries.push({
+        name: server.name,
+        command: server.command,
+        toolNames: [],
+        error: err.message || "Failed to inspect MCP server",
+      });
+    }
+  }
+
+  return summaries;
+};
+
+const formatMcpContext = (summaries: McpDiscoverySummary[]): string => {
+  if (summaries.length === 0) return "";
+
+  const lines = ["", "**MCP SERVER STATUS:**"];
+
+  for (const summary of summaries) {
+    if (summary.error) {
+      lines.push(
+        `- **${summary.name}** (${summary.command}): unavailable - ${summary.error}`,
+      );
+      continue;
+    }
+
+    if (summary.toolNames.length === 0) {
+      lines.push(`- **${summary.name}** (${summary.command}): connected but exposed no tools`);
+      continue;
+    }
+
+    lines.push(
+      `- **${summary.name}** (${summary.command}): ${summary.toolNames.length} tool(s) available - ${summary.toolNames.join(", ")}`,
+    );
+  }
+
+  lines.push(
+    "- If the user asks why an MCP action failed, explain using the status above before suggesting a retry.",
+  );
+
+  return lines.join("\n");
+};
 
 /**
  * Format directory tree for display
@@ -296,11 +388,11 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     } = req.body;
 
     const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
-    const allowMcp = Boolean(isTauri && process.env.TAURI_BUNDLED);
+    const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
 
     if (!allowMcp && requestedMcpServers.length > 0) {
-      console.warn("[mcp] Ignoring MCP servers in non-Tauri request");
+      console.warn("[mcp] Ignoring MCP servers without desktop auth");
     }
 
     console.log("📨 Request:", {
@@ -324,6 +416,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    const mcpDiscovery = allowMcp
+      ? await inspectMcpServersForChat(mcpServers, workspacePath)
+      : [];
 
     // Detect if this is a web-based workspace (virtual path)
     const isWebWorkspace = workspacePath.startsWith("/workspace/");
@@ -410,6 +505,11 @@ ${formatDirectoryTree(workspaceStructure)}
 
 ${envSnapshotMarkdown}`;
       }
+    }
+
+    if (mcpDiscovery.length > 0) {
+      contextInfo += `
+${formatMcpContext(mcpDiscovery)}`;
     }
 
     // Add accumulated context summary if available
@@ -552,7 +652,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       };
 
       try {
-        const streamResult = await (agent as {
+        const streamResult = await (agent as unknown as {
           stream: (...args: [string, Record<string, unknown>]) => Promise<{
             fullStream: ReadableStream<any>;
             text: Promise<string>;
@@ -1175,6 +1275,22 @@ function isLoopback(req: Request): boolean {
   return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 }
 
+function hasDesktopAuth(req: Request): boolean {
+  const token = process.env.IRIS_DESKTOP_TOKEN;
+
+  if (!process.env.TAURI_BUNDLED || !token) {
+    return false;
+  }
+
+  if (!isLoopback(req)) {
+    return false;
+  }
+
+  const raw = req.headers["x-desktop-token"];
+  const provided = Array.isArray(raw) ? raw[0] : raw;
+  return Boolean(provided && provided === token);
+}
+
 /**
  * Reject with 403 unless ALL of:
  *   1. The server was started as a Tauri desktop sidecar (TAURI_BUNDLED=1)
@@ -1185,19 +1301,7 @@ function isLoopback(req: Request): boolean {
  * processes cannot change API keys on behalf of the user.
  */
 export function requireDesktopAuth(req: Request, res: Response, next: NextFunction) {
-  const token = process.env.IRIS_DESKTOP_TOKEN;
-
-  if (!process.env.TAURI_BUNDLED || !token) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-
-  if (!isLoopback(req)) {
-    return res.status(403).json({ error: "Forbidden" });
-  }
-
-  const raw = req.headers["x-desktop-token"];
-  const provided = Array.isArray(raw) ? raw[0] : raw;
-  if (!provided || provided !== token) {
+  if (!hasDesktopAuth(req)) {
     return res.status(403).json({ error: "Forbidden" });
   }
 
@@ -1279,12 +1383,76 @@ router.post("/mcp/inspect", requireDesktopAuth, async (req: Request, res: Respon
   }
 });
 
+router.post("/mcp/call", requireDesktopAuth, async (req: Request<{}, {}, McpCallRequestBody>, res: Response) => {
+  console.log("🧩 === MCP TOOL CALL RECEIVED ===");
+  console.log("Tool name:", req.body?.toolName);
+  console.log("Args keys:", Object.keys(req.body?.args || {}));
+  console.log("Workspace root:", req.body?.workspaceRoot);
+  console.log("MCP servers:", req.body?.mcpServers);
+
+  const toolName = typeof req.body?.toolName === "string" ? req.body.toolName.trim() : "";
+  const args = req.body?.args && typeof req.body.args === "object" && !Array.isArray(req.body.args)
+    ? req.body.args
+    : {};
+  const workspaceRoot = req.body?.workspaceRoot || process.cwd();
+  const mcpServers = sanitizeMcpServers(req.body?.mcpServers);
+
+  console.log("Sanitized MCP servers count:", mcpServers.length);
+
+  if (!toolName.startsWith("mcp_")) {
+    console.warn("⚠️ Invalid MCP tool name:", toolName);
+    return res.status(400).json({ success: false, error: "Invalid MCP tool name" });
+  }
+
+  if (mcpServers.length === 0) {
+    console.warn("⚠️ No MCP servers configured");
+    return res.status(400).json({ success: false, error: "No MCP servers configured" });
+  }
+
+  try {
+    console.log("🚀 Executing MCP tool:", toolName);
+    const result = await executeMcpToolByKey(mcpServers, workspaceRoot, toolName, args);
+    console.log("✅ MCP tool execution result:", result);
+    return res.json(result);
+  } catch (error) {
+    const err = error as Error;
+    console.error("❌ MCP tool execution error:", err.message);
+    console.error("Stack:", err.stack);
+    return res.status(500).json({ success: false, error: err.message || "Failed to execute MCP tool" });
+  }
+});
+
 router.get("/skills", async (_req: Request, res: Response) => {
   try {
     const skills = await getSkillsList();
     res.json({ success: true, skills });
   } catch {
     res.status(500).json({ success: false, error: "Failed to load skills" });
+  }
+});
+
+// GET /api/agent/tools - List all available Language Model Tools (native + MCP)
+router.get("/tools", async (req: Request, res: Response) => {
+  try {
+    const tools = await getAvailableTools();
+    
+    res.json({
+      success: true,
+      count: tools.length,
+      tools: tools.map(tool => ({
+        name: tool.name,
+        description: tool.description,
+        tags: tool.tags,
+        inputSchema: tool.inputSchema,
+      })),
+    });
+  } catch (error) {
+    const err = error as Error;
+    console.error("❌ Failed to list tools:", error);
+    res.status(500).json({
+      success: false,
+      error: err.message || "Failed to list tools",
+    });
   }
 });
 

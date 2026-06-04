@@ -1,5 +1,6 @@
 import { createTool } from "@mastra/core/tools";
 import { z } from "zod";
+import Ajv from "ajv";
 import os from "os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
@@ -21,8 +22,99 @@ export type McpToolSummary = {
   description?: string;
 };
 
+const ajv = new Ajv({ allErrors: true });
+
 const safeToolToken = (value: string): string =>
   value.replace(/[^a-zA-Z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+
+export const toMcpToolKey = (serverName: string, toolName: string): string =>
+  `mcp_${safeToolToken(serverName)}_${safeToolToken(toolName)}`;
+
+const formatAjvErrorPath = (instancePath: string, missingProperty?: string): string => {
+  const path = instancePath || "/";
+  return missingProperty ? `${path}${path.endsWith("/") ? "" : "/"}${missingProperty}` : path;
+};
+
+const summarizeMcpContent = (content: unknown): string | undefined => {
+  if (!Array.isArray(content)) return undefined;
+
+  const parts = content
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+
+      const entry = item as Record<string, unknown>;
+      if (typeof entry.text === "string" && entry.text.trim()) {
+        return entry.text.trim();
+      }
+
+      if (typeof entry.message === "string" && entry.message.trim()) {
+        return entry.message.trim();
+      }
+
+      return null;
+    })
+    .filter((value): value is string => Boolean(value));
+
+  if (parts.length === 0) return undefined;
+  return parts.join("\n");
+};
+
+const summarizeStructuredError = (structuredContent: unknown): string | undefined => {
+  if (!structuredContent || typeof structuredContent !== "object" || Array.isArray(structuredContent)) {
+    return undefined;
+  }
+
+  const record = structuredContent as Record<string, unknown>;
+  const directMessage = [record.error, record.message, record.detail]
+    .find((value) => typeof value === "string" && value.trim().length > 0);
+
+  if (typeof directMessage === "string") {
+    return directMessage.trim();
+  }
+
+  return undefined;
+};
+
+export const validateMcpToolInput = (
+  toolName: string,
+  inputSchema: Record<string, unknown> | undefined,
+  params: Record<string, unknown>,
+): string | null => {
+  if (!inputSchema || Object.keys(inputSchema).length === 0) {
+    return null;
+  }
+
+  const validate = ajv.compile(inputSchema);
+  const valid = validate(params);
+
+  if (valid) {
+    return null;
+  }
+
+  const details = (validate.errors || [])
+    .map((error) => {
+      const missingProperty =
+        error.keyword === "required" &&
+        typeof (error.params as { missingProperty?: unknown })?.missingProperty === "string"
+          ? ((error.params as { missingProperty?: string }).missingProperty || undefined)
+          : undefined;
+      const path = formatAjvErrorPath((error as { dataPath?: string }).dataPath || "", missingProperty);
+      return `${path}: ${error.message || "invalid value"}`;
+    })
+    .join("; ");
+
+  return `Invalid arguments for MCP tool '${toolName}'. ${details}`;
+};
+
+export const summarizeMcpToolError = (result: {
+  isError?: boolean;
+  content?: unknown;
+  structuredContent?: unknown;
+}): string | undefined => {
+  if (!result.isError) return undefined;
+
+  return summarizeStructuredError(result.structuredContent) || summarizeMcpContent(result.content);
+};
 
 const buildAugmentedPath = (): string => {
   const home = process.env.HOME || os.homedir() || "";
@@ -288,6 +380,11 @@ const callServerTool = async (
       isError: !!result.isError,
       content: result.content,
       structuredContent: result.structuredContent,
+      error: summarizeMcpToolError({
+        isError: !!result.isError,
+        content: result.content,
+        structuredContent: result.structuredContent,
+      }),
     };
   } catch (error) {
     const err = error as Error;
@@ -301,6 +398,154 @@ const callServerTool = async (
   } finally {
     await closeTransport(transport);
   }
+};
+
+export const executeMcpToolByKey = async (
+  servers: McpServerConfig[],
+  workspacePath: string,
+  toolKey: string,
+  input: Record<string, unknown>,
+) => {
+  console.log("🔍 executeMcpToolByKey called with:", {
+    toolKey,
+    inputKeys: Object.keys(input),
+    serversCount: servers.length,
+  });
+
+  for (const server of servers) {
+    if (!server.enabled) {
+      console.log(`⏭️ Skipping disabled server: ${server.name}`);
+      continue;
+    }
+
+    console.log(`🔍 Checking server: ${server.name}`);
+
+    let tools: McpToolDefinition[] = [];
+
+    try {
+      console.log(`📋 Listing tools from ${server.name}...`);
+      tools = await listMcpServerTools(server, workspacePath);
+      console.log(`✅ ${server.name} reports ${tools.length} tools available`);
+    } catch (error) {
+      console.error(`❌ Failed to list tools from ${server.name}:`, (error as Error).message);
+      continue;
+    }
+
+    for (const tool of tools) {
+      const computedKey = toMcpToolKey(server.name, tool.name);
+      console.log(`🔑 Checking tool: ${tool.name} (key: ${computedKey})`);
+
+      if (computedKey !== toolKey) {
+        continue;
+      }
+
+      console.log(`🎯 Match found! Validating input for ${tool.name}...`);
+
+      const validationError = validateMcpToolInput(tool.name, tool.inputSchema, input);
+      if (validationError) {
+        console.error("❌ Input validation failed:", validationError);
+        return {
+          success: false,
+          server: server.name,
+          tool: tool.name,
+          isError: true,
+          error: validationError,
+        };
+      }
+
+      console.log("🚀 Calling MCP tool with input:", input);
+      const result = await callServerTool(server, workspacePath, tool.name, input);
+      console.log("✅ MCP tool call completed");
+      console.log("📤 Result:", result);
+      return result;
+    }
+  }
+
+  console.warn("⚠️ Tool key not found on any server:", toolKey);
+  return {
+    success: false,
+    isError: true,
+    error: `MCP tool '${toolKey}' is not available on the configured servers`,
+  };
+};
+
+/**
+ * Generate MCP tools documentation for persistence in knowledge base.
+ * Only includes servers that are connected and available.
+ * Returns tool metadata that can be stored in the workspace for semantic search.
+ * Returns null if no connected servers with tools are available.
+ */
+export const generateMcpToolsDocs = async (
+  servers: McpServerConfig[],
+  workspacePath: string,
+): Promise<string | null> => {
+  const sections: string[] = [
+    "# MCP Tools Documentation",
+    "",
+    "This document contains all available MCP (Model Context Protocol) tools registered in this workspace.",
+    "Only connected and available servers are documented here.",
+    "",
+  ];
+
+  let hasAnyTools = false;
+
+  for (const server of servers) {
+    if (!server.enabled) continue;
+
+    let tools: McpToolDefinition[] = [];
+
+    try {
+      tools = await listMcpServerTools(server, workspacePath);
+    } catch (error) {
+      const err = error as Error;
+      console.warn(
+        `[mcp-docs] Skipping unavailable server ${server.name}: ${err.message}`,
+      );
+      // Skip unavailable servers - don't document them
+      continue;
+    }
+
+    // Skip servers with no tools
+    if (tools.length === 0) {
+      console.warn(
+        `[mcp-docs] Skipping server ${server.name}: no tools exposed`,
+      );
+      continue;
+    }
+
+    hasAnyTools = true;
+
+    sections.push(`## ${server.name}`);
+    sections.push(`- **Command**: \`${server.command}\``);
+    sections.push(`- **Tools**: ${tools.length}`);
+    sections.push(`- **Status**: ✅ Connected`);
+    sections.push("");
+
+    for (const tool of tools) {
+      const toolKey = toMcpToolKey(server.name, tool.name);
+      sections.push(`### \`${toolKey}\``);
+      sections.push("");
+      sections.push(`**Description**: ${tool.description || "No description available"}`);
+      sections.push("");
+      
+      if (tool.inputSchema) {
+        sections.push("**Input Schema**:");
+        sections.push("```json");
+        sections.push(JSON.stringify(tool.inputSchema, null, 2));
+        sections.push("```");
+        sections.push("");
+      }
+
+      sections.push(`**Usage Example**:`);
+      sections.push("```javascript");
+      sections.push(`${toolKey}({ /* args matching schema */ })`);
+      sections.push("```");
+      sections.push("");
+    }
+  }
+
+  // Return null if no servers have tools available
+  return hasAnyTools ? sections.join("\n") : null;
 };
 
 export const buildMcpTools = async (
@@ -325,7 +570,7 @@ export const buildMcpTools = async (
     }
 
     for (const tool of tools) {
-      const key = `mcp_${safeToolToken(server.name)}_${safeToolToken(tool.name)}`;
+      const key = toMcpToolKey(server.name, tool.name);
       if (!key || registered[key]) continue;
 
       const schemaPreview = tool.inputSchema
@@ -336,11 +581,29 @@ export const buildMcpTools = async (
         id: key,
         description:
           `MCP tool from server '${server.name}' (${server.command}) named '${tool.name}'. ` +
-          `Pass the tool arguments directly as fields in the input object.` +
+          `Pass the tool arguments directly as fields in the input object and match the declared schema exactly.` +
           `\n\nDeclared input schema:\n${schemaPreview}`,
         inputSchema: z.object({}).passthrough(),
-        execute: async (params: Record<string, unknown>) =>
-          callServerTool(server, workspacePath, tool.name, params || {}),
+        execute: async (params: Record<string, unknown>) => {
+          const input = params || {};
+          const validationError = validateMcpToolInput(
+            tool.name,
+            tool.inputSchema,
+            input,
+          );
+
+          if (validationError) {
+            return {
+              success: false,
+              server: server.name,
+              tool: tool.name,
+              isError: true,
+              error: validationError,
+            };
+          }
+
+          return callServerTool(server, workspacePath, tool.name, input);
+        },
       });
     }
   }

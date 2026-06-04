@@ -24,7 +24,6 @@ import {
   MCP_SERVERS_STORAGE_KEY,
   loadMcpServersFromStorage,
   saveMcpServersToStorage,
-  sanitizeMcpServers,
   type McpServerConfig,
 } from "../library/mcpSettings";
 import "../styles/Settings.css";
@@ -390,11 +389,12 @@ const Settings = ({
   }, [isOpen]);
 
   const persistMcpServers = (nextServers: McpServerConfig[]) => {
-    setMcpServers(nextServers);
     saveMcpServersToStorage(nextServers);
+    const persistedServers = loadMcpServersFromStorage();
+    setMcpServers(persistedServers);
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
-        detail: { key: "mcpServers", value: nextServers, settings: { ...settings } },
+        detail: { key: "mcpServers", value: persistedServers, settings: { ...settings } },
       }),
     );
   };

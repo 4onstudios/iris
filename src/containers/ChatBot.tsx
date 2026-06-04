@@ -32,8 +32,8 @@ import {
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
-import { consumeAgentChatSse } from "containers/utils/chatSseStream";
-import type { SseResponseLike } from "containers/utils/chatSseStream";
+import { consumeAgentChatSse } from "./utils/chatSseStream";
+import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -1035,8 +1035,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const isSse = contentType.includes("text/event-stream");
 
         let responseData: AnyRecord = {};
+        let usedLiveSseRendering = false;
 
         if (isSse && _agentRes.body) {
+          usedLiveSseRendering = true;
           let thoughtText = "";
           let answerText = "";
 
@@ -1358,6 +1360,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           `📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`,
         );
 
+        if (usedLiveSseRendering) {
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: displayResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: false,
+              isStreaming: false,
+            },
+          ]);
+        }
+
         // Process executed tool results (tools that already ran on server)
         // Update message with executed tool results for UI to process (e.g., diff tabs)
         if (executedToolResults && executedToolResults.length > 0) {
@@ -1516,19 +1532,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           };
         }
 
-        // ✨ Simulate streaming by displaying text progressively
-        await simulateThoughtStepsStreaming(
-          normalizedThoughtSteps,
-          newMessages,
-          setMessages,
-        );
+        // ✨ Simulate streaming only for non-SSE responses.
+        if (!usedLiveSseRendering) {
+          await simulateThoughtStepsStreaming(
+            normalizedThoughtSteps,
+            newMessages,
+            setMessages,
+          );
 
-        await simulateStreaming(
-          displayResponse,
-          newMessages,
-          setMessages,
-          normalizedThoughtSteps,
-        );
+          await simulateStreaming(
+            displayResponse,
+            newMessages,
+            setMessages,
+            normalizedThoughtSteps,
+          );
+        }
 
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
@@ -1735,6 +1753,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]);
 
           let result;
+          const isMcpTool = name.startsWith("mcp_");
+
+          if (isDevelopment) {
+            console.log("🔍 Tool classification:", {
+              name,
+              isMcpTool,
+              isTauriMode: isTauri(),
+            });
+          }
 
           // Check if this is a tool that should be executed locally
           // In web mode OR Tauri mode, certain tools must run on the frontend
@@ -1802,6 +1829,58 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result = await localTools[name](enhancedArgs);
             console.log("✅ Tool executed");
             console.log("📤 Result:", result);
+          } else if (isMcpTool && isTauri()) {
+            console.log("🧩 Executing MCP tool via desktop backend...");
+            console.log("📦 Tool details:", {
+              toolName: name,
+              argsKeys: Object.keys(args || {}),
+              workspaceRoot,
+              mcpServersCount: getEnabledMcpServersFromStorage()?.length || 0,
+            });
+
+            try {
+              const mcpResponse = await fetch(resolveApiUrl("/api/agent/mcp/call"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json", ...agentHeaders() },
+                body: JSON.stringify({
+                  toolName: name,
+                  args: args || {},
+                  workspaceRoot,
+                  mcpServers: getEnabledMcpServersFromStorage(),
+                }),
+                signal: abortSignal,
+              });
+
+              console.log("📡 MCP response status:", mcpResponse.status);
+
+              result = await mcpResponse.json().catch((parseError) => {
+                console.error("❌ Failed to parse MCP response:", parseError);
+                return {
+                  success: false,
+                  error: `Failed to parse response: ${parseError.message}`,
+                };
+              });
+
+              if (!mcpResponse.ok && (!result || typeof result !== "object")) {
+                result = {
+                  success: false,
+                  error: `HTTP error ${mcpResponse.status}`,
+                };
+              }
+
+              console.log("✅ MCP tool request completed");
+              console.log("📤 Result:", result);
+
+              if (result && !result.success) {
+                console.warn("⚠️ MCP tool execution failed:", result.error || "Unknown error");
+              }
+            } catch (fetchError) {
+              console.error("❌ MCP tool fetch failed:", fetchError);
+              result = {
+                success: false,
+                error: `Network error: ${(fetchError as Error).message}`,
+              };
+            }
           } else {
             console.log("⚠️ Tool not available for local execution:", name);
             result = {
