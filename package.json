@@ -28,7 +28,7 @@
     "react": "^16.13.0",
     "react-dom": "^16.13.0",
     "react-markdown": "^8.0.7",
-    "react-router-dom": "^6.30.3",
+    "react-router-dom": "^6.30.4",
     "react-select": "^5.7.0",
     "react-zoom-pan-pinch": "^4.0.3",
     "remark-breaks": "^4.0.0",
