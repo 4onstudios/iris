@@ -62,6 +62,8 @@ import { executeToolWithRecovery } from "./utils/errorRecovery";
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
+import type { McpServerConfig } from "../library/mcpSettings";
+import { buildMcpTools } from "./tools/mcpTools";
 
 type AgentFactoryOptions = {
   id?: string;
@@ -73,6 +75,7 @@ type AgentFactoryOptions = {
   maxSteps?: number;
   toolChoice?: "auto" | "none" | "required";
   defaultOptions?: Record<string, unknown>;
+  mcpServers?: McpServerConfig[];
 };
 
 type ToolParams = Record<string, unknown>;
@@ -248,6 +251,7 @@ export const createCodingAgent = async (
   const isVirtualPath =
     workspacePath && workspacePath.startsWith("/workspace/");
   const basePath = workspacePath || process.cwd();
+  const mcpServers = options.mcpServers || [];
 
   let workspace: Workspace | undefined;
 
@@ -428,6 +432,9 @@ export const createCodingAgent = async (
   if (workspacePath) {
     lspManager.setRootPath(workspacePath);
   }
+
+  // Discover MCP tools once for this agent instance.
+  const mcpTools = await buildMcpTools(mcpServers, basePath);
 
   // Wrap terminal command to use workspace path as cwd
   const wrappedRunTerminalCommand = {
@@ -1320,6 +1327,7 @@ User: "Fix the error in server.js"
       todoManager: wrappedTodoManager,
       //for web search
       webSearch: wrappedWebSearch,
+      ...mcpTools,
     },
 
     // Add memory for conversation context

@@ -25,6 +25,7 @@ import {
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
+import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -1000,6 +1001,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             enabledSkills: !skillsLoading && allSkills.length > 0
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
+            mcpServers: getEnabledMcpServersFromStorage(),
           }),
           signal: abortSignal,
         });

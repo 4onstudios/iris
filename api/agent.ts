@@ -9,6 +9,12 @@ import {
   formatSnapshotAsMarkdown,
 } from "../src/agent/utils/environmentSnapshot";
 import { lspManager } from "../src/library/lspManager";
+import {
+  sanitizeMcpServers,
+  toStableMcpFingerprint,
+  type McpServerConfig,
+} from "../src/library/mcpSettings";
+import { listMcpServerTools } from "../src/agent/tools/mcpTools";
 
 const router = express.Router();
 
@@ -51,6 +57,7 @@ type AgentChatRequestBody = {
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
   enabledSkills?: string[];
+  mcpServers?: unknown;
 };
 
 type CommandConfirmationRequestBody = {
@@ -143,8 +150,13 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 
-async function getOrCreateAgent(modelId: string, workspacePath: string) {
-  const key = `${modelId}:${workspacePath}`;
+async function getOrCreateAgent(
+  modelId: string,
+  workspacePath: string,
+  mcpServers: McpServerConfig[] = [],
+) {
+  const mcpFingerprint = toStableMcpFingerprint(mcpServers);
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -152,7 +164,9 @@ async function getOrCreateAgent(modelId: string, workspacePath: string) {
     agentCache.set(key, existing);
     return existing;
   }
-  const agent = (await createCodingAgent(modelId, workspacePath)) as GeneratedAgent;
+  const agent = (await createCodingAgent(modelId, workspacePath, {
+    mcpServers,
+  })) as GeneratedAgent;
   if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
     // Evict the least-recently-used entry (first key in insertion order).
     const firstKey = agentCache.keys().next().value;
@@ -222,7 +236,16 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       isTauri,
       contextSummary, // Accumulated context from previous interactions
       enabledSkills,
+      mcpServers: rawMcpServers,
     } = req.body;
+
+    const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
+    const allowMcp = Boolean(isTauri && process.env.TAURI_BUNDLED);
+    const mcpServers = allowMcp ? requestedMcpServers : [];
+
+    if (!allowMcp && requestedMcpServers.length > 0) {
+      console.warn("[mcp] Ignoring MCP servers in non-Tauri request");
+    }
 
     console.log("📨 Request:", {
       messageLength: message?.length,
@@ -281,7 +304,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     }
 
     // Get or create agent for this model/workspace combination
-    const agent = await getOrCreateAgent(modelId, workspacePath);
+    const agent = await getOrCreateAgent(modelId, workspacePath, mcpServers);
 
     // Build context from files
     let contextInfo = `
@@ -1083,6 +1106,35 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
     status[name] = !!process.env[name];
   }
   res.json({ success: true, keys: status });
+});
+
+router.post("/mcp/inspect", requireDesktopAuth, async (req: Request, res: Response) => {
+  const serverList = sanitizeMcpServers([req.body?.server], 1);
+  const server = serverList[0];
+
+  if (!server) {
+    return res.status(400).json({ success: false, error: "Invalid MCP server configuration" });
+  }
+
+  try {
+    const tools = await listMcpServerTools(server, process.cwd());
+    return res.json({
+      success: true,
+      server: {
+        id: server.id,
+        name: server.name,
+        command: server.command,
+      },
+      tools: tools.map((tool) => ({ name: tool.name, description: tool.description || "" })),
+      toolCount: tools.length,
+    });
+  } catch (error) {
+    const err = error as Error;
+    return res.status(500).json({
+      success: false,
+      error: err.message || "Failed to inspect MCP server",
+    });
+  }
 });
 
 router.get("/skills", async (_req: Request, res: Response) => {

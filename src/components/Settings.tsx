@@ -20,6 +20,13 @@ import {
   DEFAULT_LOCAL_RUNTIME_BASE_URL,
   API_KEYS_STORAGE_KEY,
 } from "../library/localRuntime";
+import {
+  MCP_SERVERS_STORAGE_KEY,
+  loadMcpServersFromStorage,
+  saveMcpServersToStorage,
+  sanitizeMcpServers,
+  type McpServerConfig,
+} from "../library/mcpSettings";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -59,6 +66,14 @@ type ProviderConfigField = {
   placeholder: string;
   description: string;
   secret?: boolean;
+};
+
+type McpServerType = "command";
+
+type McpInspectState = {
+  status: "idle" | "checking" | "ok" | "error";
+  message?: string;
+  tools?: Array<{ name: string; description?: string }>;
 };
 
 // Settings keys
@@ -348,6 +363,13 @@ const Settings = ({
     useState<"idle" | "testing" | "ok" | "error">("idle");
   const [localRuntimeTestMessage, setLocalRuntimeTestMessage] = useState("");
   const [localRuntimeLastTestedAt, setLocalRuntimeLastTestedAt] = useState("");
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
+  const [mcpInspectById, setMcpInspectById] = useState<Record<string, McpInspectState>>({});
+  const [isAddMcpDialogOpen, setIsAddMcpDialogOpen] = useState(false);
+  const [newMcpName, setNewMcpName] = useState("");
+  const [newMcpType, setNewMcpType] = useState<McpServerType>("command");
+  const [newMcpCommand, setNewMcpCommand] = useState("");
+  const mcpCommandInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
 
   useEffect(() => {
     if (isOpen) {
@@ -355,6 +377,7 @@ const Settings = ({
       setSettings(loaded);
       if (isTauri()) {
         setApiKeys(loadApiKeys());
+        setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
         // Ensure the desktop connection details are available before calling authenticated endpoints
         initDesktopConnection()
@@ -365,6 +388,218 @@ const Settings = ({
       }
     }
   }, [isOpen]);
+
+  const persistMcpServers = (nextServers: McpServerConfig[]) => {
+    setMcpServers(nextServers);
+    saveMcpServersToStorage(nextServers);
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: { key: "mcpServers", value: nextServers, settings: { ...settings } },
+      }),
+    );
+  };
+
+  const createMcpServer = (): McpServerConfig => ({
+    id:
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `mcp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    name: "New MCP Server",
+    command: "",
+    args: [],
+    env: {},
+    enabled: true,
+  });
+
+  const updateMcpServer = (
+    serverId: string,
+    patch: Partial<McpServerConfig>,
+  ) => {
+    const updated = mcpServers.map((server) =>
+      server.id === serverId ? { ...server, ...patch } : server,
+    );
+    persistMcpServers(updated);
+  };
+
+  const removeMcpServer = (serverId: string) => {
+    persistMcpServers(mcpServers.filter((server) => server.id !== serverId));
+    setMcpInspectById((prev) => {
+      const next = { ...prev };
+      delete next[serverId];
+      return next;
+    });
+  };
+
+  const addMcpServer = (name?: string, command?: string): McpServerConfig => {
+    const nextServer = createMcpServer();
+    const normalizedName = (name || "").trim();
+    if (normalizedName.length > 0) {
+      nextServer.name = normalizedName;
+    }
+    const normalizedCommand = (command || "").trim();
+    if (normalizedCommand.length > 0) {
+      nextServer.command = normalizedCommand;
+    }
+    persistMcpServers([...mcpServers, nextServer]);
+    setMcpInspectById((prev) => ({
+      ...prev,
+      [nextServer.id]: {
+        status: "idle",
+        message: "New server added. Fill command/args, then click Discover Tools.",
+        tools: [],
+      },
+    }));
+
+    setTimeout(() => {
+      const commandInput = mcpCommandInputRefs.current[nextServer.id];
+      if (commandInput) {
+        commandInput.focus();
+        commandInput.select();
+      }
+    }, 0);
+
+    return nextServer;
+  };
+
+  const openAddMcpDialog = () => {
+    setNewMcpName("");
+    setNewMcpType("command");
+    setNewMcpCommand("");
+    setIsAddMcpDialogOpen(true);
+  };
+
+  const confirmAddMcpServer = () => {
+    // Current implementation supports command-based MCP servers only.
+    if (newMcpType !== "command") {
+      return;
+    }
+    const createdServer = addMcpServer(newMcpName, newMcpCommand);
+    setIsAddMcpDialogOpen(false);
+
+    if (createdServer.command.trim().length > 0) {
+      void inspectMcpServer(createdServer);
+    }
+  };
+
+  const parseEnvInput = (value: string): Record<string, string> => {
+    const lines = value.split("\n").map((line) => line.trim()).filter(Boolean);
+    const env: Record<string, string> = {};
+
+    for (const line of lines) {
+      const separator = line.indexOf("=");
+      if (separator <= 0) continue;
+      const key = line.slice(0, separator).trim();
+      const val = line.slice(separator + 1).trim();
+      if (!key) continue;
+      env[key] = val;
+    }
+
+    return env;
+  };
+
+  const formatEnvInput = (env: Record<string, string>): string =>
+    Object.entries(env)
+      .map(([key, value]) => `${key}=${value}`)
+      .join("\n");
+
+  const splitCommandLine = (value: string): string[] => {
+    const parts: string[] = [];
+    const regex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = regex.exec(value)) !== null) {
+      parts.push(match[1] ?? match[2] ?? match[0]);
+    }
+
+    return parts;
+  };
+
+  const formatCommandLine = (server: McpServerConfig): string =>
+    [server.command, ...server.args].filter(Boolean).join(" ");
+
+  const updateMcpCommandLine = (serverId: string, value: string) => {
+    const tokens = splitCommandLine(value.trim());
+    updateMcpServer(serverId, {
+      command: tokens[0] || "",
+      args: tokens.slice(1),
+    });
+  };
+
+  const inspectMcpServer = async (server: McpServerConfig) => {
+    if (!isTauri()) return;
+
+    const normalizedTokens = splitCommandLine(
+      [server.command, ...server.args].filter(Boolean).join(" "),
+    );
+    const normalizedServer: McpServerConfig = {
+      ...server,
+      command: normalizedTokens[0] || "",
+      args: normalizedTokens.slice(1),
+    };
+
+    if (!normalizedServer.command.trim()) {
+      setMcpInspectById((prev) => ({
+        ...prev,
+        [server.id]: {
+          status: "error",
+          message: "Add a command first (for example: npx), then click Discover Tools.",
+          tools: [],
+        },
+      }));
+      return;
+    }
+
+    setMcpInspectById((prev) => ({
+      ...prev,
+      [server.id]: { status: "checking", message: "Checking server...", tools: [] },
+    }));
+
+    try {
+      await initDesktopConnection();
+      const response = await fetch(resolveApiUrl("/api/agent/mcp/inspect"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...agentHeaders() },
+        body: JSON.stringify({ server: normalizedServer }),
+      });
+
+      const payload = await response.json().catch(() => ({}));
+
+      if (!response.ok || !payload?.success) {
+        throw new Error(payload?.error || `HTTP ${response.status}`);
+      }
+
+      const tools = Array.isArray(payload?.tools) ? payload.tools : [];
+      setMcpInspectById((prev) => ({
+        ...prev,
+        [server.id]: {
+          status: "ok",
+          message: `Connected. Discovered ${tools.length} tool${tools.length === 1 ? "" : "s"}.`,
+          tools,
+        },
+      }));
+    } catch (error) {
+      const err = error as Error;
+      const rawMessage = err.message || "Failed to connect to MCP server";
+      const hasEnoent = /ENOENT/i.test(rawMessage);
+      const enoentNpx = hasEnoent && /npx/i.test(rawMessage);
+      const enoentUvx = hasEnoent && /uvx|\buv\b/i.test(rawMessage);
+      let message = rawMessage;
+
+      if (enoentNpx) {
+        message = `${rawMessage}. Try Command as /opt/homebrew/bin/npx or /usr/local/bin/npx.`;
+      } else if (enoentUvx) {
+        message = `${rawMessage}. Try Command as /opt/homebrew/bin/uvx, /usr/local/bin/uvx, ~/.cargo/bin/uvx, or use uv with args starting with x.`;
+      }
+      setMcpInspectById((prev) => ({
+        ...prev,
+        [server.id]: {
+          status: "error",
+          message,
+          tools: [],
+        },
+      }));
+    }
+  };
 
   const handleSettingChange = (key: string, value: unknown) => {
     if (key === "colorTheme") {
@@ -472,6 +707,8 @@ const Settings = ({
         localStorage.removeItem(key);
       }
 
+      localStorage.removeItem(MCP_SERVERS_STORAGE_KEY);
+
       clearDesktopWorkspacePath();
       clearWindowState(); // Clear all window states for all windows
 
@@ -503,6 +740,11 @@ const Settings = ({
             id: "keys",
             label: "API Keys",
             icon: <Key width={ICON_SIZE.control} height={ICON_SIZE.control} />,
+          },
+          {
+            id: "mcp",
+            label: "MCP",
+            icon: <AiAgent width={ICON_SIZE.control} height={ICON_SIZE.control} />,
           },
         ]
       : []),
@@ -940,6 +1182,130 @@ const Settings = ({
           </div>
         );
 
+      case "mcp":
+        return (
+          <div className="settings-list">
+            <p className="settings-shortcut-hint">
+              Configure local MCP stdio servers for desktop agent sessions. Servers are only used when enabled.
+            </p>
+
+            <div className="api-keys-actions">
+              <button className="api-keys-save-btn" type="button" onClick={openAddMcpDialog}>
+                Add MCP Server
+              </button>
+            </div>
+
+            {mcpServers.length === 0 && (
+              <div className="settings-empty-state">No MCP servers configured yet.</div>
+            )}
+
+            {mcpServers.map((server) => (
+              <div key={server.id} className="setting-item mcp-server-item">
+                <div className="setting-info mcp-server-info">
+                  <label className="setting-label" htmlFor={`mcp-enabled-${server.id}`}>
+                    {server.name || "MCP Server"}
+                  </label>
+                  <p className="setting-description">
+                    Command and arguments are executed locally via stdio. You can either use Command + Args separately, or paste a full command into Command.
+                  </p>
+                </div>
+
+                <div className="mcp-server-controls">
+                  <label className="toggle-switch">
+                    <input
+                      id={`mcp-enabled-${server.id}`}
+                      type="checkbox"
+                      checked={server.enabled}
+                      onChange={(e) => updateMcpServer(server.id, { enabled: e.target.checked })}
+                    />
+                    <span className="toggle-slider"></span>
+                  </label>
+
+                  <button
+                    className="api-keys-test-btn"
+                    type="button"
+                    onClick={() => inspectMcpServer(server)}
+                    disabled={mcpInspectById[server.id]?.status === "checking"}
+                  >
+                    {mcpInspectById[server.id]?.status === "checking" ? "Checking..." : "Check Server"}
+                  </button>
+
+                  <button
+                    className="settings-danger-btn"
+                    type="button"
+                    onClick={() => removeMcpServer(server.id)}
+                  >
+                    Remove
+                  </button>
+                </div>
+
+                <div className="mcp-grid">
+                  <input
+                    className="setting-text-input"
+                    type="text"
+                    value={server.name}
+                    placeholder="Server name"
+                    onChange={(e) => updateMcpServer(server.id, { name: e.target.value })}
+                  />
+
+                  <input
+                    className="setting-text-input"
+                    type="text"
+                    value={formatCommandLine(server)}
+                    placeholder="Command + args (single line), e.g. uvx blender-mcp"
+                    ref={(input) => {
+                      mcpCommandInputRefs.current[server.id] = input;
+                    }}
+                    onChange={(e) => updateMcpCommandLine(server.id, e.target.value)}
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+
+                  <textarea
+                    className="setting-text-input mcp-env-input"
+                    value={formatEnvInput(server.env)}
+                    placeholder="ENV_VAR=value (one per line)"
+                    onChange={(e) => updateMcpServer(server.id, { env: parseEnvInput(e.target.value) })}
+                    spellCheck={false}
+                  />
+                </div>
+
+                {mcpInspectById[server.id]?.message && (
+                  <p
+                    className={`api-runtime-status-message ${
+                      mcpInspectById[server.id]?.status === "ok"
+                        ? "ok"
+                        : mcpInspectById[server.id]?.status === "checking"
+                        ? "testing"
+                        : "error"
+                    }`}
+                  >
+                    {mcpInspectById[server.id]?.message}
+                  </p>
+                )}
+
+                {(mcpInspectById[server.id]?.tools || []).length > 0 && (
+                  <div className="mcp-tools-panel">
+                    <h3 className="mcp-tools-title">Discovered Tools</h3>
+                    <ul className="mcp-tools-list">
+                      {(mcpInspectById[server.id]?.tools || []).map((tool) => (
+                        <li key={`${server.id}-${tool.name}`} className="mcp-tool-item">
+                          <span className="mcp-tool-name">{tool.name}</span>
+                          {tool.description && (
+                            <span className="mcp-tool-description">{tool.description}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        );
+
       default:
         return (
           <div className="settings-list">
@@ -972,7 +1338,6 @@ const Settings = ({
         {/* Search Bar */}
         <div className="settings-search">
           <input
-            type="text"
             placeholder="Search settings..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
@@ -1029,6 +1394,73 @@ const Settings = ({
             </div>
           </div>
         </div>
+
+        {isAddMcpDialogOpen && (
+          <div className="mcp-dialog-backdrop" onClick={() => setIsAddMcpDialogOpen(false)}>
+            <div className="mcp-dialog" onClick={(e) => e.stopPropagation()}>
+              <h3 className="mcp-dialog-title">Add MCP Server</h3>
+
+              <div className="mcp-dialog-field">
+                <label className="setting-label" htmlFor="mcp-dialog-name">Name</label>
+                <input
+                  id="mcp-dialog-name"
+                  className="setting-text-input"
+                  type="text"
+                  value={newMcpName}
+                  placeholder="e.g. Blender MCP"
+                  onChange={(e) => setNewMcpName(e.target.value)}
+                  autoFocus
+                />
+              </div>
+
+              <div className="mcp-dialog-field">
+                <label className="setting-label" htmlFor="mcp-dialog-type">Type</label>
+                <select
+                  id="mcp-dialog-type"
+                  className="setting-select-input"
+                  value={newMcpType}
+                  onChange={(e) => setNewMcpType(e.target.value as McpServerType)}
+                >
+                  <option value="command">command</option>
+                </select>
+                <p className="setting-description">Only command type is supported right now.</p>
+              </div>
+
+              <div className="mcp-dialog-field">
+                <label className="setting-label" htmlFor="mcp-dialog-command">Command to run</label>
+                <input
+                  id="mcp-dialog-command"
+                  className="setting-text-input"
+                  type="text"
+                  value={newMcpCommand}
+                  placeholder="e.g. npx -y blender-mcp"
+                  onChange={(e) => setNewMcpCommand(e.target.value)}
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              </div>
+
+              <div className="mcp-dialog-actions">
+                <button
+                  className="settings-reset-btn"
+                  type="button"
+                  onClick={() => setIsAddMcpDialogOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="api-keys-save-btn"
+                  type="button"
+                  onClick={confirmAddMcpServer}
+                >
+                  Add
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

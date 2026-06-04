@@ -665,3 +665,117 @@
     width: 100%;
   }
 }
+
+.mcp-server-item {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcp-server-info {
+  margin-right: 0;
+}
+
+.mcp-server-controls {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.mcp-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.mcp-env-input {
+  min-height: 90px;
+  resize: vertical;
+  font-family: var(--app-mono-font-family);
+}
+
+.mcp-tools-panel {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg-secondary);
+}
+
+.mcp-tools-title {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.mcp-tools-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-tool-item {
+  color: var(--color-text-primary);
+  font-size: 12px;
+}
+
+.mcp-tool-name {
+  font-family: var(--app-mono-font-family);
+}
+
+.mcp-tool-description {
+  margin-left: 8px;
+  color: var(--color-text-secondary);
+}
+
+.mcp-dialog-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 3;
+}
+
+.mcp-dialog {
+  width: min(460px, 92vw);
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.4);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mcp-dialog-title {
+  margin: 0;
+  font-size: 16px;
+  color: var(--color-text-primary);
+}
+
+.mcp-dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-dialog-field .setting-select-input {
+  min-width: 0;
+  width: 100%;
+}
+
+.mcp-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
