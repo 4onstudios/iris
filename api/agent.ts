@@ -150,6 +150,61 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const isRetryableModelError = (error: unknown): boolean => {
+  const err = error as {
+    isRetryable?: boolean;
+    statusCode?: number;
+    data?: { error?: { code?: string; type?: string } };
+  };
+
+  if (err?.isRetryable) return true;
+
+  const statusCode = err?.statusCode;
+  const code = err?.data?.error?.code;
+  const type = err?.data?.error?.type;
+
+  return Boolean(
+    (typeof statusCode === "number" && statusCode >= 500) ||
+      code === "server_error" ||
+      type === "server_error",
+  );
+};
+
+const generateWithRetry = async (
+  agent: GeneratedAgent,
+  prompt: string,
+  generateOptions: Record<string, unknown>,
+  maxAttempts = 3,
+): Promise<AgentGenerateResult> => {
+  let lastError: unknown;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await agent.generate(prompt, generateOptions);
+    } catch (error) {
+      lastError = error;
+      const shouldRetry = isRetryableModelError(error) && attempt < maxAttempts;
+
+      if (!shouldRetry) {
+        throw error;
+      }
+
+      const backoffMs = 600 * 2 ** (attempt - 1);
+      console.warn(
+        `[agent] transient model error (attempt ${attempt}/${maxAttempts}); retrying in ${backoffMs}ms`,
+      );
+      await sleep(backoffMs);
+    }
+  }
+
+  throw lastError;
+};
+
 async function getOrCreateAgent(
   modelId: string,
   workspacePath: string,
@@ -486,7 +541,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       // and tool results in history, it should provide text response
     }
 
-    const result = await agent.generate(prompt, generateOptions);
+    const result = await generateWithRetry(agent, prompt, generateOptions);
 
     console.log("=== AGENT RESULT ===");
     console.log("Text:", result.text);

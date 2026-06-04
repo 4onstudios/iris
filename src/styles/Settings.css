@@ -675,11 +675,52 @@
   margin-right: 0;
 }
 
+.mcp-server-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mcp-connection-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.mcp-connection-badge.connected {
+  border-color: rgba(46, 160, 67, 0.5);
+  background: rgba(46, 160, 67, 0.12);
+  color: #2ea043;
+}
+
+.mcp-connection-badge.checking {
+  border-color: rgba(191, 135, 0, 0.45);
+  background: rgba(191, 135, 0, 0.12);
+  color: #bf8700;
+}
+
+.mcp-connection-badge.error {
+  border-color: rgba(218, 54, 51, 0.45);
+  background: rgba(218, 54, 51, 0.12);
+  color: #da3633;
+}
+
 .mcp-server-controls {
   width: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .mcp-grid {
@@ -703,13 +744,32 @@
   background: var(--color-bg-secondary);
 }
 
+.mcp-tools-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 .mcp-tools-title {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.mcp-tools-count {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .mcp-tools-list {
@@ -723,6 +783,7 @@
 .mcp-tool-item {
   color: var(--color-text-primary);
   font-size: 12px;
+  line-height: 1.45;
 }
 
 .mcp-tool-name {

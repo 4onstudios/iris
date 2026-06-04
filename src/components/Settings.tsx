@@ -1199,110 +1199,138 @@ const Settings = ({
               <div className="settings-empty-state">No MCP servers configured yet.</div>
             )}
 
-            {mcpServers.map((server) => (
-              <div key={server.id} className="setting-item mcp-server-item">
-                <div className="setting-info mcp-server-info">
-                  <label className="setting-label" htmlFor={`mcp-enabled-${server.id}`}>
-                    {server.name || "MCP Server"}
-                  </label>
-                  <p className="setting-description">
-                    Command and arguments are executed locally via stdio. You can either use Command + Args separately, or paste a full command into Command.
-                  </p>
-                </div>
+            {mcpServers.map((server) => {
+              const inspectState = mcpInspectById[server.id];
+              const discoveredTools = inspectState?.tools || [];
+              const isChecking = inspectState?.status === "checking";
+              const isConnected = inspectState?.status === "ok";
+              const hasError = inspectState?.status === "error";
 
-                <div className="mcp-server-controls">
-                  <label className="toggle-switch">
-                    <input
-                      id={`mcp-enabled-${server.id}`}
-                      type="checkbox"
-                      checked={server.enabled}
-                      onChange={(e) => updateMcpServer(server.id, { enabled: e.target.checked })}
-                    />
-                    <span className="toggle-slider"></span>
-                  </label>
-
-                  <button
-                    className="api-keys-test-btn"
-                    type="button"
-                    onClick={() => inspectMcpServer(server)}
-                    disabled={mcpInspectById[server.id]?.status === "checking"}
-                  >
-                    {mcpInspectById[server.id]?.status === "checking" ? "Checking..." : "Check Server"}
-                  </button>
-
-                  <button
-                    className="settings-danger-btn"
-                    type="button"
-                    onClick={() => removeMcpServer(server.id)}
-                  >
-                    Remove
-                  </button>
-                </div>
-
-                <div className="mcp-grid">
-                  <input
-                    className="setting-text-input"
-                    type="text"
-                    value={server.name}
-                    placeholder="Server name"
-                    onChange={(e) => updateMcpServer(server.id, { name: e.target.value })}
-                  />
-
-                  <input
-                    className="setting-text-input"
-                    type="text"
-                    value={formatCommandLine(server)}
-                    placeholder="Command + args (single line), e.g. uvx blender-mcp"
-                    ref={(input) => {
-                      mcpCommandInputRefs.current[server.id] = input;
-                    }}
-                    onChange={(e) => updateMcpCommandLine(server.id, e.target.value)}
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    autoComplete="off"
-                    spellCheck={false}
-                  />
-
-                  <textarea
-                    className="setting-text-input mcp-env-input"
-                    value={formatEnvInput(server.env)}
-                    placeholder="ENV_VAR=value (one per line)"
-                    onChange={(e) => updateMcpServer(server.id, { env: parseEnvInput(e.target.value) })}
-                    spellCheck={false}
-                  />
-                </div>
-
-                {mcpInspectById[server.id]?.message && (
-                  <p
-                    className={`api-runtime-status-message ${
-                      mcpInspectById[server.id]?.status === "ok"
-                        ? "ok"
-                        : mcpInspectById[server.id]?.status === "checking"
-                        ? "testing"
-                        : "error"
-                    }`}
-                  >
-                    {mcpInspectById[server.id]?.message}
-                  </p>
-                )}
-
-                {(mcpInspectById[server.id]?.tools || []).length > 0 && (
-                  <div className="mcp-tools-panel">
-                    <h3 className="mcp-tools-title">Discovered Tools</h3>
-                    <ul className="mcp-tools-list">
-                      {(mcpInspectById[server.id]?.tools || []).map((tool) => (
-                        <li key={`${server.id}-${tool.name}`} className="mcp-tool-item">
-                          <span className="mcp-tool-name">{tool.name}</span>
-                          {tool.description && (
-                            <span className="mcp-tool-description">{tool.description}</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
+              return (
+                <div key={server.id} className="setting-item mcp-server-item">
+                  <div className="setting-info mcp-server-info">
+                    <div className="mcp-server-title-row">
+                      <label className="setting-label" htmlFor={`mcp-enabled-${server.id}`}>
+                        {server.name || "MCP Server"}
+                      </label>
+                      <span
+                        className={`mcp-connection-badge ${
+                          isConnected ? "connected" : isChecking ? "checking" : hasError ? "error" : "idle"
+                        }`}
+                      >
+                        {isConnected
+                          ? "Connected"
+                          : isChecking
+                          ? "Checking"
+                          : hasError
+                          ? "Connection Error"
+                          : "Not Checked"}
+                      </span>
+                    </div>
+                    <p className="setting-description">
+                      Command and arguments are executed locally via stdio. You can either use Command + Args separately, or paste a full command into Command.
+                    </p>
                   </div>
-                )}
-              </div>
-            ))}
+
+                  <div className="mcp-server-controls">
+                    <label className="toggle-switch">
+                      <input
+                        id={`mcp-enabled-${server.id}`}
+                        type="checkbox"
+                        checked={server.enabled}
+                        onChange={(e) => updateMcpServer(server.id, { enabled: e.target.checked })}
+                      />
+                      <span className="toggle-slider"></span>
+                    </label>
+
+                    <button
+                      className="api-keys-test-btn"
+                      type="button"
+                      onClick={() => inspectMcpServer(server)}
+                      disabled={isChecking}
+                    >
+                      {isChecking ? "Discovering..." : isConnected ? "Refresh Tools" : "Discover Tools"}
+                    </button>
+
+                    <button
+                      className="settings-danger-btn"
+                      type="button"
+                      onClick={() => removeMcpServer(server.id)}
+                    >
+                      Remove
+                    </button>
+                  </div>
+
+                  <div className="mcp-grid">
+                    <input
+                      className="setting-text-input"
+                      type="text"
+                      value={server.name}
+                      placeholder="Server name"
+                      onChange={(e) => updateMcpServer(server.id, { name: e.target.value })}
+                    />
+
+                    <input
+                      className="setting-text-input"
+                      type="text"
+                      value={formatCommandLine(server)}
+                      placeholder="Command + args (single line), e.g. uvx blender-mcp"
+                      ref={(input) => {
+                        mcpCommandInputRefs.current[server.id] = input;
+                      }}
+                      onChange={(e) => updateMcpCommandLine(server.id, e.target.value)}
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      autoComplete="off"
+                      spellCheck={false}
+                    />
+
+                    <textarea
+                      className="setting-text-input mcp-env-input"
+                      value={formatEnvInput(server.env)}
+                      placeholder="ENV_VAR=value (one per line)"
+                      onChange={(e) => updateMcpServer(server.id, { env: parseEnvInput(e.target.value) })}
+                      spellCheck={false}
+                    />
+                  </div>
+
+                  {inspectState?.message && (
+                    <p
+                      className={`api-runtime-status-message ${
+                        inspectState?.status === "ok"
+                          ? "ok"
+                          : inspectState?.status === "checking"
+                          ? "testing"
+                          : "error"
+                      }`}
+                    >
+                      {inspectState?.message}
+                    </p>
+                  )}
+
+                  {discoveredTools.length > 0 && (
+                    <div className="mcp-tools-panel">
+                      <div className="mcp-tools-header">
+                        <h3 className="mcp-tools-title">Discovered Tools</h3>
+                        <span className="mcp-tools-count">
+                          {discoveredTools.length} tool{discoveredTools.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      <ul className="mcp-tools-list">
+                        {discoveredTools.map((tool) => (
+                          <li key={`${server.id}-${tool.name}`} className="mcp-tool-item">
+                            <span className="mcp-tool-name">{tool.name}</span>
+                            {tool.description && (
+                              <span className="mcp-tool-description">{tool.description}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         );
 
