@@ -58,6 +58,7 @@ type AgentChatRequestBody = {
   maxSteps?: number;
   enabledSkills?: string[];
   mcpServers?: unknown;
+  stream?: boolean;
 };
 
 type CommandConfirmationRequestBody = {
@@ -528,7 +529,6 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Get maxSteps from request body or use default
     let maxSteps = req.body.maxSteps || (isWebWorkspace ? 1 : 25); // Default: 25 for desktop, 1 for web
 
-    // Note: Streaming disabled for now - Mastra agent.stream() not fully compatible
     const generateOptions = {
       maxSteps: maxSteps,
     };
@@ -539,6 +539,93 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       generateOptions.maxSteps = 1;
       // Mastra doesn't have a direct "no tools" option, but with maxSteps: 1
       // and tool results in history, it should provide text response
+    }
+
+    if (req.body.stream) {
+      res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+      res.setHeader("Cache-Control", "no-cache, no-transform");
+      res.setHeader("Connection", "keep-alive");
+
+      const writeEvent = (event: string, data: unknown) => {
+        res.write(`event: ${event}\n`);
+        res.write(`data: ${JSON.stringify(data)}\n\n`);
+      };
+
+      try {
+        const streamResult = await (agent as {
+          stream: (...args: [string, Record<string, unknown>]) => Promise<{
+            fullStream: ReadableStream<any>;
+            text: Promise<string>;
+            toolCalls: Promise<Array<{ toolName?: string; args?: Record<string, unknown> }>>;
+          }>;
+        }).stream(prompt, generateOptions);
+
+        const reader = streamResult.fullStream.getReader();
+        const thoughtBuffer: string[] = [];
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+
+          const chunk = value as { type?: string; payload?: Record<string, unknown> };
+          if (!chunk?.type) continue;
+
+          if (chunk.type === "reasoning-delta") {
+            const delta = String(chunk.payload?.text || "");
+            if (delta) {
+              thoughtBuffer.push(delta);
+              writeEvent("thought_delta", { text: delta });
+            }
+            continue;
+          }
+
+          if (chunk.type === "text-delta") {
+            const delta = String(chunk.payload?.text || "");
+            if (delta) {
+              writeEvent("text_delta", { text: delta });
+            }
+            continue;
+          }
+
+          if (chunk.type === "tool-call") {
+            writeEvent("tool_call", {
+              name: chunk.payload?.toolName,
+              args: chunk.payload?.args || {},
+            });
+          }
+        }
+
+        const finalText = await streamResult.text;
+        const streamedToolCalls = await streamResult.toolCalls;
+        const mappedToolCalls = (streamedToolCalls || [])
+          .filter((call) => !!call?.toolName)
+          .map((call) => ({
+            name: call.toolName,
+            args: call.args || {},
+          }));
+
+        writeEvent("done", {
+          success: true,
+          response: finalText,
+          toolCalls: mappedToolCalls,
+          executedToolResults: [],
+          thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
+          model: modelId,
+          maxStepsReached: false,
+          stepsUsed: 0,
+          maxSteps: maxSteps,
+        });
+        res.end();
+        return;
+      } catch (streamError) {
+        const err = streamError as Error;
+        writeEvent("error", {
+          success: false,
+          error: err.message || "Streaming failed",
+        });
+        res.end();
+        return;
+      }
     }
 
     const result = await generateWithRetry(agent, prompt, generateOptions);

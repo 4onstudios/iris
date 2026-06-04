@@ -78,6 +78,54 @@
     color: var(--color-text-primary);
 }
 
+.assistant-thoughts {
+    margin: 0 0 12px 0;
+    border: 1px solid var(--color-border);
+    border-radius: 10px;
+    background: var(--color-overlay-subtle);
+    overflow: hidden;
+}
+
+.assistant-thoughts-summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    user-select: none;
+}
+
+.assistant-thoughts-summary::-webkit-details-marker {
+    display: none;
+}
+
+.assistant-thoughts-summary::before {
+    content: "▾";
+    display: inline-block;
+    margin-right: 8px;
+    transition: transform 0.15s ease;
+}
+
+.assistant-thoughts:not([open]) .assistant-thoughts-summary::before {
+    transform: rotate(-90deg);
+}
+
+.assistant-thoughts-list {
+    margin: 0;
+    padding: 0 16px 12px 30px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--color-text-secondary);
+}
+
+.assistant-thoughts-item {
+    margin: 0;
+}
+
 /* Streaming cursor effect */
 .messageContent.streaming::after {
     content: '▋';

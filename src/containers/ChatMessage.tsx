@@ -92,6 +92,7 @@ type ChatMessageProps = {
   isUserSubmitted?: boolean;
   isComplete?: boolean;
   isLastMessage?: boolean;
+  thoughtSteps?: string[];
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
@@ -101,6 +102,7 @@ type ChatMessageProps = {
     // eslint-disable-next-line no-unused-vars
     | ((...args: [string, (number | string | null)?]) => void)
     | undefined;
+  [key: string]: unknown;
 };
 
 const getToolResultValue = (
@@ -382,6 +384,7 @@ const ChatMessage = ({
   isUserSubmitted = false,
   isComplete = false,
   isLastMessage = false,
+  thoughtSteps = [],
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
@@ -613,7 +616,17 @@ const ChatMessage = ({
       );
     }
 
-    if (isLoading) {
+    const visibleThoughtSteps = !isUserSubmitted
+      ? thoughtSteps
+          .map((step) => (typeof step === "string" ? step.trim() : ""))
+          .filter((step) => step.length > 0)
+      : [];
+
+    const hasMessageContent =
+      typeof children === "string" && children.trim().length > 0;
+
+    // Show the generic thinking state only when there is no streamed content yet.
+    if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
           <span className="thinking-text">Thinking</span>
@@ -627,10 +640,26 @@ const ChatMessage = ({
     }
 
     return (
-      <div className="messageContent markdown-body">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkBreaks]}
-          components={{
+      <div className="messageContent">
+        {visibleThoughtSteps.length > 0 && (
+          <details className="assistant-thoughts" open>
+            <summary className="assistant-thoughts-summary">
+              Thought Process ({visibleThoughtSteps.length} step
+              {visibleThoughtSteps.length === 1 ? "" : "s"})
+            </summary>
+            <ol className="assistant-thoughts-list">
+              {visibleThoughtSteps.map((step, index) => (
+                <li key={`thought-${index}`} className="assistant-thoughts-item">
+                  {step}
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
+        <div className="markdown-body">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm, remarkBreaks]}
+            components={{
             // Enhanced code block with file path detection
             code({ inline, className, children, ...props }: any) {
               const declaredLanguage = getLanguageFromClassName(className);
@@ -753,10 +782,11 @@ const ChatMessage = ({
             p({ children, ...props }: any) {
               return <p {...props}>{children}</p>;
             },
-          }}
-        >
-          {typeof children === "string" ? children : ""}
-        </ReactMarkdown>
+            }}
+          >
+            {typeof children === "string" ? children : ""}
+          </ReactMarkdown>
+        </div>
       </div>
     );
   };

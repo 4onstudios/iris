@@ -1,0 +1,90 @@
+import { consumeAgentChatSse, type SseResponseLike } from "../src/containers/utils/chatSseStream";
+import { TextDecoder as NodeTextDecoder } from "util";
+
+const encode = (text: string) => Uint8Array.from(Buffer.from(text, "utf8"));
+
+const createMockSseResponse = (chunks: string[]): SseResponseLike => {
+  let index = 0;
+
+  return {
+    body: {
+      getReader: () => ({
+        read: async () => {
+          if (index >= chunks.length) {
+            return { done: true, value: undefined };
+          }
+
+          const value = encode(chunks[index]);
+          index += 1;
+          return { done: false, value };
+        },
+      }),
+    },
+  };
+};
+
+describe("consumeAgentChatSse", () => {
+  beforeAll(() => {
+    if (typeof (globalThis as any).TextDecoder === "undefined") {
+      (globalThis as any).TextDecoder = NodeTextDecoder;
+    }
+  });
+
+  it("emits thought/text deltas incrementally before done", async () => {
+    const sequence: string[] = [];
+    let thought = "";
+    let answer = "";
+
+    const response = createMockSseResponse([
+      'event: thought_delta\ndata: {"text":"Plan"}\n\n',
+      'event: text_delta\ndata: {"text":"Hello"}\n\n',
+      'event: text_delta\ndata: {"text":" world"}\n\n',
+      'event: done\ndata: {"success":true,"response":"Hello world"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onThoughtDelta: async (delta) => {
+        thought += delta;
+        sequence.push(`thought:${thought}`);
+      },
+      onTextDelta: async (delta) => {
+        answer += delta;
+        sequence.push(`text:${answer}`);
+      },
+    });
+
+    expect(sequence).toEqual([
+      "thought:Plan",
+      "text:Hello",
+      "text:Hello world",
+    ]);
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Hello world",
+    });
+  });
+
+  it("handles fragmented chunk boundaries", async () => {
+    let thought = "";
+    let answer = "";
+
+    const response = createMockSseResponse([
+      'event: thought_delta\ndata: {"text":"Plan',
+      ' A"}\n\nevent: text_delta\ndata: {"text":"Hi',
+      '"}\n\nevent: done\ndata: {"success":true,"response":"Hi"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onThoughtDelta: async (delta) => {
+        thought += delta;
+      },
+      onTextDelta: async (delta) => {
+        answer += delta;
+      },
+    });
+
+    expect(thought).toBe("Plan A");
+    expect(answer).toBe("Hi");
+    expect(finalPayload).toMatchObject({ success: true, response: "Hi" });
+  });
+});

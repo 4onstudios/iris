@@ -32,6 +32,8 @@ import {
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
+import { consumeAgentChatSse } from "containers/utils/chatSseStream";
+import type { SseResponseLike } from "containers/utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -55,6 +57,7 @@ type ChatToolResult = {
 type ChatMessagePayload = {
   id?: string;
   message?: string;
+  thoughtSteps?: string[];
   isUserSubmitted?: boolean;
   isComplete?: boolean;
   isLoading?: boolean;
@@ -307,29 +310,17 @@ const buildContextFilePayload = async (
 
 const formatAssistantDisplayMessage = (
   responseText: unknown,
-  thoughtSteps: unknown[] = [],
 ): string => {
   const safeResponse = typeof responseText === "string" ? responseText : "";
-  const safeThoughts = Array.isArray(thoughtSteps)
+  return safeResponse;
+};
+
+const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
+  Array.isArray(thoughtSteps)
     ? thoughtSteps
         .map((step: unknown) => (typeof step === "string" ? step.trim() : ""))
-        .filter((step) => step.length > 0)
+        .filter((step: string) => step.length > 0)
     : [];
-
-  if (safeThoughts.length === 0) {
-    return safeResponse;
-  }
-
-  const thoughtsMarkdown = safeThoughts
-    .map((step, index) => `- **Step ${index + 1}:** ${step}`)
-    .join("\n");
-
-  if (!safeResponse.trim()) {
-    return `**Agent Thoughts**\n\n${thoughtsMarkdown}`;
-  }
-
-  return `**Agent Thoughts**\n\n${thoughtsMarkdown}\n\n---\n\n${safeResponse}`;
-};
 
 const getToolResultValue = (rawResult: any): AnyRecord => {
   if (!rawResult || typeof rawResult !== "object") {
@@ -643,6 +634,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     text: string,
     newMessages: ChatMessagePayload[],
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+    thoughtSteps: string[] = [],
   ) => {
     const chars = text.split("");
     const chunkSize = 5; // Display 5 characters at a time for smoother appearance
@@ -658,6 +650,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ...newMessages.slice(0, newMessages.length - 1),
         {
           message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
+          thoughtSteps,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: true,
@@ -674,12 +667,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ...newMessages.slice(0, newMessages.length - 1),
       {
         message: text,
+        thoughtSteps,
         isUserSubmitted: false,
         isComplete: false,
         isLoading: false,
         isStreaming: false,
       },
     ]);
+  };
+
+  const simulateThoughtStepsStreaming = async (
+    thoughtSteps: string[],
+    newMessages: ChatMessagePayload[],
+    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
+  ) => {
+    if (!thoughtSteps || thoughtSteps.length === 0) {
+      return;
+    }
+
+    const delayMs = 180;
+    const streamedThoughts: string[] = [];
+
+    for (const step of thoughtSteps) {
+      streamedThoughts.push(step);
+
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: "",
+          thoughtSteps: [...streamedThoughts],
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ]);
+
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   };
 
   // Add this function to handle iterative AI conversations with tool execution
@@ -972,7 +997,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         // In Tauri mode, use the desktop backend loopback URL because there's no proxy
         const apiUrl = resolveApiUrl("/api/agent/chat");
 
-        // Streaming disabled for now - use standard axios request
         // Get maxSteps from settings
         let maxSteps = 25; // Default
         try {
@@ -1002,10 +1026,50 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
             mcpServers: getEnabledMcpServersFromStorage(),
+            stream: true,
           }),
           signal: abortSignal,
         });
-        const responseData = await _agentRes.json().catch(() => ({}));
+
+        const contentType = _agentRes.headers.get("content-type") || "";
+        const isSse = contentType.includes("text/event-stream");
+
+        let responseData: AnyRecord = {};
+
+        if (isSse && _agentRes.body) {
+          let thoughtText = "";
+          let answerText = "";
+
+          const renderLiveAssistant = () => {
+            setMessages([
+              ...newMessages.slice(0, newMessages.length - 1),
+              {
+                message: answerText + "▋",
+                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: true,
+              },
+            ]);
+          };
+
+          responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
+            onThoughtDelta: async (delta: string) => {
+              thoughtText += delta;
+              renderLiveAssistant();
+              await Promise.resolve();
+            },
+            onTextDelta: async (delta: string) => {
+              answerText += delta;
+              renderLiveAssistant();
+              await Promise.resolve();
+            },
+          });
+        } else {
+          responseData = await _agentRes.json().catch(() => ({}));
+        }
+
         const response = { status: _agentRes.status, data: responseData as AnyRecord };
 
         if (!_agentRes.ok) {
@@ -1261,6 +1325,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         let aiResponse: string = response.data.response;
         const thoughtSteps = response.data.thoughtSteps || [];
+        const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
         const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
         const maxStepsReached = response.data.maxStepsReached || false;
@@ -1276,10 +1341,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Always track the latest AI response
-        const displayResponse = formatAssistantDisplayMessage(
-          aiResponse,
-          thoughtSteps,
-        );
+        const displayResponse = formatAssistantDisplayMessage(aiResponse);
 
         if (displayResponse && displayResponse.trim().length > 0) {
           lastAIResponse = displayResponse;
@@ -1455,7 +1517,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // ✨ Simulate streaming by displaying text progressively
-        await simulateStreaming(displayResponse, newMessages, setMessages);
+        await simulateThoughtStepsStreaming(
+          normalizedThoughtSteps,
+          newMessages,
+          setMessages,
+        );
+
+        await simulateStreaming(
+          displayResponse,
+          newMessages,
+          setMessages,
+          normalizedThoughtSteps,
+        );
 
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
@@ -1653,6 +1726,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ...newMessages.slice(0, newMessages.length - 1),
             {
               message: aiResponse,
+              thoughtSteps: normalizedThoughtSteps,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: true,
@@ -1751,6 +1825,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ...newMessages.slice(0, newMessages.length - 1),
           {
             message: `${displayResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
+            thoughtSteps: normalizedThoughtSteps,
             isUserSubmitted: false,
             isComplete: false,
             isLoading: true,
@@ -2435,6 +2510,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         id,
         isUserSubmitted,
         message,
+        thoughtSteps,
         isComplete,
         isLoading,
         toolResults,
@@ -2475,6 +2551,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
+          thoughtSteps={thoughtSteps}
           toolResults={toolResults}
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}
