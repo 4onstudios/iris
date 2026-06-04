@@ -1042,30 +1042,42 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           let thoughtText = "";
           let answerText = "";
 
-          const renderLiveAssistant = () => {
-            setMessages([
-              ...newMessages.slice(0, newMessages.length - 1),
-              {
-                message: answerText + "▋",
-                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                isUserSubmitted: false,
-                isComplete: false,
-                isLoading: true,
-                isStreaming: true,
-              },
-            ]);
+          // Helper to smoothly animate a delta chunk character-by-character
+          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
+            const chars = chunk.split("");
+            const chunkSize = 5;
+            const delayMs = 15;
+
+            for (let i = 0; i < chars.length; i += chunkSize) {
+              const miniChunk = chars.slice(i, i + chunkSize).join("");
+              if (isThought) {
+                thoughtText += miniChunk;
+              } else {
+                answerText += miniChunk;
+              }
+
+              setMessages([
+                ...newMessages.slice(0, newMessages.length - 1),
+                {
+                  message: answerText + "▋",
+                  thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
+                  isUserSubmitted: false,
+                  isComplete: false,
+                  isLoading: true,
+                  isStreaming: true,
+                },
+              ]);
+
+              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            }
           };
 
           responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
             onThoughtDelta: async (delta: string) => {
-              thoughtText += delta;
-              renderLiveAssistant();
-              await Promise.resolve();
+              await streamDeltaChunk(delta, true);
             },
             onTextDelta: async (delta: string) => {
-              answerText += delta;
-              renderLiveAssistant();
-              await Promise.resolve();
+              await streamDeltaChunk(delta, false);
             },
           });
         } else {
@@ -1361,6 +1373,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
 
         if (usedLiveSseRendering) {
+          // Final update without cursor after SSE streaming completes
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),
             {
@@ -1517,22 +1530,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             content: aiResponse,
             toolCalls: [],
           });
-
-          // STOP immediately and wait for user input
-          // Don't update UI here - let the calling code handle it with waitingForUserInput flag
-          console.log("🛑 STOPPED - Waiting for user input");
-          continueLoop = false;
-          console.groupEnd();
-          return {
-            success: true,
-            response: aiResponse,
-            conversationHistory: conversationMessages,
-            waitingForUserInput: true, // Keep interactive - waiting for user to choose
-            toolResults: extractToolResults(conversationMessages),
-          };
         }
 
-        // ✨ Simulate streaming only for non-SSE responses.
+        // ✨ Simulate streaming only for non-SSE responses
         if (!usedLiveSseRendering) {
           await simulateThoughtStepsStreaming(
             normalizedThoughtSteps,
