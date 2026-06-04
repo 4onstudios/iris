@@ -637,8 +637,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     thoughtSteps: string[] = [],
   ) => {
     const chars = text.split("");
-    const chunkSize = 5; // Display 5 characters at a time for smoother appearance
-    const delayMs = 15; // Shorter delay for more natural feel
+    const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
+    const delayMs = 20; // Balanced delay for natural typing feel
 
     let displayedText = "";
 
@@ -1045,8 +1045,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           // Helper to smoothly animate a delta chunk character-by-character
           const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
             const chars = chunk.split("");
-            const chunkSize = 5;
-            const delayMs = 15;
+            const chunkSize = 3;
+            const delayMs = 20;
 
             for (let i = 0; i < chars.length; i += chunkSize) {
               const miniChunk = chars.slice(i, i + chunkSize).join("");
