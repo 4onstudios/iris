@@ -4,7 +4,7 @@ import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 
-import ModelSelector from "../components/ModelSelector";
+import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
@@ -364,9 +364,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return [];
   });
 
-  const [selectedModel, setSelectedModel] = useState("gpt-4o");
+  const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [approvalMode, setApprovalMode] = useState<
+    "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
+  >("Default Approvals");
+  const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
+  const selectedModelContextWindow = getModelContextWindow(selectedModel);
+  const showContextSpinner = isGenerating && filesInContext.length > 0;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
@@ -374,6 +380,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const composerDragDepthRef = useRef(0);
+  const approvalMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        approvalMenuRef.current &&
+        target instanceof Node &&
+        !approvalMenuRef.current.contains(target)
+      ) {
+        setIsApprovalMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1136,8 +1159,84 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // Check if response requires user confirmation for commands
         if (response.data.requiresConfirmation) {
-          // Add confirmation messages to chat - batch all at once
           const confirmations = response.data.pendingConfirmations || [];
+
+          // In non-default modes, automatically approve and execute pending commands.
+          if (approvalMode !== "Default Approvals") {
+            const autoExecutedToolResults: ChatToolResult[] = [];
+            let failedApprovals = 0;
+
+            for (const confirmation of confirmations) {
+              try {
+                const execRes = await fetch(
+                  resolveApiUrl("/api/agent/command-confirmation"),
+                  {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...agentHeaders() },
+                    body: JSON.stringify({
+                      confirmationId: confirmation.confirmationId,
+                      approved: true,
+                      toolArgs: confirmation.toolArgs,
+                    }),
+                    signal: abortSignal,
+                  },
+                );
+
+                if (!execRes.ok) {
+                  failedApprovals++;
+                  autoExecutedToolResults.push({
+                    tool: confirmation.toolName,
+                    name: confirmation.toolName,
+                    args: confirmation.toolArgs,
+                    result: {
+                      success: false,
+                      error: `HTTP error ${execRes.status}`,
+                    },
+                  });
+                  continue;
+                }
+
+                const execData = await execRes.json();
+                autoExecutedToolResults.push({
+                  tool: confirmation.toolName,
+                  name: confirmation.toolName,
+                  args: confirmation.toolArgs,
+                  result: execData.result,
+                });
+              } catch (error) {
+                failedApprovals++;
+                autoExecutedToolResults.push({
+                  tool: confirmation.toolName,
+                  name: confirmation.toolName,
+                  args: confirmation.toolArgs,
+                  result: {
+                    success: false,
+                    error: (error as Error).message,
+                  },
+                });
+              }
+            }
+
+            accumulateContext(autoExecutedToolResults);
+
+            const successfulCount = confirmations.length - failedApprovals;
+            const autoModeLabel =
+              approvalMode === "Autopilot (Preview)"
+                ? "Autopilot (Preview)"
+                : "Bypass Approvals";
+            const summary =
+              `⚡ ${autoModeLabel} auto-approved ${confirmations.length} command` +
+              `${confirmations.length === 1 ? "" : "s"}. ` +
+              `${successfulCount} executed, ${failedApprovals} failed.`;
+
+            return {
+              success: true,
+              response: summary,
+              toolResults: autoExecutedToolResults,
+            };
+          }
+
+          // Default mode: show approval cards and wait for user action.
 
           // Create all confirmation messages
           const confirmationMessages = confirmations.map(
@@ -3622,6 +3721,89 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             </div>
           )}
         />
+        <div className="chatbot-footer-context-status" aria-live="polite">
+          <div className="chatbot-context-meta-left">
+            <span className="chatbot-context-meta-item">Local</span>
+            <span className="chatbot-context-meta-separator">|</span>
+            <div className="chatbot-context-approvals" ref={approvalMenuRef}>
+              <button
+                className="chatbot-context-approvals-button"
+                type="button"
+                aria-label="Approval mode"
+                aria-haspopup="menu"
+                aria-expanded={isApprovalMenuOpen}
+                title={`Approval mode: ${approvalMode}`}
+                onClick={() => setIsApprovalMenuOpen((prev) => !prev)}
+              >
+                <span>{approvalMode}</span>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 6L8 10L12 6"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+              {isApprovalMenuOpen && (
+                <div className="chatbot-context-approvals-menu" role="menu" aria-label="Approval mode options">
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Default Approvals" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Default Approvals"}
+                    onClick={() => {
+                      setApprovalMode("Default Approvals");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Default Approvals
+                  </button>
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Bypass Approvals" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Bypass Approvals"}
+                    onClick={() => {
+                      setApprovalMode("Bypass Approvals");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Bypass Approvals
+                  </button>
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Autopilot (Preview)" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Autopilot (Preview)"}
+                    onClick={() => {
+                      setApprovalMode("Autopilot (Preview)");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Autopilot (Preview)
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="chatbot-context-meta-right">
+            <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
+            <span
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}`}
+              aria-hidden="true"
+              title={showContextSpinner ? "Loading context" : "Context ready"}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );
