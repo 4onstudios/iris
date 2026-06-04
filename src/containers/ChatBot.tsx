@@ -2592,6 +2592,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         thoughtSteps,
         isComplete,
         isLoading,
+        isStreaming,
         toolResults,
         codeReferences,
         type,
@@ -2630,6 +2631,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
+          isStreaming={isStreaming}
           thoughtSteps={thoughtSteps}
           toolResults={toolResults}
           codeReferences={codeReferences}
