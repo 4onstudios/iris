@@ -18,9 +18,7 @@ import { executeMcpToolByKey, listMcpServerTools } from "../src/agent/tools/mcpT
 import { 
   initializeLanguageModelTools,
   getAvailableTools,
-  invokeTool as invokeLanguageModelTool,
 } from "../src/agent/tools/languageModelToolsIntegration";
-import { initializeNativeTools } from "../src/agent/tools/nativeTools";
 
 const router = express.Router();
 
