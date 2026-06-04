@@ -76,6 +76,23 @@
 
 .aiResponse .messageContent {
     color: var(--color-text-primary);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    will-change: opacity, transform;
+}
+
+.messageContent.chunk-ease-in {
+    animation: chat-chunk-ease-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes chat-chunk-ease-in {
+    from {
+        opacity: 0.35;
+        transform: translateY(3px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 .assistant-thoughts {
@@ -124,6 +141,18 @@
 
 .assistant-thoughts-item {
     margin: 0;
+    animation: chat-thought-ease-in 240ms ease-out;
+}
+
+@keyframes chat-thought-ease-in {
+    from {
+        opacity: 0.45;
+        transform: translateY(2px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
 }
 
 /* Streaming cursor effect */

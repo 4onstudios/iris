@@ -399,8 +399,10 @@ const ChatMessage = ({
   const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState<
     Record<string, "success" | "error">
   >({});
+  const [isFreshChunk, setIsFreshChunk] = useState(false);
   // Track processed toolResults to avoid re-processing on re-renders
   const processedResultsRef = useRef<string | null>(null);
+  const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
 
@@ -421,6 +423,31 @@ const ChatMessage = ({
   }, []);
 
   const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
+
+  useEffect(() => {
+    if (isUserSubmitted || !isLoading) {
+      return;
+    }
+
+    const content = typeof children === "string" ? children : "";
+    const thoughts = Array.isArray(thoughtSteps) ? thoughtSteps.join("||") : "";
+    const nextSignature = `${content}__${thoughts}`;
+
+    if (nextSignature === streamedSignatureRef.current) {
+      return;
+    }
+
+    streamedSignatureRef.current = nextSignature;
+    setIsFreshChunk(true);
+
+    const timeoutId = window.setTimeout(() => {
+      setIsFreshChunk(false);
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timeoutId);
+    };
+  }, [children, thoughtSteps, isLoading, isUserSubmitted]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -640,7 +667,11 @@ const ChatMessage = ({
     }
 
     return (
-      <div className="messageContent">
+      <div
+        className={`messageContent ${isLoading ? "streaming" : ""} ${
+          isFreshChunk ? "chunk-ease-in" : ""
+        }`.trim()}
+      >
         {visibleThoughtSteps.length > 0 && (
           <details className="assistant-thoughts" open>
             <summary className="assistant-thoughts-summary">
