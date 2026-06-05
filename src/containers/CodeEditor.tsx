@@ -420,7 +420,7 @@ const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
 };
 
 const defineGenericMonacoLanguage = (monaco: Monaco) => {
-  if (!monaco.languages.getLanguages().some((language) => language.id === GENERIC_MONACO_LANGUAGE_ID)) {
+  if (!monaco.languages.getLanguages().some((language: { id: string; }) => language.id === GENERIC_MONACO_LANGUAGE_ID)) {
     monaco.languages.register({ id: GENERIC_MONACO_LANGUAGE_ID });
   }
 
