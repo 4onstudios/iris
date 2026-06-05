@@ -1,5 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
+import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
@@ -28,6 +29,13 @@ type GitDiffHunkPayload = {
   modifiedRangeLines: number;
 };
 
+type GdScriptLintDiagnostic = {
+  line: number;
+  severity: "error" | "warning";
+  message: string;
+  ruleId: string | null;
+};
+
 // Load environment variables
 dotenv.config();
 
@@ -43,6 +51,7 @@ export const app = express();
 const execFileAsync = promisify(execFile);
 const execAsync = promisify(exec);
 const GIT_DIFF_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:\s+(.*))?$/;
+const GDSCRIPT_LINT_LINE = /^(.*):(\d+):\s*(Error|Warning):\s*(.+)$/;
 const EXTENSION_VERIFICATION_COMMANDS: Record<string, { command: string; args: string[] }> = {
   "spec-kit": { command: "specify", args: ["version"] },
 };
@@ -88,6 +97,84 @@ const verifyExtensionInstalled = async (
     return true;
   } catch {
     return false;
+  }
+};
+
+const parseGdScriptLintOutput = (output: string): GdScriptLintDiagnostic[] => {
+  if (!output.trim()) {
+    return [];
+  }
+
+  return output
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const match = line.match(GDSCRIPT_LINT_LINE);
+      if (!match) {
+        return null;
+      }
+
+      const rawMessage = match[4].trim();
+      const ruleMatch = rawMessage.match(/^(.*)\s\(([^()]+)\)$/);
+
+      return {
+        line: Number.parseInt(match[2] || "1", 10),
+        severity: match[3].toLowerCase() === "warning" ? "warning" : "error",
+        message: (ruleMatch?.[1] || rawMessage).trim(),
+        ruleId: ruleMatch?.[2] || null,
+      };
+    })
+    .filter((diagnostic): diagnostic is GdScriptLintDiagnostic => diagnostic !== null);
+};
+
+const runGdScriptLint = async (filePath: string | undefined, code: string) => {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "iris-gdlint-"));
+  const requestedBaseName = filePath ? path.basename(filePath) : "snippet.gd";
+  const tempFileName = requestedBaseName.toLowerCase().endsWith(".gd")
+    ? requestedBaseName
+    : `${requestedBaseName}.gd`;
+  const tempFilePath = path.join(tempDir, tempFileName);
+
+  try {
+    await fs.writeFile(tempFilePath, code, "utf8");
+
+    let stdout = "";
+    let stderr = "";
+
+    try {
+      const result = await execFileAsync("gdlint", [tempFilePath], {
+        timeout: 15000,
+        maxBuffer: 256 * 1024,
+        encoding: "utf8",
+      });
+      stdout = result.stdout;
+      stderr = result.stderr;
+    } catch (error) {
+      const err = error as Error & {
+        code?: string | number;
+        stdout?: string;
+        stderr?: string;
+      };
+
+      if (err.code === "ENOENT") {
+        return { available: false, diagnostics: [] as GdScriptLintDiagnostic[] };
+      }
+
+      stdout = typeof err.stdout === "string" ? err.stdout : "";
+      stderr = typeof err.stderr === "string" ? err.stderr : "";
+
+      if (!stdout && !stderr && typeof err.code !== "number") {
+        throw error;
+      }
+    }
+
+    return {
+      available: true,
+      diagnostics: parseGdScriptLintOutput(`${stdout}\n${stderr}`),
+    };
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }
 };
 
@@ -266,6 +353,24 @@ app.post("/api/extensions/check-installed", requireDesktopAuth, async (req: Requ
   const installed = await verifyExtensionInstalled(verification);
 
   return res.json({ extensionId, installed });
+});
+
+app.post("/api/gdscript/lint", requireDesktopAuth, async (req: Request, res: Response) => {
+  const code = typeof req.body?.code === "string" ? req.body.code : "";
+  const filePath = typeof req.body?.filePath === "string" ? req.body.filePath : undefined;
+
+  if (!code) {
+    return res.status(400).json({ error: "Missing code" });
+  }
+
+  try {
+    const result = await runGdScriptLint(filePath, code);
+    return res.json(result);
+  } catch (error) {
+    const err = error as Error;
+    console.error("GDScript lint error:", error);
+    return res.status(500).json({ error: err.message || "Failed to lint GDScript" });
+  }
 });
 
 app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {

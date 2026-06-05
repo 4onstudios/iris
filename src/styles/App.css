@@ -396,17 +396,15 @@ body.resizing * {
 }
 
 /* Performance optimizations */
-.app,
-.app .body,
-.main-content,
-.editor-container,
 .terminal-container {
   contain: layout style;
-  /* CSS containment for better rendering */
+  /* Keep containment on the terminal only. Monaco overflow widgets misposition
+     when editor ancestors establish containing blocks. */
 }
 
 /* GPU acceleration for smooth animations */
-.resizable-panel,
+/* NOTE: Do NOT add transform/will-change to .resizable-panel — that creates
+   a GPU compositing layer that paints over Monaco's body-level fixed widgets. */
 .terminal-container,
 .terminal-resize-handle {
   transform: translateZ(0);
