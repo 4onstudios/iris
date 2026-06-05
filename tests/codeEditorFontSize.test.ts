@@ -75,11 +75,12 @@ describe("getMonacoOverflowWidgetOptions", () => {
     });
   });
 
-  it("disables fixed overflow widgets in Tauri desktop mode", () => {
+  it("uses body-mounted fixed widgets in Tauri desktop mode", () => {
     (isTauri as jest.Mock).mockReturnValue(true);
 
     expect(getMonacoOverflowWidgetOptions()).toEqual({
-      fixedOverflowWidgets: false,
+      fixedOverflowWidgets: true,
+      overflowWidgetsDomNode: document.body,
     });
   });
 });
