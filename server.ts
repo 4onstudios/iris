@@ -135,58 +135,51 @@ const runGdScriptLint = async (filePath: string | undefined, code: string) => {
     ? requestedBaseName
     : `${requestedBaseName}.gd`;
   const tempFilePath = path.join(tempDir, tempFileName);
-  const gdlintCommands = process.platform === "win32"
-    ? ["gdlint", "gdlint.cmd", "gdlint.exe"]
-    : ["gdlint"];
-
   try {
     await fs.writeFile(tempFilePath, code, "utf8");
 
     let stdout = "";
     let stderr = "";
 
-    let lastError: (Error & {
-      code?: string | number;
-      stdout?: string;
-      stderr?: string;
-    }) | null = null;
-
-    for (const command of gdlintCommands) {
-      try {
-        const result = await execFileAsync(command, [tempFilePath], {
+    try {
+      if (process.platform === "win32") {
+        const result = await execAsync(`gdlint ${JSON.stringify(tempFilePath)}`, {
           timeout: 15000,
           maxBuffer: 256 * 1024,
           encoding: "utf8",
         });
         stdout = result.stdout;
         stderr = result.stderr;
-        lastError = null;
-        break;
-      } catch (error) {
-        const err = error as Error & {
-          code?: string | number;
-          stdout?: string;
-          stderr?: string;
-        };
-
-        if (err.code === "ENOENT") {
-          lastError = err;
-          continue;
-        }
-
-        stdout = typeof err.stdout === "string" ? err.stdout : "";
-        stderr = typeof err.stderr === "string" ? err.stderr : "";
-        lastError = err;
-        break;
+      } else {
+        const result = await execFileAsync("gdlint", [tempFilePath], {
+          timeout: 15000,
+          maxBuffer: 256 * 1024,
+          encoding: "utf8",
+        });
+        stdout = result.stdout;
+        stderr = result.stderr;
       }
-    }
+    } catch (error) {
+      const err = error as Error & {
+        code?: string | number;
+        stdout?: string;
+        stderr?: string;
+      };
 
-    if (lastError?.code === "ENOENT") {
-      return { available: false, diagnostics: [] as GdScriptLintDiagnostic[] };
-    }
+      stdout = typeof err.stdout === "string" ? err.stdout : "";
+      stderr = typeof err.stderr === "string" ? err.stderr : "";
 
-    if (lastError && !stdout && !stderr && typeof lastError.code !== "number") {
-      throw lastError;
+      const combinedOutput = `${stdout}\n${stderr}`.toLowerCase();
+      const commandMissing = err.code === "ENOENT"
+        || (process.platform === "win32" && combinedOutput.includes("is not recognized as an internal or external command"));
+
+      if (commandMissing) {
+        return { available: false, diagnostics: [] as GdScriptLintDiagnostic[] };
+      }
+
+      if (!stdout && !stderr && typeof err.code !== "number") {
+        throw error;
+      }
     }
 
     return {
