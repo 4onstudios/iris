@@ -94,6 +94,10 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
  * @returns {Object} AI SDK model instance
  */
 const getModel = (modelId: string) => {
+  const normalizedModelId = modelId.endsWith("-other")
+    ? modelId.slice(0, -"-other".length)
+    : modelId;
+
   const localBaseUrl = process.env.OLLAMA_BASE_URL || DEFAULT_LOCAL_RUNTIME_BASE_URL;
   const localApiKey = process.env.OLLAMA_API_KEY || DEFAULT_LOCAL_RUNTIME_API_KEY;
   const localOpenAICompatible = createOpenAI({
@@ -102,36 +106,36 @@ const getModel = (modelId: string) => {
   });
 
   // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)
-  if (isLocalModelId(modelId)) {
-    const cleanId = modelId.startsWith("ollama/")
-      ? modelId.slice("ollama/".length)
-      : modelId.slice("local/".length);
+  if (isLocalModelId(normalizedModelId)) {
+    const cleanId = normalizedModelId.startsWith("ollama/")
+      ? normalizedModelId.slice("ollama/".length)
+      : normalizedModelId.slice("local/".length);
     return localOpenAICompatible(cleanId);
   }
 
   // Anthropic Claude models
-  if (modelId.startsWith("claude")) {
-    return anthropic(modelId);
+  if (normalizedModelId.startsWith("claude")) {
+    return anthropic(normalizedModelId);
   }
 
   // Google Gemini models
-  if (modelId.startsWith("gemini") || modelId.startsWith("google/")) {
-    const cleanId = modelId.replace("google/", "");
+  if (normalizedModelId.startsWith("gemini") || normalizedModelId.startsWith("google/")) {
+    const cleanId = normalizedModelId.replace("google/", "");
     return google(cleanId);
   }
 
   // OpenAI models (default)
   if (
-    modelId.startsWith("gpt") ||
-    modelId.startsWith("o1") ||
-    modelId.startsWith("o3")
+    normalizedModelId.startsWith("gpt") ||
+    normalizedModelId.startsWith("o1") ||
+    normalizedModelId.startsWith("o3")
   ) {
-    return openai(modelId);
+    return openai(normalizedModelId);
   }
 
   // Default to OpenAI
-  console.warn(`Unknown model provider for '${modelId}', defaulting to OpenAI`);
-  return openai(modelId);
+  console.warn(`Unknown model provider for '${normalizedModelId}', defaulting to OpenAI`);
+  return openai(normalizedModelId);
 };
 
 type SkillEntry = { name: string; description: string; location: string };

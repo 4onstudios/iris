@@ -1,0 +1,400 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import React from "react";
+import ReactDOM from "react-dom";
+import { act } from "react-dom/test-utils";
+
+jest.mock("../src/styles/ChatBot.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/ModelSelector.css", () => ({}), { virtual: true });
+
+jest.mock("../src/auth/withAuth", () => ({
+  __esModule: true,
+  default:
+    (Component: any) =>
+    (props: any) =>
+      Component(props),
+}));
+
+jest.mock("../src/contexts/WorkspaceContext", () => ({
+  __esModule: true,
+  useWorkspace: () => ({
+    workspaceRoot: "/Users/uka.osim/iris",
+    currentFile: null,
+  }),
+}));
+
+jest.mock("../src/hooks/useSkillsPreferences", () => ({
+  __esModule: true,
+  useSkillsPreferences: () => ({
+    skills: [],
+    loading: false,
+  }),
+}));
+
+jest.mock("../src/components/WelcomeBackdrop", () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
+jest.mock("../src/containers/TextField", () => ({
+  __esModule: true,
+  default: ({ onSubmit }: { onSubmit: (value: string) => void }) => (
+    <button data-testid="send" onClick={() => onSubmit("test prompt")}>Send</button>
+  ),
+}));
+
+jest.mock("../src/containers/ChatMessage", () => ({
+  __esModule: true,
+  default: ({ children }: { children?: any }) => {
+    if (children && typeof children === "object" && children.type === "command_confirmation") {
+      return <div data-testid="confirmation-message">{children.command}</div>;
+    }
+
+    return <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>;
+  },
+}));
+
+jest.mock("../src/components/ModelSelector", () => ({
+  __esModule: true,
+  default: () => <div data-testid="model-selector">Model</div>,
+  getModelContextWindow: () => "400K",
+}));
+
+jest.mock("../src/components/icons", () => ({
+  __esModule: true,
+  Send: () => null,
+  AiAgent: () => null,
+  Close: () => null,
+  Folder: () => null,
+}));
+
+jest.mock("../src/library/iconSizes", () => ({
+  __esModule: true,
+  ICON_SIZE: {
+    compact: 16,
+    control: 16,
+  },
+}));
+
+jest.mock("../src/library/tauri", () => ({
+  __esModule: true,
+  isTauri: jest.fn(() => false),
+  dialog: {
+    open: jest.fn(async () => null),
+  },
+}));
+
+jest.mock("../src/library/tauriTools", () => ({
+  __esModule: true,
+  tauriTools: [],
+  TAURI_LOCAL_TOOLS: [],
+}));
+
+jest.mock("../src/library/tauriImport", () => ({
+  __esModule: true,
+  tauriImport: jest.fn(),
+}));
+
+jest.mock("../src/library/desktopWorkspace", () => ({
+  __esModule: true,
+  getDesktopWorkspacePath: () => null,
+}));
+
+jest.mock("../src/library/agentApi", () => ({
+  __esModule: true,
+  resolveApiUrl: (path: string) => path,
+  agentHeaders: () => ({}),
+  initDesktopConnection: jest.fn(async () => ({ success: true })),
+}));
+
+jest.mock("../src/library/eventBus", () => ({
+  __esModule: true,
+  eventBus: {
+    subscribe: jest.fn(() => jest.fn()),
+    emit: jest.fn(),
+  },
+  Events: {
+    CLEAR_ALL_DIFFS: "CLEAR_ALL_DIFFS",
+    CHANGES_ACCEPTED: "CHANGES_ACCEPTED",
+    CHANGES_REJECTED: "CHANGES_REJECTED",
+    OPEN_FILE_BY_PATH: "OPEN_FILE_BY_PATH",
+    EDITOR_SCROLL_TO_LINE: "EDITOR_SCROLL_TO_LINE",
+  },
+}));
+
+jest.mock("../src/library/localRuntime", () => ({
+  __esModule: true,
+  checkLocalRuntimeConnectionCached: jest.fn(async () => ({ ok: true })),
+  getLocalRuntimeConfigFromStorage: () => ({ baseUrl: "", apiKey: "" }),
+  isLocalModelId: () => false,
+}));
+
+jest.mock("../src/library/mcpSettings", () => ({
+  __esModule: true,
+  getEnabledMcpServersFromStorage: () => [],
+}));
+
+jest.mock("../src/library/closeDiffTabUndo", () => ({
+  __esModule: true,
+  applyUndoCloseDiffCompletion: jest.fn(),
+  createUndoCloseDiffPayload: jest.fn(),
+}));
+
+jest.mock("../src/containers/utils/pasteMarkdown", () => ({
+  __esModule: true,
+  convertClipboardPasteToMarkdown: jest.fn(),
+}));
+
+jest.mock("../src/containers/utils/chatSseStream", () => ({
+  __esModule: true,
+  consumeAgentChatSse: jest.fn(),
+}));
+
+jest.mock("../src/addons/extensions", () => ({
+  __esModule: true,
+  isExtensionTabPath: () => false,
+}));
+
+import ChatBot from "../src/containers/ChatBot";
+import { isTauri } from "../src/library/tauri";
+
+type FetchJson = {
+  ok: boolean;
+  status: number;
+  headers: { get: (name: string) => string | null };
+  json: () => Promise<any>;
+};
+
+const makeJsonResponse = (data: unknown, ok = true, status = 200): FetchJson => ({
+  ok,
+  status,
+  headers: {
+    get: (name: string) =>
+      name.toLowerCase() === "content-type" ? "application/json" : null,
+  },
+  json: async () => data,
+});
+
+const flush = async (times = 3) => {
+  for (let i = 0; i < times; i++) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+};
+
+describe("ChatBot approval modes", () => {
+  let container: HTMLDivElement;
+  let fetchMock: jest.Mock;
+  let originalScrollIntoView: typeof Element.prototype.scrollIntoView;
+
+  beforeAll(() => {
+    originalScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = jest.fn();
+  });
+
+  afterAll(() => {
+    Element.prototype.scrollIntoView = originalScrollIntoView;
+  });
+
+  beforeEach(async () => {
+    localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+
+    fetchMock = jest.fn();
+    (global as any).fetch = fetchMock;
+
+    await act(async () => {
+      ReactDOM.render(
+        <ChatBot auth={{ isAuthenticated: true }} isExpanded={true} />,
+        container,
+      );
+    });
+  });
+
+  afterEach(() => {
+    ReactDOM.unmountComponentAtNode(container);
+    container.remove();
+    (isTauri as jest.Mock).mockReturnValue(false);
+    jest.clearAllMocks();
+  });
+
+  it("shows dropdown options for approval mode", async () => {
+    const approvalsButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Default Approvals"),
+    ) as HTMLButtonElement;
+
+    expect(approvalsButton).toBeTruthy();
+
+    await act(async () => {
+      approvalsButton.click();
+    });
+
+    expect(container.textContent).toContain("Default Approvals");
+    expect(container.textContent).toContain("Bypass Approvals");
+    expect(container.textContent).toContain("Autopilot (Preview)");
+  });
+
+  it("keeps confirmation prompt flow in Default Approvals mode", async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeJsonResponse({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: [
+          {
+            confirmationId: "conf-default-1",
+            command: "echo hello",
+            action: "run",
+            target: "terminal",
+            toolName: "runTerminalCommand",
+            toolArgs: { command: "echo hello" },
+          },
+        ],
+      }),
+    );
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush();
+
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain("echo hello");
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/agent/chat");
+  });
+
+  it("auto-approves confirmations in Bypass Approvals mode", async () => {
+    const approvalsButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Default Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      approvalsButton.click();
+    });
+
+    const bypassOption = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Bypass Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      bypassOption.click();
+    });
+
+    fetchMock
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-bypass-1",
+              command: "echo bypass",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "echo bypass" },
+            },
+          ],
+        }),
+      )
+      .mockResolvedValueOnce(
+        makeJsonResponse({
+          success: true,
+          result: {
+            output: "bypassed",
+            exitCode: 0,
+          },
+        }),
+      );
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.textContent).toContain("Bypass Approvals auto-approved 1 command");
+
+    const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(calledUrls).toContain("/api/agent/chat");
+    expect(calledUrls).toContain("/api/agent/command-confirmation");
+  });
+
+  it("uses Tauri terminal execution for bypass auto-approval", async () => {
+    const executeInTerminal = jest.fn(async () => ({ success: true }));
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+      },
+    };
+
+    ReactDOM.unmountComponentAtNode(container);
+    await act(async () => {
+      ReactDOM.render(
+        <ChatBot
+          auth={{ isAuthenticated: true }}
+          isExpanded={true}
+          terminalRef={terminalRef}
+        />,
+        container,
+      );
+    });
+
+    (isTauri as jest.Mock).mockReturnValue(true);
+
+    const approvalsButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Default Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      approvalsButton.click();
+    });
+
+    const bypassOption = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Bypass Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      bypassOption.click();
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      makeJsonResponse({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: [
+          {
+            confirmationId: "conf-bypass-tauri-1",
+            command: "echo tauri bypass",
+            action: "run",
+            target: "terminal",
+            toolName: "runTerminalCommand",
+            toolArgs: { command: "echo tauri bypass" },
+          },
+        ],
+      }),
+    );
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.textContent).toContain("Bypass Approvals auto-approved 1 command");
+    expect(executeInTerminal).toHaveBeenCalledWith("echo tauri bypass");
+
+    const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(calledUrls).toContain("/api/agent/chat");
+    expect(calledUrls).not.toContain("/api/agent/command-confirmation");
+  });
+});
