@@ -195,6 +195,7 @@ const FILE_CONFIGS: Record<string, FileConfig> = {
 
   // Other languages
   py: { language: "python", icon: Code, color: "#3776ab" },
+  gd: { language: "gdscript", icon: Code, color: "#f7df1e" },
   java: { language: "java", icon: Code, color: "#ed8b00" },
   php: { language: "php", icon: Code, color: "#777bb4" },
   rb: { language: "ruby", icon: Code, color: "#cc342d" },

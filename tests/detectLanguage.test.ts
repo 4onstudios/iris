@@ -112,12 +112,16 @@ describe("detectLanguageFromFilename – standard extensions", () => {
     expect(detectLanguageFromFilename("run.sh").value).toBe("shell");
   });
 
+  it("returns gdscript language id for .gd", () => {
+    expect(detectLanguageFromFilename("player.gd").value).toBe("gdscript");
+  });
+
   it("returns markdown for .md", () => {
     expect(detectLanguageFromFilename("README.md").value).toBe("markdown");
   });
 
-  it("returns plaintext for unknown extension", () => {
-    expect(detectLanguageFromFilename("archive.xyz").value).toBe("plaintext");
+  it("returns generic code for unknown extension", () => {
+    expect(detectLanguageFromFilename("archive.xyz").value).toBe("genericcode");
   });
 
   it("returns plaintext for undefined", () => {

@@ -411,6 +411,245 @@
   z-index: 100;
 }
 
+/* Monaco overflow widgets */
+.monaco-editor .context-view,
+body > .context-view {
+  z-index: 2147483000 !important;
+}
+
+.monaco-editor .overflowingContentWidgets {
+  z-index: 2147483200 !important;
+}
+
+/* fixedOverflowWidgets:true — Monaco wraps the hover in a .monaco-editor
+   scoping div appended directly to <body>. Target both that path and the
+   in-editor path (.overflowingContentWidgets) for fallback / DiffViewer. */
+.monaco-editor.overflowingContentWidgets-root,
+.overflowingContentWidgets {
+  z-index: 2147483200 !important;
+}
+
+.monaco-editor .monaco-editor-overlaymessage {
+  z-index: 2147483400 !important;
+}
+
+.monaco-editor .monaco-resizable-hover,
+.monaco-editor .monaco-hover {
+  z-index: 2147483500 !important;
+  border-radius: 8px !important;
+}
+
+.monaco-editor .monaco-hover.hidden {
+  z-index: 2147483500 !important;
+}
+
+/* ── Monaco hover widget ─────────────────────────────────────────────────────
+   fixedOverflowWidgets:true appends .monaco-hover directly to <body>, so we
+   target the bare class (no .monaco-editor ancestor needed).
+   Map the --vscode-* vars Monaco reads internally so code blocks, links and
+   the status bar all pick up our theme colours.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* Outer shell */
+.monaco-hover,
+.monaco-resizable-hover {
+  z-index: 2147483500 !important;
+  background: var(--color-bg-secondary) !important;
+  background-color: var(--color-bg-secondary) !important;
+  color: var(--color-text-primary) !important;
+  border: 1px solid var(--color-border) !important;
+  border-radius: 8px !important;
+  box-shadow:
+    0 8px 24px color-mix(in srgb, var(--color-shadow) 60%, transparent),
+    0 2px 8px  color-mix(in srgb, var(--color-shadow) 40%, transparent),
+    0 0 0 1px  color-mix(in srgb, var(--color-border-light) 60%, transparent) !important;
+
+  /* Bridge Monaco's internal --vscode-* vars to our theme */
+  --vscode-editorHoverWidget-background:          var(--color-bg-secondary);
+  --vscode-editorHoverWidget-foreground:          var(--color-text-primary);
+  --vscode-editorHoverWidget-border:              transparent;
+  --vscode-editorHoverWidget-statusBarBackground: var(--color-bg-tertiary);
+  --vscode-textCodeBlock-background:              color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent);
+  --vscode-textLink-foreground:                   var(--color-primary);
+  --vscode-textLink-activeForeground:             var(--color-primary-hover, var(--color-primary));
+  --vscode-foreground:                            var(--color-text-primary);
+  --vscode-toolbar-hoverBackground:               var(--color-bg-hover);
+}
+
+/* Inner rows/content: transparent so outer bg shows through;
+   color:inherit keeps Monaco's own token colours intact. */
+.monaco-hover .hover-row {
+  display: flex;
+}
+
+.monaco-hover .hover-row .hover-row-contents {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.monaco-hover .hover-row.hover-row-with-copy {
+  position: relative;
+  padding-right: 24px;
+}
+
+.monaco-hover .hover-row,
+.monaco-hover .hover-row-contents,
+.monaco-hover .hover-contents,
+.monaco-hover .monaco-hover-content,
+.monaco-hover .marker.hover-contents,
+.monaco-hover .markdown-hover {
+  background: transparent !important;
+  background-color: transparent !important;
+  color: inherit !important;
+}
+
+/* Status bar row (View Problem / No quick fixes) — subtle separator */
+.monaco-hover .hover-row.status-bar {
+  background: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
+  background-color: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent) !important;
+  font-size: 11.5px !important;
+  min-width: 340px;
+}
+
+/* Status bar action links */
+.monaco-hover .hover-row.status-bar .actions .action-container a,
+.monaco-hover .hover-row.status-bar .actions .action-container a .icon.codicon {
+  color: var(--color-primary) !important;
+  opacity: 0.9;
+  transition: opacity 0.1s;
+}
+
+.monaco-hover .hover-row.status-bar .actions {
+  display: flex !important;
+  align-items: center;
+  width: 100%;
+  padding: 0 8px;
+}
+
+.monaco-hover .hover-row.status-bar .actions .action-container {
+  margin-right: 16px;
+  cursor: pointer;
+  overflow: visible;
+  text-wrap: nowrap;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.monaco-hover .hover-row.status-bar .actions .action-container a {
+  display: inline;
+  white-space: nowrap;
+}
+
+.monaco-hover .hover-row.status-bar .actions .action-container .action .icon {
+  padding-right: 4px;
+  vertical-align: middle;
+}
+
+.monaco-hover .hover-row.status-bar .actions .action-container .action .icon.codicon {
+  white-space: nowrap;
+}
+
+.monaco-hover .hover-row.status-bar .actions .action-container:hover a {
+  opacity: 1;
+}
+
+/* Inline code blocks */
+.monaco-hover code {
+  background-color: color-mix(in srgb, var(--color-bg-tertiary) 80%, transparent) !important;
+  color: var(--color-text-primary) !important;
+  border-radius: 4px !important;
+  padding: 1px 5px !important;
+}
+
+/* Verbosity-expand side border */
+.monaco-hover .hover-row .verbosity-actions {
+  border-right-color: color-mix(in srgb, var(--color-border) 50%, transparent) !important;
+}
+
+/* Copy button */
+.monaco-hover .hover-copy-button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  border-radius: 4px !important;
+}
+.monaco-hover .hover-copy-button .codicon {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+  color: var(--color-text-secondary) !important;
+}
+
+/* Remove the inner .monaco-resizable-hover > .monaco-hover double-border */
+.monaco-resizable-hover > .monaco-hover {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.monaco-editor .monaco-editor-overlaymessage .message {
+  background: var(--color-bg-secondary) !important;
+  background-color: var(--color-bg-secondary) !important;
+  color: var(--color-text-primary) !important;
+  border: 1px solid var(--color-border) !important;
+  box-shadow: 0 14px 32px var(--color-shadow), 0 0 0 1px color-mix(in srgb, var(--color-border-light) 72%, transparent) !important;
+}
+
+.monaco-editor .monaco-editor-overlaymessage .anchor.top {
+  border-bottom-color: var(--color-border) !important;
+}
+
+.monaco-editor .monaco-editor-overlaymessage .anchor.below {
+  border-top-color: var(--color-border) !important;
+}
+
+.monaco-editor .minimap,
+.monaco-editor .decorationsOverviewRuler {
+  z-index: 1 !important;
+}
+
+.monaco-editor .context-view .monaco-menu,
+.monaco-editor .context-view .suggest-widget,
+.monaco-editor .context-view .parameter-hints-widget,
+.monaco-editor .context-view .action-widget,
+body > .context-view .monaco-menu,
+body > .context-view .suggest-widget,
+body > .context-view .parameter-hints-widget,
+body > .context-view .action-widget {
+  background: var(--color-bg-secondary) !important;
+  background-color: var(--color-bg-secondary) !important;
+  border: 1px solid var(--color-border) !important;
+  box-shadow: 0 14px 32px var(--color-shadow), 0 0 0 1px color-mix(in srgb, var(--color-border-light) 72%, transparent) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.monaco-editor .context-view .monaco-list,
+.monaco-editor .context-view .monaco-list-rows,
+.monaco-editor .context-view .monaco-list-row,
+.monaco-editor .context-view .action-widget .title,
+body > .context-view .monaco-list,
+body > .context-view .monaco-list-rows,
+body > .context-view .monaco-list-row,
+body > .context-view .action-widget .title {
+  background: transparent !important;
+}
+
+.monaco-editor .context-view .monaco-list-row.focused,
+.monaco-editor .context-view .monaco-list-row.selected,
+.monaco-editor .context-view .monaco-list-row:hover,
+body > .context-view .monaco-list-row.focused,
+body > .context-view .monaco-list-row.selected,
+body > .context-view .monaco-list-row:hover {
+  background: var(--color-bg-hover) !important;
+}
+
 /* CodeMirror 6 Theme Overrides */
 .cm-editor {
   background-color: var(--color-bg-primary) !important;
