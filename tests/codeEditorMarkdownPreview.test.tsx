@@ -152,7 +152,7 @@ describe("CodeEditor markdown preview", () => {
         path: "godot/player.gd",
         name: "player.gd",
         language: { label: "GDScript", value: "gdscript", compilerId: null, mode: null },
-        expectedMonacoLanguage: "javascript",
+        expectedMonacoLanguage: "generic-code",
       },
       {
         path: "mystery/archive.xyz",
