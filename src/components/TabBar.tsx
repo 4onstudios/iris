@@ -161,14 +161,25 @@ const TabBar = ({
 
   return (
     <div className={`tab-bar-wrapper${isFocused ? " pane-focused" : ""}`}>
-      <div className={`tab-bar${showEmptyBar ? " empty" : ""}`}>
+      <div className={`tab-bar${showEmptyBar ? " empty" : ""}`} role="tablist" aria-label="Open files">
         {openTabs.map((tab) => (
           <div
             key={tab.path}
             className={`tab ${activeTab === tab.path ? "active" : ""} ${
               tab.isDiff ? "diff-tab" : ""
             }`}
+            role="tab"
+            aria-selected={activeTab === tab.path}
+            aria-label={tab.name ? `Open file ${tab.name}` : "Open file"}
+            tabIndex={0}
+            title={tab.name || tab.path}
             onClick={() => onTabClick(tab.path)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onTabClick(tab.path);
+              }
+            }}
             onContextMenu={(event) => {
               event.preventDefault();
               event.stopPropagation();
@@ -185,7 +196,7 @@ const TabBar = ({
             }}
           >
             {tab.isDiff && <span className="tab-diff-icon">⇄</span>}
-            <span className="tab-name">{tab.name}</span>
+            <span className="tab-name" title={tab.name || tab.path}>{tab.name}</span>
             {tab.isDiff && <span className="tab-badge">Changes</span>}
             {tab.isPreview && <span className="tab-badge tab-badge-preview">Preview</span>}
             <button

@@ -13,11 +13,17 @@
 
 /* Terminal Header */
 .terminal-header {
+  --terminal-tab-divider-width: 1px;
+  --terminal-tab-divider-color: color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  --terminal-tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--terminal-border, var(--color-border)) 32%);
+  --terminal-control-hover-bg: color-mix(in srgb, var(--color-accent, #0078d4) 12%, transparent);
+  --terminal-control-active-bg: color-mix(in srgb, var(--color-accent, #0078d4) 20%, transparent);
+  --terminal-control-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--terminal-border, var(--color-border)) 25%);
   display: flex;
   justify-content: space-between;
   align-items: center;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
-  border-bottom: 1px solid var(--terminal-border, var(--color-border));
+  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   height: 35px;
   flex-shrink: 0;
 }
@@ -25,21 +31,23 @@
 .terminal-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-left: 8px;
+  gap: 0;
+  padding-left: 0;
 }
 
 .terminal-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  background: transparent;
+  padding: 0 12px;
+  height: 100%;
+  background: var(--terminal-header-bg, var(--color-bg-secondary));
   border: none;
+  border-right: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   cursor: pointer;
   font-size: 12px;
   color: var(--terminal-tab-text);
-  border-radius: 4px 4px 0 0;
+  border-radius: 0;
   transition: background 0.2s ease;
 }
 
@@ -50,6 +58,7 @@
 .terminal-tab.active {
   background: var(--terminal-bg);
   color: var(--terminal-text);
+  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-accent);
 }
 
 .terminal-icon {
@@ -65,6 +74,7 @@
   display: flex;
   gap: 4px;
   padding-right: 12px;
+  border-left: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
 }
 
 .terminal-control-btn {
@@ -75,12 +85,21 @@
   padding: 4px 8px;
   font-size: 14px;
   border-radius: 4px;
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .terminal-control-btn:hover {
-  background: var(--terminal-tab-hover);
+  background: var(--terminal-control-hover-bg);
   color: var(--terminal-text);
+}
+
+.terminal-control-btn:active {
+  background: var(--terminal-control-active-bg);
+}
+
+.terminal-control-btn:focus-visible {
+  outline: 1px solid var(--terminal-control-focus);
+  outline-offset: -1px;
 }
 
 /* Terminal Content */

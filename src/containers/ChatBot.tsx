@@ -1196,9 +1196,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const response = { status: _agentRes.status, data: responseData as AnyRecord };
 
         if (!_agentRes.ok) {
+          const errorText =
+            response.data?.error ||
+            response.data?.message ||
+            response.data?.details ||
+            "";
           const isQuotaError =
-            _agentRes.status === 429 &&
-            response.data?.errorCode === "insufficient_quota";
+            (_agentRes.status === 429 &&
+              response.data?.errorCode === "insufficient_quota") ||
+            /insufficient_quota|exceeded your current quota|quota/i.test(
+              String(errorText),
+            );
 
           if (_agentRes.status === 413) {
             return {
@@ -1210,7 +1218,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return {
             success: false,
             error: isQuotaError
-              ? "API quota exceeded. Please check your plan and billing details."
+              ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
               : response.data?.error || `HTTP error ${_agentRes.status}`,
           };
         }
@@ -2515,7 +2523,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         if (result.success) {
-          let responseText = result.response;
+          let responseText =
+            typeof result.response === "string" ? result.response : "";
+
+          if (responseText.trim().length === 0) {
+            const quotaLikeError =
+              typeof result.error === "string" &&
+              /insufficient_quota|exceeded your current quota|quota/i.test(
+                result.error,
+              );
+
+            responseText = quotaLikeError
+              ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
+              : "⚠️ I couldn't render a response from the agent stream. Please try again.";
+          }
 
           // Don't show tool execution details - keep it clean and human-friendly
           // The AI response already incorporates the tool results naturally
@@ -2566,7 +2587,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         } else {
           console.error("💥 Unexpected error:", error);
 
-          const errorMessage = `Error: ${err.message || "Failed to generate response"}`;
+          const rawErrorMessage = String(
+            err?.message || (error as AnyRecord)?.error?.message || "",
+          );
+          const isQuotaError = /insufficient_quota|exceeded your current quota|quota/i.test(
+            rawErrorMessage,
+          );
+          const errorMessage = isQuotaError
+            ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
+            : `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),
