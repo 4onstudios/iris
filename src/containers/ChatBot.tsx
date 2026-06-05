@@ -334,6 +334,92 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   return rawResult;
 };
 
+const TERMINAL_REF_TIMEOUT = 2000;
+const TERMINAL_READY_TIMEOUT = 5000;
+
+type CommandExecutionResult = {
+  result: AnyRecord;
+};
+
+const executeCommandConfirmation = async ({
+  confirmation,
+  terminalRef,
+  onOpenTerminal,
+  abortSignal,
+}: {
+  confirmation: AnyRecord;
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+  abortSignal?: AbortSignal;
+}): Promise<CommandExecutionResult> => {
+  const isTauriMode = isTauri();
+
+  if (isTauriMode) {
+    if (!terminalRef?.current && onOpenTerminal) {
+      onOpenTerminal();
+
+      const refAvailable = await waitForCondition(
+        () => !!terminalRef?.current,
+        TERMINAL_REF_TIMEOUT,
+      );
+
+      if (!refAvailable) {
+        throw new Error("Terminal ref not available after timeout");
+      }
+    }
+
+    if (!terminalRef?.current) {
+      throw new Error("Terminal ref not available");
+    }
+
+    if (!terminalRef.current?.isTerminalReady()) {
+      const terminalReady = await waitForCondition(
+        () => terminalRef.current?.isTerminalReady(),
+        TERMINAL_READY_TIMEOUT,
+      );
+
+      if (!terminalReady) {
+        throw new Error("Terminal not ready after timeout");
+      }
+    }
+
+    const terminalExecutionResult =
+      await terminalRef.current?.executeInTerminal(confirmation.command);
+
+    if (!terminalExecutionResult?.success) {
+      throw new Error(
+        terminalExecutionResult?.error || "Failed to execute in terminal",
+      );
+    }
+
+    return {
+      result: {
+        output: "Command sent to terminal",
+      },
+    };
+  }
+
+  const _execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...agentHeaders() },
+    body: JSON.stringify({
+      confirmationId: confirmation.confirmationId,
+      approved: true,
+      toolArgs: confirmation.toolArgs,
+    }),
+    signal: abortSignal,
+  });
+
+  if (!_execRes.ok) {
+    throw new Error(`HTTP error ${_execRes.status}`);
+  }
+
+  const execResponse = await _execRes.json();
+  return {
+    result: execResponse.result,
+  };
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
@@ -1168,35 +1254,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
             for (const confirmation of confirmations) {
               try {
-                const execRes = await fetch(
-                  resolveApiUrl("/api/agent/command-confirmation"),
-                  {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", ...agentHeaders() },
-                    body: JSON.stringify({
-                      confirmationId: confirmation.confirmationId,
-                      approved: true,
-                      toolArgs: confirmation.toolArgs,
-                    }),
-                    signal: abortSignal,
-                  },
-                );
-
-                if (!execRes.ok) {
-                  failedApprovals++;
-                  autoExecutedToolResults.push({
-                    tool: confirmation.toolName,
-                    name: confirmation.toolName,
-                    args: confirmation.toolArgs,
-                    result: {
-                      success: false,
-                      error: `HTTP error ${execRes.status}`,
-                    },
-                  });
-                  continue;
-                }
-
-                const execData = await execRes.json();
+                const execData = await executeCommandConfirmation({
+                  confirmation,
+                  terminalRef,
+                  onOpenTerminal,
+                  abortSignal,
+                });
                 autoExecutedToolResults.push({
                   tool: confirmation.toolName,
                   name: confirmation.toolName,
@@ -1263,100 +1326,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
                   );
 
-                  // Check if we're in Tauri mode
-                  const isTauriMode = isTauri();
-
-                  // Terminal readiness timeout constants
-                  const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
-                  const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
                   try {
+                    const isTauriMode = isTauri();
+                    const execData = await executeCommandConfirmation({
+                      confirmation,
+                      terminalRef,
+                      onOpenTerminal,
+                    });
+
                     if (isTauriMode) {
-                      // First, check if terminal ref exists. If not, open terminal first
-                      if (!terminalRef?.current && onOpenTerminal) {
-                        onOpenTerminal();
-
-                        // Wait for terminal ref to become available
-                        const refAvailable = await waitForCondition(
-                          () => !!terminalRef?.current,
-                          TERMINAL_REF_TIMEOUT,
-                        );
-
-                        if (!refAvailable) {
-                          throw new Error(
-                            "Terminal ref not available after timeout",
-                          );
-                        }
-                      }
-
-                      // Now check if we have the ref
-                      if (terminalRef?.current) {
-                        // Wait for terminal to be ready if not already
-                        if (!terminalRef.current?.isTerminalReady()) {
-                          const terminalReady = await waitForCondition(
-                            () => terminalRef.current?.isTerminalReady(),
-                            TERMINAL_READY_TIMEOUT,
-                          );
-
-                          if (!terminalReady) {
-                            throw new Error("Terminal not ready after timeout");
-                          }
-                        }
-
-                        // Execute in terminal panel (Tauri mode)
-                        const result =
-                          await terminalRef.current?.executeInTerminal(
-                            confirmation.command,
-                          );
-
-                        if (result.success) {
-                          setMessages((prev: ChatMessagePayload[]) => [
-                            ...prev,
-                            {
-                              id: `result-${Date.now()}`,
-                              sender: "assistant",
-                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                              isComplete: true,
-                              toolResults: [
-                                {
-                                  name: confirmation.toolName,
-                                  args: confirmation.toolArgs,
-                                  result: {
-                                    output: "Command sent to terminal",
-                                  },
-                                },
-                              ],
-                            },
-                          ]);
-                        } else {
-                          throw new Error(
-                            result.error || "Failed to execute in terminal",
-                          );
-                        }
-                      } else {
-                        throw new Error("Terminal ref not available");
-                      }
-                    } else {
-                      // Not in Tauri mode - use backend
-                      const _execRes = await fetch(
-                        resolveApiUrl("/api/agent/command-confirmation"),
+                      setMessages((prev: ChatMessagePayload[]) => [
+                        ...prev,
                         {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json", ...agentHeaders() },
-                          body: JSON.stringify({
-                            confirmationId: confirmation.confirmationId,
-                            approved: true,
-                            toolArgs: confirmation.toolArgs,
-                          }),
+                          id: `result-${Date.now()}`,
+                          sender: "assistant",
+                          message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                          isComplete: true,
+                          toolResults: [
+                            {
+                              name: confirmation.toolName,
+                              args: confirmation.toolArgs,
+                              result: execData.result,
+                            },
+                          ],
                         },
-                      );
-                      if (!_execRes.ok) throw new Error(`HTTP error ${_execRes.status}`);
-                      const execResponse = { data: await _execRes.json() };
-
-                      // Add result to chat
+                      ]);
+                    } else {
                       const output =
-                        execResponse.data.result?.output ||
-                        "Command executed successfully";
-                      const exitCode = execResponse.data.result?.exitCode;
+                        execData.result?.output || "Command executed successfully";
+                      const exitCode = execData.result?.exitCode;
 
                       setMessages((prev: ChatMessagePayload[]) => [
                         ...prev,
@@ -1375,7 +1373,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                             {
                               name: confirmation.toolName,
                               args: confirmation.toolArgs,
-                              result: execResponse.data.result,
+                              result: execData.result,
                             },
                           ],
                         },
@@ -3721,7 +3719,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             </div>
           )}
         />
-        <div className="chatbot-footer-context-status" aria-live="polite">
+        <div className="chatbot-footer-context-status">
           <div className="chatbot-context-meta-left">
             <span className="chatbot-context-meta-item">Local</span>
             <span className="chatbot-context-meta-separator">|</span>
@@ -3795,7 +3793,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               )}
             </div>
           </div>
-          <div className="chatbot-context-meta-right">
+          <div
+            className="chatbot-context-meta-right"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
               className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}`}
