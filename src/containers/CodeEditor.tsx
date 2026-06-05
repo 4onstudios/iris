@@ -384,7 +384,7 @@ export const getMonacoOverflowWidgetOptions = (): {
 
 const mapLanguageToMonaco = (value?: string | null): string => {
   const map: Record<string, string> = {
-    python: "python", javascript: "javascript", gdscript: "javascript", genericcode: "generic-code", typescript: "typescript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
+    python: "python", javascript: "javascript", gdscript: "generic-code", genericcode: "generic-code", typescript: "typescript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
   };
   if (!value) return "plaintext";
   return map[value] || "plaintext";
@@ -408,6 +408,7 @@ const DECLARATION_DECORATION_LANGUAGES = new Set<string>([
 const MAX_DECORATION_LINE_COUNT = 2000;
 const MAX_DECORATION_TEXT_LENGTH = 200000;
 const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
+const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
 
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
@@ -1282,6 +1283,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       monacoNs.editor.setModelMarkers(model, GDSCRIPT_MARKER_OWNER, []);
       return;
     }
+
+    // GDScript files use custom server-side linting. Ensure JS/TS diagnostics
+    // don't leak into this model when language mappings change.
+    SCRIPT_DIAGNOSTIC_MARKER_OWNERS.forEach((owner) => {
+      monacoNs.editor.setModelMarkers(model, owner, []);
+    });
 
     const codeText = Array.isArray(code) ? code.join("\n") : code || "";
     const controller = new AbortController();
