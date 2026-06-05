@@ -135,6 +135,9 @@ const runGdScriptLint = async (filePath: string | undefined, code: string) => {
     ? requestedBaseName
     : `${requestedBaseName}.gd`;
   const tempFilePath = path.join(tempDir, tempFileName);
+  const gdlintCommands = process.platform === "win32"
+    ? ["gdlint", "gdlint.cmd", "gdlint.exe"]
+    : ["gdlint"];
 
   try {
     await fs.writeFile(tempFilePath, code, "utf8");
@@ -142,31 +145,48 @@ const runGdScriptLint = async (filePath: string | undefined, code: string) => {
     let stdout = "";
     let stderr = "";
 
-    try {
-      const result = await execFileAsync("gdlint", [tempFilePath], {
-        timeout: 15000,
-        maxBuffer: 256 * 1024,
-        encoding: "utf8",
-      });
-      stdout = result.stdout;
-      stderr = result.stderr;
-    } catch (error) {
-      const err = error as Error & {
-        code?: string | number;
-        stdout?: string;
-        stderr?: string;
-      };
+    let lastError: (Error & {
+      code?: string | number;
+      stdout?: string;
+      stderr?: string;
+    }) | null = null;
 
-      if (err.code === "ENOENT") {
-        return { available: false, diagnostics: [] as GdScriptLintDiagnostic[] };
+    for (const command of gdlintCommands) {
+      try {
+        const result = await execFileAsync(command, [tempFilePath], {
+          timeout: 15000,
+          maxBuffer: 256 * 1024,
+          encoding: "utf8",
+        });
+        stdout = result.stdout;
+        stderr = result.stderr;
+        lastError = null;
+        break;
+      } catch (error) {
+        const err = error as Error & {
+          code?: string | number;
+          stdout?: string;
+          stderr?: string;
+        };
+
+        if (err.code === "ENOENT") {
+          lastError = err;
+          continue;
+        }
+
+        stdout = typeof err.stdout === "string" ? err.stdout : "";
+        stderr = typeof err.stderr === "string" ? err.stderr : "";
+        lastError = err;
+        break;
       }
+    }
 
-      stdout = typeof err.stdout === "string" ? err.stdout : "";
-      stderr = typeof err.stderr === "string" ? err.stderr : "";
+    if (lastError?.code === "ENOENT") {
+      return { available: false, diagnostics: [] as GdScriptLintDiagnostic[] };
+    }
 
-      if (!stdout && !stderr && typeof err.code !== "number") {
-        throw error;
-      }
+    if (lastError && !stdout && !stderr && typeof lastError.code !== "number") {
+      throw lastError;
     }
 
     return {
