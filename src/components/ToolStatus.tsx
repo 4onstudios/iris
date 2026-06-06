@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CheckMark, CircleOutline } from "./icons";
+import { CheckMark, CircleOutline, Warning } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/ToolStatus.css";
 
@@ -7,7 +7,20 @@ import "../styles/ToolStatus.css";
  * VS Code-style tool execution status indicator
  * Shows "✓ Reading file.js", "✓ Edited file.js", etc.
  */
-const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
+const ToolStatus = ({ toolName, args, isExecuting = true, result, status }) => {
+  const normalizedStatus =
+    typeof status === "string" ? status.toLowerCase() : null;
+  const hasErrorResult =
+    result?.success === false ||
+    result?.is_error === true ||
+    Boolean(result?.error);
+  const isFailed = normalizedStatus === "failed" || hasErrorResult;
+  const visualState = isFailed
+    ? "failed"
+    : isExecuting
+      ? "executing"
+      : "completed";
+
   const getStatusMessage = () => {
     const fileName = args?.filePath || args?.path || args?.dirPath || "";
     const baseName = fileName.split("/").pop();
@@ -83,21 +96,23 @@ const ToolStatus = ({ toolName, args, isExecuting = true, result }) => {
     }
   };
 
-  const status = getStatusMessage();
+  const statusMessage = getStatusMessage();
 
   return (
-    <div className={`tool-status ${isExecuting ? "executing" : "completed"}`}>
+    <div className={`tool-status ${visualState}`}>
       <span className="tool-checkmark">
-        {isExecuting ? (
+        {isFailed ? (
+          <Warning width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+        ) : isExecuting ? (
           <CircleOutline width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
         ) : (
           <CheckMark width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
         )}
       </span>
       <span className="tool-description">
-        {status.action}{" "}
-        {status.file && <span className="tool-file-name">{status.file}</span>}
-        {status.detail && <span className="tool-detail">{status.detail}</span>}
+        {statusMessage.action}{" "}
+        {statusMessage.file && <span className="tool-file-name">{statusMessage.file}</span>}
+        {statusMessage.detail && <span className="tool-detail">{statusMessage.detail}</span>}
       </span>
     </div>
   );
@@ -137,6 +152,7 @@ export const ToolStatusGroup = ({ tools }) => {
               args={tool.args}
               isExecuting={tool.isExecuting}
               result={tool.result}
+              status={tool.status}
             />
           ))}
         </div>
