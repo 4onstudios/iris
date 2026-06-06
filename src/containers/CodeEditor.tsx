@@ -677,6 +677,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
   const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
 
+  const activeMonacoTheme = useMemo(
+    () => getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode),
+    [editorThemeId, appThemeMode],
+  );
+
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const editorContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1170,9 +1175,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (!monaco) return;
 
     defineMonacoThemes(monaco);
-
-    monaco.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
-  }, [appThemeMode, monaco]);
+    monaco.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme, monaco]);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -1186,8 +1190,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [appThemeMode]);
 
   useEffect(() => {
-    monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode));
-  }, [appThemeMode, editorThemeId]);
+    monacoRef.current?.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme]);
+
+  const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {
+    defineMonacoThemes(monacoNs);
+    monacoNs.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, (payload) => {
@@ -1406,7 +1415,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       model.updateOptions({ tabSize, insertSpaces });
     }
 
-    monacoNs.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
+    monacoNs.editor.setTheme(activeMonacoTheme);
 
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyY, () => resolveNearestDiffRef.current("accept"));
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyN, () => resolveNearestDiffRef.current("reject"));
@@ -1722,7 +1731,17 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               </div>
             ) : (
               <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-                <MonacoEditor key={currentFile?.path || "editor"} path={currentFile?.path || "untitled://editor"} language={mapLanguageToMonaco(language.value)} value={markdownContent} onMount={handleEditorMount} options={editorOptions} />
+                <MonacoEditor
+                  path={currentFile?.path || "untitled://editor"}
+                  language={mapLanguageToMonaco(language.value)}
+                  theme={activeMonacoTheme}
+                  beforeMount={handleEditorBeforeMount}
+                  value={markdownContent}
+                  onMount={handleEditorMount}
+                  options={editorOptions}
+                  keepCurrentModel={true}
+                  loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                />
                 <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
               </div>
             )}

@@ -122,7 +122,7 @@ describe("CodeEditor markdown preview", () => {
     jest.clearAllMocks();
   });
 
-  it("remounts Monaco when switching across code file types", async () => {
+  it("reuses Monaco when switching across code file types", async () => {
     const cases = [
       {
         path: "src/app.ts",
@@ -195,7 +195,7 @@ describe("CodeEditor markdown preview", () => {
       mountIds.push(monacoNode?.getAttribute("data-mount-id") || "");
     }
 
-    expect(new Set(mountIds).size).toBe(cases.length);
+    expect(new Set(mountIds).size).toBe(1);
   });
 
   it("uses the correct viewer for non-code file types without mounting Monaco", async () => {

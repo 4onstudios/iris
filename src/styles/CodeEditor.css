@@ -78,6 +78,23 @@
   height: 100% !important;
 }
 
+.monaco-editor-host {
+  background-color: var(--color-bg-primary);
+}
+
+.monaco-editor-host .monaco-editor,
+.monaco-editor-host .monaco-editor-background,
+.monaco-editor-host .margin,
+.monaco-editor-host .overflow-guard {
+  background-color: var(--color-bg-primary) !important;
+}
+
+.monaco-loading-fallback {
+  width: 100%;
+  height: 100%;
+  background: var(--color-bg-primary);
+}
+
 .monaco-inline-overlay {
   position: absolute;
   inset: 0;
