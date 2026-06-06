@@ -317,6 +317,62 @@
   background: var(--terminal-bg);
 }
 
+/* Highlight terminal-detected file links (OSC8/xterm links) similar to VS Code. */
+.terminal-xterm .xterm .xterm-link {
+  color: var(--color-git-deleted, #f85149) !important;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.terminal-xterm .xterm .xterm-link:hover {
+  color: color-mix(in srgb, var(--color-git-deleted, #f85149) 82%, white 18%) !important;
+}
+
+/* xterm desktop often marks links/spans with xterm-cursor-pointer. */
+.terminal-xterm .xterm .xterm-cursor-pointer {
+  color: var(--color-git-deleted, #f85149) !important;
+  cursor: pointer;
+}
+
+.terminal-xterm .xterm .xterm-cursor-pointer:hover,
+.terminal-xterm .xterm.xterm-cursor-pointer .xterm-cursor-pointer {
+  color: color-mix(in srgb, var(--color-git-deleted, #f85149) 82%, white 18%) !important;
+}
+
+/* Some xterm builds render OSC8 links as plain <a> tags without .xterm-link. */
+.terminal-xterm .xterm a,
+.terminal-xterm .xterm a:link,
+.terminal-xterm .xterm a:visited,
+.terminal-xterm .xterm a:focus-visible {
+  color: var(--color-git-deleted, #f85149) !important;
+  outline: none !important;
+}
+
+.terminal-xterm .xterm a:hover {
+  color: color-mix(in srgb, var(--color-git-deleted, #f85149) 82%, white 18%) !important;
+}
+
+/* Prevent xterm dotted/dashed underline variants only. */
+.terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-4,
+.terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-5,
+.terminal-xterm .xterm .xterm-link.xterm-underline-4,
+.terminal-xterm .xterm .xterm-link.xterm-underline-5,
+.terminal-xterm .xterm .xterm-underline-4,
+.terminal-xterm .xterm .xterm-underline-5 {
+  text-decoration: underline !important;
+  text-decoration-style: solid !important;
+}
+
+.terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-4:hover,
+.terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-5:hover,
+.terminal-xterm .xterm.xterm-cursor-pointer .xterm-cursor-pointer.xterm-underline-4,
+.terminal-xterm .xterm.xterm-cursor-pointer .xterm-cursor-pointer.xterm-underline-5,
+.terminal-xterm .xterm .xterm-link.xterm-underline-4:hover,
+.terminal-xterm .xterm .xterm-link.xterm-underline-5:hover {
+  text-decoration: underline !important;
+  text-decoration-style: solid !important;
+}
+
 .terminal-cursor {
   display: inline-block;
   width: 8px;
