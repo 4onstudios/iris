@@ -860,61 +860,64 @@ const TerminalPanel = forwardRef(
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
 
-    // Register link provider for file paths (VS Code approach)
-    term.registerLinkProvider({
-      provideLinks: (lineNumber: number, callback: (links: any[]) => void) => {
-        const line = term.buffer.active.getLine(lineNumber - 1);
-        if (!line) {
-          callback([]);
-          return;
-        }
+    // Register link provider for file paths (VS Code approach).
+    // Some test/runtime environments mock xterm without registerLinkProvider.
+    if (typeof (term as any).registerLinkProvider === "function") {
+      (term as any).registerLinkProvider({
+        provideLinks: (lineNumber: number, callback: (links: any[]) => void) => {
+          const line = term.buffer.active.getLine(lineNumber - 1);
+          if (!line) {
+            callback([]);
+            return;
+          }
 
-        const lineText = line.translateToString(true);
-        const links: any[] = [];
+          const lineText = line.translateToString(true);
+          const links: any[] = [];
 
-        // Match file paths with optional line:column
-        const filePathRegex = /((?:^|\s)(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])?[^\s:]+\.[a-zA-Z0-9]+)(?::(\d+)(?::(\d+))?)?/g;
-        let match;
+          // Match file paths with optional line:column
+          const filePathRegex = /((?:^|\s)(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])?[^\s:]+\.[A-Za-z0-9]+)(?::(\d+)(?::(\d+))?)?/g;
+          let match;
 
-        while ((match = filePathRegex.exec(lineText)) !== null) {
-          const matchedText = match[0];
-          const fullPath = match[1].trim();
-          const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
-          const colNum = match[3] ? parseInt(match[3], 10) : undefined;
+          while ((match = filePathRegex.exec(lineText)) !== null) {
+            const matchedText = match[0];
+            const fullPath = match[1].trim();
+            const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
+            const colNum = match[3] ? parseInt(match[3], 10) : undefined;
 
-          const leadingWhitespace = matchedText.length - matchedText.trimStart().length;
-          const startIndex = match.index + leadingWhitespace;
-          const linkText = matchedText.trim();
-          // xterm link ranges are 1-based for both x and y positions.
-          const startX = startIndex + 1;
-          const endX = startX + linkText.length;
-          
-          links.push({
-            range: {
-              start: { x: startX, y: lineNumber },
-              end: { x: endX, y: lineNumber }
-            },
-            text: fullPath,
-            activate: () => {
-              const absolutePath = toAbsolutePath(workingDirRef.current, fullPath);
-              eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: absolutePath });
-              
-              if (lineNum && lineNum > 0) {
-                window.setTimeout(() => {
-                  eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, {
-                    filePath: absolutePath,
-                    line: lineNum,
-                    column: colNum,
-                  });
-                }, 50);
+            const leadingWhitespace = matchedText.length - matchedText.trimStart().length;
+            const startIndex = match.index + leadingWhitespace;
+            const linkText = matchedText.trim();
+            // xterm link ranges are 1-based for both x and y positions.
+            const startX = startIndex + 1;
+            const endX = startX + linkText.length;
+
+            links.push({
+              range: {
+                start: { x: startX, y: lineNumber },
+                end: { x: endX, y: lineNumber }
+              },
+              text: fullPath,
+              activate: () => {
+                const absolutePath = toAbsolutePath(workingDirRef.current, fullPath);
+                eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: absolutePath });
+
+                if (lineNum && lineNum > 0) {
+                  window.setTimeout(() => {
+                    eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, {
+                      filePath: absolutePath,
+                      line: lineNum,
+                      column: colNum,
+                    });
+                  }, 50);
+                }
               }
-            }
-          });
-        }
+            });
+          }
 
-        callback(links);
-      }
-    });
+          callback(links);
+        }
+      });
+    }
 
     fitAddonRef.current = fitAddon;
     xtermRef.current = term;
@@ -1425,7 +1428,7 @@ const TerminalPanel = forwardRef(
         try {
           await invoke("write_to_terminal", {
             terminalId: session.terminalId,
-            data: "clear\n",
+            data: "\u0015\fpwd\n",
           });
           return;
         } catch (error) {

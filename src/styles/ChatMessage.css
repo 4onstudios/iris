@@ -76,12 +76,12 @@
 
 .aiResponse .messageContent {
     color: var(--color-text-primary);
-    transition: opacity 0.2s ease, transform 0.2s ease;
-    will-change: opacity, transform;
+    transition: none;
+    will-change: auto;
 }
 
 .messageContent.chunk-ease-in {
-    animation: chat-chunk-ease-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: none;
 }
 
 @keyframes chat-chunk-ease-in {
@@ -141,7 +141,7 @@
 
 .assistant-thoughts-item {
     margin: 0;
-    animation: chat-thought-ease-in 240ms ease-out;
+    animation: none;
 }
 
 @keyframes chat-thought-ease-in {
@@ -158,8 +158,9 @@
 /* Streaming cursor effect */
 .messageContent.streaming::after {
     content: '▋';
-    animation: blink-cursor 1s step-end infinite;
+    animation: none;
     margin-left: 2px;
+    opacity: 0.8;
 }
 
 @keyframes blink-cursor {
@@ -226,8 +227,8 @@
 .thinking-dots .dot {
     font-size: var(--app-chat-terminal-font-size);
     color: var(--color-text-secondary);
-    animation: dot-blink 1.4s ease-in-out infinite;
-    opacity: 0;
+    animation: none;
+    opacity: 0.85;
 }
 
 .thinking-dots .dot:nth-child(1) {
