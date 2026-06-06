@@ -8,7 +8,16 @@ import ModelSelector, { getModelContextWindow } from "../components/ModelSelecto
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Close, Folder } from "../components/icons";
+import {
+  Send,
+  AiAgent,
+  Close,
+  Folder,
+  PlusCircle,
+  TrashBin,
+  Refresh,
+  ChevronRight,
+} from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -16,16 +25,34 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
+import {
+  clearDesktopWorkspacePath,
+  clearWindowState,
+  getDesktopWorkspacePath,
+} from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import { clearPersistedData } from "../library/fileSystemDB";
 import {
+  clearLocalChatSessionStorage,
+  createChatSessionStore,
+  createHttpChatSessionRemoteAdapter,
+  type ChatSessionSummary,
+  type StoredChatMessage,
+} from "../library/chatSessionStore";
+import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
+import { APP_ZOOM_STORAGE_KEYS } from "../library/appZoom";
+import {
+  API_KEYS_STORAGE_KEY,
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
-import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
+import {
+  MCP_SERVERS_STORAGE_KEY,
+  getEnabledMcpServersFromStorage,
+} from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -426,29 +453,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   // Context store instance (persists across renders and accumulates knowledge)
   const contextStoreRef = useRef<ContextStore | null>(null);
+  const chatSessionStoreRef = useRef<ReturnType<typeof createChatSessionStore> | null>(
+    null,
+  );
 
-  const [messages, setMessages] = useState<ChatMessagePayload[]>(() => {
-    // Load conversation history from localStorage on mount (like VS Code)
-    if (typeof window !== "undefined") {
-      try {
-        const savedMessages = localStorage.getItem("iris_conversation_history");
-        if (savedMessages) {
-          const parsed = JSON.parse(savedMessages);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            console.log(
-              "📂 Restored conversation history:",
-              parsed.length,
-              "messages",
-            );
-            return parsed;
-          }
-        }
-      } catch (error) {
-        console.error("Failed to load conversation history:", error);
-      }
-    }
-    return [];
-  });
+  const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
+    null,
+  );
+  const [chatSessionSummaries, setChatSessionSummaries] = useState<
+    ChatSessionSummary[]
+  >([]);
+  const [selectedChatSessionId, setSelectedChatSessionId] = useState<string | null>(
+    null,
+  );
+  const [isChatSessionReady, setIsChatSessionReady] = useState(false);
 
   const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
@@ -457,6 +476,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
   >("Default Approvals");
   const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
@@ -467,6 +487,45 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+
+    const remoteAdapter = createHttpChatSessionRemoteAdapter({
+      resolveSessionUrl: (sessionId) =>
+        resolveApiUrl(`/api/agent/chat-sessions/${encodeURIComponent(sessionId)}`),
+      getHeaders: () => agentHeaders(),
+    });
+
+    const store = createChatSessionStore({ remoteAdapter });
+    chatSessionStoreRef.current = store;
+
+    const bootstrapSessions = async () => {
+      try {
+        const boot = await store.bootstrap();
+        if (disposed) {
+          return;
+        }
+
+        setActiveChatSessionId(boot.activeSessionId);
+        setSelectedChatSessionId(boot.activeSessionId);
+        setChatSessionSummaries(boot.sessions);
+        setMessages(boot.messages as ChatMessagePayload[]);
+      } catch (error) {
+        console.error("Failed to bootstrap chat sessions:", error);
+      } finally {
+        if (!disposed) {
+          setIsChatSessionReady(true);
+        }
+      }
+    };
+
+    void bootstrapSessions();
+
+    return () => {
+      disposed = true;
+    };
+  }, []);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -584,34 +643,36 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   // Save conversation history to localStorage whenever messages change (like VS Code)
   useEffect(() => {
-    if (messages.length > 0) {
-      try {
-        // Only save non-loading messages to avoid saving incomplete states
-        // CRITICAL: Remove toolResults to prevent diff tabs from reappearing on reload
-        const messagesToSave = messages
-          .filter((m) => {
-            // Filter out loading messages
-            if (m.isLoading) return false;
-
-            // Filter out temporary messages (tool execution indicators, results)
-            if (m.isTemporary) return false;
-
-            return true;
-          })
-            .map((m) => {
-              const rest = { ...m } as AnyRecord;
-              delete rest.toolResults;
-              return rest; // Save everything except toolResults
-          });
-        localStorage.setItem(
-          "iris_conversation_history",
-          JSON.stringify(messagesToSave),
-        );
-      } catch (error) {
-        console.error("Failed to save conversation history:", error);
-      }
+    if (!isChatSessionReady || !activeChatSessionId || !chatSessionStoreRef.current) {
+      return;
     }
-  }, [messages]);
+
+    try {
+      // Persist only stable message state; tool execution results are transient.
+      const messagesToSave = messages
+        .filter((m) => {
+          if (m.isLoading) return false;
+          if (m.isTemporary) return false;
+          return true;
+        })
+        .map((m) => {
+          const rest = { ...m } as AnyRecord;
+          delete rest.toolResults;
+          return rest;
+        });
+
+      void chatSessionStoreRef.current
+        .persistSession(activeChatSessionId, messagesToSave as StoredChatMessage[])
+        .then((result) => {
+          setChatSessionSummaries(result.sessions);
+        })
+        .catch((error) => {
+          console.error("Failed to persist chat session:", error);
+        });
+    } catch (error) {
+      console.error("Failed to save conversation history:", error);
+    }
+  }, [messages, activeChatSessionId, isChatSessionReady]);
 
   // Initialize context store on mount
   useEffect(() => {
@@ -2634,27 +2695,178 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
+  const handleOpenChatSession = useCallback(async (sessionId: string) => {
+    const store = chatSessionStoreRef.current;
+    if (!store || !sessionId) {
+      return;
+    }
+
+    try {
+      const result = await store.openSession(sessionId, { preferRemote: true });
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages(result.messages as ChatMessagePayload[]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to open chat session:", error);
+    }
+  }, []);
+
+  const handleCreateChatSession = useCallback(async () => {
+    const store = chatSessionStoreRef.current;
+    if (!store) {
+      return;
+    }
+
+    try {
+      const result = await store.createSession();
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages([]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to create chat session:", error);
+    }
+  }, []);
+
+  const handleDeleteChatSession = useCallback(async () => {
+    const store = chatSessionStoreRef.current;
+    const targetSessionId = selectedChatSessionId || activeChatSessionId;
+    if (!store || !targetSessionId) {
+      return;
+    }
+
+    const selectedSession = chatSessionSummaries.find(
+      (session) => session.id === targetSessionId,
+    );
+    const title = selectedSession?.title || "this chat session";
+    const confirmed = await dialog.confirm(
+      `Delete ${title}? This action cannot be undone.`,
+      { title: "Confirm Delete Session" },
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const result = await store.deleteSession(targetSessionId);
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages(result.messages as ChatMessagePayload[]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to delete chat session:", error);
+    }
+  }, [activeChatSessionId, selectedChatSessionId, chatSessionSummaries]);
+
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
     onSendMessage(lastQuery, true);
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
   const onClearChat = useCallback(async () => {
-    setMessages([]);
-    localStorage.removeItem("iris_conversation_history");
-    console.log("🗑️ Conversation history cleared");
-
-    // Also clear the context store
-    if (contextStoreRef.current) {
-      contextStoreRef.current.clear();
-      localStorage.removeItem("iris_context_store");
-      console.log("📦 Context store cleared");
+    if (activeChatSessionId && chatSessionStoreRef.current) {
+      try {
+        const result = await chatSessionStoreRef.current.persistSession(
+          activeChatSessionId,
+          [],
+        );
+        setChatSessionSummaries(result.sessions);
+      } catch (error) {
+        console.error("Failed to clear active chat session:", error);
+      }
     }
+
+    setMessages([]);
+    console.log("🗑️ Active conversation cleared");
 
     // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
     eventBus.emit(Events.CLEAR_ALL_DIFFS);
     console.log("🗑️ All diff tabs cleared (VS Code style)");
-  }, []);
+  }, [activeChatSessionId]);
+
+  const onClearAll = useCallback(async () => {
+    if (isClearingAll) {
+      return;
+    }
+
+    const confirmed = await dialog.confirm(
+      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
+      { title: "Confirm Clear Data" },
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsClearingAll(true);
+
+    try {
+      const appKeys: string[] = [
+        API_KEYS_STORAGE_KEY,
+        "settings.localRuntimeLastTestedAt",
+        "settings.autoSave",
+        "settings.autoSaveDelay",
+        "settings.agentMaxSteps",
+        EDITOR_THEME_STORAGE_KEY,
+        APP_ZOOM_STORAGE_KEYS.ui,
+        APP_ZOOM_STORAGE_KEYS.uiLegacy,
+        APP_ZOOM_STORAGE_KEYS.editor,
+        APP_ZOOM_STORAGE_KEYS.editorLegacy,
+        APP_ZOOM_STORAGE_KEYS.legacy,
+        SKILLS_STORAGE_KEY,
+        MCP_SERVERS_STORAGE_KEY,
+        "iris_conversation_history",
+        "iris_context_store",
+        "tauriDirectoryPath",
+      ];
+
+      for (const key of appKeys) {
+        localStorage.removeItem(key);
+      }
+
+      clearLocalChatSessionStorage();
+
+      if (contextStoreRef.current) {
+        contextStoreRef.current.clear();
+      }
+
+      setFilesInContext([]);
+      setCurrentFileChanges([]);
+      setMessages([]);
+      setChatSessionSummaries([]);
+      setActiveChatSessionId(null);
+      setSelectedChatSessionId(null);
+
+      await clearPersistedData();
+
+      clearDesktopWorkspacePath();
+      clearWindowState();
+
+      eventBus.emit(Events.CLEAR_ALL_TABS);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      console.log("🧹 All local app data cleared");
+
+      window.location.reload();
+    } catch (error) {
+      console.error("❌ Failed to clear all app data:", error);
+    } finally {
+      setIsClearingAll(false);
+    }
+  }, [isClearingAll]);
 
   const onContinueAction = useCallback(
     (action, data) => {
@@ -3343,29 +3555,60 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const getSendButtonModifier = (generating: boolean, ready: boolean) =>
     generating ? "generating" : ready ? "ready" : "disabled";
 
+  const selectedSessionSummary = chatSessionSummaries.find(
+    (session) => session.id === (selectedChatSessionId || activeChatSessionId),
+  );
+  const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
+
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
-        <AiAgent
-          className="chatbot-ai-icon"
-          width={ICON_SIZE.header}
-          height={ICON_SIZE.header}
-        />
-        <div className="chatbot-header-text">
-          <div>
-            <h3>Agent Chat</h3>
-            <p>Focused edits and codebase work from the chat pane.</p>
-          </div>
+        <div className="chatbot-header-top">
+          <span className="chatbot-header-channel">CHAT</span>
           <div className="chatbot-header-actions">
-            {messages.length > 0 && (
+            <button
+              className="chatbot-new-session-button"
+              onClick={() => {
+                void handleCreateChatSession();
+              }}
+              title="Start a new chat session"
+              aria-label="Start a new chat session"
+            >
+              <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            <button
+              className="chatbot-delete-session-button"
+              onClick={() => {
+                void handleDeleteChatSession();
+              }}
+              title="Delete selected chat session"
+              aria-label="Delete selected chat session"
+              disabled={!selectedChatSessionId && !activeChatSessionId}
+            >
+              <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            <button
+              className="clear-all-button"
+              onClick={onClearAll}
+              title="Clear all local app data"
+              aria-label="Clear all local app data"
+              disabled={isClearingAll}
+            >
+              <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            {activeChatSessionId && (
               <button
                 className="clear-chat-button"
-                onClick={onClearChat}
-                title="Clear conversation history"
+                onClick={() => {
+                  void onClearChat();
+                }}
+                title="Clear current session conversation"
+                aria-label="Clear current session conversation"
               >
-                Clear
+                <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
               </button>
             )}
+            {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
             {onHide && (
               <button
                 className="chatbot-hide-button"
@@ -3376,6 +3619,55 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
               </button>
             )}
+          </div>
+        </div>
+        <div className="chatbot-session-row">
+          <button
+            className="chatbot-open-session-button"
+            onClick={() => {
+              const targetSessionId = selectedChatSessionId || activeChatSessionId;
+              if (targetSessionId) {
+                void handleOpenChatSession(targetSessionId);
+              }
+            }}
+            title="Open selected chat session"
+            aria-label="Open selected chat session"
+            disabled={
+              !selectedChatSessionId || selectedChatSessionId === activeChatSessionId
+            }
+          >
+            <ChevronRight
+              width={ICON_SIZE.compact}
+              height={ICON_SIZE.compact}
+              className="chatbot-open-session-icon"
+            />
+          </button>
+
+          <h3 className="chatbot-session-title" title={selectedSessionTitle}>
+            {selectedSessionTitle.toUpperCase()}
+          </h3>
+
+          <div className="chatbot-session-picker" title="Select a chat session">
+            <select
+              className="chatbot-session-picker-select"
+              value={selectedChatSessionId || activeChatSessionId || ""}
+              onChange={(event) => {
+                setSelectedChatSessionId(event.target.value);
+              }}
+              aria-label="Select a chat session"
+              disabled={chatSessionSummaries.length === 0}
+            >
+              {chatSessionSummaries.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.title}
+                </option>
+              ))}
+            </select>
+            <ChevronRight
+              width={ICON_SIZE.compact}
+              height={ICON_SIZE.compact}
+              className="chatbot-session-picker-icon"
+            />
           </div>
         </div>
       </div>

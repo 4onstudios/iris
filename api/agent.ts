@@ -1,5 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
+import os from "os";
 import { createCodingAgent, buildSkillsBlock, getSkillsList } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
@@ -137,6 +138,14 @@ type McpDiscoverySummary = {
   error?: string;
 };
 
+type RemoteChatSessionBody = {
+  id?: string;
+  title?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  messages?: Record<string, unknown>[];
+};
+
 // Cache environment snapshots per workspace to avoid regenerating
 const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmentSnapshot>>>();
 
@@ -168,6 +177,13 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
+const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
+
+const isSafeSessionId = (sessionId: string) =>
+  /^[A-Za-z0-9._:-]+$/.test(sessionId);
+
+const getRemoteChatSessionPath = (sessionId: string) =>
+  path.join(REMOTE_CHAT_SESSIONS_DIR, `${sessionId}.json`);
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -1351,6 +1367,105 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   }
   res.json({ success: true, keys: status });
 });
+
+router.get(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    const sessionPath = getRemoteChatSessionPath(sessionId);
+
+    try {
+      const raw = await fs.readFile(sessionPath, "utf8");
+      const parsed = JSON.parse(raw) as RemoteChatSessionBody;
+
+      if (!Array.isArray(parsed?.messages)) {
+        return res.status(404).json({ success: false, error: "Session not found" });
+      }
+
+      return res.json({
+        id: sessionId,
+        title: typeof parsed.title === "string" ? parsed.title : undefined,
+        createdAt:
+          typeof parsed.createdAt === "number" ? parsed.createdAt : undefined,
+        updatedAt:
+          typeof parsed.updatedAt === "number" ? parsed.updatedAt : undefined,
+        messages: parsed.messages,
+      });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === "ENOENT") {
+        return res.status(404).json({ success: false, error: "Session not found" });
+      }
+
+      return res.status(500).json({ success: false, error: "Failed to read session" });
+    }
+  },
+);
+
+router.put(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }, {}, RemoteChatSessionBody>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    if (!Array.isArray(req.body?.messages)) {
+      return res.status(400).json({ success: false, error: "messages must be an array" });
+    }
+
+    const timestamp = Date.now();
+    const payload: RemoteChatSessionBody = {
+      id: sessionId,
+      title: typeof req.body.title === "string" ? req.body.title : "New Chat",
+      createdAt: typeof req.body.createdAt === "number" ? req.body.createdAt : timestamp,
+      updatedAt: typeof req.body.updatedAt === "number" ? req.body.updatedAt : timestamp,
+      messages: req.body.messages,
+    };
+
+    try {
+      await fs.mkdir(REMOTE_CHAT_SESSIONS_DIR, { recursive: true });
+      await fs.writeFile(
+        getRemoteChatSessionPath(sessionId),
+        JSON.stringify(payload, null, 2),
+        "utf8",
+      );
+
+      return res.json({ success: true, syncedAt: timestamp });
+    } catch {
+      return res.status(500).json({ success: false, error: "Failed to store session" });
+    }
+  },
+);
+
+router.delete(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    try {
+      await fs.unlink(getRemoteChatSessionPath(sessionId));
+      return res.json({ success: true });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === "ENOENT") {
+        return res.json({ success: true });
+      }
+
+      return res.status(500).json({ success: false, error: "Failed to delete session" });
+    }
+  },
+);
 
 router.post("/mcp/inspect", requireDesktopAuth, async (req: Request, res: Response) => {
   const serverList = sanitizeMcpServers([req.body?.server], 1);

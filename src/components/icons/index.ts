@@ -37,3 +37,6 @@ export { default as DollarSign } from "./DollarSign";
 export { default as Gear } from "./Gear";
 export { default as Monitor } from "./Monitor";
 export { default as Key } from "./Key";
+export { default as PlusCircle } from "./PlusCircle";
+export { default as TrashBin } from "./TrashBin";
+export { default as Logout } from "./Logout";

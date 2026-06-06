@@ -1204,6 +1204,44 @@ const App = (props: any) => {
     return () => unsubscribe();
   }, []);
 
+  /* Listen for clear all tabs event from settings/chat clear-all actions */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_TABS, () => {
+      console.log("📢 Received CLEAR_ALL_TABS event - closing all open tabs");
+
+      clearOpenTabsState(isTauri() ? getWindowId() : undefined);
+      cleanupBlobUrlsForTabs(openTabsRef.current, "clear all app data");
+      cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "clear all app data");
+
+      setOpenTabs([]);
+      setActiveTab(null);
+      setCurrentFile(null);
+      setFileContents({});
+      setFileHandles({});
+      setOriginalContents({});
+
+      setRightPaneTabs([]);
+      setRightPaneActiveTab(null);
+      setRightPaneCurrentFile(null);
+      setRightPaneState({
+        language: DEFAULT_LANGUAGE,
+        code: [""],
+        diffs: [],
+      });
+
+      setDiffTabs({});
+      setDiffStatus({});
+      setDiffRevealState({});
+      setActiveDiffHunkIds({});
+      setCurrentDiffData(null);
+      globalOpenedDiffs.clear();
+
+      console.log("✅ Cleared all tab state");
+    });
+
+    return () => unsubscribe();
+  }, []);
+
   /* File system watcher - poll for external file changes */
   useEffect(() => {
     if (!isTauri()) {

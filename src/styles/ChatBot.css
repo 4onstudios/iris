@@ -34,90 +34,247 @@
 /* AI Assistant Header */
 .chatbot-header {
     display: flex;
-    align-items: center;
-    padding: 12px 20px 10px;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 12px 7px;
     margin-bottom: 0;
-    gap: 12px;
     border-bottom: var(--chat-divider-width) solid var(--chat-divider-color);
 }
 
-.chatbot-ai-icon {
-    width: 28px;
-    height: 28px;
-    color: var(--color-text-secondary);
-    flex-shrink: 0;
-    opacity: 0.8;
+.chatbot-header-top {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
-.chatbot-header-text {
-    display: flex;
-    flex-direction: row;
-    align-items: flex-start;
-    flex: 1;
-    gap: 12px;
+.chatbot-header-channel {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+    padding-bottom: 4px;
+    border-bottom: 1.5px solid color-mix(in srgb, var(--color-accent, #0078d4) 86%, var(--color-border) 14%);
 }
 
 .chatbot-header-actions {
     margin-left: auto;
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 5px;
+    padding: 2px;
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--color-overlay-subtle) 46%, transparent);
 }
 
-.chatbot-header-text h3 {
+.chatbot-header-separator {
+    width: 1px;
+    height: 16px;
+    background: color-mix(in srgb, var(--color-border) 72%, transparent);
+    margin-left: 3px;
+    margin-right: 1px;
+}
+
+.chatbot-session-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 30px;
+}
+
+.chatbot-session-title {
     margin: 0;
-    font-size: 15px;
-    font-weight: 600;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--color-text-primary);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+}
+
+.chatbot-new-session-button,
+.chatbot-open-session-button,
+.chatbot-delete-session-button,
+.clear-all-button,
+.clear-chat-button {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--color-border-light) 82%, transparent);
+    background: color-mix(in srgb, var(--color-overlay-subtle) 82%, transparent);
+    color: var(--color-text-secondary);
+    cursor: pointer;
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--color-shadow) 28%, transparent);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
+}
+
+.chatbot-new-session-button svg,
+.chatbot-open-session-button svg,
+.chatbot-delete-session-button svg,
+.clear-all-button svg,
+.clear-chat-button svg {
+    opacity: 0.94;
+    transition: opacity 0.12s ease;
+}
+
+.chatbot-session-picker {
+    position: relative;
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid color-mix(in srgb, var(--color-border-light) 82%, transparent);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--color-overlay-subtle) 82%, transparent);
+    color: var(--color-text-secondary);
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--color-shadow) 28%, transparent);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
+}
+
+.chatbot-session-picker-select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    appearance: none;
+    cursor: pointer;
+    z-index: 2;
+}
+
+.chatbot-session-picker-icon {
+    pointer-events: none;
+    transform: rotate(90deg);
+    opacity: 0.94;
+}
+
+.chatbot-open-session-icon {
+    transform: rotate(180deg);
+}
+
+.chatbot-new-session-button:disabled,
+.chatbot-open-session-button:disabled,
+.chatbot-delete-session-button:disabled,
+.clear-all-button:disabled,
+.clear-chat-button:disabled,
+.chatbot-session-picker-select:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.chatbot-delete-session-button {
+    color: color-mix(in srgb, var(--color-danger, #e5484d) 82%, var(--color-text-primary) 18%);
+}
+
+.chatbot-new-session-button:active,
+.chatbot-open-session-button:active,
+.chatbot-delete-session-button:active,
+.clear-all-button:active,
+.clear-chat-button:active,
+.chatbot-hide-button:active,
+.chatbot-session-picker:active {
+    transform: translateY(1px);
+    box-shadow: none;
+}
+
+.chatbot-new-session-button:hover,
+.chatbot-open-session-button:hover,
+.chatbot-delete-session-button:hover {
+    background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-overlay-subtle) 12%);
+    color: var(--color-text-primary);
+    border-color: var(--color-border);
+}
+
+.chatbot-new-session-button:hover svg,
+.chatbot-open-session-button:hover svg,
+.chatbot-delete-session-button:hover svg,
+.clear-chat-button:hover svg,
+.clear-all-button:hover svg,
+.chatbot-hide-button:hover svg {
+    opacity: 1;
 }
 
 .clear-chat-button {
-    background: var(--color-overlay-subtle);
-    border: 1px solid var(--color-border-light);
-    color: var(--color-text-secondary);
-    padding: 4px 12px;
-    border-radius: 4px;
-    font-size: 12px;
-    cursor: pointer;
-    transition: all 0.2s ease;
+    color: color-mix(in srgb, var(--color-accent, #0078d4) 80%, var(--color-text-primary) 20%);
+}
+
+.clear-all-button {
+    color: color-mix(in srgb, var(--color-warning, #f59e0b) 88%, var(--color-text-primary) 12%);
 }
 
 .clear-chat-button:focus-visible,
+.clear-all-button:focus-visible,
+.chatbot-new-session-button:focus-visible,
+.chatbot-open-session-button:focus-visible,
+.chatbot-delete-session-button:focus-visible,
+.chatbot-session-picker-select:focus-visible,
 .chatbot-hide-button:focus-visible {
     outline: var(--chat-divider-width) solid var(--chat-divider-focus);
     outline-offset: -1px;
 }
 
 .clear-chat-button:hover {
-    background: var(--color-bg-secondary);
+    background: color-mix(in srgb, var(--color-accent, #0078d4) 14%, var(--color-bg-secondary) 86%);
     color: var(--color-text-primary);
-    border-color: var(--color-text-secondary);
+    border-color: var(--color-border);
+}
+
+.clear-all-button:hover {
+    background: color-mix(in srgb, var(--color-warning, #f59e0b) 16%, var(--color-bg-secondary) 84%);
+    color: var(--color-text-primary);
+    border-color: color-mix(in srgb, var(--color-warning, #f59e0b) 52%, var(--color-border) 48%);
+}
+
+.chatbot-delete-session-button:hover {
+    border-color: color-mix(in srgb, var(--color-danger, #e5484d) 48%, var(--color-border) 52%);
 }
 
 .chatbot-hide-button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     border-radius: 4px;
-    border: 1px solid var(--color-border-light);
-    background: transparent;
+    border: 1px solid color-mix(in srgb, var(--color-border-light) 82%, transparent);
+    background: color-mix(in srgb, var(--color-overlay-subtle) 82%, transparent);
     color: var(--color-text-secondary);
     cursor: pointer;
-    transition: background-color 0.15s ease, color 0.15s ease;
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--color-shadow) 28%, transparent);
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
 }
 
 .chatbot-hide-button:hover {
-    background: var(--color-bg-secondary);
+    background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-overlay-subtle) 12%);
     color: var(--color-text-primary);
+    border-color: var(--color-border);
 }
 
-.chatbot-header-text p {
-    margin: 4px 0 0;
-    font-size: 12px;
-    color: var(--color-text-secondary);
-    font-family: var(--app-ui-font-family);
+.chatbot-session-picker:hover,
+.chatbot-session-picker:focus-within {
+    background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-overlay-subtle) 12%);
+    color: var(--color-text-primary);
+    border-color: var(--color-border);
+}
+
+.chatbot-new-session-button:disabled,
+.chatbot-open-session-button:disabled,
+.chatbot-delete-session-button:disabled,
+.clear-all-button:disabled,
+.clear-chat-button:disabled,
+.chatbot-hide-button:disabled,
+.chatbot-session-picker-select:disabled {
+    transform: none;
+    box-shadow: none;
 }
 
 /* Sticky Footer Container */
