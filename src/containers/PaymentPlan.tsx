@@ -1,7 +1,5 @@
 import React, { Component } from "react";
-
 import Button from "../components/Button";
-
 import "../styles/PaymentPlan.css";
 
 type PaymentPlanProps = {
@@ -17,62 +15,62 @@ type PaymentPlanProps = {
 export default class PaymentPlan extends Component<PaymentPlanProps> {
   constructor(props: PaymentPlanProps) {
     super(props);
-
     this.renderFeatures = this.renderFeatures.bind(this);
   }
 
   renderFeatures() {
-    const { isSelected, features } = this.props;
+    const { features } = this.props;
 
-    return features.map((feature, index) => {
-      return (
-        <div key={index} className="planFeature">
-          <img
-            src={
-              isSelected
-                ? "./images/checkmark_primary.png"
-                : "./images/checkmark_secondary.png"
-            }
-          />
-          <span>{feature}</span>
-        </div>
-      );
-    });
+    return features.map((feature, index) => (
+      <div key={index} className="planFeature">
+        <span className="planFeatureCheck">✓</span>
+        <span>{feature}</span>
+      </div>
+    ));
   }
 
   render() {
-    const {
-      label,
-      price,
-      isSelected,
-      onClick,
-      planKey,
-      notActive, // TEMP
-    } = this.props;
+    const { label, price, isSelected, onClick, planKey, notActive } = this.props;
+
+    const buttonLabel =
+      isSelected && planKey !== "free_tier" && !notActive
+        ? "Unsubscribe"
+        : planKey === "free_tier"
+          ? "Get started"
+          : "Start free trial";
 
     return (
-      <div
-        key={planKey}
-        className={`paymentPlan ${isSelected ? "isSelected" : ""}`}
-      >
-        <span
-          className={`planLabel ${isSelected ? "isSelected" : ""}`}
-        >{`${label} PLAN`}</span>
-        <span className="planPrice">{`$${price}/month`}</span>
+      <div className={`paymentPlan${isSelected ? " isSelected" : ""}`}>
+        {isSelected && (
+          <div className="planBadge">MOST POPULAR</div>
+        )}
+
+        <span className="planLabel">{label}</span>
+
+        <div className="planPriceRow">
+          <span className="planPrice">${price}</span>
+          <span className="planPricePer">/mo</span>
+        </div>
+
+        <p className="planDesc">
+          {planKey === "free_tier" && "For solo developers exploring AIRIS."}
+          {planKey === "unlimited" && "For developers who ship daily."}
+          {planKey === "power" && "For teams who need it all."}
+        </p>
+
+        <div className="planDivider" />
+
+        <div className={`planFeatures${isSelected ? " isSelected" : ""}`}>
+          {this.renderFeatures()}
+        </div>
+
         <Button
           className={isSelected ? "selectPlanPrimary" : "selectPlan"}
           isPrimary={isSelected}
           onClick={onClick}
         >
-          {isSelected && planKey !== "free_tier" && !notActive
-            ? "Unsubscribe"
-            : planKey === "free_tier"
-            ? "Try it"
-            : "Get Started"}
+          {buttonLabel}
         </Button>
-        <div className={`planFeatures ${isSelected ? "isSelected" : ""}`}>
-          {this.renderFeatures()}
-        </div>
       </div>
     );
   }

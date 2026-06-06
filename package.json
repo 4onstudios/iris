@@ -62,7 +62,7 @@
     "desktop:prepare-distribution": "bash scripts/prepare-desktop-distribution.sh",
     "desktop:package-dmg": "bash scripts/package-distribution-dmg.sh",
     "bundle:server": "node scripts/bundle-server.mjs",
-    "setup:sidecar": "bash scripts/setup-sidecar.sh",
+    "setup:sidecar": "node scripts/setup-sidecar.mjs",
     "desktop:setup": "npm run bundle:server && npm run setup:sidecar",
     "tauri": "tauri",
     "tauri:dev": "npm run desktop:setup && tauri dev",
