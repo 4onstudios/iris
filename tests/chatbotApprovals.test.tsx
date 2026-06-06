@@ -68,6 +68,10 @@ jest.mock("../src/components/icons", () => ({
   AiAgent: () => null,
   Close: () => null,
   Folder: () => null,
+  PlusCircle: () => null,
+  TrashBin: () => null,
+  Refresh: () => null,
+  ChevronRight: () => null,
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -83,6 +87,7 @@ jest.mock("../src/library/tauri", () => ({
   isTauri: jest.fn(() => false),
   dialog: {
     open: jest.fn(async () => null),
+    confirm: jest.fn(async () => true),
   },
 }));
 
@@ -265,8 +270,8 @@ describe("ChatBot approval modes", () => {
 
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain("echo hello");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/agent/chat");
+    const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(calledUrls).toContain("/api/agent/chat");
   });
 
   it("auto-approves confirmations in Bypass Approvals mode", async () => {

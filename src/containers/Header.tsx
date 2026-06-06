@@ -11,6 +11,7 @@ import {
   Terminal,
   Settings,
   Search,
+  Logout,
 } from "../components/icons";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -321,9 +322,14 @@ const Header = ({
         )}
         <div className="ctaButtons">
           {isAuthenticated ? (
-            <Button isPrimary onClick={onLogout}>
-              Logout
-            </Button>
+            <button
+              className="logout-icon-btn"
+              onClick={onLogout}
+              title="Logout"
+              aria-label="Logout"
+            >
+              <Logout width={ICON_SIZE.section} height={ICON_SIZE.section} />
+            </button>
           ) : (
             <>
               <Button id="signUpButton" isPrimary onClick={onLogin}>
@@ -338,9 +344,14 @@ const Header = ({
       </div>
       <div className="compactButtons">
         {isAuthenticated ? (
-          <Button isPrimary onClick={onLogout}>
-            Logout
-          </Button>
+          <button
+            className="logout-icon-btn"
+            onClick={onLogout}
+            title="Logout"
+            aria-label="Logout"
+          >
+            <Logout width={ICON_SIZE.section} height={ICON_SIZE.section} />
+          </button>
         ) : (
           <Button isPrimary={false} onClick={onLogin}>
             Log in

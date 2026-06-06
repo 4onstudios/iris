@@ -158,6 +158,7 @@ export const Events = {
   OPEN_DIFF_TAB: "ui:diff:open",
   CLOSE_DIFF_TAB: "ui:diff:close",
   CLEAR_ALL_DIFFS: "ui:diff:clear_all",
+  CLEAR_ALL_TABS: "ui:tabs:clear_all",
   CHANGES_ACCEPTED: "ui:changes:accepted",
   CHANGES_UNDONE: "ui:changes:undone",
   REQUEST_FILE_CONTENTS: "ui:request_file_contents",
