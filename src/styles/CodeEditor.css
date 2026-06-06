@@ -49,16 +49,16 @@
 
 .cm6-editor::before {
   width: 1px;
-  background: color-mix(in srgb, var(--color-border-light) 88%, transparent);
-  opacity: 0.9;
+  background: color-mix(in srgb, var(--color-border) 64%, transparent);
+  opacity: 0.65;
 }
 
 .cm6-editor::after {
-  width: 24px;
+  width: 16px;
   background: linear-gradient(
     to left,
-    color-mix(in srgb, var(--color-shadow) 28%, transparent) 0%,
-    color-mix(in srgb, var(--color-shadow) 14%, transparent) 38%,
+    color-mix(in srgb, var(--color-border) 18%, transparent) 0%,
+    color-mix(in srgb, var(--color-border) 10%, transparent) 42%,
     transparent 100%
   );
 }
@@ -221,7 +221,7 @@
 #codeMirrorContainer,
 #rateLimitedCodeMirrorContainer {
   flex: 1;
-  overflow: auto;
+  overflow: hidden;
   position: relative;
   background-color: var(--color-bg-primary);
   padding-bottom: 30px;
