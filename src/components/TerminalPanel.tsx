@@ -19,6 +19,7 @@ import { fileSystem, isTauri } from "../library/tauri";
 import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
+import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
@@ -169,6 +170,25 @@ const isTerminalInitTimeoutError = (error: unknown) => {
   return message.includes("Terminal initialization timed out");
 };
 
+// Helper to convert relative paths to absolute
+const toAbsolutePath = (cwd: string | null, filePath: string): string => {
+  const normalized = filePath.trim();
+  if (!normalized) return normalized;
+
+  if (
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:[\\/]/.test(normalized) ||
+    normalized.startsWith("\\\\")
+  ) {
+    return normalized;
+  }
+
+  if (!cwd) return normalized;
+  const separator = cwd.includes("\\") ? "\\" : "/";
+  const base = cwd.endsWith("/") || cwd.endsWith("\\") ? cwd.slice(0, -1) : cwd;
+  return `${base}${separator}${normalized}`;
+};
+
 const TerminalPanel = forwardRef(
   (
     { isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }: any,
@@ -252,6 +272,8 @@ const TerminalPanel = forwardRef(
       },
     ]);
   }, []);
+
+
 
   const validateAndSetPath = useCallback(
     async (path: string, requestId?: number) => {
@@ -833,10 +855,66 @@ const TerminalPanel = forwardRef(
 
     // Add addons
     const fitAddon = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
+    const webLinksAddon = new WebLinksAddon(); // For HTTP/HTTPS links
 
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
+
+    // Register link provider for file paths (VS Code approach)
+    term.registerLinkProvider({
+      provideLinks: (lineNumber: number, callback: (links: any[]) => void) => {
+        const line = term.buffer.active.getLine(lineNumber - 1);
+        if (!line) {
+          callback([]);
+          return;
+        }
+
+        const lineText = line.translateToString(true);
+        const links: any[] = [];
+
+        // Match file paths with optional line:column
+        const filePathRegex = /((?:^|\s)(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])?[^\s:]+\.[a-zA-Z0-9]+)(?::(\d+)(?::(\d+))?)?/g;
+        let match;
+
+        while ((match = filePathRegex.exec(lineText)) !== null) {
+          const matchedText = match[0];
+          const fullPath = match[1].trim();
+          const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
+          const colNum = match[3] ? parseInt(match[3], 10) : undefined;
+
+          const leadingWhitespace = matchedText.length - matchedText.trimStart().length;
+          const startIndex = match.index + leadingWhitespace;
+          const linkText = matchedText.trim();
+          // xterm link ranges are 1-based for both x and y positions.
+          const startX = startIndex + 1;
+          const endX = startX + linkText.length;
+          
+          links.push({
+            range: {
+              start: { x: startX, y: lineNumber },
+              end: { x: endX, y: lineNumber }
+            },
+            text: fullPath,
+            activate: () => {
+              const absolutePath = toAbsolutePath(workingDirRef.current, fullPath);
+              eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: absolutePath });
+              
+              if (lineNum && lineNum > 0) {
+                window.setTimeout(() => {
+                  eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, {
+                    filePath: absolutePath,
+                    line: lineNum,
+                    column: colNum,
+                  });
+                }, 50);
+              }
+            }
+          });
+        }
+
+        callback(links);
+      }
+    });
 
     fitAddonRef.current = fitAddon;
     xtermRef.current = term;
@@ -1056,7 +1134,14 @@ const TerminalPanel = forwardRef(
       }
     };
     // Note: addOutput and initializeTerminal are memoized with useCallback and stable
-  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal, safeFit]);
+  }, [
+    isOpen,
+    useRealTerminal,
+    workingDir,
+    addOutput,
+    initializeTerminal,
+    safeFit,
+  ]);
 
   // Update working dir when workspace changes
   useEffect(() => {
@@ -1331,15 +1416,20 @@ const TerminalPanel = forwardRef(
       const sessionKey = workingDirRef.current || workingDir || "default";
       const session = terminalSessions.get(sessionKey);
 
+      // Clear xterm viewport + scrollback immediately for responsive UX.
+      if (xtermRef.current) {
+        xtermRef.current.write("\u001b[3J\u001b[H\u001b[2J");
+      }
+
       if (session?.terminalId) {
         try {
           await invoke("write_to_terminal", {
             terminalId: session.terminalId,
-            data: "\u0015\fpwd\n",
+            data: "clear\n",
           });
           return;
         } catch (error) {
-          console.warn("Failed to refresh terminal prompt and path:", error);
+          console.warn("Failed to clear backend terminal:", error);
         }
       }
 
