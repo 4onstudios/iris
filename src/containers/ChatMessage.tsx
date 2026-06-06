@@ -39,6 +39,7 @@ type ToolArgs = {
 
 type ToolResultValue = {
   success?: boolean;
+  status?: string;
   diff?: string;
   oldContent?: string;
   newContent?: string;
@@ -72,6 +73,7 @@ type WrappedToolResult = {
 type ToolResultItem = {
   name?: string;
   tool?: string;
+  status?: string;
   args?: ToolArgs;
   result?: ToolResultValue | WrappedToolResult | null;
 };
@@ -942,12 +944,32 @@ const ChatMessage = ({
     if (toolsToShow.length === 0) return null;
 
     // Show executing tools with status indicators
-    const executingTools = toolsToShow.map((toolResult) => ({
-      name: toolResult.name || toolResult.tool,
-      args: toolResult.args,
-      isExecuting: !toolResult.result || isLoading,
-      result: toolResult.result,
-    }));
+    const executingTools = toolsToShow.map((toolResult) => {
+      const resultStatus = getToolResultValue(toolResult.result)?.status;
+      const normalizedStatus =
+        typeof toolResult.status === "string"
+          ? toolResult.status.toLowerCase()
+          : typeof resultStatus === "string"
+            ? resultStatus.toLowerCase()
+            : null;
+      const statusImpliesExecuting =
+        normalizedStatus === "pending" ||
+        normalizedStatus === "in_progress" ||
+        normalizedStatus === "running" ||
+        normalizedStatus === "queued";
+
+      return {
+        name: toolResult.name || toolResult.tool,
+        status: normalizedStatus || undefined,
+        args: toolResult.args,
+        isExecuting:
+          normalizedStatus !== null
+            ? statusImpliesExecuting ||
+              (isLoading && normalizedStatus !== "failed")
+            : !toolResult.result || isLoading,
+        result: toolResult.result,
+      };
+    });
 
     return <ToolStatusGroup tools={executingTools} />;
   };

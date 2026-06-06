@@ -24,7 +24,7 @@ export const codeEditClaude = async (
   input: string,
   instruction: string,
   dev = false,
-  model = "claude-3-5-sonnet-20241022"
+  model = "claude-sonnet-4-6"
 ): Promise<ProviderResponse> => {
   const endpoint = dev
     ? "http://localhost:8003/v1/messages"

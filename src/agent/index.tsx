@@ -1,6 +1,6 @@
 import { Agent } from "@mastra/core/agent";
 import { openai, createOpenAI } from "@ai-sdk/openai";
-import { anthropic } from "@ai-sdk/anthropic";
+import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import fs from "fs/promises";
 import path from "path";
@@ -94,9 +94,60 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
  * @returns {Object} AI SDK model instance
  */
 const getModel = (modelId: string) => {
+    const anthropicBetaEnv =
+      process.env.ANTHROPIC_BETA || process.env.ANTHROPIC_BETAS || "";
+    const anthropicBetaHeader = anthropicBetaEnv
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .join(",");
+
+    const anthropicProvider = anthropicBetaHeader
+      ? createAnthropic({
+          headers: {
+            "anthropic-beta": anthropicBetaHeader,
+          },
+        })
+      : null;
+
   const normalizedModelId = modelId.endsWith("-other")
     ? modelId.slice(0, -"-other".length)
     : modelId;
+
+  const normalizeAnthropicModelId = (id: string): string => {
+    const aliasMap: Record<string, string> = {
+      "claude-haiku-4.5": "claude-haiku-4-5",
+      "claude-haiku-4.5-other": "claude-haiku-4-5",
+      "claude-haiku-4-5-20251001": "claude-haiku-4-5",
+      "claude-sonnet-4": "claude-sonnet-4-6",
+      "claude-sonnet-4.5": "claude-sonnet-4-6",
+      "claude-sonnet-4.6": "claude-sonnet-4-6",
+      "claude-sonnet-4.5-other": "claude-sonnet-4-6",
+      "claude-sonnet-4.6-other": "claude-sonnet-4-6",
+      "claude-opus-4": "claude-opus-4-8",
+      "claude-opus-4.1": "claude-opus-4-8",
+      "claude-opus-4.5": "claude-opus-4-8",
+      "claude-opus-4.6": "claude-opus-4-8",
+      "claude-opus-4.7": "claude-opus-4-8",
+      "claude-opus-4.8": "claude-opus-4-8",
+      "claude-3-5-haiku-latest": "claude-haiku-4-5",
+      "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
+      "claude-3-opus-latest": "claude-opus-4-8",
+      "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+      "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
+      "claude-3-opus-20240229": "claude-opus-4-8",
+    };
+
+    if (aliasMap[id]) {
+      return aliasMap[id];
+    }
+
+    if (/^claude-haiku-/i.test(id)) return "claude-haiku-4-5";
+    if (/^claude-sonnet-/i.test(id)) return "claude-sonnet-4-6";
+    if (/^claude-opus-/i.test(id)) return "claude-opus-4-8";
+
+    return id;
+  };
 
   const localBaseUrl = process.env.OLLAMA_BASE_URL || DEFAULT_LOCAL_RUNTIME_BASE_URL;
   const localApiKey = process.env.OLLAMA_API_KEY || DEFAULT_LOCAL_RUNTIME_API_KEY;
@@ -115,7 +166,21 @@ const getModel = (modelId: string) => {
 
   // Anthropic Claude models
   if (normalizedModelId.startsWith("claude")) {
-    return anthropic(normalizedModelId);
+    const anthropicModelId = normalizeAnthropicModelId(normalizedModelId);
+    if (anthropicModelId !== normalizedModelId) {
+      console.warn(
+        `[agent] mapped Anthropic model alias '${normalizedModelId}' -> '${anthropicModelId}'`,
+      );
+    }
+
+    if (anthropicBetaHeader) {
+      console.warn(
+        `[agent] using anthropic-beta header: ${anthropicBetaHeader}`,
+      );
+      return anthropicProvider!(anthropicModelId);
+    }
+
+    return anthropic(anthropicModelId);
   }
 
   // Google Gemini models

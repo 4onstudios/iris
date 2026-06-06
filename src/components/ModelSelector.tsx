@@ -18,6 +18,29 @@ type ModelSelectorProps = {
   className?: string;
 };
 
+const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
+  "claude-haiku-4.5": "claude-haiku-4-5",
+  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
+  "claude-sonnet-4": "claude-sonnet-4-6",
+  "claude-sonnet-4.5": "claude-sonnet-4-6",
+  "claude-sonnet-4.6": "claude-sonnet-4-6",
+  "claude-opus-4": "claude-opus-4-8",
+  "claude-opus-4.1": "claude-opus-4-8",
+  "claude-opus-4.5": "claude-opus-4-8",
+  "claude-opus-4.6": "claude-opus-4-8",
+  "claude-opus-4.7": "claude-opus-4-8",
+  "claude-opus-4.8": "claude-opus-4-8",
+  "claude-3-5-haiku-latest": "claude-haiku-4-5",
+  "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
+  "claude-3-opus-latest": "claude-opus-4-8",
+  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+  "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
+  "claude-3-opus-20240229": "claude-opus-4-8",
+};
+
+const resolveModelId = (modelId: string): string =>
+  LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
+
 const AVAILABLE_MODELS: ModelOption[] = [
   // Other Models (non-Anthropic)
   {
@@ -135,81 +158,25 @@ const AVAILABLE_MODELS: ModelOption[] = [
 
   // Anthropic Models
   {
-    id: "claude-haiku-4.5",
+    id: "claude-haiku-4-5",
     name: "Claude Haiku 4.5",
     description: "Fast Anthropic model for concise coding assistance",
     provider: "Anthropic",
     tier: 2,
-    contextWindow: "179K",
+    contextWindow: "200K",
   },
   {
-    id: "claude-opus-4",
-    name: "Claude Opus 4",
+    id: "claude-opus-4-8",
+    name: "Claude Opus 4.8",
     description: "Anthropic high-end model for complex implementation tasks",
     provider: "Anthropic",
     tier: 3,
-    contextWindow: "128K",
-  },
-  {
-    id: "claude-opus-4.1",
-    name: "Claude Opus 4.1",
-    description: "Improved Opus model for architecture and reasoning",
-    provider: "Anthropic",
-    tier: 3,
-    contextWindow: "116K",
-  },
-  {
-    id: "claude-opus-4.5",
-    name: "Claude Opus 4.5",
-    description: "Most advanced model for complex coding tasks",
-    provider: "Anthropic",
-    tier: 3,
-    contextWindow: "179K",
-  },
-  {
-    id: "claude-opus-4.6",
-    name: "Claude Opus 4.6",
-    description: "Enhanced Opus model for demanding code generation",
-    provider: "Anthropic",
-    tier: 3,
     contextWindow: "1M",
   },
   {
-    id: "claude-opus-4.7",
-    name: "Claude Opus 4.7",
-    description: "Updated Opus model focused on reliability",
-    provider: "Anthropic",
-    tier: 3,
-    contextWindow: "1M",
-  },
-  {
-    id: "claude-opus-4.8",
-    name: "Claude Opus 4.8",
-    description: "Latest Opus variant for high-complexity tasks",
-    provider: "Anthropic",
-    tier: 3,
-    contextWindow: "116K",
-  },
-  {
-    id: "claude-sonnet-4",
-    name: "Claude Sonnet 4",
-    description: "Strong performance for coding and planning tasks",
-    provider: "Anthropic",
-    tier: 2,
-    contextWindow: "128K",
-  },
-  {
-    id: "claude-sonnet-4.5",
-    name: "Claude Sonnet 4.5",
-    description: "Powerful Anthropic model for advanced coding",
-    provider: "Anthropic",
-    tier: 3,
-    contextWindow: "179K",
-  },
-  {
-    id: "claude-sonnet-4.6",
+    id: "claude-sonnet-4-6",
     name: "Claude Sonnet 4.6",
-    description: "Latest Sonnet model balancing quality and latency",
+    description: "Strong performance for coding and planning tasks",
     provider: "Anthropic",
     tier: 2,
     contextWindow: "1M",
@@ -217,7 +184,8 @@ const AVAILABLE_MODELS: ModelOption[] = [
 ];
 
 export const getModelContextWindow = (modelId: string): string => {
-  return AVAILABLE_MODELS.find((m) => m.id === modelId)?.contextWindow || "Unknown";
+  const resolvedModelId = resolveModelId(modelId);
+  return AVAILABLE_MODELS.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
 };
 
 const ModelSelector = ({
@@ -229,8 +197,9 @@ const ModelSelector = ({
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
+  const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === resolvedSelectedModel) || AVAILABLE_MODELS[0];
   const anthropicModels = AVAILABLE_MODELS.filter((m) => m.provider === "Anthropic");
   const otherModels = AVAILABLE_MODELS.filter((m) => m.provider !== "Anthropic");
 
@@ -305,7 +274,7 @@ const ModelSelector = ({
             <button
               key={model.id}
               className={`model-selector-option ${
-                model.id === selectedModel ? "selected" : ""
+                model.id === resolvedSelectedModel ? "selected" : ""
               }`}
               onClick={() => handleModelSelect(model.id)}
             >
@@ -320,7 +289,7 @@ const ModelSelector = ({
                     </div>
                   )}
                 </div>
-                {model.id === selectedModel && (
+                {model.id === resolvedSelectedModel && (
                   <svg
                     className="model-option-check"
                     width="16"
@@ -354,7 +323,7 @@ const ModelSelector = ({
             <button
               key={model.id}
               className={`model-selector-option ${
-                model.id === selectedModel ? "selected" : ""
+                model.id === resolvedSelectedModel ? "selected" : ""
               }`}
               onClick={() => handleModelSelect(model.id)}
             >
@@ -369,7 +338,7 @@ const ModelSelector = ({
                     </div>
                   )}
                 </div>
-                {model.id === selectedModel && (
+                {model.id === resolvedSelectedModel && (
                   <svg
                     className="model-option-check"
                     width="16"

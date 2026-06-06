@@ -78,6 +78,7 @@ type ChatToolResult = {
   tool?: string;
   name?: string;
   args?: AnyRecord;
+  status?: string;
   result?: AnyRecord | null;
 };
 
@@ -1333,6 +1334,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   tool: confirmation.toolName,
                   name: confirmation.toolName,
                   args: confirmation.toolArgs,
+                  status: execData.result?.success ? "completed" : "failed",
                   result: execData.result,
                 });
               } catch (error) {
@@ -1341,6 +1343,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   tool: confirmation.toolName,
                   name: confirmation.toolName,
                   args: confirmation.toolArgs,
+                  status: "failed",
                   result: {
                     success: false,
                     error: (error as Error).message,
@@ -1567,6 +1570,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ...executedToolResults.map((tr: AnyRecord) => ({
               name: tr.name,
               args: tr.args,
+              status: tr.status,
               result: tr.result,
             })),
           );
@@ -1580,6 +1584,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 ...executedToolResults.map((tr: AnyRecord) => ({
                   name: tr.name,
                   args: tr.args,
+                  status: tr.status,
                   result: tr.result,
                 })),
               ];
@@ -1903,6 +1908,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             tool: name,
             name: name,
             args,
+            status: "in_progress",
             result: null, // Not completed yet
           };
 
@@ -2059,6 +2065,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             tool: name,
             name: name,
             args,
+            status: result?.success === false ? "failed" : "completed",
             result,
           });
 
