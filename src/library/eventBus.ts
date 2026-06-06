@@ -166,6 +166,9 @@ export const Events = {
   OPEN_SEARCH_PANEL: "ui:search:open",
   OPEN_FILE_BY_PATH: "ui:file:open_by_path",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
+  NAVIGATE_BACK: "ui:navigate:back",
+  NAVIGATE_FORWARD: "ui:navigate:forward",
+  NAVIGATION_STATE: "ui:navigate:state",
   ADD_FILE_TO_CHAT: "ui:file:add_to_chat",
   OPEN_EXTENSION_TAB: "ui:extension:open_tab",
 

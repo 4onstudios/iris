@@ -16,6 +16,59 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
 }
 
+.header-desktop {
+  position: relative;
+  height: 42px;
+  min-height: 42px;
+  padding-left: 10px;
+  padding-right: 10px;
+  padding-top: 0;
+  border-top: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-titlebar-border) 90%, transparent);
+  background: linear-gradient(180deg, var(--color-titlebar-bg-start) 0%, var(--color-titlebar-bg-end) 100%);
+  color: var(--color-titlebar-text);
+}
+
+.header-desktop .logo {
+  display: none;
+}
+
+.header-desktop .header-left {
+  width: 10px;
+}
+
+.header-desktop .header-center {
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+}
+
+.header-desktop-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.header-desktop .header-left,
+.header-desktop .header-center,
+.header-desktop .buttons,
+.header-desktop .compactButtons {
+  position: relative;
+  z-index: 1;
+}
+
+.header-desktop button,
+.header-desktop input,
+.header-desktop textarea,
+.header-desktop select,
+.header-desktop a,
+.header-desktop .header-search-results,
+.header-desktop .header-search-result {
+  -webkit-app-region: no-drag;
+}
+
 .header-left {
   display: flex;
   align-items: center;
@@ -43,6 +96,128 @@
   background: var(--color-bg-primary);
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
   position: relative;
+}
+
+.header-desktop .header-search {
+  width: min(620px, 100%);
+  height: 27px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--color-titlebar-search-border) 72%, transparent);
+  background: color-mix(in srgb, var(--color-titlebar-search-bg) 95%, var(--color-bg-primary) 5%);
+  padding: 0 8px;
+  gap: 6px;
+}
+
+.header-desktop .header-search-input {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--color-titlebar-search-text);
+}
+
+.header-desktop .header-search-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.header-desktop .header-search-input::placeholder {
+  color: var(--color-titlebar-search-placeholder);
+  opacity: 0.9;
+}
+
+.header-search-leading,
+.header-search-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.header-nav-btn {
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  opacity: 0.92;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.header-desktop .header-nav-btn:hover {
+  background: var(--color-titlebar-chrome-hover);
+  color: var(--color-titlebar-text);
+}
+
+.header-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.header-desktop .header-nav-btn:disabled:hover {
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.header-desktop .buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-desktop .linkButtons {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 8px;
+  gap: 4px;
+}
+
+.header-desktop .ctaButtons {
+  display: inline-flex;
+  align-items: center;
+}
+
+.header-desktop .settings-toggle-btn,
+.header-desktop .terminal-toggle-btn,
+.header-desktop .logout-icon-btn,
+.header-desktop .code-agent-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 30px;
+  height: 30px;
+  margin-right: 0;
+  padding: 4px;
+  line-height: 0;
+  border-radius: 7px;
+}
+
+.header-desktop .settings-toggle-btn svg,
+.header-desktop .terminal-toggle-btn svg,
+.header-desktop .logout-icon-btn svg,
+.header-desktop .code-agent-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  flex: 0 0 16px;
+}
+
+.header-desktop .code-agent-btn {
+  border: 1px solid color-mix(in srgb, var(--color-titlebar-chrome-border) 65%, transparent);
+  background: color-mix(in srgb, var(--color-titlebar-agent-bg) 88%, transparent);
+}
+
+.header-desktop .settings-toggle-btn,
+.header-desktop .terminal-toggle-btn,
+.header-desktop .logout-icon-btn {
+  border: 1px solid color-mix(in srgb, var(--color-titlebar-chrome-border) 65%, transparent);
+  background: color-mix(in srgb, var(--color-titlebar-chrome-bg) 88%, transparent);
 }
 
 .header-search:focus-within {
@@ -381,7 +556,7 @@
 }
 
 .logo img {
-  height: 20px;
+  height: 17px;
 }
 
 .code-agent-btn {

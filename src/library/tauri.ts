@@ -14,9 +14,21 @@ type DialogOpenOptions = {
 };
 
 export const isTauri = () => {
+  if (typeof window === "undefined") {
+    return false;
+  }
+
+  const hostname = window.location?.hostname || "";
+  const protocol = window.location?.protocol || "";
+  const userAgent = window.navigator?.userAgent || "";
+
   return (
     window.__TAURI__ !== undefined ||
-    (window as any).__TAURI_IPC__ !== undefined
+    (window as any).__TAURI_IPC__ !== undefined ||
+    hostname === "tauri.localhost" ||
+    hostname.endsWith(".tauri.localhost") ||
+    protocol === "tauri:" ||
+    /\bTauri\b/i.test(userAgent)
   );
 };
 
