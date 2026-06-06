@@ -2,12 +2,13 @@ import React from "react";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
 import { eventBus, Events } from "../library/eventBus";
+import { isTauri } from "../library/tauri";
+import { tauriImport } from "../library/tauriImport";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
 import {
   AiAgent,
-  Menu,
   Terminal,
   Settings,
   Search,
@@ -47,10 +48,15 @@ const Header = ({
   onUpdateApp = undefined,
 }: HeaderProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
+  const isDesktopShell = isTauri();
   const [headerSearchQuery, setHeaderSearchQuery] = React.useState("");
   const [isQuickOpenVisible, setIsQuickOpenVisible] = React.useState(false);
   const [highlightedResultIndex, setHighlightedResultIndex] =
     React.useState(0);
+  const [navigationState, setNavigationState] = React.useState({
+    canBack: false,
+    canForward: false,
+  });
   const [workspaceFiles, setWorkspaceFiles] = React.useState<QuickOpenFile[]>(
     [],
   );
@@ -125,6 +131,30 @@ const Header = ({
       unsubscribeQuickOpenFocus();
     };
   }, [refreshWorkspaceFiles]);
+
+  React.useEffect(() => {
+    if (!isDesktopShell) {
+      return;
+    }
+
+    const unsubscribe = eventBus.subscribe(Events.NAVIGATION_STATE, (data) => {
+      if (!data || typeof data !== "object") return;
+      const payload = data as { canBack?: boolean; canForward?: boolean };
+      setNavigationState({
+        canBack: !!payload.canBack,
+        canForward: !!payload.canForward,
+      });
+    });
+
+    setNavigationState({
+      canBack: typeof window !== "undefined" && window.history.length > 1,
+      canForward: false,
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [isDesktopShell]);
 
   const filteredFiles = React.useMemo(() => {
     const query = headerSearchQuery.trim().toLowerCase();
@@ -213,18 +243,61 @@ const Header = ({
     }
   };
 
+  const handleNativeBack = React.useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (isDesktopShell) {
+      eventBus.emit(Events.NAVIGATE_BACK);
+      return;
+    }
+    window.history.back();
+  }, [isDesktopShell]);
+
+  const handleNativeForward = React.useCallback(() => {
+    if (typeof window === "undefined") return;
+    if (isDesktopShell) {
+      eventBus.emit(Events.NAVIGATE_FORWARD);
+      return;
+    }
+    window.history.forward();
+  }, [isDesktopShell]);
+
+  const handleHeaderMouseDownCapture = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!isDesktopShell) return;
+      if (event.button !== 0) return;
+
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+
+      // Ignore interactive controls; only treat titlebar chrome as draggable/maximizable.
+      const interactiveAncestor = target.closest(
+        "button, input, textarea, select, a, [role='listbox'], [role='option']",
+      );
+      if (interactiveAncestor) {
+        return;
+      }
+
+      void tauriImport("@tauri-apps/api/window")
+        .then(({ appWindow }) => {
+          if (event.detail === 2) {
+            return appWindow.toggleMaximize();
+          }
+
+          return appWindow.startDragging();
+        })
+        .catch(() => {
+          // no-op in non-Tauri or when API is unavailable
+        });
+    },
+    [isDesktopShell],
+  );
+
   return (
-    <div className={isTransparent ? "header transparent" : "header"}>
+    <div
+      className={`${isTransparent ? "header transparent" : "header"} ${isDesktopShell ? "header-desktop" : "header-web"}`}
+      onMouseDownCapture={handleHeaderMouseDownCapture}
+    >
       <div className="header-left">
-        {onToggleSidebar && (
-          <button
-            className="toggle-sidebar-btn"
-            onClick={onToggleSidebar}
-            title="Toggle Sidebar (⌘B / Ctrl+B)"
-          >
-            <Menu width={ICON_SIZE.metric} height={ICON_SIZE.metric} />
-          </button>
-        )}
         <div className="logo">
           <Link to="/">
             <img src="./images/logo.png" />
@@ -233,6 +306,30 @@ const Header = ({
       </div>
 
       <div className="header-center">
+        {isDesktopShell && (
+          <div className="header-desktop-nav" aria-label="Navigation history">
+            <button
+              className="header-nav-btn"
+              type="button"
+              onClick={handleNativeBack}
+              title="Back"
+              aria-label="Back"
+              disabled={!navigationState.canBack}
+            >
+              ←
+            </button>
+            <button
+              className="header-nav-btn"
+              type="button"
+              onClick={handleNativeForward}
+              title="Forward"
+              aria-label="Forward"
+              disabled={!navigationState.canForward}
+            >
+              →
+            </button>
+          </div>
+        )}
         <div className="header-search" role="search" ref={quickOpenRef}>
           <Search className="header-search-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
           <input
@@ -247,7 +344,7 @@ const Header = ({
             onFocus={handleQuickOpenFocus}
             onKeyDown={handleQuickOpenKeyDown}
             className="header-search-input"
-            placeholder="Quick Open File"
+            placeholder={isDesktopShell ? "AIRIS" : "Quick Open File"}
             aria-label="Quick open file"
           />
 
@@ -282,7 +379,7 @@ const Header = ({
 
       <div className="buttons">
         <div className="linkButtons">
-          <ThemeToggle />
+          {!isDesktopShell && <ThemeToggle />}
           {onToggleSettings && (
             <button
               className="settings-toggle-btn"
@@ -317,7 +414,7 @@ const Header = ({
             onClick={onToggleChatBot}
             title="Toggle AI Assistant (⌘J / Ctrl+J)"
           >
-            <AiAgent />
+            <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
           </div>
         )}
         <div className="ctaButtons">
@@ -332,12 +429,16 @@ const Header = ({
             </button>
           ) : (
             <>
-              <Button id="signUpButton" isPrimary onClick={onLogin}>
-                Sign up
-              </Button>
-              <Button isPrimary={false} onClick={onLogin}>
-                Log in
-              </Button>
+              {!isDesktopShell && (
+                <>
+                  <Button id="signUpButton" isPrimary onClick={onLogin}>
+                    Sign up
+                  </Button>
+                  <Button isPrimary={false} onClick={onLogin}>
+                    Log in
+                  </Button>
+                </>
+              )}
             </>
           )}
         </div>

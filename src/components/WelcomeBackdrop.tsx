@@ -46,7 +46,7 @@ const WelcomeBackdrop = () => {
           </svg>
         </div>
 
-        <h1 className="welcome-heading">Build with Agent</h1>
+        <h1 className="welcome-heading">Build with Airis</h1>
 
         <p className="welcome-disclaimer">AI responses may be inaccurate.</p>
 
