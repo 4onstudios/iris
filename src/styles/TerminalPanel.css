@@ -4,6 +4,8 @@
   flex-direction: column;
   background: var(--terminal-bg, var(--color-bg-primary));
   color: var(--terminal-text, var(--color-text-primary));
+  --terminal-scrollbar-thumb: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%);
+  --terminal-scrollbar-thumb-hover: color-mix(in srgb, var(--terminal-scrollbar-hover) 88%, var(--terminal-bg) 12%);
   font-family: var(--app-chat-terminal-font-family);
   font-size: var(--app-chat-terminal-font-size);
   border-top: 1px solid var(--terminal-border, var(--color-border));
@@ -13,11 +15,17 @@
 
 /* Terminal Header */
 .terminal-header {
+  --terminal-tab-divider-width: 1px;
+  --terminal-tab-divider-color: color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  --terminal-tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--terminal-border, var(--color-border)) 32%);
+  --terminal-control-hover-bg: color-mix(in srgb, var(--color-accent, #0078d4) 12%, transparent);
+  --terminal-control-active-bg: color-mix(in srgb, var(--color-accent, #0078d4) 20%, transparent);
+  --terminal-control-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--terminal-border, var(--color-border)) 25%);
   display: flex;
   justify-content: space-between;
   align-items: center;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
-  border-bottom: 1px solid var(--terminal-border, var(--color-border));
+  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   height: 35px;
   flex-shrink: 0;
 }
@@ -25,21 +33,23 @@
 .terminal-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding-left: 8px;
+  gap: 0;
+  padding-left: 0;
 }
 
 .terminal-tab {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 12px;
-  background: transparent;
+  padding: 0 12px;
+  height: 100%;
+  background: var(--terminal-header-bg, var(--color-bg-secondary));
   border: none;
+  border-right: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   cursor: pointer;
   font-size: 12px;
   color: var(--terminal-tab-text);
-  border-radius: 4px 4px 0 0;
+  border-radius: 0;
   transition: background 0.2s ease;
 }
 
@@ -50,6 +60,7 @@
 .terminal-tab.active {
   background: var(--terminal-bg);
   color: var(--terminal-text);
+  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-accent);
 }
 
 .terminal-icon {
@@ -65,6 +76,7 @@
   display: flex;
   gap: 4px;
   padding-right: 12px;
+  border-left: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
 }
 
 .terminal-control-btn {
@@ -75,12 +87,23 @@
   padding: 4px 8px;
   font-size: 14px;
   border-radius: 4px;
-  transition: all 0.2s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
+  min-width: 28px;
+  min-height: 28px;
 }
 
 .terminal-control-btn:hover {
-  background: var(--terminal-tab-hover);
+  background: var(--terminal-control-hover-bg);
   color: var(--terminal-text);
+}
+
+.terminal-control-btn:active {
+  background: var(--terminal-control-active-bg);
+}
+
+.terminal-control-btn:focus-visible {
+  outline: 1px solid var(--terminal-control-focus);
+  outline-offset: -1px;
 }
 
 /* Terminal Content */
@@ -89,16 +112,40 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 8px 12px;
+  padding: 10px 12px;
+}
+
+.terminal-content.real-terminal {
+  padding: 0;
 }
 
 .terminal-output {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  line-height: 1.6;
+  line-height: 1.55;
   padding-bottom: 8px;
   min-height: 0;
+}
+
+.terminal-empty-hint {
+  margin: 2px 0 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  background: color-mix(in srgb, var(--color-bg-secondary) 68%, transparent);
+  color: var(--terminal-tab-text);
+  font-size: 12px;
+}
+
+.terminal-empty-hint code {
+  font-family: var(--app-mono-font-family);
+  font-size: 11px;
+  color: var(--terminal-text);
+  background: color-mix(in srgb, var(--color-overlay-muted) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 70%, transparent);
+  border-radius: 4px;
+  padding: 1px 4px;
 }
 
 /* Terminal Output Lines */
@@ -134,9 +181,16 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--terminal-border);
+  padding: 8px 10px;
+  border-top: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--terminal-header-bg, var(--color-bg-secondary)) 66%, transparent);
   flex-shrink: 0;
+}
+
+.terminal-input-line:focus-within {
+  border-top-color: var(--terminal-tab-divider-accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--terminal-tab-divider-accent) 78%, transparent);
 }
 
 .terminal-prompt {
@@ -144,6 +198,8 @@
   font-weight: 600;
   white-space: nowrap;
   user-select: none;
+  font-size: 12px;
+  opacity: 0.92;
 }
 
 .terminal-input {
@@ -210,9 +266,55 @@
   background: var(--terminal-bg, var(--color-bg-primary));
 }
 
+.terminal-content.real-terminal .terminal-xterm {
+  padding: 0;
+}
+
+.terminal-xterm .xterm,
+.terminal-xterm .xterm-screen,
+.terminal-xterm .xterm-screen canvas,
+.terminal-xterm .xterm-rows,
+.terminal-xterm .xterm-helpers,
+.terminal-xterm .xterm-helper-textarea {
+  background-color: var(--terminal-bg, var(--color-bg-primary)) !important;
+}
+
 /* Let the container div hold the background; xterm viewport sits on top */
 .terminal-xterm .xterm-viewport {
   background-color: transparent !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%) var(--terminal-bg);
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  -webkit-appearance: none;
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-track {
+  background: var(--terminal-bg);
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-track-piece {
+  background: var(--terminal-bg);
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--terminal-scrollbar-thumb) !important;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--terminal-bg) 80%, transparent);
+  background-clip: padding-box;
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--terminal-scrollbar-thumb-hover) !important;
+}
+
+.terminal-xterm .xterm-viewport::-webkit-scrollbar-corner {
+  background: var(--terminal-bg);
 }
 
 .terminal-cursor {
