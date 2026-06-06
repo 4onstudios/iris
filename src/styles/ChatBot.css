@@ -290,9 +290,9 @@
     padding-bottom: 14px;
     z-index: 100;
     border-top: var(--chat-divider-width) solid var(--chat-divider-color);
-    box-shadow: 0 -4px 14px color-mix(in srgb, var(--color-shadow) 72%, transparent);
-    backdrop-filter: blur(16px);
-    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 -2px 6px color-mix(in srgb, var(--color-shadow) 42%, transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
 }
 
 /* Model Selector Container */
@@ -1045,7 +1045,7 @@
 }
 
 .chatbot-toolbar-agent-icon.generating svg {
-    animation: chatbot-agent-pulse 1.25s ease-in-out infinite;
+    animation: none;
 }
 
 .chatbot-toolbar-pinned-button {
@@ -1079,7 +1079,7 @@
     background: var(--color-diff-removed-bg);
     color: var(--color-diff-removed);
     box-shadow: 0 0 0 1px var(--color-diff-removed);
-    animation: chatbot-stop-blink 1s ease-in-out infinite;
+    animation: none;
 }
 
 .chatbot-toolbar-send-button.generating:hover {

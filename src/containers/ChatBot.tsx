@@ -486,6 +486,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     useState(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -794,11 +795,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     currentFile?.cursorInfo?.endLine,
   ]);
 
-  const scrollToBottom = () => {
-    if (messagesEnd.current) {
-      messagesEnd.current.scrollIntoView({ behavior: "smooth" });
+  const scrollToBottom = useCallback(() => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
     }
-  };
+
+    scrollRafRef.current = requestAnimationFrame(() => {
+      if (messagesEnd.current) {
+        // Use instant scrolling to avoid layout thrash during streaming updates.
+        messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
+      }
+      scrollRafRef.current = null;
+    });
+  }, []);
 
   // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (
@@ -807,6 +816,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     thoughtSteps: string[] = [],
   ) => {
+    const shouldAnimateTyping = false;
+    if (!shouldAnimateTyping) {
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: text,
+          thoughtSteps,
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: false,
+          isStreaming: false,
+        },
+      ]);
+      return;
+    }
+
     const chars = text.split("");
     const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
     const delayMs = 20; // Balanced delay for natural typing feel
@@ -853,6 +878,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
   ) => {
     if (!thoughtSteps || thoughtSteps.length === 0) {
+      return;
+    }
+
+    const shouldAnimateThoughtSteps = false;
+    if (!shouldAnimateThoughtSteps) {
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: "",
+          thoughtSteps: [...thoughtSteps],
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ]);
       return;
     }
 
@@ -1215,32 +1256,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Helper to smoothly animate a delta chunk character-by-character
           const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            const chars = chunk.split("");
-            const chunkSize = 3;
-            const delayMs = 20;
-
-            for (let i = 0; i < chars.length; i += chunkSize) {
-              const miniChunk = chars.slice(i, i + chunkSize).join("");
-              if (isThought) {
-                thoughtText += miniChunk;
-              } else {
-                answerText += miniChunk;
-              }
-
-              setMessages([
-                ...newMessages.slice(0, newMessages.length - 1),
-                {
-                  message: answerText + "▋",
-                  thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                  isUserSubmitted: false,
-                  isComplete: false,
-                  isLoading: true,
-                  isStreaming: true,
-                },
-              ]);
-
-              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (isThought) {
+              thoughtText += chunk;
+            } else {
+              answerText += chunk;
             }
+
+            setMessages([
+              ...newMessages.slice(0, newMessages.length - 1),
+              {
+                message: answerText + "▋",
+                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: true,
+              },
+            ]);
           };
 
           responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
@@ -3356,6 +3388,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
