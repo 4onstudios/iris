@@ -62,6 +62,7 @@ const Header = ({
   );
   const quickOpenRef = React.useRef<HTMLDivElement | null>(null);
   const quickOpenInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dragStartTimerRef = React.useRef<number | null>(null);
 
   const refreshWorkspaceFiles = React.useCallback(() => {
     const root = (window.workspaceStructure ||
@@ -184,6 +185,25 @@ const Header = ({
     return [...startsWithName, ...includesName, ...includesPath].slice(0, 20);
   }, [headerSearchQuery, workspaceFiles]);
 
+  const workspacePlaceholder = React.useMemo(() => {
+    const root = (window.workspaceStructure ||
+      window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
+
+    const pathCandidate =
+      (typeof root?.path === "string" && root.path) ||
+      (typeof root?.name === "string" && root.name) ||
+      (typeof window.workspaceRoot === "string" && window.workspaceRoot) ||
+      "";
+
+    const normalized = String(pathCandidate).trim();
+    if (!normalized) {
+      return "Workspace";
+    }
+
+    const segments = normalized.split(/[\\/]/).filter(Boolean);
+    return segments[segments.length - 1] || "Workspace";
+  }, [workspaceFiles]);
+
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
   };
@@ -277,13 +297,19 @@ const Header = ({
         return;
       }
 
+      if (dragStartTimerRef.current !== null) {
+        window.clearTimeout(dragStartTimerRef.current);
+        dragStartTimerRef.current = null;
+      }
+
       void tauriImport("@tauri-apps/api/window")
         .then(({ appWindow }) => {
-          if (event.detail === 2) {
-            return appWindow.toggleMaximize();
-          }
-
-          return appWindow.startDragging();
+          // Delay drag start so a second click can convert this into double-click maximize.
+          dragStartTimerRef.current = window.setTimeout(() => {
+            void appWindow.startDragging();
+            dragStartTimerRef.current = null;
+          }, 320);
+          return Promise.resolve();
         })
         .catch(() => {
           // no-op in non-Tauri or when API is unavailable
@@ -292,10 +318,56 @@ const Header = ({
     [isDesktopShell],
   );
 
+  const handleHeaderDoubleClickCapture = React.useCallback(
+    (event: React.MouseEvent<HTMLDivElement>) => {
+      if (!isDesktopShell) return;
+
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+
+      const interactiveAncestor = target.closest(
+        "button, input, textarea, select, a, [role='listbox'], [role='option']",
+      );
+      if (interactiveAncestor) {
+        return;
+      }
+
+      if (dragStartTimerRef.current !== null) {
+        window.clearTimeout(dragStartTimerRef.current);
+        dragStartTimerRef.current = null;
+      }
+
+      void tauriImport("@tauri-apps/api/window")
+        .then(async ({ appWindow }) => {
+          const maximized = await appWindow.isMaximized();
+          if (maximized) {
+            await appWindow.unmaximize();
+            return;
+          }
+
+          await appWindow.maximize();
+        })
+        .catch(() => {
+          // no-op in non-Tauri or when API is unavailable
+        });
+    },
+    [isDesktopShell],
+  );
+
+  React.useEffect(() => {
+    return () => {
+      if (dragStartTimerRef.current !== null) {
+        window.clearTimeout(dragStartTimerRef.current);
+        dragStartTimerRef.current = null;
+      }
+    };
+  }, []);
+
   return (
     <div
       className={`${isTransparent ? "header transparent" : "header"} ${isDesktopShell ? "header-desktop" : "header-web"}`}
       onMouseDownCapture={handleHeaderMouseDownCapture}
+      onDoubleClickCapture={handleHeaderDoubleClickCapture}
     >
       <div className="header-left">
         <div className="logo">
@@ -344,7 +416,7 @@ const Header = ({
             onFocus={handleQuickOpenFocus}
             onKeyDown={handleQuickOpenKeyDown}
             className="header-search-input"
-            placeholder={isDesktopShell ? "AIRIS" : "Quick Open File"}
+            placeholder={isDesktopShell ? workspacePlaceholder : "Quick Open File"}
             aria-label="Quick open file"
           />
 
