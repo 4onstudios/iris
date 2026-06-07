@@ -178,6 +178,24 @@ export const __resetBackgroundTasksForTests = async () => {
   evictedTasksTotal = 0;
 };
 
+const trimUtf8TailToByteLimit = (input: string, maxBytes: number): string => {
+  if (maxBytes <= 0) return "";
+
+  const buffer = Buffer.from(input, "utf8");
+  if (buffer.length <= maxBytes) {
+    return input;
+  }
+
+  let start = buffer.length - maxBytes;
+
+  // Avoid starting in the middle of a UTF-8 continuation sequence.
+  while (start < buffer.length && (buffer[start] & 0b11000000) === 0b10000000) {
+    start += 1;
+  }
+
+  return buffer.subarray(start).toString("utf8");
+};
+
 const appendTaskOutput = (task: BackgroundTaskRecord, chunk: string) => {
   if (!chunk) return;
   const nextOutput = task.output + chunk;
@@ -187,8 +205,7 @@ const appendTaskOutput = (task: BackgroundTaskRecord, chunk: string) => {
   }
 
   task.outputTruncated = true;
-  const maxChars = Math.floor(OUTPUT_LIMIT_BYTES / 2);
-  task.output = nextOutput.slice(-maxChars);
+  task.output = trimUtf8TailToByteLimit(nextOutput, OUTPUT_LIMIT_BYTES);
 };
 
 const makeTaskId = (): string =>

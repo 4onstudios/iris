@@ -76,6 +76,7 @@ type CommandConfirmationRequestBody = {
   confirmationId?: string;
   approved?: boolean;
   toolArgs?: Record<string, unknown>;
+  workspaceRoot?: string;
 };
 
 type McpCallRequestBody = {
@@ -546,11 +547,13 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
         const toolArgs = {
           command: slashCommand,
           cwd: workspacePath,
-          workspaceRoot: workspacePath,
           description: `Slash command: ${slashCommand}`,
         };
 
-        const commandResult = await executeCommand(toolArgs);
+        const commandResult = await executeCommand({
+          ...toolArgs,
+          workspaceRoot: workspacePath,
+        });
         const status = resolveToolExecutionStatus(commandResult);
 
         if (status === "pending_confirmation") {
@@ -565,7 +568,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
               toolCalls: [],
               executedToolResults: [
                 {
-                  name: "runTerminalCommand",
+                  name: "executeCommand",
                   args: toolArgs,
                   result: commandResult,
                   status,
@@ -584,14 +587,14 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
                 command: (commandResult as { command?: string }).command || slashCommand,
                 action: (commandResult as { action?: string }).action,
                 target: (commandResult as { target?: string }).target,
-                toolName: "runTerminalCommand",
+                toolName: "executeCommand",
                 toolArgs,
               },
             ],
             toolCalls: [],
             executedToolResults: [
               {
-                name: "runTerminalCommand",
+                name: "executeCommand",
                 args: toolArgs,
                 result: commandResult,
                 status,
@@ -615,7 +618,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
             toolCalls: [],
             executedToolResults: [
               {
-                name: "runTerminalCommand",
+                name: "executeCommand",
                 args: toolArgs,
                 result: commandResult,
                 status,
@@ -649,7 +652,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
           toolCalls: [],
           executedToolResults: [
             {
-              name: "runTerminalCommand",
+              name: "executeCommand",
               args: toolArgs,
               result: commandResult,
               status,
@@ -1341,7 +1344,7 @@ router.post(
   "/command-confirmation",
   async (req: Request<{}, {}, CommandConfirmationRequestBody>, res: Response) => {
     try {
-      const { confirmationId, approved, toolArgs } = req.body;
+      const { confirmationId, approved, toolArgs, workspaceRoot } = req.body;
 
       if (!confirmationId || typeof approved !== "boolean") {
         return res.status(400).json({
@@ -1372,6 +1375,12 @@ router.post(
       // Execute with approval bypass (since user already approved)
       const result = await executeCommand({
         ...toolArgs,
+        workspaceRoot:
+          typeof workspaceRoot === "string" && workspaceRoot.trim().length > 0
+            ? workspaceRoot
+            : typeof toolArgs?.cwd === "string" && toolArgs.cwd.trim().length > 0
+              ? toolArgs.cwd
+              : process.cwd(),
         skipConfirmation: true, // Flag to bypass confirmation check
       });
 

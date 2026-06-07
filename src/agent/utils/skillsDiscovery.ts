@@ -32,11 +32,7 @@ export async function loadSkillsFromDirectories(skillDirs: string[]): Promise<Sk
           const description = descMatch
             ? descMatch[1].trim()
             : "No description available";
-          const relativeLocation = path.relative(process.cwd(), skillMdPath);
-          const location =
-            relativeLocation && !relativeLocation.startsWith("..")
-              ? relativeLocation
-              : skillMdPath;
+          const location = `skills/${entry.name}/SKILL.md`;
 
           if (skillsByName.has(name)) {
             logSkillDiscoveryWarning(

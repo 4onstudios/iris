@@ -139,11 +139,14 @@ describe("agent slash command execution", () => {
       expect(response.body.requiresConfirmation).toBe(true);
       expect(response.body.pendingConfirmations).toHaveLength(1);
       expect(response.body.pendingConfirmations[0]).toMatchObject({
-        toolName: "runTerminalCommand",
+        toolName: "executeCommand",
       });
       expect(response.body.pendingConfirmations[0].toolArgs).toMatchObject({
         command: "pwd",
       });
+      expect(response.body.pendingConfirmations[0].toolArgs).not.toHaveProperty(
+        "workspaceRoot",
+      );
       expect(mockExecuteCommand).toHaveBeenCalled();
       expect(mockCreateCodingAgent).not.toHaveBeenCalled();
     } finally {
