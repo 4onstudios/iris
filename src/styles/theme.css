@@ -64,6 +64,20 @@
   --color-overlay-subtle: rgba(255, 255, 255, 0.03);
   --color-overlay-muted: rgba(255, 255, 255, 0.06);
   --color-overlay-hover: rgba(255, 255, 255, 0.1);
+
+  /* Desktop titlebar chrome */
+  --color-titlebar-bg-start: #171a20;
+  --color-titlebar-bg-end: #121418;
+  --color-titlebar-border: #23252b;
+  --color-titlebar-text: #e6e9ef;
+  --color-titlebar-search-bg: #1a1f27;
+  --color-titlebar-search-border: #3b414c;
+  --color-titlebar-search-text: #d9dde6;
+  --color-titlebar-search-placeholder: #c7ccd8;
+  --color-titlebar-chrome-bg: #1a202a;
+  --color-titlebar-agent-bg: #1e2430;
+  --color-titlebar-chrome-border: #3d4350;
+  --color-titlebar-chrome-hover: rgba(255, 255, 255, 0.08);
   
   /* Button Colors */
   --color-button-primary: #19D8FF;
@@ -132,6 +146,20 @@
   --color-overlay-subtle: rgba(0, 0, 0, 0.03);
   --color-overlay-muted: rgba(0, 0, 0, 0.05);
   --color-overlay-hover: rgba(0, 0, 0, 0.08);
+
+  /* Desktop titlebar chrome */
+  --color-titlebar-bg-start: #f6f7f9;
+  --color-titlebar-bg-end: #eceff3;
+  --color-titlebar-border: #d7dce3;
+  --color-titlebar-text: #1e1e1e;
+  --color-titlebar-search-bg: #ffffff;
+  --color-titlebar-search-border: #c5ccd5;
+  --color-titlebar-search-text: #1f2530;
+  --color-titlebar-search-placeholder: #647287;
+  --color-titlebar-chrome-bg: #f7f9fc;
+  --color-titlebar-agent-bg: #eef4ff;
+  --color-titlebar-chrome-border: #c3ccd8;
+  --color-titlebar-chrome-hover: rgba(0, 0, 0, 0.08);
   
   /* Button Colors */
   --color-button-primary: #007FA2;

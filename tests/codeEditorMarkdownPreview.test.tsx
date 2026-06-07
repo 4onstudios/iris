@@ -6,9 +6,31 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { act } from "react-dom/test-utils";
 
+let mockMonacoMountSequence = 0;
+
 jest.mock("@monaco-editor/react", () => ({
   __esModule: true,
-  default: () => <div data-testid="monaco-editor" />,
+  default: class MockMonacoEditor extends (require("react").Component) {
+    mountId: number;
+
+    constructor(props: any) {
+      super(props);
+      mockMonacoMountSequence += 1;
+      this.mountId = mockMonacoMountSequence;
+    }
+
+    render() {
+      const props = this.props as { path?: string; language?: string };
+      return (
+        <div
+          data-testid="monaco-editor"
+          data-path={props?.path || ""}
+          data-language={props?.language || ""}
+          data-mount-id={String(this.mountId)}
+        />
+      );
+    }
+  },
   useMonaco: () => null,
 }));
 jest.mock("monaco-editor", () => ({}));
@@ -96,7 +118,175 @@ describe("CodeEditor markdown preview", () => {
   afterEach(() => {
     ReactDOM.unmountComponentAtNode(container);
     container.remove();
+    mockMonacoMountSequence = 0;
     jest.clearAllMocks();
+  });
+
+  it("reuses Monaco when switching across code file types", async () => {
+    const cases = [
+      {
+        path: "src/app.ts",
+        name: "app.ts",
+        language: { label: "TypeScript", value: "typescript", compilerId: null, mode: null },
+        expectedMonacoLanguage: "typescript",
+      },
+      {
+        path: "src/app.js",
+        name: "app.js",
+        language: { label: "JavaScript", value: "javascript", compilerId: null, mode: null },
+        expectedMonacoLanguage: "javascript",
+      },
+      {
+        path: "config/settings.json",
+        name: "settings.json",
+        language: { label: "JSON", value: "json", compilerId: null, mode: null },
+        expectedMonacoLanguage: "json",
+      },
+      {
+        path: "notes/README.md",
+        name: "README.md",
+        language: { label: "Markdown", value: "markdown", compilerId: null, mode: null },
+        expectedMonacoLanguage: "markdown",
+      },
+      {
+        path: "godot/player.gd",
+        name: "player.gd",
+        language: { label: "GDScript", value: "gdscript", compilerId: null, mode: null },
+        expectedMonacoLanguage: "generic-code",
+      },
+      {
+        path: "mystery/archive.xyz",
+        name: "archive.xyz",
+        language: { label: "Generic Code", value: "genericcode", compilerId: null, mode: null },
+        expectedMonacoLanguage: "generic-code",
+      },
+      {
+        path: "notes/plain.txt",
+        name: "plain.txt",
+        language: { label: "Plain Text", value: "plaintext", compilerId: null, mode: null },
+        expectedMonacoLanguage: "plaintext",
+      },
+    ];
+
+    const mountIds: string[] = [];
+
+    for (const testCase of cases) {
+      await act(async () => {
+        ReactDOM.render(
+          <CodeEditor
+            {...baseProps}
+            language={testCase.language}
+            code={["content"]}
+            currentFile={{
+              path: testCase.path,
+              name: testCase.name,
+            }}
+          />,
+          container,
+        );
+      });
+
+      const monacoNode = container.querySelector('[data-testid="monaco-editor"]');
+      expect(monacoNode).not.toBeNull();
+      expect(monacoNode?.getAttribute("data-path")).toBe(testCase.path);
+      expect(monacoNode?.getAttribute("data-language")).toBe(
+        testCase.expectedMonacoLanguage,
+      );
+      mountIds.push(monacoNode?.getAttribute("data-mount-id") || "");
+    }
+
+    expect(new Set(mountIds).size).toBe(1);
+  });
+
+  it("uses the correct viewer for non-code file types without mounting Monaco", async () => {
+    const cases = [
+      {
+        label: "image",
+        currentFile: {
+          path: "/Users/me/example.png",
+          name: "example.png",
+          type: "image",
+          previewUrl: "asset://localhost/Users/me/example.png",
+        },
+        expectedSelector: ".image-viewer img",
+      },
+      {
+        label: "video",
+        currentFile: {
+          path: "/Users/me/demo.mp4",
+          name: "demo.mp4",
+          type: "video",
+          previewUrl: "asset://localhost/Users/me/demo.mp4",
+        },
+        expectedSelector: ".video-viewer video",
+      },
+      {
+        label: "audio",
+        currentFile: {
+          path: "/Users/me/theme.mp3",
+          name: "theme.mp3",
+          type: "audio",
+          previewUrl: "asset://localhost/Users/me/theme.mp3",
+        },
+        expectedSelector: ".video-viewer audio",
+      },
+      {
+        label: "pdf",
+        currentFile: {
+          path: "/Users/me/doc.pdf",
+          name: "doc.pdf",
+          type: "pdf",
+          previewUrl: "asset://localhost/Users/me/doc.pdf",
+        },
+        expectedSelector: "iframe",
+      },
+      {
+        label: "markdown preview",
+        currentFile: {
+          path: "README.md",
+          name: "README.md",
+          preferMarkdownPreview: true,
+          content: "# Title\nSome text",
+        },
+        language: { label: "Markdown", value: "markdown", compilerId: null, mode: null },
+        code: ["# Title", "Some text"],
+        expectedSelector: ".markdown-file-preview",
+      },
+      {
+        label: "svg preview",
+        currentFile: {
+          path: "icons/logo.svg",
+          name: "logo.svg",
+          preferSvgPreview: true,
+        },
+        language: { label: "SVG", value: "svg", compilerId: null, mode: null },
+        code: [
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">',
+          '<circle cx="5" cy="5" r="4" fill="red" />',
+          "</svg>",
+        ],
+        expectedSelector: ".markdown-file-preview img",
+      },
+    ];
+
+    for (const testCase of cases) {
+      await act(async () => {
+        ReactDOM.render(
+          <CodeEditor
+            {...baseProps}
+            language={testCase.language || baseProps.language}
+            code={testCase.code || []}
+            currentFile={testCase.currentFile}
+          />,
+          container,
+        );
+      });
+
+      expect(container.querySelector(testCase.expectedSelector)).not.toBeNull();
+      expect(
+        container.querySelector('[data-testid="monaco-editor"]'),
+      ).toBeNull();
+    }
   });
 
   it("defaults to preview mode when currentFile.preferMarkdownPreview is true", async () => {

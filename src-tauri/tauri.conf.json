@@ -86,11 +86,13 @@
       {
         "fullscreen": false,
         "resizable": true,
-        "title": "AIRIS: AI-Native Software Development Workspace",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "center": true,
         "width": 1400,
         "height": 900,
-        "minWidth": 800,
-        "minHeight": 600,
+        "minWidth": 1024,
+        "minHeight": 680,
         "fileDropEnabled": false
       }
     ]

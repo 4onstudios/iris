@@ -133,6 +133,16 @@ export const openDesktopWorkspaceWindow = async (
     const nextWindow = new WebviewWindow(label, {
       url: `/?${query.toString()}`,
       title: `AIRIS - ${folderName}`,
+      center: true,
+      width: 1400,
+      height: 900,
+      minWidth: 1024,
+      minHeight: 680,
+      resizable: true,
+      fullscreen: false,
+      titleBarStyle: "Overlay",
+      hiddenTitle: true,
+      fileDropEnabled: false,
     });
 
     let settled = false;

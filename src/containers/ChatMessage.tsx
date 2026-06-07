@@ -18,7 +18,7 @@ import { eventBus, Events } from "../library/eventBus";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
 
-import { Refresh, Files } from "../components/icons";
+import { Refresh, Files, Warning } from "../components/icons";
 
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
@@ -39,6 +39,7 @@ type ToolArgs = {
 
 type ToolResultValue = {
   success?: boolean;
+  status?: string;
   diff?: string;
   oldContent?: string;
   newContent?: string;
@@ -72,6 +73,7 @@ type WrappedToolResult = {
 type ToolResultItem = {
   name?: string;
   tool?: string;
+  status?: string;
   args?: ToolArgs;
   result?: ToolResultValue | WrappedToolResult | null;
 };
@@ -649,8 +651,13 @@ const ChatMessage = ({
           .filter((step) => step.length > 0)
       : [];
 
-    const hasMessageContent =
-      typeof children === "string" && children.trim().length > 0;
+    const rawMessageContent = typeof children === "string" ? children : "";
+    const hasMessageContent = rawMessageContent.trim().length > 0;
+    const shouldShowWarningBanner =
+      !isUserSubmitted && /^(\s*⚠️|\s*Error:)/i.test(rawMessageContent);
+    const renderedMessageContent = shouldShowWarningBanner
+      ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
+      : rawMessageContent;
 
     // Show the generic thinking state only when there is no streamed content yet.
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
@@ -686,6 +693,14 @@ const ChatMessage = ({
               ))}
             </ol>
           </details>
+        )}
+        {shouldShowWarningBanner && (
+          <div className="chat-warning-banner" role="status" aria-live="polite">
+            <span className="chat-warning-icon" aria-hidden="true">
+              <Warning width={14} height={14} />
+            </span>
+            <span className="chat-warning-label">Warning</span>
+          </div>
         )}
         <div className="markdown-body">
           <ReactMarkdown
@@ -815,7 +830,7 @@ const ChatMessage = ({
             },
             }}
           >
-            {typeof children === "string" ? children : ""}
+            {renderedMessageContent}
           </ReactMarkdown>
         </div>
       </div>
@@ -929,12 +944,32 @@ const ChatMessage = ({
     if (toolsToShow.length === 0) return null;
 
     // Show executing tools with status indicators
-    const executingTools = toolsToShow.map((toolResult) => ({
-      name: toolResult.name || toolResult.tool,
-      args: toolResult.args,
-      isExecuting: !toolResult.result || isLoading,
-      result: toolResult.result,
-    }));
+    const executingTools = toolsToShow.map((toolResult) => {
+      const resultStatus = getToolResultValue(toolResult.result)?.status;
+      const normalizedStatus =
+        typeof toolResult.status === "string"
+          ? toolResult.status.toLowerCase()
+          : typeof resultStatus === "string"
+            ? resultStatus.toLowerCase()
+            : null;
+      const statusImpliesExecuting =
+        normalizedStatus === "pending" ||
+        normalizedStatus === "in_progress" ||
+        normalizedStatus === "running" ||
+        normalizedStatus === "queued";
+
+      return {
+        name: toolResult.name || toolResult.tool,
+        status: normalizedStatus || undefined,
+        args: toolResult.args,
+        isExecuting:
+          normalizedStatus !== null
+            ? statusImpliesExecuting ||
+              (isLoading && normalizedStatus !== "failed")
+            : !toolResult.result || isLoading,
+        result: toolResult.result,
+      };
+    });
 
     return <ToolStatusGroup tools={executingTools} />;
   };

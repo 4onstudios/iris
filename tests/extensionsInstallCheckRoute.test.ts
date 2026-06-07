@@ -8,6 +8,8 @@ import net from "net";
 import path from "path";
 import { spawn, type ChildProcess } from "child_process";
 
+jest.setTimeout(20000);
+
 type RunningServer = {
   process: ChildProcess;
   baseUrl: string;

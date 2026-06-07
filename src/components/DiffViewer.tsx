@@ -154,6 +154,10 @@ const defineMonacoThemes = (monaco: Monaco): void => {
         "diffEditor.insertedLineBackground": theme.diff.addedBg,
         "diffEditor.removedLineBackground": theme.diff.removedBg,
         "minimap.background": theme.bg.primary,
+        "editorHoverWidget.background": theme.bg.secondary,
+        "editorHoverWidget.foreground": theme.text.primary,
+        "editorHoverWidget.border": theme.border,
+        "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
       },
     };
 

@@ -24,6 +24,7 @@ import { ICON_SIZE } from "../library/iconSizes";
 import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import { isTauri } from "../library/tauri";
 
 type LanguageOption = {
   label: string;
@@ -38,6 +39,13 @@ type CurrentFile = {
   content?: string;
   name?: string;
   [key: string]: any;
+};
+
+type GdScriptLintDiagnostic = {
+  line: number;
+  severity: "error" | "warning";
+  message: string;
+  ruleId: string | null;
 };
 
 export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
@@ -95,6 +103,43 @@ export const fetchGitDiffHunks = async (filePath: string): Promise<DiffSessionHu
 
   const payload = await response.json();
   return Array.isArray(payload?.hunks) ? payload.hunks : [];
+};
+
+export const fetchGdScriptDiagnostics = async (
+  filePath: string,
+  code: string,
+  signal?: AbortSignal,
+): Promise<GdScriptLintDiagnostic[]> => {
+  await initDesktopConnection().catch(() => undefined);
+  const desktopHeaders = agentHeaders();
+  if (!desktopHeaders["X-Desktop-Token"]) {
+    return [];
+  }
+
+  const response = await fetch(resolveApiUrl("/api/gdscript/lint"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...desktopHeaders,
+    },
+    body: JSON.stringify({ filePath, code }),
+    signal,
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(
+      typeof payload?.error === "string"
+        ? payload.error
+        : `gdscript lint request failed: ${response.status}`,
+    );
+  }
+
+  if (payload?.available === false) {
+    return [];
+  }
+
+  return Array.isArray(payload?.diagnostics) ? payload.diagnostics : [];
 };
 
 const GIT_DIFF_POLL_BASE_INTERVAL_MS = 2000;
@@ -222,6 +267,8 @@ const getCodeEditorFontSizePx = (editorZoom = 0): number =>
 const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
+  { label: "GDScript", value: "gdscript", compilerId: null, mode: null },
+  { label: "Generic Code", value: "genericcode", compilerId: null, mode: null },
   { label: "TypeScript", value: "typescript", compilerId: null, mode: null },
   { label: "Node.js", value: "javascript", compilerId: 56, mode: null },
   { label: "Java", value: "java", compilerId: 10, mode: null },
@@ -259,6 +306,9 @@ for (const language of LANGUAGES) {
 const PLAINTEXT_LANGUAGE: LanguageOption =
   LANGUAGE_BY_VALUE.get("plaintext") ??
   { label: "Plain Text", value: "plaintext", compilerId: null, mode: null };
+const GENERIC_CODE_LANGUAGE: LanguageOption =
+  LANGUAGE_BY_VALUE.get("genericcode") ??
+  { label: "Generic Code", value: "genericcode", compilerId: null, mode: null };
 const JSON_LANGUAGE: LanguageOption =
   LANGUAGE_BY_VALUE.get("json") ?? LANGUAGES[0];
 
@@ -274,7 +324,7 @@ const JSON_FILENAMES = new Set([
   ".browserslistrc", ".huskyrc", ".lintstagedrc",
 ]);
 const EXTENSION_LANGUAGE_MAP: Record<string, string> = {
-  py: "python", pyw: "python", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
+  py: "python", pyw: "python", gd: "gdscript", js: "javascript", jsx: "javascript", ts: "typescript", tsx: "typescript", mjs: "javascript", cjs: "javascript", java: "java", kt: "kotlin", scala: "scala", cpp: "cpp", cc: "cpp", cxx: "cpp", c: "c", h: "cpp", hpp: "cpp", hxx: "cpp", html: "html", htm: "html", css: "css", scss: "css", sass: "css", less: "css", xml: "xml", svg: "xml", json: "json", md: "markdown", markdown: "markdown", php: "php", rs: "rust", sql: "sql", rb: "ruby", sh: "shell", bash: "shell", zsh: "shell", cs: "csharp", go: "go", swift: "swift", m: "objectivec", r: "r", pl: "perl", hs: "haskell",
 };
 
 const detectLanguageFromFilename = (filename?: string | null): LanguageOption => {
@@ -304,14 +354,37 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
     return JSON_LANGUAGE;
   }
 
+  if (extension) {
+    return GENERIC_CODE_LANGUAGE;
+  }
+
   return PLAINTEXT_LANGUAGE;
 };
 
 export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
 
+export const getMonacoOverflowWidgetOptions = (): {
+  fixedOverflowWidgets: boolean;
+  overflowWidgetsDomNode?: HTMLElement;
+} => {
+  if (typeof document === "undefined") {
+    return {
+      fixedOverflowWidgets: false,
+    };
+  }
+
+  // Always use fixedOverflowWidgets so hover/suggest widgets escape any
+  // overflow:auto containers (including #codeMirrorContainer in Tauri mode).
+  // position:fixed inside Tauri's WKWebView works correctly.
+  return {
+    fixedOverflowWidgets: true,
+    overflowWidgetsDomNode: document.body,
+  };
+};
+
 const mapLanguageToMonaco = (value?: string | null): string => {
   const map: Record<string, string> = {
-    python: "python", javascript: "javascript", typescript: "typescript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
+    python: "python", javascript: "javascript", gdscript: "generic-code", genericcode: "generic-code", typescript: "typescript", java: "java", ruby: "ruby", php: "php", cpp: "cpp", c: "c", r: "plaintext", shell: "shell", csharp: "csharp", objectivec: "objective-c", go: "go", perl: "plaintext", scala: "plaintext", haskell: "plaintext", kotlin: "kotlin", rust: "rust", sql: "sql", swift: "swift", xml: "xml", html: "html", css: "css", json: "json", markdown: "markdown",
   };
   if (!value) return "plaintext";
   return map[value] || "plaintext";
@@ -334,6 +407,9 @@ const DECLARATION_DECORATION_LANGUAGES = new Set<string>([
 
 const MAX_DECORATION_LINE_COUNT = 2000;
 const MAX_DECORATION_TEXT_LENGTH = 200000;
+const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
+const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
+const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
 
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
   if (resolvedTheme === EDITOR_THEMES.iris) {
@@ -343,7 +419,105 @@ const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
   return getMonacoThemeId(resolvedTheme);
 };
 
+const defineGenericMonacoLanguage = (monaco: Monaco) => {
+  if (!monaco.languages.getLanguages().some((language: { id: string; }) => language.id === GENERIC_MONACO_LANGUAGE_ID)) {
+    monaco.languages.register({ id: GENERIC_MONACO_LANGUAGE_ID });
+  }
+
+  monaco.languages.setLanguageConfiguration(GENERIC_MONACO_LANGUAGE_ID, {
+    comments: {
+      lineComment: "//",
+      blockComment: ["/*", "*/"],
+    },
+    autoClosingPairs: [
+      { open: "{", close: "}" },
+      { open: "[", close: "]" },
+      { open: "(", close: ")" },
+      { open: '"', close: '"' },
+      { open: "'", close: "'" },
+      { open: "`", close: "`" },
+    ],
+    surroundingPairs: [
+      { open: "{", close: "}" },
+      { open: "[", close: "]" },
+      { open: "(", close: ")" },
+      { open: '"', close: '"' },
+      { open: "'", close: "'" },
+      { open: "`", close: "`" },
+    ],
+  });
+
+  monaco.languages.setMonarchTokensProvider(GENERIC_MONACO_LANGUAGE_ID, {
+    defaultToken: "",
+    tokenPostfix: ".generic",
+    keywords: [
+      "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
+      "func", "function", "fn", "def", "class", "struct", "enum", "interface", "trait", "extends", "implements",
+      "var", "let", "const", "static", "public", "private", "protected", "internal", "export", "import", "from",
+      "async", "await", "yield", "try", "catch", "finally", "throw", "new", "true", "false", "null", "nil", "void",
+    ],
+    operators: [
+      "=", ">", "<", "!", "~", "?", ":", "==", "<=", ">=", "!=", "&&", "||", "++", "--", "+", "-", "*", "/", "&", "|", "^", "%", "<<", ">>", ">>>", "+=", "-=", "*=", "/=", "%=",
+    ],
+    symbols: /[=><!~?:&|+\-*\/\^%]+/,
+    escapes: /\\(?:[abfnrtv\\"'`]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
+    tokenizer: {
+      root: [
+        [/#[^\n]*/, "comment"],
+        [/\/\/.*$/, "comment"],
+        [/\/\*/, "comment", "@comment"],
+        [/[{}()[\]]/, "delimiter.bracket"],
+        [/[;,\.]/, "delimiter"],
+        [/\b(@?[A-Z][\w$]*)\b/, "type"],
+        [/\b(@?[a-zA-Z_][\w$]*)\b(?=\s*\()/, "function"],
+        [/[a-zA-Z_$][\w$]*/, {
+          cases: {
+            "@keywords": "keyword",
+            "@default": "variable",
+          },
+        }],
+        [/[0-9]+(?:\.[0-9]+)?/, "number"],
+        [/"([^"\\]|\\.)*$/, "string.invalid"],
+        [/'([^'\\]|\\.)*$/, "string.invalid"],
+        [/"/, "string", "@stringDouble"],
+        [/'/, "string", "@stringSingle"],
+        [/`/, "string", "@stringBacktick"],
+        [/@symbols/, {
+          cases: {
+            "@operators": "operator",
+            "@default": "delimiter",
+          },
+        }],
+      ],
+      comment: [
+        [/[^/*]+/, "comment"],
+        [/\*\//, "comment", "@pop"],
+        [/[/*]/, "comment"],
+      ],
+      stringDouble: [
+        [/[^\\"]+/, "string"],
+        [/@escapes/, "string.escape"],
+        [/\\./, "string.escape.invalid"],
+        [/"/, "string", "@pop"],
+      ],
+      stringSingle: [
+        [/[^\\']+/, "string"],
+        [/@escapes/, "string.escape"],
+        [/\\./, "string.escape.invalid"],
+        [/'/, "string", "@pop"],
+      ],
+      stringBacktick: [
+        [/[^\\`]+/, "string"],
+        [/@escapes/, "string.escape"],
+        [/\\./, "string.escape.invalid"],
+        [/`/, "string", "@pop"],
+      ],
+    },
+  } as any);
+};
+
 const defineMonacoThemes = (monaco: Monaco) => {
+  defineGenericMonacoLanguage(monaco);
   (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
     const normalizedThemeMode = normalizeThemeMode(themeMode);
     const theme = getTheme(normalizedThemeMode);
@@ -403,6 +577,10 @@ const defineMonacoThemes = (monaco: Monaco) => {
         "diffEditor.insertedLineBackground": theme.diff.addedBg,
         "diffEditor.removedLineBackground": theme.diff.removedBg,
         "minimap.background": theme.bg.primary,
+        "editorHoverWidget.background": theme.bg.secondary,
+        "editorHoverWidget.foreground": theme.text.primary,
+        "editorHoverWidget.border": theme.border,
+        "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
       },
     };
 
@@ -498,6 +676,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
   const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
+
+  const activeMonacoTheme = useMemo(
+    () => getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode),
+    [editorThemeId, appThemeMode],
+  );
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -992,9 +1175,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (!monaco) return;
 
     defineMonacoThemes(monaco);
-
-    monaco.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
-  }, [appThemeMode, monaco]);
+    monaco.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme, monaco]);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -1008,8 +1190,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [appThemeMode]);
 
   useEffect(() => {
-    monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode));
-  }, [appThemeMode, editorThemeId]);
+    monacoRef.current?.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme]);
+
+  const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {
+    defineMonacoThemes(monacoNs);
+    monacoNs.editor.setTheme(activeMonacoTheme);
+  }, [activeMonacoTheme]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, (payload) => {
@@ -1065,12 +1252,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     const editor = editorRef.current;
-    const model = editor?.getModel();
-    if (!editor || !model) return;
+    if (!editor) return;
     const newCode = Array.isArray(code) ? code.join("\n") : code || "";
+    const model = editor.getModel();
+    if (!model) return;
     if (model.getValue() !== newCode && initialContentRef.current !== newCode) {
+      const activeModel = editor.getModel();
+      if (!activeModel) return;
       suppressChangeRef.current = true;
-      model.pushEditOperations([], [{ range: model.getFullModelRange(), text: newCode }], () => null);
+      activeModel.pushEditOperations([], [{ range: activeModel.getFullModelRange(), text: newCode }], () => null);
       suppressChangeRef.current = false;
       initialContentRef.current = newCode;
       setIsModified(false);
@@ -1086,6 +1276,85 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
     scheduleDeclarationNameDecorations();
   }, [language, scheduleDeclarationNameDecorations]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const monacoNs = monacoRef.current;
+    if (!editor || !model || !monacoNs) {
+      return;
+    }
+
+    const filePath = currentFile?.path || currentFile?.name || "";
+    const isGdScriptFile = /\.gd$/i.test(filePath);
+
+    if (!isGdScriptFile) {
+      monacoNs.editor.setModelMarkers(model, GDSCRIPT_MARKER_OWNER, []);
+      return;
+    }
+
+    // GDScript files use custom server-side linting. Ensure JS/TS diagnostics
+    // don't leak into this model when language mappings change.
+    SCRIPT_DIAGNOSTIC_MARKER_OWNERS.forEach((owner) => {
+      monacoNs.editor.setModelMarkers(model, owner, []);
+    });
+
+    const codeText = Array.isArray(code) ? code.join("\n") : code || "";
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(async () => {
+      try {
+        const diagnostics = await fetchGdScriptDiagnostics(
+          filePath,
+          codeText,
+          controller.signal,
+        );
+
+        if (
+          controller.signal.aborted ||
+          currentFileRef.current?.path !== currentFile?.path ||
+          editorRef.current?.getModel() !== model
+        ) {
+          return;
+        }
+
+        monacoNs.editor.setModelMarkers(
+          model,
+          GDSCRIPT_MARKER_OWNER,
+          diagnostics.map((diagnostic) => {
+            const lineNumber = Math.min(
+              Math.max(1, diagnostic.line || 1),
+              model.getLineCount(),
+            );
+            const endColumn = model.getLineMaxColumn(lineNumber);
+            const message = diagnostic.ruleId
+              ? `${diagnostic.message} (${diagnostic.ruleId})`
+              : diagnostic.message;
+
+            return {
+              startLineNumber: lineNumber,
+              startColumn: 1,
+              endLineNumber: lineNumber,
+              endColumn,
+              message,
+              severity:
+                diagnostic.severity === "warning"
+                  ? monacoNs.MarkerSeverity.Warning
+                  : monacoNs.MarkerSeverity.Error,
+            };
+          }),
+        );
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          console.warn("GDScript linting failed:", (error as Error).message);
+        }
+      }
+    }, 300);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeoutId);
+    };
+  }, [code, currentFile?.name, currentFile?.path]);
 
   useEffect(() => {
     const win = window as Window & {
@@ -1146,7 +1415,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       model.updateOptions({ tabSize, insertSpaces });
     }
 
-    monacoNs.editor.setTheme(getThemeName(resolveEditorTheme(getStoredEditorTheme(), appThemeMode), appThemeMode));
+    monacoNs.editor.setTheme(activeMonacoTheme);
 
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyY, () => resolveNearestDiffRef.current("accept"));
     editor.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyN, () => resolveNearestDiffRef.current("reject"));
@@ -1279,6 +1548,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
+  const overflowWidgetOptions = getMonacoOverflowWidgetOptions();
+
   const editorOptions: any = {
     automaticLayout: true,
     fontFamily: "Menlo, Monaco, Courier New, monospace",
@@ -1286,7 +1557,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
+    scrollbar: { vertical: "hidden" },
     scrollBeyondLastLine: true,
+    padding: { top: 10, bottom: 10 },
     renderLineHighlight: "all",
     wordWrap,
     contextmenu: true,
@@ -1300,6 +1573,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     linkedEditing: true,
     dragAndDrop: true,
     lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode },
+    ...overflowWidgetOptions,
     cursorBlinking: "blink",
     cursorSmoothCaretAnimation: "on",
     fontLigatures: true,
@@ -1457,7 +1731,17 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               </div>
             ) : (
               <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-                <MonacoEditor language={mapLanguageToMonaco(language.value)} value={markdownContent} onMount={handleEditorMount} options={editorOptions} />
+                <MonacoEditor
+                  path={currentFile?.path || "untitled://editor"}
+                  language={mapLanguageToMonaco(language.value)}
+                  theme={activeMonacoTheme}
+                  beforeMount={handleEditorBeforeMount}
+                  value={markdownContent}
+                  onMount={handleEditorMount}
+                  options={editorOptions}
+                  keepCurrentModel={true}
+                  loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                />
                 <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
               </div>
             )}

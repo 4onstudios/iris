@@ -205,6 +205,12 @@
   color: var(--color-error);
 }
 
+.settings-reset-btn:disabled,
+.settings-danger-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 /* Main Settings Area */
 .settings-main {
   flex: 1;

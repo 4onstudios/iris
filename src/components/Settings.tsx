@@ -12,8 +12,9 @@ import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../library/desktopWorkspace";
-import { isTauri } from "../library/tauri";
+import { isTauri, dialog } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import { eventBus, Events } from "../library/eventBus";
 import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,
@@ -26,6 +27,7 @@ import {
   saveMcpServersToStorage,
   type McpServerConfig,
 } from "../library/mcpSettings";
+import { clearLocalChatSessionStorage } from "../library/chatSessionStore";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -365,6 +367,7 @@ const Settings = ({
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([]);
   const [mcpInspectById, setMcpInspectById] = useState<Record<string, McpInspectState>>({});
   const [isAddMcpDialogOpen, setIsAddMcpDialogOpen] = useState(false);
+  const [isClearingLocalData, setIsClearingLocalData] = useState(false);
   const [newMcpName, setNewMcpName] = useState("");
   const [newMcpType, setNewMcpType] = useState<McpServerType>("command");
   const [newMcpCommand, setNewMcpCommand] = useState("");
@@ -668,14 +671,21 @@ const Settings = ({
     );
   };
 
-  const clearLocalStorageData = () => {
-    const confirmed = window.confirm(
+  const clearLocalStorageData = async () => {
+    if (isClearingLocalData) {
+      return;
+    }
+
+    const confirmed = await dialog.confirm(
       "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
+      { title: "Confirm Clear Data" },
     );
 
     if (!confirmed) {
       return;
     }
+
+    setIsClearingLocalData(true);
 
     try {
       // Remove only the keys this app owns rather than calling localStorage.clear(),
@@ -707,14 +717,21 @@ const Settings = ({
         localStorage.removeItem(key);
       }
 
+      clearLocalChatSessionStorage();
+
       localStorage.removeItem(MCP_SERVERS_STORAGE_KEY);
 
       clearDesktopWorkspacePath();
       clearWindowState(); // Clear all window states for all windows
 
+      eventBus.emit(Events.CLEAR_ALL_TABS);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+
       window.location.reload();
     } catch (err) {
       console.error("Error clearing local storage:", err);
+    } finally {
+      setIsClearingLocalData(false);
     }
   };
 
@@ -1392,7 +1409,11 @@ const Settings = ({
             <button className="settings-reset-btn" onClick={resetToDefaults}>
               Reset to Defaults
             </button>
-            <button className="settings-danger-btn" onClick={clearLocalStorageData}>
+            <button
+              className="settings-danger-btn"
+              onClick={clearLocalStorageData}
+              disabled={isClearingLocalData}
+            >
               Clear Local Storage
             </button>
           </div>

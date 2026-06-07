@@ -1,5 +1,6 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
+import os from "os";
 import { createCodingAgent, buildSkillsBlock, getSkillsList } from "../src/agent/index";
 import fs from "fs/promises";
 import path from "path";
@@ -19,6 +20,10 @@ import {
   initializeLanguageModelTools,
   getAvailableTools,
 } from "../src/agent/tools/languageModelToolsIntegration";
+import {
+  normalizeToolLifecycle,
+  type PendingToolCall,
+} from "../src/agent/utils/toolLifecycle";
 
 const router = express.Router();
 
@@ -128,13 +133,30 @@ type ExecutedToolResult = {
   name: string;
   args: Record<string, unknown>;
   result: any;
+  toolCallId?: string;
 };
+
+type ToolExecutionStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "pending_confirmation"
+  | "unknown";
 
 type McpDiscoverySummary = {
   name: string;
   command: string;
   toolNames: string[];
   error?: string;
+};
+
+type RemoteChatSessionBody = {
+  id?: string;
+  title?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  messages?: Record<string, unknown>[];
 };
 
 // Cache environment snapshots per workspace to avoid regenerating
@@ -168,6 +190,13 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
+const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
+
+const isSafeSessionId = (sessionId: string) =>
+  /^[A-Za-z0-9._:-]+$/.test(sessionId);
+
+const getRemoteChatSessionPath = (sessionId: string) =>
+  path.join(REMOTE_CHAT_SESSIONS_DIR, `${sessionId}.json`);
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -322,6 +351,63 @@ const formatMcpContext = (summaries: McpDiscoverySummary[]): string => {
   );
 
   return lines.join("\n");
+};
+
+const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
+  if (!result || typeof result !== "object") {
+    return "unknown";
+  }
+
+  const directStatus = (result as { status?: unknown }).status;
+  const nestedStatus = (result as { value?: { status?: unknown } }).value?.status;
+  const rawStatus =
+    typeof directStatus === "string"
+      ? directStatus.toLowerCase()
+      : typeof nestedStatus === "string"
+        ? nestedStatus.toLowerCase()
+        : null;
+
+  if (rawStatus === "pending_confirmation") {
+    return "pending_confirmation";
+  }
+  if (rawStatus && ["pending", "queued", "started"].includes(rawStatus)) {
+    return "pending";
+  }
+  if (rawStatus && ["in_progress", "running"].includes(rawStatus)) {
+    return "in_progress";
+  }
+  if (rawStatus && ["completed", "success"].includes(rawStatus)) {
+    return "completed";
+  }
+  if (rawStatus && ["failed", "error", "rejected"].includes(rawStatus)) {
+    return "failed";
+  }
+
+  const nestedValue = (result as { value?: unknown }).value;
+  const hasErrorFlag =
+    (result as { is_error?: unknown }).is_error === true ||
+    (nestedValue &&
+      typeof nestedValue === "object" &&
+      (nestedValue as { is_error?: unknown }).is_error === true);
+  if (hasErrorFlag) return "failed";
+
+  const successFlag =
+    (result as { success?: unknown }).success ??
+    (nestedValue &&
+      typeof nestedValue === "object" &&
+      (nestedValue as { success?: unknown }).success);
+  if (successFlag === true) return "completed";
+  if (successFlag === false) return "failed";
+
+  const hasErrorMessage = Boolean(
+    (result as { error?: unknown }).error ||
+      (nestedValue &&
+        typeof nestedValue === "object" &&
+        (nestedValue as { error?: unknown }).error),
+  );
+  if (hasErrorMessage) return "failed";
+
+  return "completed";
 };
 
 /**
@@ -660,6 +746,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const reader = streamResult.fullStream.getReader();
         const thoughtBuffer: string[] = [];
+        const streamedPendingToolCalls: PendingToolCall[] = [];
+        const streamedExecutedToolResults: ExecutedToolResult[] = [];
+        const emittedPendingKeys = new Set<string>();
+
+        const getPendingKey = (call: PendingToolCall): string => {
+          if (call.toolCallId) return `id:${call.toolCallId}`;
+          return `sig:${call.name}:${JSON.stringify(call.args || {})}`;
+        };
 
         while (true) {
           const { value, done } = await reader.read();
@@ -686,27 +780,96 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           }
 
           if (chunk.type === "tool-call") {
-            writeEvent("tool_call", {
-              name: chunk.payload?.toolName,
-              args: chunk.payload?.args || {},
+            const toolName = chunk.payload?.toolName;
+            if (typeof toolName !== "string" || toolName.length === 0) {
+              continue;
+            }
+
+            const pendingCall: PendingToolCall = {
+              name: toolName,
+              args: (chunk.payload?.args as Record<string, unknown>) || {},
+              toolCallId:
+                typeof chunk.payload?.toolCallId === "string"
+                  ? (chunk.payload.toolCallId as string)
+                  : undefined,
+            };
+
+            streamedPendingToolCalls.push(pendingCall);
+
+            const normalized = normalizeToolLifecycle(
+              streamedPendingToolCalls,
+              streamedExecutedToolResults,
+            );
+
+            for (const call of normalized.pendingToolCalls) {
+              const key = getPendingKey(call);
+              if (emittedPendingKeys.has(key)) continue;
+              emittedPendingKeys.add(key);
+              writeEvent("tool_call", {
+                name: call.name,
+                args: call.args,
+                status: "pending",
+              });
+            }
+            continue;
+          }
+
+          if (chunk.type === "tool-result") {
+            const toolName = chunk.payload?.toolName;
+            if (typeof toolName !== "string" || toolName.length === 0) {
+              continue;
+            }
+
+            const toolResult =
+              chunk.payload?.result ??
+              chunk.payload?.output ??
+              chunk.payload?.content ??
+              chunk.payload?.data;
+
+            streamedExecutedToolResults.push({
+              name: toolName,
+              args: (chunk.payload?.args as Record<string, unknown>) || {},
+              result: toolResult,
+              toolCallId:
+                typeof chunk.payload?.toolCallId === "string"
+                  ? (chunk.payload.toolCallId as string)
+                  : undefined,
             });
           }
         }
 
         const finalText = await streamResult.text;
         const streamedToolCalls = await streamResult.toolCalls;
-        const mappedToolCalls = (streamedToolCalls || [])
+        const mappedToolCalls: PendingToolCall[] = (streamedToolCalls || [])
           .filter((call) => !!call?.toolName)
           .map((call) => ({
             name: call.toolName,
             args: call.args || {},
           }));
 
+        const normalizedStreamLifecycle = normalizeToolLifecycle(
+          [...streamedPendingToolCalls, ...mappedToolCalls],
+          streamedExecutedToolResults,
+        );
+        const normalizedStreamToolCalls =
+          normalizedStreamLifecycle.pendingToolCalls.map((call) => ({
+            name: call.name,
+            args: call.args,
+            status: "pending" as ToolExecutionStatus,
+          }));
+        const normalizedStreamExecutedResults =
+          normalizedStreamLifecycle.executedToolResults.map((toolResult) => ({
+            name: toolResult.name,
+            args: toolResult.args,
+            result: toolResult.result,
+            status: resolveToolExecutionStatus(toolResult.result),
+          }));
+
         writeEvent("done", {
           success: true,
           response: finalText,
-          toolCalls: mappedToolCalls,
-          executedToolResults: [],
+          toolCalls: normalizedStreamToolCalls,
+          executedToolResults: normalizedStreamExecutedResults,
           thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
           model: modelId,
           maxStepsReached: false,
@@ -742,7 +905,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       responseText = truncateEnvironmentResponse(responseText);
     }
 
-    const toolCalls: Array<Record<string, unknown>> = [];
+    const toolCalls: PendingToolCall[] = [];
     const executedToolResults: ExecutedToolResult[] = []; // Track all tools that were executed
     const toolCallArgs = new Map<string, Record<string, unknown>>(); // Map to store tool call args by toolCallId
     const thoughtSteps: string[] = []; // Intermediate agent text steps for UI display
@@ -808,6 +971,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 name: item.toolName,
                 args: args,
                 result: toolResult,
+                toolCallId: item.toolCallId,
               });
             }
           });
@@ -840,6 +1004,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCalls.push({
               name: item.toolName,
               args: args,
+              toolCallId: item.toolCallId,
             });
           }
         });
@@ -863,7 +1028,6 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             toolCalls.push({
               name: call.toolName,
               args: args,
-              result: call.result,
             });
           }
         });
@@ -897,6 +1061,24 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
+    const normalizedLifecycle = normalizeToolLifecycle(
+      toolCalls,
+      executedToolResults,
+    );
+    const normalizedToolCalls = normalizedLifecycle.pendingToolCalls.map((call) => ({
+      name: call.name,
+      args: call.args,
+      status: "pending" as ToolExecutionStatus,
+    }));
+    const normalizedExecutedToolResults = normalizedLifecycle.executedToolResults.map(
+      (toolResult) => ({
+        name: toolResult.name,
+        args: toolResult.args,
+        result: toolResult.result,
+        status: resolveToolExecutionStatus(toolResult.result),
+      }),
+    );
+
     const uniqueThoughtSteps = Array.from(
       new Set(
         thoughtSteps
@@ -905,12 +1087,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       ),
     );
 
-    console.log("Final tool calls count:", toolCalls.length);
-    console.log("Executed tool results count:", executedToolResults.length);
+    console.log("Final tool calls count:", normalizedToolCalls.length);
+    console.log(
+      "Executed tool results count:",
+      normalizedExecutedToolResults.length,
+    );
     console.log("Thought steps count:", uniqueThoughtSteps.length);
 
     // Check if any tool results are pending user confirmation
-    const pendingConfirmations = executedToolResults.filter(
+    const pendingConfirmations = normalizedExecutedToolResults.filter(
       (toolResult) =>
         toolResult.result?.status === "pending_confirmation" ||
         toolResult.result?.value?.status === "pending_confirmation",
@@ -939,7 +1124,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     // Check if max steps was reached
     const stepsCount = result.steps?.length || 0;
-    const maxStepsReached = stepsCount >= maxSteps && toolCalls.length > 0;
+    const maxStepsReached = stepsCount >= maxSteps && normalizedToolCalls.length > 0;
 
     console.log(
       `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`,
@@ -949,8 +1134,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     res.json({
       success: true,
       response: responseText, // Use result.text, not aiResponse.content
-      toolCalls: toolCalls, // Pending tool calls that need client execution
-      executedToolResults: executedToolResults, // Tools that were already executed with results
+      toolCalls: normalizedToolCalls, // Pending tool calls that need client execution
+      executedToolResults: normalizedExecutedToolResults, // Tools that were already executed with results
       thoughtSteps: uniqueThoughtSteps,
       model: modelId,
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
@@ -1351,6 +1536,105 @@ router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   }
   res.json({ success: true, keys: status });
 });
+
+router.get(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    const sessionPath = getRemoteChatSessionPath(sessionId);
+
+    try {
+      const raw = await fs.readFile(sessionPath, "utf8");
+      const parsed = JSON.parse(raw) as RemoteChatSessionBody;
+
+      if (!Array.isArray(parsed?.messages)) {
+        return res.status(404).json({ success: false, error: "Session not found" });
+      }
+
+      return res.json({
+        id: sessionId,
+        title: typeof parsed.title === "string" ? parsed.title : undefined,
+        createdAt:
+          typeof parsed.createdAt === "number" ? parsed.createdAt : undefined,
+        updatedAt:
+          typeof parsed.updatedAt === "number" ? parsed.updatedAt : undefined,
+        messages: parsed.messages,
+      });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === "ENOENT") {
+        return res.status(404).json({ success: false, error: "Session not found" });
+      }
+
+      return res.status(500).json({ success: false, error: "Failed to read session" });
+    }
+  },
+);
+
+router.put(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }, {}, RemoteChatSessionBody>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    if (!Array.isArray(req.body?.messages)) {
+      return res.status(400).json({ success: false, error: "messages must be an array" });
+    }
+
+    const timestamp = Date.now();
+    const payload: RemoteChatSessionBody = {
+      id: sessionId,
+      title: typeof req.body.title === "string" ? req.body.title : "New Chat",
+      createdAt: typeof req.body.createdAt === "number" ? req.body.createdAt : timestamp,
+      updatedAt: typeof req.body.updatedAt === "number" ? req.body.updatedAt : timestamp,
+      messages: req.body.messages,
+    };
+
+    try {
+      await fs.mkdir(REMOTE_CHAT_SESSIONS_DIR, { recursive: true });
+      await fs.writeFile(
+        getRemoteChatSessionPath(sessionId),
+        JSON.stringify(payload, null, 2),
+        "utf8",
+      );
+
+      return res.json({ success: true, syncedAt: timestamp });
+    } catch {
+      return res.status(500).json({ success: false, error: "Failed to store session" });
+    }
+  },
+);
+
+router.delete(
+  "/chat-sessions/:sessionId",
+  requireDesktopAuth,
+  async (req: Request<{ sessionId: string }>, res: Response) => {
+    const sessionId = req.params.sessionId?.trim();
+    if (!sessionId || !isSafeSessionId(sessionId)) {
+      return res.status(400).json({ success: false, error: "Invalid session id" });
+    }
+
+    try {
+      await fs.unlink(getRemoteChatSessionPath(sessionId));
+      return res.json({ success: true });
+    } catch (error) {
+      const err = error as NodeJS.ErrnoException;
+      if (err.code === "ENOENT") {
+        return res.json({ success: true });
+      }
+
+      return res.status(500).json({ success: false, error: "Failed to delete session" });
+    }
+  },
+);
 
 router.post("/mcp/inspect", requireDesktopAuth, async (req: Request, res: Response) => {
   const serverList = sanitizeMcpServers([req.body?.server], 1);

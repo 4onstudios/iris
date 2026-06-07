@@ -8,6 +8,7 @@ type ModelOption = {
   description: string;
   provider: string;
   tier: number;
+  contextWindow: string;
 };
 
 type ModelSelectorProps = {
@@ -17,202 +18,175 @@ type ModelSelectorProps = {
   className?: string;
 };
 
+const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
+  "claude-haiku-4.5": "claude-haiku-4-5",
+  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
+  "claude-sonnet-4": "claude-sonnet-4-6",
+  "claude-sonnet-4.5": "claude-sonnet-4-6",
+  "claude-sonnet-4.6": "claude-sonnet-4-6",
+  "claude-opus-4": "claude-opus-4-8",
+  "claude-opus-4.1": "claude-opus-4-8",
+  "claude-opus-4.5": "claude-opus-4-8",
+  "claude-opus-4.6": "claude-opus-4-8",
+  "claude-opus-4.7": "claude-opus-4-8",
+  "claude-opus-4.8": "claude-opus-4-8",
+  "claude-3-5-haiku-latest": "claude-haiku-4-5",
+  "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
+  "claude-3-opus-latest": "claude-opus-4-8",
+  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
+  "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
+  "claude-3-opus-20240229": "claude-opus-4-8",
+};
+
+const resolveModelId = (modelId: string): string =>
+  LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
+
 const AVAILABLE_MODELS: ModelOption[] = [
-  // Local USB / Ollama Models
+  // Other Models (non-Anthropic)
   {
-    id: "ollama/qwen2.5-coder:7b",
-    name: "Qwen2.5-Coder 7B (Local)",
-    description: "USB-local Ollama coding model",
-    provider: "Local USB",
-    tier: 2,
+    id: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+    description: "Advanced reasoning model with strong coding performance",
+    provider: "Google",
+    tier: 3,
+    contextWindow: "173K",
   },
   {
-    id: "ollama/deepseek-coder:6.7b",
-    name: "DeepSeek-Coder 6.7B (Local)",
-    description: "USB-local Ollama debugging and coding model",
-    provider: "Local USB",
+    id: "gemini-3-flash-preview",
+    name: "Gemini 3 Flash (Preview)",
+    description: "Fast preview Gemini model for quick responses",
+    provider: "Google",
     tier: 2,
+    contextWindow: "173K",
   },
   {
-    id: "ollama/codegemma:7b",
-    name: "CodeGemma 7B (Local)",
-    description: "USB-local Ollama code completion model",
-    provider: "Local USB",
-    tier: 2,
+    id: "gemini-3.1-pro-preview",
+    name: "Gemini 3.1 Pro (Preview)",
+    description: "Preview pro-tier Gemini model with larger context",
+    provider: "Google",
+    tier: 3,
+    contextWindow: "1M",
   },
   {
-    id: "ollama/phi3:mini",
-    name: "Phi-3 Mini (Local)",
-    description: "USB-local lightweight coding model",
-    provider: "Local USB",
-    tier: 1,
+    id: "gemini-3.5-flash",
+    name: "Gemini 3.5 Flash",
+    description: "High-speed Gemini model for everyday coding tasks",
+    provider: "Google",
+    tier: 2,
+    contextWindow: "1M",
+  },
+  {
+    id: "gpt-5-mini",
+    name: "GPT-5 mini",
+    description: "Compact GPT-5 model optimized for speed",
+    provider: "OpenAI",
+    tier: 2,
+    contextWindow: "192K",
+  },
+  {
+    id: "gpt-5.2",
+    name: "GPT-5.2",
+    description: "Balanced GPT-5.2 model for general tasks",
+    provider: "OpenAI",
+    tier: 3,
+    contextWindow: "192K",
+  },
+  {
+    id: "gpt-5.2-codex",
+    name: "GPT-5.2-Codex",
+    description: "Code-specialized GPT-5.2 Codex model",
+    provider: "OpenAI",
+    tier: 3,
+    contextWindow: "400K",
+  },
+  {
+    id: "gpt-5.3-codex",
+    name: "GPT-5.3-Codex",
+    description: "Advanced coding-focused GPT-5.3 Codex model",
+    provider: "OpenAI",
+    tier: 3,
+    contextWindow: "400K",
+  },
+  {
+    id: "gpt-5.4",
+    name: "GPT-5.4",
+    description: "Latest high-capability GPT-5 generation",
+    provider: "OpenAI",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "gpt-5.4-mini",
+    name: "GPT-5.4 mini",
+    description: "Smaller GPT-5.4 variant for low-latency usage",
+    provider: "OpenAI",
+    tier: 2,
+    contextWindow: "400K",
+  },
+  {
+    id: "raptor-mini-preview",
+    name: "Raptor mini (Preview)",
+    description: "Preview compact model for lightweight workflows",
+    provider: "Raptor",
+    tier: 2,
+    contextWindow: "264K",
+  },
+  {
+    id: "claude-haiku-4.5-other",
+    name: "Claude Haiku 4.5",
+    description: "Third-party hosted Claude Haiku model",
+    provider: "Other",
+    tier: 2,
+    contextWindow: "160K",
+  },
+  {
+    id: "claude-sonnet-4.5-other",
+    name: "Claude Sonnet 4.5",
+    description: "Third-party hosted Claude Sonnet 4.5 model",
+    provider: "Other",
+    tier: 3,
+    contextWindow: "160K",
+  },
+  {
+    id: "claude-sonnet-4.6-other",
+    name: "Claude Sonnet 4.6",
+    description: "Third-party hosted Claude Sonnet 4.6 model",
+    provider: "Other",
+    tier: 3,
+    contextWindow: "1M",
   },
 
-  // OpenAI Models
+  // Anthropic Models
   {
-    id: "gpt-4o",
-    name: "GPT-4o",
-    description: "Most capable OpenAI model with multimodal support",
-    provider: "OpenAI",
-    tier: 3,
-  },
-  {
-    id: "gpt-4o-mini",
-    name: "GPT-4o Mini",
-    description: "Affordable and intelligent small model",
-    provider: "OpenAI",
-    tier: 2,
-  },
-  {
-    id: "gpt-4-turbo",
-    name: "GPT-4 Turbo",
-    description: "Faster GPT-4 with improved performance",
-    provider: "OpenAI",
-    tier: 3,
-  },
-  {
-    id: "gpt-4",
-    name: "GPT-4",
-    description: "Advanced reasoning and complex tasks",
-    provider: "OpenAI",
-    tier: 3,
-  },
-  {
-    id: "gpt-3.5-turbo",
-    name: "GPT-3.5 Turbo",
-    description: "Fast and efficient for most tasks",
-    provider: "OpenAI",
-    tier: 1,
-  },
-  {
-    id: "o1-preview",
-    name: "o1 Preview",
-    description: "OpenAI's reasoning model (preview)",
-    provider: "OpenAI",
-    tier: 3,
-  },
-  {
-    id: "o1-mini",
-    name: "o1 Mini",
-    description: "Faster reasoning model",
-    provider: "OpenAI",
-    tier: 2,
-  },
-  // Anthropic Claude Models
-  {
-    id: "claude-opus-4.5",
-    name: "Claude Opus 4.5",
-    description: "Most advanced model for complex coding tasks",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-sonnet-4.5",
-    name: "Claude Sonnet 4.5",
-    description: "Powerful model for advanced coding and refactoring",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-sonnet-4",
-    name: "Claude Sonnet 4",
-    description: "Strong performance for coding tasks",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-opus-4.1",
-    name: "Claude Opus 4.1",
-    description: "Excellent for code review and architecture",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-opus-4",
-    name: "Claude Opus 4",
-    description: "High-quality code generation and analysis",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-haiku-4",
-    name: "Claude Haiku 4",
-    description: "Fast model for quick coding tasks",
+    id: "claude-haiku-4-5",
+    name: "Claude Haiku 4.5",
+    description: "Fast Anthropic model for concise coding assistance",
     provider: "Anthropic",
     tier: 2,
+    contextWindow: "200K",
   },
   {
-    id: "claude-sonnet-3.7",
-    name: "Claude Sonnet 3.7",
-    description: "Improved version for balanced coding tasks",
-    provider: "Anthropic",
-    tier: 2,
-  },
-  {
-    id: "claude-3-5-sonnet-20241022",
-    name: "Claude 3.5 Sonnet",
-    description: "Best for complex coding tasks and refactoring",
+    id: "claude-opus-4-8",
+    name: "Claude Opus 4.8",
+    description: "Anthropic high-end model for complex implementation tasks",
     provider: "Anthropic",
     tier: 3,
+    contextWindow: "1M",
   },
   {
-    id: "claude-3-5-haiku-20241022",
-    name: "Claude 3.5 Haiku",
-    description: "Fast for quick code edits and debugging",
+    id: "claude-sonnet-4-6",
+    name: "Claude Sonnet 4.6",
+    description: "Strong performance for coding and planning tasks",
     provider: "Anthropic",
     tier: 2,
-  },
-  {
-    id: "claude-3-opus-20240229",
-    name: "Claude 3 Opus",
-    description: "Excellent for code review and architecture",
-    provider: "Anthropic",
-    tier: 3,
-  },
-  {
-    id: "claude-3-sonnet-20240229",
-    name: "Claude 3 Sonnet",
-    description: "Good balance for general coding tasks",
-    provider: "Anthropic",
-    tier: 2,
-  },
-  {
-    id: "claude-3-haiku-20240307",
-    name: "Claude 3 Haiku",
-    description: "Fastest for simple code generation",
-    provider: "Anthropic",
-    tier: 1,
-  },
-  // Google Gemini Models
-  {
-    id: "gemini-2.0-flash-exp",
-    name: "Gemini 2.0 Flash (Exp)",
-    description: "Google's latest experimental multimodal model",
-    provider: "Google",
-    tier: 3,
-  },
-  {
-    id: "gemini-1.5-pro",
-    name: "Gemini 1.5 Pro",
-    description: "Advanced reasoning with 2M token context",
-    provider: "Google",
-    tier: 3,
-  },
-  {
-    id: "gemini-1.5-flash",
-    name: "Gemini 1.5 Flash",
-    description: "Fast and efficient multimodal model",
-    provider: "Google",
-    tier: 2,
-  },
-  {
-    id: "gemini-pro",
-    name: "Gemini Pro",
-    description: "Google's general-purpose model",
-    provider: "Google",
-    tier: 2,
+    contextWindow: "1M",
   },
 ];
+
+export const getModelContextWindow = (modelId: string): string => {
+  const resolvedModelId = resolveModelId(modelId);
+  return AVAILABLE_MODELS.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
+};
 
 const ModelSelector = ({
   selectedModel,
@@ -223,8 +197,11 @@ const ModelSelector = ({
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
 
+  const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
-    AVAILABLE_MODELS.find((m) => m.id === selectedModel) || AVAILABLE_MODELS[0];
+    AVAILABLE_MODELS.find((m) => m.id === resolvedSelectedModel) || AVAILABLE_MODELS[0];
+  const anthropicModels = AVAILABLE_MODELS.filter((m) => m.provider === "Anthropic");
+  const otherModels = AVAILABLE_MODELS.filter((m) => m.provider !== "Anthropic");
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -292,11 +269,12 @@ const ModelSelector = ({
 
       {isOpen && (
         <div className="model-selector-dropdown">
-          {AVAILABLE_MODELS.map((model) => (
+          <div className="model-option-provider">Other Models</div>
+          {otherModels.map((model) => (
             <button
               key={model.id}
               className={`model-selector-option ${
-                model.id === selectedModel ? "selected" : ""
+                model.id === resolvedSelectedModel ? "selected" : ""
               }`}
               onClick={() => handleModelSelect(model.id)}
             >
@@ -311,7 +289,7 @@ const ModelSelector = ({
                     </div>
                   )}
                 </div>
-                {model.id === selectedModel && (
+                {model.id === resolvedSelectedModel && (
                   <svg
                     className="model-option-check"
                     width="16"
@@ -333,7 +311,59 @@ const ModelSelector = ({
               <span className="model-option-description">
                 {model.description}
               </span>
-              <span className="model-option-provider">{model.provider}</span>
+              <div className="model-option-meta-row">
+                <span className="model-option-provider">{model.provider}</span>
+                <span className="model-option-context-window">{model.contextWindow}</span>
+              </div>
+            </button>
+          ))}
+
+          <div className="model-option-provider">Anthropic Models</div>
+          {anthropicModels.map((model) => (
+            <button
+              key={model.id}
+              className={`model-selector-option ${
+                model.id === resolvedSelectedModel ? "selected" : ""
+              }`}
+              onClick={() => handleModelSelect(model.id)}
+            >
+              <div className="model-option-header">
+                <div className="model-option-name-with-stars">
+                  <span className="model-option-name">{model.name}</span>
+                  {model.tier && (
+                    <div className="model-option-stars">
+                      {[...Array(model.tier)].map((_, i) => (
+                        <Star key={i} size={12} filled={true} />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {model.id === resolvedSelectedModel && (
+                  <svg
+                    className="model-option-check"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    xmlns="http://www.w3.org/2000/svg"
+                  >
+                    <path
+                      d="M13.5 4L6 11.5L2.5 8"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                )}
+              </div>
+              <span className="model-option-description">
+                {model.description}
+              </span>
+              <div className="model-option-meta-row">
+                <span className="model-option-provider">{model.provider}</span>
+                <span className="model-option-context-window">{model.contextWindow}</span>
+              </div>
             </button>
           ))}
         </div>

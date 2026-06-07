@@ -18,6 +18,14 @@
   color: #89D185;
 }
 
+.tool-status.failed .tool-checkmark {
+  color: var(--color-danger, #E05A5A);
+}
+
+.tool-status.failed .tool-description {
+  color: var(--color-danger, #E05A5A);
+}
+
 .tool-checkmark {
   font-size: 14px;
   flex-shrink: 0;

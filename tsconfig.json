@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "ES2022",
     "module": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
     "jsx": "preserve",
     "allowJs": false,
@@ -14,9 +14,8 @@
     "resolveJsonModule": true,
     "allowArbitraryExtensions": true,
     "skipLibCheck": true,
-    "ignoreDeprecations": "6.0",
+    "ignoreDeprecations": "5.0",
     "forceConsistentCasingInFileNames": true,
-    "baseUrl": "./src",
     "types": ["node", "jest"]
   },
   "include": ["src/**/*", "api/**/*.ts", "server.ts", "tests/**/*.ts", "tests/**/*.tsx"],

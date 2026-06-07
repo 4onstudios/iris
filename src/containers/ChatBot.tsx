@@ -4,11 +4,20 @@ import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
 import ChatMessage from "./ChatMessage";
 
-import ModelSelector from "../components/ModelSelector";
+import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
 
-import { Send, AiAgent, Close, Folder } from "../components/icons";
+import {
+  Send,
+  AiAgent,
+  Close,
+  Folder,
+  PlusCircle,
+  TrashBin,
+  Refresh,
+  ChevronRight,
+} from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -16,16 +25,34 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
+import {
+  clearDesktopWorkspacePath,
+  clearWindowState,
+  getDesktopWorkspacePath,
+} from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import { clearPersistedData } from "../library/fileSystemDB";
 import {
+  clearLocalChatSessionStorage,
+  createChatSessionStore,
+  createHttpChatSessionRemoteAdapter,
+  type ChatSessionSummary,
+  type StoredChatMessage,
+} from "../library/chatSessionStore";
+import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
+import { APP_ZOOM_STORAGE_KEYS } from "../library/appZoom";
+import {
+  API_KEYS_STORAGE_KEY,
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
-import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
+import {
+  MCP_SERVERS_STORAGE_KEY,
+  getEnabledMcpServersFromStorage,
+} from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -51,6 +78,7 @@ type ChatToolResult = {
   tool?: string;
   name?: string;
   args?: AnyRecord;
+  status?: string;
   result?: AnyRecord | null;
 };
 
@@ -334,46 +362,188 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   return rawResult;
 };
 
+const TERMINAL_REF_TIMEOUT = 2000;
+const TERMINAL_READY_TIMEOUT = 5000;
+
+type CommandExecutionResult = {
+  result: AnyRecord;
+};
+
+const executeCommandConfirmation = async ({
+  confirmation,
+  terminalRef,
+  onOpenTerminal,
+  abortSignal,
+}: {
+  confirmation: AnyRecord;
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+  abortSignal?: AbortSignal;
+}): Promise<CommandExecutionResult> => {
+  const isTauriMode = isTauri();
+
+  if (isTauriMode) {
+    if (!terminalRef?.current && onOpenTerminal) {
+      onOpenTerminal();
+
+      const refAvailable = await waitForCondition(
+        () => !!terminalRef?.current,
+        TERMINAL_REF_TIMEOUT,
+      );
+
+      if (!refAvailable) {
+        throw new Error("Terminal ref not available after timeout");
+      }
+    }
+
+    if (!terminalRef?.current) {
+      throw new Error("Terminal ref not available");
+    }
+
+    if (!terminalRef.current?.isTerminalReady()) {
+      const terminalReady = await waitForCondition(
+        () => terminalRef.current?.isTerminalReady(),
+        TERMINAL_READY_TIMEOUT,
+      );
+
+      if (!terminalReady) {
+        throw new Error("Terminal not ready after timeout");
+      }
+    }
+
+    const terminalExecutionResult =
+      await terminalRef.current?.executeInTerminal(confirmation.command);
+
+    if (!terminalExecutionResult?.success) {
+      throw new Error(
+        terminalExecutionResult?.error || "Failed to execute in terminal",
+      );
+    }
+
+    return {
+      result: {
+        output: "Command sent to terminal",
+      },
+    };
+  }
+
+  const _execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...agentHeaders() },
+    body: JSON.stringify({
+      confirmationId: confirmation.confirmationId,
+      approved: true,
+      toolArgs: confirmation.toolArgs,
+    }),
+    signal: abortSignal,
+  });
+
+  if (!_execRes.ok) {
+    throw new Error(`HTTP error ${_execRes.status}`);
+  }
+
+  const execResponse = await _execRes.json();
+  return {
+    result: execResponse.result,
+  };
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // Context store instance (persists across renders and accumulates knowledge)
   const contextStoreRef = useRef<ContextStore | null>(null);
+  const chatSessionStoreRef = useRef<ReturnType<typeof createChatSessionStore> | null>(
+    null,
+  );
 
-  const [messages, setMessages] = useState<ChatMessagePayload[]>(() => {
-    // Load conversation history from localStorage on mount (like VS Code)
-    if (typeof window !== "undefined") {
-      try {
-        const savedMessages = localStorage.getItem("iris_conversation_history");
-        if (savedMessages) {
-          const parsed = JSON.parse(savedMessages);
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            console.log(
-              "📂 Restored conversation history:",
-              parsed.length,
-              "messages",
-            );
-            return parsed;
-          }
-        }
-      } catch (error) {
-        console.error("Failed to load conversation history:", error);
-      }
-    }
-    return [];
-  });
+  const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
+    null,
+  );
+  const [chatSessionSummaries, setChatSessionSummaries] = useState<
+    ChatSessionSummary[]
+  >([]);
+  const [selectedChatSessionId, setSelectedChatSessionId] = useState<string | null>(
+    null,
+  );
+  const [isChatSessionReady, setIsChatSessionReady] = useState(false);
 
-  const [selectedModel, setSelectedModel] = useState("gpt-4o");
+  const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [approvalMode, setApprovalMode] = useState<
+    "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
+  >("Default Approvals");
+  const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
+  const [isClearingAll, setIsClearingAll] = useState(false);
+  const selectedModelContextWindow = getModelContextWindow(selectedModel);
+  const showContextSpinner = isGenerating && filesInContext.length > 0;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const composerDragDepthRef = useRef(0);
+  const approvalMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+
+    const remoteAdapter = createHttpChatSessionRemoteAdapter({
+      resolveSessionUrl: (sessionId) =>
+        resolveApiUrl(`/api/agent/chat-sessions/${encodeURIComponent(sessionId)}`),
+      getHeaders: () => agentHeaders(),
+    });
+
+    const store = createChatSessionStore({ remoteAdapter });
+    chatSessionStoreRef.current = store;
+
+    const bootstrapSessions = async () => {
+      try {
+        const boot = await store.bootstrap();
+        if (disposed) {
+          return;
+        }
+
+        setActiveChatSessionId(boot.activeSessionId);
+        setSelectedChatSessionId(boot.activeSessionId);
+        setChatSessionSummaries(boot.sessions);
+        setMessages(boot.messages as ChatMessagePayload[]);
+      } catch (error) {
+        console.error("Failed to bootstrap chat sessions:", error);
+      } finally {
+        if (!disposed) {
+          setIsChatSessionReady(true);
+        }
+      }
+    };
+
+    void bootstrapSessions();
+
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target;
+      if (
+        approvalMenuRef.current &&
+        target instanceof Node &&
+        !approvalMenuRef.current.contains(target)
+      ) {
+        setIsApprovalMenuOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -475,34 +645,36 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   // Save conversation history to localStorage whenever messages change (like VS Code)
   useEffect(() => {
-    if (messages.length > 0) {
-      try {
-        // Only save non-loading messages to avoid saving incomplete states
-        // CRITICAL: Remove toolResults to prevent diff tabs from reappearing on reload
-        const messagesToSave = messages
-          .filter((m) => {
-            // Filter out loading messages
-            if (m.isLoading) return false;
-
-            // Filter out temporary messages (tool execution indicators, results)
-            if (m.isTemporary) return false;
-
-            return true;
-          })
-            .map((m) => {
-              const rest = { ...m } as AnyRecord;
-              delete rest.toolResults;
-              return rest; // Save everything except toolResults
-          });
-        localStorage.setItem(
-          "iris_conversation_history",
-          JSON.stringify(messagesToSave),
-        );
-      } catch (error) {
-        console.error("Failed to save conversation history:", error);
-      }
+    if (!isChatSessionReady || !activeChatSessionId || !chatSessionStoreRef.current) {
+      return;
     }
-  }, [messages]);
+
+    try {
+      // Persist only stable message state; tool execution results are transient.
+      const messagesToSave = messages
+        .filter((m) => {
+          if (m.isLoading) return false;
+          if (m.isTemporary) return false;
+          return true;
+        })
+        .map((m) => {
+          const rest = { ...m } as AnyRecord;
+          delete rest.toolResults;
+          return rest;
+        });
+
+      void chatSessionStoreRef.current
+        .persistSession(activeChatSessionId, messagesToSave as StoredChatMessage[])
+        .then((result) => {
+          setChatSessionSummaries(result.sessions);
+        })
+        .catch((error) => {
+          console.error("Failed to persist chat session:", error);
+        });
+    } catch (error) {
+      console.error("Failed to save conversation history:", error);
+    }
+  }, [messages, activeChatSessionId, isChatSessionReady]);
 
   // Initialize context store on mount
   useEffect(() => {
@@ -623,11 +795,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     currentFile?.cursorInfo?.endLine,
   ]);
 
-  const scrollToBottom = () => {
-    if (messagesEnd.current) {
-      messagesEnd.current.scrollIntoView({ behavior: "smooth" });
+  const scrollToBottom = useCallback(() => {
+    if (scrollRafRef.current !== null) {
+      cancelAnimationFrame(scrollRafRef.current);
     }
-  };
+
+    scrollRafRef.current = requestAnimationFrame(() => {
+      if (messagesEnd.current) {
+        // Use instant scrolling to avoid layout thrash during streaming updates.
+        messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
+      }
+      scrollRafRef.current = null;
+    });
+  }, []);
 
   // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (
@@ -636,6 +816,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     thoughtSteps: string[] = [],
   ) => {
+    const shouldAnimateTyping = false;
+    if (!shouldAnimateTyping) {
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: text,
+          thoughtSteps,
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: false,
+          isStreaming: false,
+        },
+      ]);
+      return;
+    }
+
     const chars = text.split("");
     const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
     const delayMs = 20; // Balanced delay for natural typing feel
@@ -682,6 +878,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
   ) => {
     if (!thoughtSteps || thoughtSteps.length === 0) {
+      return;
+    }
+
+    const shouldAnimateThoughtSteps = false;
+    if (!shouldAnimateThoughtSteps) {
+      setMessagesFn([
+        ...newMessages.slice(0, newMessages.length - 1),
+        {
+          message: "",
+          thoughtSteps: [...thoughtSteps],
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+          isStreaming: true,
+        },
+      ]);
       return;
     }
 
@@ -1044,32 +1256,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Helper to smoothly animate a delta chunk character-by-character
           const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            const chars = chunk.split("");
-            const chunkSize = 3;
-            const delayMs = 20;
-
-            for (let i = 0; i < chars.length; i += chunkSize) {
-              const miniChunk = chars.slice(i, i + chunkSize).join("");
-              if (isThought) {
-                thoughtText += miniChunk;
-              } else {
-                answerText += miniChunk;
-              }
-
-              setMessages([
-                ...newMessages.slice(0, newMessages.length - 1),
-                {
-                  message: answerText + "▋",
-                  thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                  isUserSubmitted: false,
-                  isComplete: false,
-                  isLoading: true,
-                  isStreaming: true,
-                },
-              ]);
-
-              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            if (isThought) {
+              thoughtText += chunk;
+            } else {
+              answerText += chunk;
             }
+
+            setMessages([
+              ...newMessages.slice(0, newMessages.length - 1),
+              {
+                message: answerText + "▋",
+                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: true,
+              },
+            ]);
           };
 
           responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
@@ -1087,9 +1290,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const response = { status: _agentRes.status, data: responseData as AnyRecord };
 
         if (!_agentRes.ok) {
+          const errorText =
+            response.data?.error ||
+            response.data?.message ||
+            response.data?.details ||
+            "";
           const isQuotaError =
-            _agentRes.status === 429 &&
-            response.data?.errorCode === "insufficient_quota";
+            (_agentRes.status === 429 &&
+              response.data?.errorCode === "insufficient_quota") ||
+            /insufficient_quota|exceeded your current quota|quota/i.test(
+              String(errorText),
+            );
 
           if (_agentRes.status === 413) {
             return {
@@ -1101,7 +1312,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return {
             success: false,
             error: isQuotaError
-              ? "API quota exceeded. Please check your plan and billing details."
+              ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
               : response.data?.error || `HTTP error ${_agentRes.status}`,
           };
         }
@@ -1136,8 +1347,63 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // Check if response requires user confirmation for commands
         if (response.data.requiresConfirmation) {
-          // Add confirmation messages to chat - batch all at once
           const confirmations = response.data.pendingConfirmations || [];
+
+          // In non-default modes, automatically approve and execute pending commands.
+          if (approvalMode !== "Default Approvals") {
+            const autoExecutedToolResults: ChatToolResult[] = [];
+            let failedApprovals = 0;
+
+            for (const confirmation of confirmations) {
+              try {
+                const execData = await executeCommandConfirmation({
+                  confirmation,
+                  terminalRef,
+                  onOpenTerminal,
+                  abortSignal,
+                });
+                autoExecutedToolResults.push({
+                  tool: confirmation.toolName,
+                  name: confirmation.toolName,
+                  args: confirmation.toolArgs,
+                  status: execData.result?.success ? "completed" : "failed",
+                  result: execData.result,
+                });
+              } catch (error) {
+                failedApprovals++;
+                autoExecutedToolResults.push({
+                  tool: confirmation.toolName,
+                  name: confirmation.toolName,
+                  args: confirmation.toolArgs,
+                  status: "failed",
+                  result: {
+                    success: false,
+                    error: (error as Error).message,
+                  },
+                });
+              }
+            }
+
+            accumulateContext(autoExecutedToolResults);
+
+            const successfulCount = confirmations.length - failedApprovals;
+            const autoModeLabel =
+              approvalMode === "Autopilot (Preview)"
+                ? "Autopilot (Preview)"
+                : "Bypass Approvals";
+            const summary =
+              `⚡ ${autoModeLabel} auto-approved ${confirmations.length} command` +
+              `${confirmations.length === 1 ? "" : "s"}. ` +
+              `${successfulCount} executed, ${failedApprovals} failed.`;
+
+            return {
+              success: true,
+              response: summary,
+              toolResults: autoExecutedToolResults,
+            };
+          }
+
+          // Default mode: show approval cards and wait for user action.
 
           // Create all confirmation messages
           const confirmationMessages = confirmations.map(
@@ -1164,100 +1430,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
                   );
 
-                  // Check if we're in Tauri mode
-                  const isTauriMode = isTauri();
-
-                  // Terminal readiness timeout constants
-                  const TERMINAL_REF_TIMEOUT = 2000; // 2 seconds to wait for terminal ref
-                  const TERMINAL_READY_TIMEOUT = 5000; // 5 seconds to wait for terminal initialization
                   try {
+                    const isTauriMode = isTauri();
+                    const execData = await executeCommandConfirmation({
+                      confirmation,
+                      terminalRef,
+                      onOpenTerminal,
+                    });
+
                     if (isTauriMode) {
-                      // First, check if terminal ref exists. If not, open terminal first
-                      if (!terminalRef?.current && onOpenTerminal) {
-                        onOpenTerminal();
-
-                        // Wait for terminal ref to become available
-                        const refAvailable = await waitForCondition(
-                          () => !!terminalRef?.current,
-                          TERMINAL_REF_TIMEOUT,
-                        );
-
-                        if (!refAvailable) {
-                          throw new Error(
-                            "Terminal ref not available after timeout",
-                          );
-                        }
-                      }
-
-                      // Now check if we have the ref
-                      if (terminalRef?.current) {
-                        // Wait for terminal to be ready if not already
-                        if (!terminalRef.current?.isTerminalReady()) {
-                          const terminalReady = await waitForCondition(
-                            () => terminalRef.current?.isTerminalReady(),
-                            TERMINAL_READY_TIMEOUT,
-                          );
-
-                          if (!terminalReady) {
-                            throw new Error("Terminal not ready after timeout");
-                          }
-                        }
-
-                        // Execute in terminal panel (Tauri mode)
-                        const result =
-                          await terminalRef.current?.executeInTerminal(
-                            confirmation.command,
-                          );
-
-                        if (result.success) {
-                          setMessages((prev: ChatMessagePayload[]) => [
-                            ...prev,
-                            {
-                              id: `result-${Date.now()}`,
-                              sender: "assistant",
-                              message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                              isComplete: true,
-                              toolResults: [
-                                {
-                                  name: confirmation.toolName,
-                                  args: confirmation.toolArgs,
-                                  result: {
-                                    output: "Command sent to terminal",
-                                  },
-                                },
-                              ],
-                            },
-                          ]);
-                        } else {
-                          throw new Error(
-                            result.error || "Failed to execute in terminal",
-                          );
-                        }
-                      } else {
-                        throw new Error("Terminal ref not available");
-                      }
-                    } else {
-                      // Not in Tauri mode - use backend
-                      const _execRes = await fetch(
-                        resolveApiUrl("/api/agent/command-confirmation"),
+                      setMessages((prev: ChatMessagePayload[]) => [
+                        ...prev,
                         {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json", ...agentHeaders() },
-                          body: JSON.stringify({
-                            confirmationId: confirmation.confirmationId,
-                            approved: true,
-                            toolArgs: confirmation.toolArgs,
-                          }),
+                          id: `result-${Date.now()}`,
+                          sender: "assistant",
+                          message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                          isComplete: true,
+                          toolResults: [
+                            {
+                              name: confirmation.toolName,
+                              args: confirmation.toolArgs,
+                              result: execData.result,
+                            },
+                          ],
                         },
-                      );
-                      if (!_execRes.ok) throw new Error(`HTTP error ${_execRes.status}`);
-                      const execResponse = { data: await _execRes.json() };
-
-                      // Add result to chat
+                      ]);
+                    } else {
                       const output =
-                        execResponse.data.result?.output ||
-                        "Command executed successfully";
-                      const exitCode = execResponse.data.result?.exitCode;
+                        execData.result?.output || "Command executed successfully";
+                      const exitCode = execData.result?.exitCode;
 
                       setMessages((prev: ChatMessagePayload[]) => [
                         ...prev,
@@ -1276,7 +1477,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                             {
                               name: confirmation.toolName,
                               args: confirmation.toolArgs,
-                              result: execResponse.data.result,
+                              result: execData.result,
                             },
                           ],
                         },
@@ -1401,6 +1602,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ...executedToolResults.map((tr: AnyRecord) => ({
               name: tr.name,
               args: tr.args,
+              status: tr.status,
               result: tr.result,
             })),
           );
@@ -1414,6 +1616,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 ...executedToolResults.map((tr: AnyRecord) => ({
                   name: tr.name,
                   args: tr.args,
+                  status: tr.status,
                   result: tr.result,
                 })),
               ];
@@ -1737,6 +1940,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             tool: name,
             name: name,
             args,
+            status: "in_progress",
             result: null, // Not completed yet
           };
 
@@ -1893,6 +2097,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             tool: name,
             name: name,
             args,
+            status: result?.success === false ? "failed" : "completed",
             result,
           });
 
@@ -2418,7 +2623,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         if (result.success) {
-          let responseText = result.response;
+          let responseText =
+            typeof result.response === "string" ? result.response : "";
+
+          if (responseText.trim().length === 0) {
+            const quotaLikeError =
+              typeof result.error === "string" &&
+              /insufficient_quota|exceeded your current quota|quota/i.test(
+                result.error,
+              );
+
+            responseText = quotaLikeError
+              ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
+              : "⚠️ I couldn't render a response from the agent stream. Please try again.";
+          }
 
           // Don't show tool execution details - keep it clean and human-friendly
           // The AI response already incorporates the tool results naturally
@@ -2469,7 +2687,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         } else {
           console.error("💥 Unexpected error:", error);
 
-          const errorMessage = `Error: ${err.message || "Failed to generate response"}`;
+          const rawErrorMessage = String(
+            err?.message || (error as AnyRecord)?.error?.message || "",
+          );
+          const isQuotaError = /insufficient_quota|exceeded your current quota|quota/i.test(
+            rawErrorMessage,
+          );
+          const errorMessage = isQuotaError
+            ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
+            : `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
             ...newMessages.slice(0, newMessages.length - 1),
@@ -2508,27 +2734,178 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
+  const handleOpenChatSession = useCallback(async (sessionId: string) => {
+    const store = chatSessionStoreRef.current;
+    if (!store || !sessionId) {
+      return;
+    }
+
+    try {
+      const result = await store.openSession(sessionId, { preferRemote: true });
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages(result.messages as ChatMessagePayload[]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to open chat session:", error);
+    }
+  }, []);
+
+  const handleCreateChatSession = useCallback(async () => {
+    const store = chatSessionStoreRef.current;
+    if (!store) {
+      return;
+    }
+
+    try {
+      const result = await store.createSession();
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages([]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to create chat session:", error);
+    }
+  }, []);
+
+  const handleDeleteChatSession = useCallback(async () => {
+    const store = chatSessionStoreRef.current;
+    const targetSessionId = selectedChatSessionId || activeChatSessionId;
+    if (!store || !targetSessionId) {
+      return;
+    }
+
+    const selectedSession = chatSessionSummaries.find(
+      (session) => session.id === targetSessionId,
+    );
+    const title = selectedSession?.title || "this chat session";
+    const confirmed = await dialog.confirm(
+      `Delete ${title}? This action cannot be undone.`,
+      { title: "Confirm Delete Session" },
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    try {
+      const result = await store.deleteSession(targetSessionId);
+      setActiveChatSessionId(result.activeSessionId);
+      setSelectedChatSessionId(result.activeSessionId);
+      setChatSessionSummaries(result.sessions);
+      setMessages(result.messages as ChatMessagePayload[]);
+      setCurrentFileChanges([]);
+      setAreChangesAccepted(false);
+      setIsComposerEditListExpanded(true);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    } catch (error) {
+      console.error("Failed to delete chat session:", error);
+    }
+  }, [activeChatSessionId, selectedChatSessionId, chatSessionSummaries]);
+
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
     onSendMessage(lastQuery, true);
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
   const onClearChat = useCallback(async () => {
-    setMessages([]);
-    localStorage.removeItem("iris_conversation_history");
-    console.log("🗑️ Conversation history cleared");
-
-    // Also clear the context store
-    if (contextStoreRef.current) {
-      contextStoreRef.current.clear();
-      localStorage.removeItem("iris_context_store");
-      console.log("📦 Context store cleared");
+    if (activeChatSessionId && chatSessionStoreRef.current) {
+      try {
+        const result = await chatSessionStoreRef.current.persistSession(
+          activeChatSessionId,
+          [],
+        );
+        setChatSessionSummaries(result.sessions);
+      } catch (error) {
+        console.error("Failed to clear active chat session:", error);
+      }
     }
+
+    setMessages([]);
+    console.log("🗑️ Active conversation cleared");
 
     // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
     eventBus.emit(Events.CLEAR_ALL_DIFFS);
     console.log("🗑️ All diff tabs cleared (VS Code style)");
-  }, []);
+  }, [activeChatSessionId]);
+
+  const onClearAll = useCallback(async () => {
+    if (isClearingAll) {
+      return;
+    }
+
+    const confirmed = await dialog.confirm(
+      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
+      { title: "Confirm Clear Data" },
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setIsClearingAll(true);
+
+    try {
+      const appKeys: string[] = [
+        API_KEYS_STORAGE_KEY,
+        "settings.localRuntimeLastTestedAt",
+        "settings.autoSave",
+        "settings.autoSaveDelay",
+        "settings.agentMaxSteps",
+        EDITOR_THEME_STORAGE_KEY,
+        APP_ZOOM_STORAGE_KEYS.ui,
+        APP_ZOOM_STORAGE_KEYS.uiLegacy,
+        APP_ZOOM_STORAGE_KEYS.editor,
+        APP_ZOOM_STORAGE_KEYS.editorLegacy,
+        APP_ZOOM_STORAGE_KEYS.legacy,
+        SKILLS_STORAGE_KEY,
+        MCP_SERVERS_STORAGE_KEY,
+        "iris_conversation_history",
+        "iris_context_store",
+        "tauriDirectoryPath",
+      ];
+
+      for (const key of appKeys) {
+        localStorage.removeItem(key);
+      }
+
+      clearLocalChatSessionStorage();
+
+      if (contextStoreRef.current) {
+        contextStoreRef.current.clear();
+      }
+
+      setFilesInContext([]);
+      setCurrentFileChanges([]);
+      setMessages([]);
+      setChatSessionSummaries([]);
+      setActiveChatSessionId(null);
+      setSelectedChatSessionId(null);
+
+      await clearPersistedData();
+
+      clearDesktopWorkspacePath();
+      clearWindowState();
+
+      eventBus.emit(Events.CLEAR_ALL_TABS);
+      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      console.log("🧹 All local app data cleared");
+
+      window.location.reload();
+    } catch (error) {
+      console.error("❌ Failed to clear all app data:", error);
+    } finally {
+      setIsClearingAll(false);
+    }
+  }, [isClearingAll]);
 
   const onContinueAction = useCallback(
     (action, data) => {
@@ -3012,6 +3389,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     scrollToBottom();
   }, [messages]);
 
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+    };
+  }, []);
+
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -3217,29 +3602,60 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const getSendButtonModifier = (generating: boolean, ready: boolean) =>
     generating ? "generating" : ready ? "ready" : "disabled";
 
+  const selectedSessionSummary = chatSessionSummaries.find(
+    (session) => session.id === (selectedChatSessionId || activeChatSessionId),
+  );
+  const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
+
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
-        <AiAgent
-          className="chatbot-ai-icon"
-          width={ICON_SIZE.header}
-          height={ICON_SIZE.header}
-        />
-        <div className="chatbot-header-text">
-          <div>
-            <h3>Agent Chat</h3>
-            <p>Focused edits and codebase work from the chat pane.</p>
-          </div>
+        <div className="chatbot-header-top">
+          <span className="chatbot-header-channel">CHAT</span>
           <div className="chatbot-header-actions">
-            {messages.length > 0 && (
+            <button
+              className="chatbot-new-session-button"
+              onClick={() => {
+                void handleCreateChatSession();
+              }}
+              title="Start a new chat session"
+              aria-label="Start a new chat session"
+            >
+              <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            <button
+              className="chatbot-delete-session-button"
+              onClick={() => {
+                void handleDeleteChatSession();
+              }}
+              title="Delete selected chat session"
+              aria-label="Delete selected chat session"
+              disabled={!selectedChatSessionId && !activeChatSessionId}
+            >
+              <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            <button
+              className="clear-all-button"
+              onClick={onClearAll}
+              title="Clear all local app data"
+              aria-label="Clear all local app data"
+              disabled={isClearingAll}
+            >
+              <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            </button>
+            {activeChatSessionId && (
               <button
                 className="clear-chat-button"
-                onClick={onClearChat}
-                title="Clear conversation history"
+                onClick={() => {
+                  void onClearChat();
+                }}
+                title="Clear current session conversation"
+                aria-label="Clear current session conversation"
               >
-                Clear
+                <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
               </button>
             )}
+            {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
             {onHide && (
               <button
                 className="chatbot-hide-button"
@@ -3250,6 +3666,55 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
               </button>
             )}
+          </div>
+        </div>
+        <div className="chatbot-session-row">
+          <button
+            className="chatbot-open-session-button"
+            onClick={() => {
+              const targetSessionId = selectedChatSessionId || activeChatSessionId;
+              if (targetSessionId) {
+                void handleOpenChatSession(targetSessionId);
+              }
+            }}
+            title="Open selected chat session"
+            aria-label="Open selected chat session"
+            disabled={
+              !selectedChatSessionId || selectedChatSessionId === activeChatSessionId
+            }
+          >
+            <ChevronRight
+              width={ICON_SIZE.compact}
+              height={ICON_SIZE.compact}
+              className="chatbot-open-session-icon"
+            />
+          </button>
+
+          <h3 className="chatbot-session-title" title={selectedSessionTitle}>
+            {selectedSessionTitle.toUpperCase()}
+          </h3>
+
+          <div className="chatbot-session-picker" title="Select a chat session">
+            <select
+              className="chatbot-session-picker-select"
+              value={selectedChatSessionId || activeChatSessionId || ""}
+              onChange={(event) => {
+                setSelectedChatSessionId(event.target.value);
+              }}
+              aria-label="Select a chat session"
+              disabled={chatSessionSummaries.length === 0}
+            >
+              {chatSessionSummaries.map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.title}
+                </option>
+              ))}
+            </select>
+            <ChevronRight
+              width={ICON_SIZE.compact}
+              height={ICON_SIZE.compact}
+              className="chatbot-session-picker-icon"
+            />
           </div>
         </div>
       </div>
@@ -3622,6 +4087,94 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             </div>
           )}
         />
+        <div className="chatbot-footer-context-status">
+          <div className="chatbot-context-meta-left">
+            <span className="chatbot-context-meta-item">Local</span>
+            <span className="chatbot-context-meta-separator">|</span>
+            <div className="chatbot-context-approvals" ref={approvalMenuRef}>
+              <button
+                className="chatbot-context-approvals-button"
+                type="button"
+                aria-label="Approval mode"
+                aria-haspopup="menu"
+                aria-expanded={isApprovalMenuOpen}
+                title={`Approval mode: ${approvalMode}`}
+                onClick={() => setIsApprovalMenuOpen((prev) => !prev)}
+              >
+                <span>{approvalMode}</span>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M4 6L8 10L12 6"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+              {isApprovalMenuOpen && (
+                <div className="chatbot-context-approvals-menu" role="menu" aria-label="Approval mode options">
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Default Approvals" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Default Approvals"}
+                    onClick={() => {
+                      setApprovalMode("Default Approvals");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Default Approvals
+                  </button>
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Bypass Approvals" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Bypass Approvals"}
+                    onClick={() => {
+                      setApprovalMode("Bypass Approvals");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Bypass Approvals
+                  </button>
+                  <button
+                    className={`chatbot-context-approvals-option ${approvalMode === "Autopilot (Preview)" ? "selected" : ""}`}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={approvalMode === "Autopilot (Preview)"}
+                    onClick={() => {
+                      setApprovalMode("Autopilot (Preview)");
+                      setIsApprovalMenuOpen(false);
+                    }}
+                  >
+                    Autopilot (Preview)
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+          <div
+            className="chatbot-context-meta-right"
+            role="status"
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
+            <span
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}`}
+              aria-hidden="true"
+              title={showContextSpinner ? "Loading context" : "Context ready"}
+            />
+          </div>
+        </div>
       </div>
     </div>
   );

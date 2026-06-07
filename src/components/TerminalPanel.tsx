@@ -14,10 +14,12 @@ import { listen } from "@tauri-apps/api/event";
 import { isAbsolute } from "@tauri-apps/api/path";
 import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
+import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
+import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
@@ -27,72 +29,67 @@ import "../styles/TerminalSecurity.css";
 const terminalSessions = new Map();
 const terminalCreationLocks = new Map();
 
-const readCssVariable = (styles: CSSStyleDeclaration, name: string, fallback: string): string => {
-  const value = styles.getPropertyValue(name).trim();
-  return value || fallback;
+// Resolve xterm theme from the active app theme tokens.
+const getXtermTheme = (mode: string) => {
+  const resolvedTheme = getTheme(normalizeThemeMode(mode));
+  const terminal = resolvedTheme.terminal;
+
+  return {
+    background: terminal.background,
+    foreground: terminal.text,
+    cursor: terminal.cursor,
+    selectionBackground: terminal.selection,
+    black: terminal.black,
+    red: terminal.red,
+    green: terminal.green,
+    yellow: terminal.yellow,
+    blue: terminal.blue,
+    magenta: terminal.magenta,
+    cyan: terminal.cyan,
+    white: terminal.white,
+    brightBlack: terminal.brightBlack,
+    brightRed: terminal.brightRed,
+    brightGreen: terminal.brightGreen,
+    brightYellow: terminal.brightYellow,
+    brightBlue: terminal.brightBlue,
+    brightMagenta: terminal.brightMagenta,
+    brightCyan: terminal.brightCyan,
+    brightWhite: terminal.brightWhite,
+  };
 };
 
-// Resolve xterm theme from the active app theme tokens.
-const getXtermTheme = () => {
-  const rootStyles = window.getComputedStyle(document.documentElement);
-  return {
-    background: readCssVariable(rootStyles, "--terminal-bg", "#1e1e1e"),
-    foreground: readCssVariable(rootStyles, "--terminal-text", "#d4d4d4"),
-    cursor: readCssVariable(rootStyles, "--terminal-cursor", "#ffffff"),
-    selectionBackground: readCssVariable(
-      rootStyles,
-      "--terminal-selection",
-      "rgba(38, 79, 120, 0.65)",
-    ),
-    black: readCssVariable(rootStyles, "--terminal-ansi-black", "#000000"),
-    red: readCssVariable(rootStyles, "--terminal-ansi-red", "#cd3131"),
-    green: readCssVariable(rootStyles, "--terminal-ansi-green", "#0dbc79"),
-    yellow: readCssVariable(rootStyles, "--terminal-ansi-yellow", "#e5e510"),
-    blue: readCssVariable(rootStyles, "--terminal-ansi-blue", "#2472c8"),
-    magenta: readCssVariable(rootStyles, "--terminal-ansi-magenta", "#bc3fbc"),
-    cyan: readCssVariable(rootStyles, "--terminal-ansi-cyan", "#11a8cd"),
-    white: readCssVariable(rootStyles, "--terminal-ansi-white", "#e5e5e5"),
-    brightBlack: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-black",
-      "#666666",
-    ),
-    brightRed: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-red",
-      "#f14c4c",
-    ),
-    brightGreen: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-green",
-      "#23d18b",
-    ),
-    brightYellow: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-yellow",
-      "#f5f543",
-    ),
-    brightBlue: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-blue",
-      "#3b8eea",
-    ),
-    brightMagenta: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-magenta",
-      "#d670d6",
-    ),
-    brightCyan: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-cyan",
-      "#29b8db",
-    ),
-    brightWhite: readCssVariable(
-      rootStyles,
-      "--terminal-ansi-bright-white",
-      "#e5e5e5",
-    ),
-  };
+const isColorDark = (color: string): boolean => {
+  const value = color.trim();
+
+  const hexMatch = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    let hex = hexMatch[1];
+    if (hex.length === 3) {
+      hex = hex
+        .split("")
+        .map((char) => char + char)
+        .join("");
+    }
+
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    return luminance < 0.5;
+  }
+
+  const rgbMatch = value.match(
+    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i,
+  );
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+    return luminance < 0.5;
+  }
+
+  return true;
 };
 
 const getTerminalFontFamily = () => {
@@ -173,6 +170,25 @@ const isTerminalInitTimeoutError = (error: unknown) => {
   return message.includes("Terminal initialization timed out");
 };
 
+// Helper to convert relative paths to absolute
+const toAbsolutePath = (cwd: string | null, filePath: string): string => {
+  const normalized = filePath.trim();
+  if (!normalized) return normalized;
+
+  if (
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:[\\/]/.test(normalized) ||
+    normalized.startsWith("\\\\")
+  ) {
+    return normalized;
+  }
+
+  if (!cwd) return normalized;
+  const separator = cwd.includes("\\") ? "\\" : "/";
+  const base = cwd.endsWith("/") || cwd.endsWith("\\") ? cwd.slice(0, -1) : cwd;
+  return `${base}${separator}${normalized}`;
+};
+
 const TerminalPanel = forwardRef(
   (
     { isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }: any,
@@ -221,6 +237,20 @@ const TerminalPanel = forwardRef(
     }
   }, []);
 
+  const applyViewportColorScheme = useCallback((backgroundColor: string) => {
+    const viewport = terminalRef.current?.querySelector(
+      ".xterm-viewport",
+    ) as HTMLElement | null;
+
+    if (!viewport) {
+      return;
+    }
+
+    viewport.style.colorScheme = isColorDark(backgroundColor)
+      ? "dark"
+      : "light";
+  }, []);
+
   const applyTerminalTypography = useCallback(() => {
     if (!xtermRef.current) {
       return;
@@ -242,6 +272,8 @@ const TerminalPanel = forwardRef(
       },
     ]);
   }, []);
+
+
 
   const validateAndSetPath = useCallback(
     async (path: string, requestId?: number) => {
@@ -804,20 +836,88 @@ const TerminalPanel = forwardRef(
     terminalCreationLocks.set(sessionKey, true);
 
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
+    const xtermTheme = getXtermTheme(themeMode);
+
+    // Pre-paint guard: set terminal container background before xterm mounts,
+    // so there is no white first frame during desktop startup.
+    if (terminalRef.current) {
+      terminalRef.current.style.backgroundColor = xtermTheme.background;
+      terminalRef.current.style.color = xtermTheme.foreground;
+    }
+
     const term = new Terminal({
       cursorBlink: true,
       fontSize: getTerminalFontSize(uiZoom),
       fontFamily: getTerminalFontFamily(),
-      theme: getXtermTheme(),
+      theme: xtermTheme,
       allowProposedApi: true,
     });
 
     // Add addons
     const fitAddon = new FitAddon();
-    const webLinksAddon = new WebLinksAddon();
+    const webLinksAddon = new WebLinksAddon(); // For HTTP/HTTPS links
 
     term.loadAddon(fitAddon);
     term.loadAddon(webLinksAddon);
+
+    // Register link provider for file paths (VS Code approach).
+    // Some test/runtime environments mock xterm without registerLinkProvider.
+    if (typeof (term as any).registerLinkProvider === "function") {
+      (term as any).registerLinkProvider({
+        provideLinks: (lineNumber: number, callback: (links: any[]) => void) => {
+          const line = term.buffer.active.getLine(lineNumber - 1);
+          if (!line) {
+            callback([]);
+            return;
+          }
+
+          const lineText = line.translateToString(true);
+          const links: any[] = [];
+
+          // Match file paths with optional line:column
+          const filePathRegex = /((?:^|\s)(?:[a-zA-Z]:[\\/]|\/|\.{1,2}[\\/])?[^\s:]+\.[A-Za-z0-9]+)(?::(\d+)(?::(\d+))?)?/g;
+          let match;
+
+          while ((match = filePathRegex.exec(lineText)) !== null) {
+            const matchedText = match[0];
+            const fullPath = match[1].trim();
+            const lineNum = match[2] ? parseInt(match[2], 10) : undefined;
+            const colNum = match[3] ? parseInt(match[3], 10) : undefined;
+
+            const leadingWhitespace = matchedText.length - matchedText.trimStart().length;
+            const startIndex = match.index + leadingWhitespace;
+            const linkText = matchedText.trim();
+            // xterm link ranges are 1-based for both x and y positions.
+            const startX = startIndex + 1;
+            const endX = startX + linkText.length;
+
+            links.push({
+              range: {
+                start: { x: startX, y: lineNumber },
+                end: { x: endX, y: lineNumber }
+              },
+              text: fullPath,
+              activate: () => {
+                const absolutePath = toAbsolutePath(workingDirRef.current, fullPath);
+                eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: absolutePath });
+
+                if (lineNum && lineNum > 0) {
+                  window.setTimeout(() => {
+                    eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, {
+                      filePath: absolutePath,
+                      line: lineNum,
+                      column: colNum,
+                    });
+                  }, 50);
+                }
+              }
+            });
+          }
+
+          callback(links);
+        }
+      });
+    }
 
     fitAddonRef.current = fitAddon;
     xtermRef.current = term;
@@ -837,6 +937,16 @@ const TerminalPanel = forwardRef(
 
     // Open terminal
     term.open(terminalRef.current);
+
+    // Re-apply theme immediately after open to ensure xterm internal layers
+    // (canvas/viewport) inherit the correct colors on first render.
+    term.options.theme = xtermTheme;
+    applyViewportColorScheme(xtermTheme.background);
+
+    // Some desktop WebView builds apply native scrollbar palette one frame later.
+    requestAnimationFrame(() => {
+      applyViewportColorScheme(xtermTheme.background);
+    });
 
     // Defer the initial fit to the next animation frame so the browser has
     // completed layout and the container has non-zero dimensions.
@@ -1027,7 +1137,14 @@ const TerminalPanel = forwardRef(
       }
     };
     // Note: addOutput and initializeTerminal are memoized with useCallback and stable
-  }, [isOpen, useRealTerminal, workingDir, addOutput, initializeTerminal, safeFit]);
+  }, [
+    isOpen,
+    useRealTerminal,
+    workingDir,
+    addOutput,
+    initializeTerminal,
+    safeFit,
+  ]);
 
   // Update working dir when workspace changes
   useEffect(() => {
@@ -1110,16 +1227,19 @@ const TerminalPanel = forwardRef(
   // Update xterm theme when the user switches themes while the terminal is open.
   useEffect(() => {
     if (xtermRef.current) {
-      xtermRef.current.options.theme = getXtermTheme();
+      const xtermTheme = getXtermTheme(themeMode);
+      xtermRef.current.options.theme = xtermTheme;
+      applyViewportColorScheme(xtermTheme.background);
       requestAnimationFrame(() => {
         if (!xtermRef.current) {
           return;
         }
 
+        applyViewportColorScheme(xtermTheme.background);
         xtermRef.current.refresh(0, Math.max(0, xtermRef.current.rows - 1));
       });
     }
-  }, [themeMode]);
+  }, [themeMode, applyViewportColorScheme]);
 
   // Keep xterm font metrics aligned with app/editor zoom CSS variables.
   useEffect(() => {
@@ -1299,6 +1419,11 @@ const TerminalPanel = forwardRef(
       const sessionKey = workingDirRef.current || workingDir || "default";
       const session = terminalSessions.get(sessionKey);
 
+      // Clear xterm viewport + scrollback immediately for responsive UX.
+      if (xtermRef.current) {
+        xtermRef.current.write("\u001b[3J\u001b[H\u001b[2J");
+      }
+
       if (session?.terminalId) {
         try {
           await invoke("write_to_terminal", {
@@ -1307,7 +1432,7 @@ const TerminalPanel = forwardRef(
           });
           return;
         } catch (error) {
-          console.warn("Failed to refresh terminal prompt and path:", error);
+          console.warn("Failed to clear backend terminal:", error);
         }
       }
 
@@ -1329,7 +1454,7 @@ const TerminalPanel = forwardRef(
           <div className="terminal-tab active">
             <span className="terminal-icon">$</span>
             <span className="terminal-tab-name">
-              {useRealTerminal ? `Terminal ${connected ? "●" : "○"}` : "bash"}
+              {useRealTerminal ? "Terminal" : "Simulated"}
             </span>
           </div>
         </div>
@@ -1338,6 +1463,7 @@ const TerminalPanel = forwardRef(
             <button
               className="terminal-control-btn"
               title="Switch to Real Terminal"
+              aria-label="Switch to Real Terminal"
               onClick={() => setUseRealTerminal(true)}
             >
               <Zap width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
@@ -1347,6 +1473,7 @@ const TerminalPanel = forwardRef(
             <button
               className="terminal-control-btn"
               title="Switch to Simulated Terminal"
+              aria-label="Switch to Simulated Terminal"
               onClick={async () => {
                 // Cleanup real terminal session before switching to simulated mode
                 const sessionKey = workingDir || "default";
@@ -1360,6 +1487,7 @@ const TerminalPanel = forwardRef(
           <button
             className="terminal-control-btn"
             title="Clear"
+            aria-label="Clear terminal output"
             onClick={handleClear}
           >
             <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
@@ -1367,6 +1495,7 @@ const TerminalPanel = forwardRef(
           <button
             className="terminal-control-btn"
             title="Minimize"
+            aria-label="Minimize terminal"
             onClick={onToggle}
           >
             <Minimize width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
@@ -1374,6 +1503,7 @@ const TerminalPanel = forwardRef(
           <button
             className="terminal-control-btn"
             title="Close"
+            aria-label="Close terminal"
             onClick={onClose}
           >
             <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
@@ -1381,7 +1511,7 @@ const TerminalPanel = forwardRef(
         </div>
       </div>
 
-      <div className="terminal-content">
+      <div className={`terminal-content ${useRealTerminal ? "real-terminal" : ""}`}>
         {!securityWarningDismissed && useRealTerminal && (
           <div
             ref={securityModalRef}
@@ -1438,6 +1568,11 @@ const TerminalPanel = forwardRef(
         ) : (
           <>
             <div className="terminal-output">
+              {history.length === 0 && (
+                <div className="terminal-empty-hint">
+                  Try commands like <code>pwd</code>, <code>ls</code>, or <code>git status</code>
+                </div>
+              )}
               {history.map((entry) => (
                 <div key={entry.id} className={getOutputClass(entry.type)}>
                   {entry.content}

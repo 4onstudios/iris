@@ -11,6 +11,9 @@ jest.mock("monaco-editor", () => ({}));
 jest.mock("../src/components/icons", () => ({
   CheckMark: "CheckMark",
 }));
+jest.mock("../src/library/tauri", () => ({
+  isTauri: jest.fn(() => false),
+}));
 jest.mock("../src/library/editorTheme", () => ({
   EDITOR_THEMES: [],
   resolveEditorTheme: () => "iris-dark",
@@ -38,7 +41,8 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import { getCodeEditorFontSizePx } from "../src/containers/CodeEditor";
+import { getCodeEditorFontSizePx, getMonacoOverflowWidgetOptions } from "../src/containers/CodeEditor";
+import { isTauri } from "../src/library/tauri";
 
 describe("getCodeEditorFontSizePx", () => {
   it("uses CSS base font size variable", () => {
@@ -58,5 +62,25 @@ describe("getCodeEditorFontSizePx", () => {
     cssVars["--app-code-font-size-base"] = "0";
 
     expect(getCodeEditorFontSizePx(0)).toBe(11);
+  });
+});
+
+describe("getMonacoOverflowWidgetOptions", () => {
+  it("uses body-mounted fixed widgets in the browser", () => {
+    (isTauri as jest.Mock).mockReturnValue(false);
+
+    expect(getMonacoOverflowWidgetOptions()).toEqual({
+      fixedOverflowWidgets: true,
+      overflowWidgetsDomNode: document.body,
+    });
+  });
+
+  it("uses body-mounted fixed widgets in Tauri desktop mode", () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+
+    expect(getMonacoOverflowWidgetOptions()).toEqual({
+      fixedOverflowWidgets: true,
+      overflowWidgetsDomNode: document.body,
+    });
   });
 });

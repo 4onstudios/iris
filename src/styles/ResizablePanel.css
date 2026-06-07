@@ -28,11 +28,65 @@
 }
 
 .resize-handle.left {
-  right: -2px;
+  right: 0;
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-border) 76%, transparent);
+  border-left: none;
+  border-right: none;
+}
+
+.resize-handle.left::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -7px;
+  right: -7px;
+}
+
+.resize-handle.left:hover,
+.resize-handle.left:active {
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  border-left: none;
+  border-right: none;
+}
+
+.resize-handle.left .resize-handle-bar,
+.resize-handle.left:hover .resize-handle-bar,
+.resize-handle.left:active .resize-handle-bar {
+  display: none;
 }
 
 .resize-handle.right {
-  left: -2px;
+  left: 0;
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-border) 76%, transparent);
+  border-left: none;
+  border-right: none;
+}
+
+.resize-handle.right::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -7px;
+  right: -7px;
+}
+
+.resize-handle.right:hover,
+.resize-handle.right:active {
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  border-left: none;
+  border-right: none;
+}
+
+.resize-handle.right .resize-handle-bar,
+.resize-handle.right:hover .resize-handle-bar,
+.resize-handle.right:active .resize-handle-bar {
+  display: none;
 }
 
 .resize-handle.collapsed {
@@ -42,9 +96,27 @@
   border-right: 1px solid rgba(14, 165, 233, 0.25);
 }
 
+.resize-handle.left.collapsed,
+.resize-handle.right.collapsed {
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-border) 76%, transparent);
+  border-left: none;
+  border-right: none;
+}
+
 .resize-handle.collapsed:hover {
   width: 14px;
   background-color: rgba(14, 165, 233, 0.3);
+}
+
+.resize-handle.left.collapsed:hover,
+.resize-handle.right.collapsed:hover,
+.resize-handle.left.collapsed:active,
+.resize-handle.right.collapsed:active {
+  width: 1px;
+  background-color: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  border-left: none;
+  border-right: none;
 }
 
 .resize-handle:hover {

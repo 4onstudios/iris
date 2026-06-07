@@ -749,6 +749,21 @@ const App = (props: any) => {
     directoryHandle: FileSystemDirectoryHandle | null;
   }>({ rootPath: null, directoryHandle: null });
   const workspaceChangeVersionRef = useRef(0);
+  const tabNavigationHistoryRef = useRef<string[]>([]);
+  const tabNavigationIndexRef = useRef<number>(-1);
+  const suppressTabNavigationRecordRef = useRef(false);
+
+  const emitNavigationState = useCallback(() => {
+    const history = tabNavigationHistoryRef.current;
+    const index = tabNavigationIndexRef.current;
+    const hasTabBack = index > 0;
+    const hasWindowBack =
+      typeof window !== "undefined" && window.history.length > 1;
+    const canBack = hasTabBack || hasWindowBack;
+    const canForward = index >= 0 && index < history.length - 1;
+
+    eventBus.emit(Events.NAVIGATION_STATE, { canBack, canForward });
+  }, []);
 
   // Keep refs in sync with state
   useEffect(() => {
@@ -821,6 +836,152 @@ const App = (props: any) => {
   }, [activeTab]);
 
   useEffect(() => {
+    if (!activeTab) {
+      emitNavigationState();
+      return;
+    }
+
+    if (suppressTabNavigationRecordRef.current) {
+      suppressTabNavigationRecordRef.current = false;
+      return;
+    }
+
+    const history = tabNavigationHistoryRef.current;
+    const currentIndex = tabNavigationIndexRef.current;
+
+    if (currentIndex >= 0 && history[currentIndex] === activeTab) {
+      return;
+    }
+
+    const nextHistory =
+      currentIndex >= 0 ? history.slice(0, currentIndex + 1) : [];
+    nextHistory.push(activeTab);
+
+    const boundedHistory = nextHistory.slice(-200);
+    tabNavigationHistoryRef.current = boundedHistory;
+    tabNavigationIndexRef.current = boundedHistory.length - 1;
+    emitNavigationState();
+  }, [activeTab, emitNavigationState]);
+
+  useEffect(() => {
+    const stepTabNavigation = (direction: -1 | 1): boolean => {
+      const history = tabNavigationHistoryRef.current;
+      if (!history.length) {
+        return false;
+      }
+
+      let nextIndex = tabNavigationIndexRef.current + direction;
+
+      while (nextIndex >= 0 && nextIndex < history.length) {
+        const candidatePath = history[nextIndex];
+        const isOpen = openTabsRef.current.some((tab) => tab.path === candidatePath);
+
+        if (isOpen) {
+          suppressTabNavigationRecordRef.current = true;
+          tabNavigationIndexRef.current = nextIndex;
+          setActiveTab(candidatePath);
+          return true;
+        }
+
+        nextIndex += direction;
+      }
+
+      return false;
+    };
+
+    const unsubscribeBack = eventBus.subscribe(Events.NAVIGATE_BACK, () => {
+      const didNavigateTabHistory = stepTabNavigation(-1);
+      if (!didNavigateTabHistory && typeof window !== "undefined") {
+        window.history.back();
+      }
+      emitNavigationState();
+    });
+
+    const unsubscribeForward = eventBus.subscribe(Events.NAVIGATE_FORWARD, () => {
+      const didNavigateTabHistory = stepTabNavigation(1);
+      if (!didNavigateTabHistory && typeof window !== "undefined") {
+        window.history.forward();
+      }
+      emitNavigationState();
+    });
+
+    return () => {
+      unsubscribeBack();
+      unsubscribeForward();
+    };
+  }, [emitNavigationState]);
+
+  useEffect(() => {
+    if (!isTauri()) {
+      return;
+    }
+
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const element = target as HTMLElement | null;
+      if (!element) {
+        return false;
+      }
+
+      const tagName = element.tagName;
+      if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+        return true;
+      }
+
+      return element.isContentEditable;
+    };
+
+    const handleNativeNavShortcuts = (event: KeyboardEvent) => {
+      if (isEditableTarget(event.target)) {
+        return;
+      }
+
+      const isBackShortcut =
+        (event.metaKey && !event.shiftKey && event.key === "[") ||
+        (event.altKey && event.key === "ArrowLeft");
+      const isForwardShortcut =
+        (event.metaKey && event.shiftKey && event.key === "[") ||
+        (event.metaKey && !event.shiftKey && event.key === "]") ||
+        (event.altKey && event.key === "ArrowRight");
+
+      if (isBackShortcut) {
+        event.preventDefault();
+        eventBus.emit(Events.NAVIGATE_BACK);
+        return;
+      }
+
+      if (isForwardShortcut) {
+        event.preventDefault();
+        eventBus.emit(Events.NAVIGATE_FORWARD);
+      }
+    };
+
+    const handleMouseNavButtons = (event: MouseEvent) => {
+      if (event.button === 3) {
+        event.preventDefault();
+        eventBus.emit(Events.NAVIGATE_BACK);
+        return;
+      }
+
+      if (event.button === 4) {
+        event.preventDefault();
+        eventBus.emit(Events.NAVIGATE_FORWARD);
+      }
+    };
+
+    window.addEventListener("keydown", handleNativeNavShortcuts);
+    window.addEventListener("mouseup", handleMouseNavButtons);
+
+    return () => {
+      window.removeEventListener("keydown", handleNativeNavShortcuts);
+      window.removeEventListener("mouseup", handleMouseNavButtons);
+    };
+  }, []);
+
+  useEffect(() => {
+    emitNavigationState();
+  }, [openTabs, activeTab, emitNavigationState]);
+
+  useEffect(() => {
     const refreshWorkspaceSummary = () => {
       const root = (window.workspaceStructure ||
         window.tauriWorkspaceStructure) as {
@@ -868,6 +1029,10 @@ const App = (props: any) => {
         cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "workspace change");
         setOpenTabs([]);
         setActiveTab(null);
+        tabNavigationHistoryRef.current = [];
+        tabNavigationIndexRef.current = -1;
+        suppressTabNavigationRecordRef.current = false;
+        emitNavigationState();
         setCurrentFile(null);
         setFileContents({});
         setFileHandles({});
@@ -1199,6 +1364,44 @@ const App = (props: any) => {
       globalOpenedDiffs.clear();
 
       console.log("✅ All diff tabs cleared (session-only)");
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  /* Listen for clear all tabs event from settings/chat clear-all actions */
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_TABS, () => {
+      console.log("📢 Received CLEAR_ALL_TABS event - closing all open tabs");
+
+      clearOpenTabsState(isTauri() ? getWindowId() : undefined);
+      cleanupBlobUrlsForTabs(openTabsRef.current, "clear all app data");
+      cleanupBlobUrlsForTabs(rightPaneTabsRef.current, "clear all app data");
+
+      setOpenTabs([]);
+      setActiveTab(null);
+      setCurrentFile(null);
+      setFileContents({});
+      setFileHandles({});
+      setOriginalContents({});
+
+      setRightPaneTabs([]);
+      setRightPaneActiveTab(null);
+      setRightPaneCurrentFile(null);
+      setRightPaneState({
+        language: DEFAULT_LANGUAGE,
+        code: [""],
+        diffs: [],
+      });
+
+      setDiffTabs({});
+      setDiffStatus({});
+      setDiffRevealState({});
+      setActiveDiffHunkIds({});
+      setCurrentDiffData(null);
+      globalOpenedDiffs.clear();
+
+      console.log("✅ Cleared all tab state");
     });
 
     return () => unsubscribe();

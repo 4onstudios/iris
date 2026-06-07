@@ -158,6 +158,7 @@ export const Events = {
   OPEN_DIFF_TAB: "ui:diff:open",
   CLOSE_DIFF_TAB: "ui:diff:close",
   CLEAR_ALL_DIFFS: "ui:diff:clear_all",
+  CLEAR_ALL_TABS: "ui:tabs:clear_all",
   CHANGES_ACCEPTED: "ui:changes:accepted",
   CHANGES_UNDONE: "ui:changes:undone",
   REQUEST_FILE_CONTENTS: "ui:request_file_contents",
@@ -165,6 +166,9 @@ export const Events = {
   OPEN_SEARCH_PANEL: "ui:search:open",
   OPEN_FILE_BY_PATH: "ui:file:open_by_path",
   FOCUS_FILE_QUICK_OPEN: "ui:file:quick_open_focus",
+  NAVIGATE_BACK: "ui:navigate:back",
+  NAVIGATE_FORWARD: "ui:navigate:forward",
+  NAVIGATION_STATE: "ui:navigate:state",
   ADD_FILE_TO_CHAT: "ui:file:add_to_chat",
   OPEN_EXTENSION_TAB: "ui:extension:open_tab",
 
