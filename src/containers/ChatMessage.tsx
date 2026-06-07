@@ -495,7 +495,7 @@ const ChatMessage = ({
       const result = getToolResultValue(rawResult);
 
       if (
-        (name === "editFile" || name === "writeFile") &&
+        (name === "editFile" || name === "writeFile" || name === "applyDiff") &&
         result?.success &&
         result.diff
       ) {

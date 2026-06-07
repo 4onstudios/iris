@@ -306,6 +306,7 @@ const parseGitDiffHunks = (diffText: string, relativePath: string): GitDiffHunkP
 
 // Increase timeout for long-running agent operations (LSP, large codebases)
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+const REQUEST_BODY_LIMIT = process.env.IRIS_REQUEST_BODY_LIMIT || "25mb";
 
 // Origins the Tauri webview is served from (varies by platform/version).
 const TAURI_ORIGINS = new Set([
@@ -344,8 +345,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Parse JSON bodies
-app.use(express.json());
+// Parse large JSON/urlencoded bodies for agent payloads (diffs, context snapshots)
+app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
+app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
 app.use("/api/agent", agentRouter);
@@ -384,6 +386,20 @@ app.post("/api/gdscript/lint", requireDesktopAuth, async (req: Request, res: Res
     console.error("GDScript lint error:", error);
     return res.status(500).json({ error: err.message || "Failed to lint GDScript" });
   }
+});
+
+// Return JSON for oversized payloads instead of HTML error pages.
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  if (err?.type === "entity.too.large" || err?.status === 413) {
+    return res.status(413).json({
+      success: false,
+      error: "Request payload too large",
+      code: "PAYLOAD_TOO_LARGE",
+      limit: REQUEST_BODY_LIMIT,
+    });
+  }
+
+  return next(err);
 });
 
 app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {
