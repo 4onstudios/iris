@@ -34,7 +34,47 @@ type StartBackgroundTaskParams = {
 
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
 const TERMINATION_GRACE_MS = 1500;
+const TERMINAL_TASK_TTL_MS = 60 * 60 * 1000;
+const MAX_TERMINAL_TASKS_RETAINED = 200;
 const tasks = new Map<string, BackgroundTaskRecord>();
+let evictedTasksTotal = 0;
+
+const getRetentionStats = () => ({
+  maxTerminalTasksRetained: MAX_TERMINAL_TASKS_RETAINED,
+  terminalTaskTtlMs: TERMINAL_TASK_TTL_MS,
+  evictedTasksTotal,
+});
+
+const sweepTerminalTasks = () => {
+  const now = Date.now();
+  const terminalEntries = Array.from(tasks.entries()).filter(([, task]) =>
+    ["completed", "failed", "stopped"].includes(task.status),
+  );
+
+  for (const [id, task] of terminalEntries) {
+    const terminalAt = task.endedAt || task.startedAt;
+    if (now - terminalAt > TERMINAL_TASK_TTL_MS) {
+      tasks.delete(id);
+      evictedTasksTotal += 1;
+    }
+  }
+
+  const remainingTerminal = Array.from(tasks.entries())
+    .filter(([, task]) => ["completed", "failed", "stopped"].includes(task.status))
+    .sort((a, b) => {
+      const aTime = a[1].endedAt || a[1].startedAt;
+      const bTime = b[1].endedAt || b[1].startedAt;
+      return bTime - aTime;
+    });
+
+  if (remainingTerminal.length > MAX_TERMINAL_TASKS_RETAINED) {
+    const overflow = remainingTerminal.slice(MAX_TERMINAL_TASKS_RETAINED);
+    for (const [id] of overflow) {
+      tasks.delete(id);
+      evictedTasksTotal += 1;
+    }
+  }
+};
 
 const waitForProcessExit = async (
   child: ChildProcess,
@@ -135,6 +175,7 @@ export const __resetBackgroundTasksForTests = async () => {
   );
 
   tasks.clear();
+  evictedTasksTotal = 0;
 };
 
 const appendTaskOutput = (task: BackgroundTaskRecord, chunk: string) => {
@@ -159,6 +200,8 @@ export const startBackgroundTask = ({
   env = {},
   description,
 }: StartBackgroundTaskParams) => {
+  sweepTerminalTasks();
+
   const id = makeTaskId();
   const usesProcessGroup = process.platform !== "win32";
   const child = spawn(command, {
@@ -235,6 +278,8 @@ export const listBackgroundTasks = ({
   activeOnly?: boolean;
   limit?: number;
 }) => {
+  sweepTerminalTasks();
+
   const ordered = Array.from(tasks.values())
     .filter((task) => (activeOnly ? task.status === "running" : true))
     .sort((a, b) => b.startedAt - a.startedAt)
@@ -251,6 +296,7 @@ export const listBackgroundTasks = ({
     pid: task.pid,
     exitCode: task.exitCode,
     signal: task.signal,
+    retention: getRetentionStats(),
   }));
 };
 
@@ -261,6 +307,8 @@ export const getBackgroundTaskOutput = ({
   taskId: string;
   tailChars?: number;
 }) => {
+  sweepTerminalTasks();
+
   const task = tasks.get(taskId);
   if (!task) {
     return {
@@ -283,6 +331,7 @@ export const getBackgroundTaskOutput = ({
     output: task.output.slice(-normalizedTailChars),
     outputTruncated: task.outputTruncated || task.output.length > normalizedTailChars,
     totalOutputChars: task.output.length,
+    retention: getRetentionStats(),
   };
 };
 
@@ -293,6 +342,8 @@ export const stopBackgroundTask = ({
   taskId: string;
   reason?: string;
 }) => {
+  sweepTerminalTasks();
+
   const task = tasks.get(taskId);
   if (!task) {
     return {
@@ -321,6 +372,7 @@ export const stopBackgroundTask = ({
     status: task.status,
     killed,
     reason,
+    retention: getRetentionStats(),
     message: `Stop signal sent to task ${taskId}`,
   }));
 };
@@ -335,6 +387,7 @@ export const taskListTool = {
   execute: async ({ activeOnly = true, limit = 20 }: { activeOnly?: boolean; limit?: number }) => ({
     success: true,
     tasks: listBackgroundTasks({ activeOnly, limit }),
+    retention: getRetentionStats(),
   }),
 };
 

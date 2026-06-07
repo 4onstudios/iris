@@ -3,6 +3,14 @@ import path from "path";
 
 export type SkillEntry = { name: string; description: string; location: string };
 
+const shouldLogSkillDiscoveryWarnings =
+  process.env.IRIS_VERBOSE_SKILL_DISCOVERY === "true";
+
+const logSkillDiscoveryWarning = (message: string) => {
+  if (!shouldLogSkillDiscoveryWarnings) return;
+  console.warn(message);
+};
+
 /**
  * Merge skills discovered across multiple directories.
  * Later directories have higher precedence and override earlier ones on name conflict.
@@ -31,7 +39,7 @@ export async function loadSkillsFromDirectories(skillDirs: string[]): Promise<Sk
               : skillMdPath;
 
           if (skillsByName.has(name)) {
-            console.warn(
+            logSkillDiscoveryWarning(
               `[agent] overriding duplicated skill '${name}' from higher-precedence directory: ${skillsDir}`,
             );
           }

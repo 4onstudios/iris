@@ -26,6 +26,7 @@ const postJson = async (
   baseUrl: string,
   apiPath: string,
   payload: Record<string, unknown>,
+  extraHeaders: Record<string, string> = {},
 ): Promise<{ status: number; body: any }> => {
   const url = new URL(`${baseUrl}${apiPath}`);
   const body = JSON.stringify(payload);
@@ -40,6 +41,7 @@ const postJson = async (
         headers: {
           "Content-Type": "application/json",
           "Content-Length": Buffer.byteLength(body).toString(),
+          ...extraHeaders,
         },
       },
       (res) => {
@@ -99,9 +101,18 @@ const stopServer = async (server: http.Server): Promise<void> => {
 };
 
 describe("agent slash command execution", () => {
+  const originalEnv = { ...process.env };
+
+  afterAll(() => {
+    process.env = originalEnv;
+  });
+
   beforeEach(() => {
     mockCreateCodingAgent.mockReset();
     mockExecuteCommand.mockReset();
+    process.env.IRIS_ENABLE_SLASH_COMMANDS = "true";
+    process.env.TAURI_BUNDLED = "1";
+    process.env.IRIS_DESKTOP_TOKEN = "test-token";
   });
 
   it("returns command confirmation payload for /command input without invoking LLM agent", async () => {
@@ -118,7 +129,9 @@ describe("agent slash command execution", () => {
         message: "/pwd",
         modelId: "gpt-4o",
         workspaceRoot: process.cwd(),
-        isTauri: false,
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
       });
 
       expect(response.status).toBe(200);
@@ -153,7 +166,9 @@ describe("agent slash command execution", () => {
         message: "/echo hi",
         modelId: "gpt-4o",
         workspaceRoot: process.cwd(),
-        isTauri: false,
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
       });
 
       expect(response.status).toBe(200);
@@ -181,7 +196,9 @@ describe("agent slash command execution", () => {
         message: "/rm -rf /",
         modelId: "gpt-4o",
         workspaceRoot: process.cwd(),
-        isTauri: false,
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
       });
 
       expect(response.status).toBe(200);
@@ -208,12 +225,65 @@ describe("agent slash command execution", () => {
         message: "/pwd",
         modelId: "gpt-4o",
         workspaceRoot: process.cwd(),
-        isTauri: false,
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
       });
 
       expect(response.status).toBe(500);
       expect(response.body.success).toBe(false);
       expect(response.body.error).toContain("confirmationId");
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("returns explicit in-progress response with taskId for background slash command results", async () => {
+    mockExecuteCommand.mockResolvedValue({
+      status: "in_progress",
+      taskId: "task-123",
+      message: "Started background task task-123",
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "/npm run dev",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(false);
+      expect(response.body.status).toBe("in_progress");
+      expect(response.body.taskId).toBe("task-123");
+      expect(response.body.response).toContain("still running");
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("blocks slash command execution when trusted gating is not satisfied", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "/pwd",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(403);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toContain("disabled or not allowed");
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
       expect(mockCreateCodingAgent).not.toHaveBeenCalled();
     } finally {
       await stopServer(server);

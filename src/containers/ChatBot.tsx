@@ -1211,10 +1211,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // Get maxSteps from settings
         let maxSteps = 25; // Default
+        let enableSlashCommands = true;
         try {
           const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
           if (savedMaxSteps) {
             maxSteps = parseInt(savedMaxSteps);
+          }
+
+          const savedEnableSlashCommands = localStorage.getItem(
+            "settings.enableSlashCommands",
+          );
+          if (savedEnableSlashCommands !== null) {
+            enableSlashCommands = JSON.parse(savedEnableSlashCommands);
           }
         } catch (err) {
           console.warn("Could not load agentMaxSteps setting:", err);
@@ -1234,6 +1242,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
+            enableSlashCommands,
             enabledSkills: !skillsLoading && allSkills.length > 0
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,

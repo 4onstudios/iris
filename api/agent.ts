@@ -67,6 +67,7 @@ type AgentChatRequestBody = {
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
   enabledSkills?: string[];
+  enableSlashCommands?: boolean;
   mcpServers?: unknown;
   stream?: boolean;
 };
@@ -232,6 +233,22 @@ const parseSlashTerminalCommand = (input?: string): string | null => {
 
   const command = trimmed.slice(1).trim();
   return command.length > 0 ? command : null;
+};
+
+const isSlashCommandExecutionAllowed = (
+  req: Request,
+  isTauri: boolean | undefined,
+  enableSlashCommands: boolean,
+): boolean => {
+  if (!enableSlashCommands) return false;
+
+  const raw = process.env.IRIS_ENABLE_SLASH_COMMANDS;
+  const enabled =
+    raw === undefined
+      ? true
+      : !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
+  if (!enabled) return false;
+  return Boolean(isTauri && hasDesktopAuth(req));
 };
 
 const generateWithRetry = async (
@@ -479,6 +496,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       isTauri,
       contextSummary, // Accumulated context from previous interactions
       enabledSkills,
+      enableSlashCommands = true,
       mcpServers: rawMcpServers,
     } = req.body;
 
@@ -514,25 +532,62 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     const slashCommand = parseSlashTerminalCommand(message);
     if (slashCommand) {
-      const toolArgs = {
-        command: slashCommand,
-        cwd: workspacePath,
-        workspaceRoot: workspacePath,
-        description: `Slash command: ${slashCommand}`,
-      };
+      if (!enableSlashCommands) {
+        // User disabled slash command execution in settings; treat this as normal chat input.
+      } else if (!isSlashCommandExecutionAllowed(req, isTauri, enableSlashCommands)) {
+        return res.status(403).json({
+          success: false,
+          error:
+            "Slash command execution is disabled or not allowed in this context",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      } else {
+        const toolArgs = {
+          command: slashCommand,
+          cwd: workspacePath,
+          workspaceRoot: workspacePath,
+          description: `Slash command: ${slashCommand}`,
+        };
 
-      const commandResult = await executeCommand(toolArgs);
-      const status = resolveToolExecutionStatus(commandResult);
+        const commandResult = await executeCommand(toolArgs);
+        const status = resolveToolExecutionStatus(commandResult);
 
-      if (status === "pending_confirmation") {
-        const confirmationId =
-          (commandResult as { confirmationId?: string }).confirmationId || "";
+        if (status === "pending_confirmation") {
+          const confirmationId =
+            (commandResult as { confirmationId?: string }).confirmationId || "";
 
-        if (!confirmationId) {
-          return res.status(500).json({
-            success: false,
-            error:
-              "Command entered pending confirmation state without confirmationId",
+          if (!confirmationId) {
+            return res.status(500).json({
+              success: false,
+              error:
+                "Command entered pending confirmation state without confirmationId",
+              toolCalls: [],
+              executedToolResults: [
+                {
+                  name: "runTerminalCommand",
+                  args: toolArgs,
+                  result: commandResult,
+                  status,
+                },
+              ],
+            });
+          }
+
+          return res.json({
+            success: true,
+            response: `Pending approval for command: ${slashCommand}`,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId,
+                command: (commandResult as { command?: string }).command || slashCommand,
+                action: (commandResult as { action?: string }).action,
+                target: (commandResult as { target?: string }).target,
+                toolName: "runTerminalCommand",
+                toolArgs,
+              },
+            ],
             toolCalls: [],
             executedToolResults: [
               {
@@ -545,20 +600,52 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
           });
         }
 
+        if (status === "pending" || status === "in_progress") {
+          return res.json({
+            success: false,
+            response:
+              status === "in_progress"
+                ? "Command is still running"
+                : "Command is pending",
+            status,
+            taskId:
+              typeof (commandResult as { taskId?: unknown }).taskId === "string"
+                ? (commandResult as { taskId?: string }).taskId
+                : undefined,
+            toolCalls: [],
+            executedToolResults: [
+              {
+                name: "runTerminalCommand",
+                args: toolArgs,
+                result: commandResult,
+                status,
+              },
+            ],
+          });
+        }
+
+        const commandSucceeded = status === "completed";
+        const commandError =
+          (commandResult as { error?: unknown }).error &&
+          typeof (commandResult as { error?: unknown }).error === "string"
+            ? ((commandResult as { error?: string }).error || "Command failed")
+            : "Command failed";
+        const stdoutText =
+          typeof (commandResult as { stdout?: unknown }).stdout === "string"
+            ? ((commandResult as { stdout?: string }).stdout || "")
+            : "";
+        const stderrText =
+          typeof (commandResult as { stderr?: unknown }).stderr === "string"
+            ? ((commandResult as { stderr?: string }).stderr || "")
+            : "";
+        const responseText = commandSucceeded
+          ? stdoutText || "Command executed"
+          : stderrText || commandError;
+
         return res.json({
-          success: true,
-          response: `Pending approval for command: ${slashCommand}`,
-          requiresConfirmation: true,
-          pendingConfirmations: [
-            {
-              confirmationId,
-              command: (commandResult as { command?: string }).command || slashCommand,
-              action: (commandResult as { action?: string }).action,
-              target: (commandResult as { target?: string }).target,
-              toolName: "runTerminalCommand",
-              toolArgs,
-            },
-          ],
+          success: commandSucceeded,
+          response: responseText,
+          ...(commandSucceeded ? {} : { error: commandError }),
           toolCalls: [],
           executedToolResults: [
             {
@@ -570,39 +657,6 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
           ],
         });
       }
-
-      const commandSucceeded = status !== "failed";
-      const commandError =
-        (commandResult as { error?: unknown }).error &&
-        typeof (commandResult as { error?: unknown }).error === "string"
-          ? ((commandResult as { error?: string }).error || "Command failed")
-          : "Command failed";
-      const stdoutText =
-        typeof (commandResult as { stdout?: unknown }).stdout === "string"
-          ? ((commandResult as { stdout?: string }).stdout || "")
-          : "";
-      const stderrText =
-        typeof (commandResult as { stderr?: unknown }).stderr === "string"
-          ? ((commandResult as { stderr?: string }).stderr || "")
-          : "";
-      const responseText = commandSucceeded
-        ? stdoutText || "Command executed"
-        : stderrText || commandError;
-
-      return res.json({
-        success: commandSucceeded,
-        response: responseText,
-        ...(commandSucceeded ? {} : { error: commandError }),
-        toolCalls: [],
-        executedToolResults: [
-          {
-            name: "runTerminalCommand",
-            args: toolArgs,
-            result: commandResult,
-            status,
-          },
-        ],
-      });
     }
 
     const mcpDiscovery = allowMcp
