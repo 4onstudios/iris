@@ -147,6 +147,38 @@ type ToolExecutionStatus =
   | "pending_confirmation"
   | "unknown";
 
+type ValidationFailure = {
+  phase: "lint" | "test";
+  command?: string;
+  error?: string;
+  stdout?: string;
+  stderr?: string;
+};
+
+type ToolExecutionFailure = {
+  toolName: string;
+  args?: Record<string, unknown>;
+  error?: string;
+  status: ToolExecutionStatus;
+};
+
+type ModelExecutionProfile = {
+  generateRetryAttempts: number;
+  reflectionMaxAttempts: number;
+  reflectionRetryAttempts: number;
+  reflectionMaxSteps: number;
+  maxStepsCapDesktop: number;
+  maxStepsCapWeb: number;
+};
+
+type GitSafetyMetadata = {
+  enabled: boolean;
+  gitDetected: boolean;
+  policyMode: "off" | "suggest" | "enforce";
+  undoHint?: string;
+  checkpointHint?: string;
+};
+
 type McpDiscoverySummary = {
   name: string;
   command: string;
@@ -194,6 +226,8 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 const AGENT_CACHE_MAX_SIZE = 50;
 const agentCache = new Map<string, GeneratedAgent>();
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
+
+const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
 
 const isSafeSessionId = (sessionId: string) =>
   /^[A-Za-z0-9._:-]+$/.test(sessionId);
@@ -627,6 +661,172 @@ const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
   return "completed";
 };
 
+const getToolResultPayload = (result: unknown): Record<string, unknown> | null => {
+  if (!result || typeof result !== "object") {
+    return null;
+  }
+
+  const direct = result as Record<string, unknown>;
+  const nestedValue = direct.value;
+  if (nestedValue && typeof nestedValue === "object") {
+    return nestedValue as Record<string, unknown>;
+  }
+
+  return direct;
+};
+
+const extractValidationFailures = (
+  executedToolResults: Array<{ result: unknown }>,
+): ValidationFailure[] => {
+  const failures: ValidationFailure[] = [];
+
+  for (const toolResult of executedToolResults) {
+    const payload = getToolResultPayload(toolResult.result);
+    if (!payload) continue;
+
+    const validation = payload.validation;
+    if (!validation || typeof validation !== "object") continue;
+
+    for (const phase of ["lint", "test"] as const) {
+      const phaseResult = (validation as Record<string, unknown>)[phase];
+      if (!phaseResult || typeof phaseResult !== "object") continue;
+
+      const record = phaseResult as Record<string, unknown>;
+      if (record.enabled !== true || record.success !== false) continue;
+
+      failures.push({
+        phase,
+        command: typeof record.command === "string" ? record.command : undefined,
+        error: typeof record.error === "string" ? record.error : undefined,
+        stdout: typeof record.stdout === "string" ? record.stdout : undefined,
+        stderr: typeof record.stderr === "string" ? record.stderr : undefined,
+      });
+    }
+  }
+
+  return failures;
+};
+
+const isAutoFixValidationEnabled = (): boolean => {
+  const raw = process.env.IRIS_AGENT_AUTO_FIX_VALIDATION;
+  if (!raw) return true;
+
+  const normalized = raw.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return true;
+};
+
+const asPositiveInt = (
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+};
+
+const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
+  const normalized = modelId.toLowerCase();
+
+  const baseProfile: ModelExecutionProfile = {
+    generateRetryAttempts: 3,
+    reflectionMaxAttempts: 2,
+    reflectionRetryAttempts: 2,
+    reflectionMaxSteps: 8,
+    maxStepsCapDesktop: 25,
+    maxStepsCapWeb: 3,
+  };
+
+  if (normalized.includes("gpt-5") || normalized.includes("o3") || normalized.includes("o4")) {
+    baseProfile.reflectionMaxAttempts = 3;
+    baseProfile.reflectionMaxSteps = 10;
+  } else if (normalized.includes("claude")) {
+    baseProfile.reflectionMaxAttempts = 2;
+    baseProfile.reflectionMaxSteps = 8;
+  } else if (normalized.includes("gemini")) {
+    baseProfile.reflectionMaxAttempts = 2;
+    baseProfile.reflectionMaxSteps = 7;
+  }
+
+  baseProfile.generateRetryAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_MODEL_RETRY_ATTEMPTS,
+    baseProfile.generateRetryAttempts,
+    1,
+    5,
+  );
+  baseProfile.reflectionMaxAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_MAX,
+    baseProfile.reflectionMaxAttempts,
+    1,
+    4,
+  );
+  baseProfile.reflectionRetryAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_RETRY_ATTEMPTS,
+    baseProfile.reflectionRetryAttempts,
+    1,
+    4,
+  );
+  baseProfile.reflectionMaxSteps = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_MAX_STEPS,
+    baseProfile.reflectionMaxSteps,
+    1,
+    20,
+  );
+
+  return baseProfile;
+};
+
+const extractToolExecutionFailures = (
+  executedToolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown; status: ToolExecutionStatus }>,
+): ToolExecutionFailure[] => {
+  const failures: ToolExecutionFailure[] = [];
+
+  for (const toolResult of executedToolResults) {
+    if (toolResult.status !== "failed") continue;
+
+    const payload = getToolResultPayload(toolResult.result) || {};
+    const error =
+      typeof payload.error === "string"
+        ? payload.error
+        : typeof (toolResult.result as { error?: unknown })?.error === "string"
+          ? ((toolResult.result as { error?: string }).error || "")
+          : undefined;
+
+    failures.push({
+      toolName: toolResult.name,
+      args: toolResult.args,
+      error,
+      status: toolResult.status,
+    });
+  }
+
+  return failures;
+};
+
+const resolveGitSafetyMode = (): "off" | "suggest" | "enforce" => {
+  const raw = (process.env.IRIS_AGENT_GIT_SAFETY_MODE || "suggest").trim().toLowerCase();
+  if (raw === "off") return "off";
+  if (raw === "enforce") return "enforce";
+  return "suggest";
+};
+
+const detectGitRepo = async (workspacePath: string): Promise<boolean> => {
+  try {
+    await fs.access(path.join(workspacePath, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasSuccessfulEditExecution = (
+  executedToolResults: Array<{ name: string; status: ToolExecutionStatus }>,
+): boolean => executedToolResults.some((result) => EDIT_TOOL_NAMES.has(result.name) && result.status === "completed");
+
 /**
  * Format directory tree for display
  */
@@ -718,6 +918,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    const modelProfile = getModelExecutionProfile(modelId);
+    const gitSafetyMode = resolveGitSafetyMode();
+    const gitDetected = await detectGitRepo(workspacePath);
 
     const parsedSlashCommand = parseSlashCommandRequest(message);
     if (parsedSlashCommand) {
@@ -954,6 +1157,14 @@ ${formatDirectoryTree(workspaceStructure)}
   2. All file paths should be relative to: ${workspacePath}
   3. Use relative paths (e.g., 'src/index.js') with file tools`;
 
+      if (gitDetected && gitSafetyMode !== "off") {
+        contextInfo += `
+- **Git Safety:** repository detected.
+  - Before broad edits, create a checkpoint commit: \`git add -A && git commit -m "checkpoint: before agent changes"\`
+  - Prefer reversible edits and avoid destructive git commands.
+  - If edits fail, provide undo guidance and a minimal recovery plan.`;
+      }
+
       // Add environment snapshot if this is the first message
       if (envSnapshotMarkdown) {
         contextInfo += `
@@ -1081,8 +1292,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
 
-    // Get maxSteps from request body or use default
-    let maxSteps = req.body.maxSteps || (isWebWorkspace ? 1 : 25); // Default: 25 for desktop, 1 for web
+    // Get maxSteps from request body or model profile defaults, then clamp.
+    const requestedMaxSteps = req.body.maxSteps;
+    const defaultMaxSteps = isWebWorkspace ? 1 : modelProfile.maxStepsCapDesktop;
+    const hardCap = isWebWorkspace
+      ? modelProfile.maxStepsCapWeb
+      : modelProfile.maxStepsCapDesktop;
+    let maxSteps = Math.max(
+      1,
+      Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
+    );
 
     const generateOptions = {
       maxSteps: maxSteps,
@@ -1243,6 +1462,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           executedToolResults: normalizedStreamExecutedResults,
           thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
           model: modelId,
+          autoFixAttempted: false,
+          autoFixFailureCount: 0,
           maxStepsReached: false,
           stepsUsed: 0,
           maxSteps: maxSteps,
@@ -1260,7 +1481,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
-    const result = await generateWithRetry(agent, prompt, generateOptions);
+    const result = await generateWithRetry(
+      agent,
+      prompt,
+      generateOptions,
+      modelProfile.generateRetryAttempts,
+    );
 
     console.log("=== AGENT RESULT ===");
     console.log("Text:", result.text);
@@ -1466,24 +1692,281 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.log("Thought steps count:", uniqueThoughtSteps.length);
 
     // Check if any tool results are pending user confirmation
-    const pendingConfirmations = normalizedExecutedToolResults.filter(
-      (toolResult) =>
-        toolResult.result?.status === "pending_confirmation" ||
-        toolResult.result?.value?.status === "pending_confirmation",
+    let pendingConfirmations = normalizedExecutedToolResults.filter(
+      (toolResult) => resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
     );
+    let stepsCount = result.steps?.length || 0;
+    let effectiveMaxSteps = maxSteps;
+    let autoFixAttempted = false;
+    let autoFixFailureCount = 0;
+    let reflectionAttemptCount = 0;
+
+    // Bounded reflection loop: target failed validation/tool execution with explicit retry context.
+    if (
+      isAutoFixValidationEnabled() &&
+      pendingConfirmations.length === 0 &&
+      normalizedToolCalls.length === 0
+    ) {
+      let reflectionAttempt = 0;
+      const reflectionCap = modelProfile.reflectionMaxAttempts;
+
+      while (reflectionAttempt < reflectionCap) {
+        const validationFailures = extractValidationFailures(normalizedExecutedToolResults);
+        const toolFailures = extractToolExecutionFailures(normalizedExecutedToolResults);
+        const detectedFailureCount = validationFailures.length + toolFailures.length;
+        autoFixFailureCount = Math.max(autoFixFailureCount, detectedFailureCount);
+
+        if (detectedFailureCount === 0) {
+          break;
+        }
+
+        reflectionAttempt += 1;
+        reflectionAttemptCount = reflectionAttempt;
+        autoFixAttempted = true;
+
+        const validationFailureReport = validationFailures
+          .map((failure, index) => {
+            const chunks = [
+              `${index + 1}. ${failure.phase.toUpperCase()} failed`,
+              failure.command ? `Command: ${failure.command}` : undefined,
+              failure.error ? `Error: ${failure.error}` : undefined,
+              failure.stderr ? `stderr:\n${failure.stderr}` : undefined,
+              failure.stdout ? `stdout:\n${failure.stdout}` : undefined,
+            ].filter(Boolean);
+
+            return chunks.join("\n");
+          })
+          .join("\n\n");
+
+        const toolFailureReport = toolFailures
+          .map((failure, index) => {
+            const chunks = [
+              `${index + 1}. Tool \`${failure.toolName}\` failed`,
+              `Status: ${failure.status}`,
+              failure.error ? `Error: ${failure.error}` : undefined,
+              failure.args ? `Args: ${JSON.stringify(failure.args)}` : undefined,
+            ].filter(Boolean);
+            return chunks.join("\n");
+          })
+          .join("\n\n");
+
+        const autoFixPrompt = `${prompt}\n\nA prior attempt produced failures. Perform a targeted repair pass for attempt ${reflectionAttempt}/${reflectionCap}.\n\n${
+          validationFailureReport
+            ? `Validation failures:\n${validationFailureReport}\n\n`
+            : ""
+        }${
+          toolFailureReport
+            ? `Tool execution failures:\n${toolFailureReport}\n\n`
+            : ""
+        }Requirements:\n- Focus only on the listed failures.\n- If patch/tool matching failed, retry with tighter file targeting and explicit paths.\n- Keep edits minimal and reversible.\n- Stop after this repair pass.`;
+
+        const autoFixOptions = {
+          maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
+        };
+
+        const autoFixResult = await generateWithRetry(
+          agent,
+          autoFixPrompt,
+          autoFixOptions,
+          modelProfile.reflectionRetryAttempts,
+        );
+
+        let autoFixResponseText = autoFixResult.text || "";
+        if (autoFixResponseText.length > 12000) {
+          autoFixResponseText = truncateEnvironmentResponse(autoFixResponseText);
+        }
+
+        responseText = autoFixResponseText;
+
+        const autoFixToolCalls: PendingToolCall[] = [];
+        const autoFixExecutedToolResults: ExecutedToolResult[] = [];
+        const autoFixToolCallArgs = new Map<string, Record<string, unknown>>();
+        const autoFixThoughtSteps: string[] = [];
+
+        if (autoFixResult.steps && autoFixResult.steps.length > 0) {
+          const lastStep = autoFixResult.steps[autoFixResult.steps.length - 1];
+
+          autoFixResult.steps.forEach((step) => {
+            if (!step.content || !Array.isArray(step.content)) return;
+
+            step.content.forEach((item) => {
+              const maybeText = (item as { text?: unknown }).text;
+              if (item.type === "text" && typeof maybeText === "string") {
+                const text = maybeText.trim();
+                if (text.length > 0) {
+                  autoFixThoughtSteps.push(text);
+                }
+              }
+            });
+
+            step.content.forEach((item) => {
+              if (item.type === "tool-call" && item.toolName && item.toolCallId) {
+                autoFixToolCallArgs.set(item.toolCallId, item.args || item.input || {});
+              }
+            });
+
+            step.content.forEach((item) => {
+              if (item.type === "tool-result" && item.toolName) {
+                const args = item.toolCallId
+                  ? autoFixToolCallArgs.get(item.toolCallId) || {}
+                  : item.args || {};
+                let toolResult: unknown;
+                if ("result" in item) {
+                  toolResult = item.result;
+                } else if ("output" in item) {
+                  toolResult = item.output;
+                } else if ("content" in item && item.type === "tool-result") {
+                  toolResult = item.content;
+                } else if ("data" in item) {
+                  toolResult = item.data;
+                }
+
+                autoFixExecutedToolResults.push({
+                  name: item.toolName,
+                  args,
+                  result: toolResult,
+                  toolCallId: item.toolCallId,
+                });
+              }
+            });
+          });
+
+          if (lastStep.content && Array.isArray(lastStep.content)) {
+            lastStep.content.forEach((item) => {
+              if (item.type === "tool-call" && item.toolName) {
+                let args: Record<string, unknown> = item.input || item.args || {};
+                if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
+                  const rest = { ...args };
+                  delete (rest as Record<string, unknown>).workspacePath;
+                  args = rest;
+                }
+
+                autoFixToolCalls.push({
+                  name: item.toolName,
+                  args,
+                  toolCallId: item.toolCallId,
+                });
+              }
+            });
+          }
+        }
+
+        if (
+          autoFixToolCalls.length === 0 &&
+          autoFixResult.toolCalls &&
+          autoFixResult.toolCalls.length > 0
+        ) {
+          autoFixResult.toolCalls.forEach((call) => {
+            if (!call || !call.toolName) return;
+
+            let args: Record<string, unknown> = call.args || {};
+            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
+              args = rest;
+            }
+
+            autoFixToolCalls.push({
+              name: call.toolName,
+              args,
+            });
+          });
+        }
+
+        const autoFixNormalizedLifecycle = normalizeToolLifecycle(
+          autoFixToolCalls,
+          autoFixExecutedToolResults,
+        );
+
+        const autoFixNormalizedToolCalls = autoFixNormalizedLifecycle.pendingToolCalls.map(
+          (call) => ({
+            name: call.name,
+            args: call.args,
+            status: "pending" as ToolExecutionStatus,
+          }),
+        );
+
+        const autoFixNormalizedExecutedResults =
+          autoFixNormalizedLifecycle.executedToolResults.map((toolResult) => ({
+            name: toolResult.name,
+            args: toolResult.args,
+            result: toolResult.result,
+            status: resolveToolExecutionStatus(toolResult.result),
+          }));
+
+        const uniqueAutoFixThoughtSteps = Array.from(
+          new Set(
+            autoFixThoughtSteps
+              .map((t) => t.trim())
+              .filter((t) => t.length > 0 && t !== responseText.trim()),
+          ),
+        );
+
+        normalizedToolCalls.length = 0;
+        normalizedToolCalls.push(...autoFixNormalizedToolCalls);
+        normalizedExecutedToolResults.length = 0;
+        normalizedExecutedToolResults.push(...autoFixNormalizedExecutedResults);
+        uniqueThoughtSteps.length = 0;
+        uniqueThoughtSteps.push(...uniqueAutoFixThoughtSteps);
+
+        pendingConfirmations = normalizedExecutedToolResults.filter(
+          (toolResult) =>
+            resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
+        );
+        stepsCount = autoFixResult.steps?.length || 0;
+        effectiveMaxSteps = autoFixOptions.maxSteps;
+
+        if (pendingConfirmations.length > 0 || normalizedToolCalls.length > 0) {
+          break;
+        }
+      }
+    }
+
+    const gitSafety: GitSafetyMetadata = {
+      enabled: gitSafetyMode !== "off",
+      gitDetected,
+      policyMode: gitSafetyMode,
+    };
+
+    if (
+      gitDetected &&
+      gitSafetyMode !== "off" &&
+      hasSuccessfulEditExecution(normalizedExecutedToolResults)
+    ) {
+      gitSafety.checkpointHint =
+        "Create a checkpoint commit: git add -A && git commit -m \"checkpoint: agent changes\"";
+      gitSafety.undoHint =
+        "Undo unstaged edits safely: git restore -- <file>; inspect with git diff first.";
+    }
 
     if (pendingConfirmations.length > 0) {
       // Return special response for command confirmation
       return res.json({
         success: true,
         requiresConfirmation: true,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         pendingConfirmations: pendingConfirmations.map((tool) => {
-          const result = tool.result?.value || tool.result;
+          const resultPayload = getToolResultPayload(tool.result) || {};
           return {
-            confirmationId: result.confirmationId,
-            command: result.command,
-            action: result.action,
-            target: result.target,
+            confirmationId:
+              typeof resultPayload.confirmationId === "string"
+                ? resultPayload.confirmationId
+                : undefined,
+            command:
+              typeof resultPayload.command === "string"
+                ? resultPayload.command
+                : undefined,
+            action:
+              typeof resultPayload.action === "string"
+                ? resultPayload.action
+                : undefined,
+            target:
+              typeof resultPayload.target === "string"
+                ? resultPayload.target
+                : undefined,
             toolName: tool.name,
             toolArgs: tool.args,
           };
@@ -1494,11 +1977,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     // Check if max steps was reached
-    const stepsCount = result.steps?.length || 0;
-    const maxStepsReached = stepsCount >= maxSteps && normalizedToolCalls.length > 0;
+    const maxStepsReached =
+      stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
 
     console.log(
-      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`,
+      `📊 Steps used: ${stepsCount}/${effectiveMaxSteps} - Max reached: ${maxStepsReached}`,
     );
 
     // ✅ FIX: Return the correct response object
@@ -1509,9 +1992,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       executedToolResults: normalizedExecutedToolResults, // Tools that were already executed with results
       thoughtSteps: uniqueThoughtSteps,
       model: modelId,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,
-      maxSteps: maxSteps,
+      maxSteps: effectiveMaxSteps,
     });
   } catch (error) {
     const err = error as Error;

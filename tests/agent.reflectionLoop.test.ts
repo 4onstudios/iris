@@ -1,0 +1,171 @@
+import express from "express";
+import http from "http";
+
+const mockCreateCodingAgent = jest.fn();
+const mockGenerate = jest.fn();
+
+jest.mock("../src/agent/index", () => ({
+  createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
+  buildSkillsBlock: jest.fn(async () => ""),
+  getSkillsList: jest.fn(async () => []),
+}));
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const agentRouter = require("../api/agent").default;
+
+type RunningServer = {
+  server: http.Server;
+  baseUrl: string;
+};
+
+const postJson = async (
+  baseUrl: string,
+  apiPath: string,
+  payload: Record<string, unknown>,
+): Promise<{ status: number; body: any }> => {
+  const url = new URL(`${baseUrl}${apiPath}`);
+  const body = JSON.stringify(payload);
+
+  return await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body).toString(),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          let parsed: unknown = {};
+          try {
+            parsed = text ? JSON.parse(text) : {};
+          } catch {
+            parsed = {};
+          }
+
+          resolve({ status: res.statusCode || 0, body: parsed });
+        });
+      },
+    );
+
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+};
+
+const startServer = async (): Promise<RunningServer> => {
+  const app = express();
+  app.use(express.json());
+  app.use("/api/agent", agentRouter);
+
+  const server = await new Promise<http.Server>((resolve) => {
+    const instance = app.listen(0, "127.0.0.1", () => resolve(instance));
+  });
+
+  const address = server.address();
+  if (!address || typeof address === "string") {
+    throw new Error("Failed to start test server");
+  }
+
+  return {
+    server,
+    baseUrl: `http://127.0.0.1:${address.port}`,
+  };
+};
+
+const stopServer = async (server: http.Server): Promise<void> => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((err) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      resolve();
+    });
+  });
+};
+
+describe("agent bounded reflection loop", () => {
+  const prevReflectionMax = process.env.IRIS_AGENT_REFLECTION_MAX;
+
+  beforeEach(() => {
+    process.env.IRIS_AGENT_REFLECTION_MAX = "2";
+    mockGenerate.mockReset();
+    mockCreateCodingAgent.mockReset();
+
+    mockGenerate
+      .mockResolvedValueOnce({
+        text: "initial response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: {
+                      enabled: true,
+                      success: false,
+                      error: "lint failed",
+                    },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "repair response",
+        steps: [],
+        toolCalls: [],
+      });
+
+    mockCreateCodingAgent.mockResolvedValue({
+      generate: mockGenerate,
+    });
+  });
+
+  afterAll(() => {
+    if (prevReflectionMax === undefined) {
+      delete process.env.IRIS_AGENT_REFLECTION_MAX;
+    } else {
+      process.env.IRIS_AGENT_REFLECTION_MAX = prevReflectionMax;
+    }
+  });
+
+  it("runs a targeted repair pass after validation failure", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-loop",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.response).toBe("repair response");
+      expect(response.body.autoFixAttempted).toBe(true);
+      expect(response.body.autoFixFailureCount).toBe(1);
+      expect(mockGenerate).toHaveBeenCalledTimes(2);
+    } finally {
+      await stopServer(server);
+    }
+  });
+});

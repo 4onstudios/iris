@@ -4,6 +4,8 @@ import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import fs from "fs/promises";
 import path from "path";
+import { exec } from "child_process";
+import { promisify } from "util";
 import { fileURLToPath } from "url";
 
 // Resolve iris's own skills directory relative to this module so it works
@@ -95,6 +97,183 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
   // eslint-disable-next-line no-unused-vars
   execute: (params: TParams) => Promise<TResult>;
   [key: string]: unknown;
+};
+
+type ValidationCommandConfig = {
+  autoLint: boolean;
+  autoTest: boolean;
+  lintCommand?: string;
+  testCommand?: string;
+};
+
+type ValidationCommandResult = {
+  enabled: boolean;
+  command?: string;
+  success: boolean;
+  stdout: string;
+  stderr: string;
+  error?: string;
+  durationMs?: number;
+};
+
+type PostEditValidation = {
+  lint?: ValidationCommandResult;
+  test?: ValidationCommandResult;
+};
+
+const execAsync = promisify(exec);
+const validationConfigCache = new Map<string, ValidationCommandConfig>();
+
+const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boolean => {
+  if (value === undefined) return defaultValue;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return defaultValue;
+};
+
+const resolvePackageManager = async (
+  basePath: string,
+): Promise<"npm" | "yarn" | "pnpm"> => {
+  try {
+    await fs.access(path.join(basePath, "pnpm-lock.yaml"));
+    return "pnpm";
+  } catch {
+    // Keep checking other lockfiles.
+  }
+
+  try {
+    await fs.access(path.join(basePath, "yarn.lock"));
+    return "yarn";
+  } catch {
+    // Default fallback.
+  }
+
+  return "npm";
+};
+
+const buildScriptCommand = (
+  packageManager: "npm" | "yarn" | "pnpm",
+  script: string,
+): string => {
+  if (packageManager === "yarn") {
+    return `yarn -s ${script}`;
+  }
+  if (packageManager === "pnpm") {
+    return `pnpm -s run ${script}`;
+  }
+  return `npm run --silent ${script}`;
+};
+
+const resolveValidationConfig = async (
+  basePath: string,
+): Promise<ValidationCommandConfig> => {
+  if (validationConfigCache.has(basePath)) {
+    return validationConfigCache.get(basePath)!;
+  }
+
+  const config: ValidationCommandConfig = {
+    autoLint: isEnabledByEnv(process.env.IRIS_AGENT_AUTO_LINT, false),
+    autoTest: isEnabledByEnv(process.env.IRIS_AGENT_AUTO_TEST, false),
+    lintCommand: process.env.IRIS_AGENT_LINT_CMD || undefined,
+    testCommand: process.env.IRIS_AGENT_TEST_CMD || undefined,
+  };
+
+  if ((!config.lintCommand && config.autoLint) || (!config.testCommand && config.autoTest)) {
+    try {
+      const packageManager = await resolvePackageManager(basePath);
+      const packageJsonPath = path.join(basePath, "package.json");
+      const packageJsonContent = await fs.readFile(packageJsonPath, "utf8");
+      const packageJson = JSON.parse(packageJsonContent) as {
+        scripts?: Record<string, unknown>;
+      };
+      const scripts = packageJson.scripts || {};
+
+      if (!config.lintCommand && config.autoLint && typeof scripts.lint === "string") {
+        config.lintCommand = buildScriptCommand(packageManager, "lint");
+      }
+
+      if (!config.testCommand && config.autoTest && typeof scripts.test === "string") {
+        config.testCommand = buildScriptCommand(packageManager, "test");
+      }
+    } catch {
+      // No package.json or unreadable config; keep explicit env commands only.
+    }
+  }
+
+  validationConfigCache.set(basePath, config);
+  return config;
+};
+
+const runValidationCommand = async (
+  command: string,
+  cwd: string,
+): Promise<ValidationCommandResult> => {
+  const start = Date.now();
+
+  try {
+    const { stdout, stderr } = await execAsync(command, {
+      cwd,
+      timeout: 120000,
+      maxBuffer: 1024 * 1024 * 8,
+      env: process.env,
+    });
+
+    return {
+      enabled: true,
+      command,
+      success: true,
+      stdout: String(stdout || "").trim(),
+      stderr: String(stderr || "").trim(),
+      durationMs: Date.now() - start,
+    };
+  } catch (error) {
+    const err = error as Error & { stdout?: string; stderr?: string };
+    return {
+      enabled: true,
+      command,
+      success: false,
+      stdout: String(err.stdout || "").trim(),
+      stderr: String(err.stderr || "").trim(),
+      error: err.message,
+      durationMs: Date.now() - start,
+    };
+  }
+};
+
+const runPostEditValidation = async (basePath: string): Promise<PostEditValidation | null> => {
+  const config = await resolveValidationConfig(basePath);
+  const result: PostEditValidation = {};
+
+  if (config.autoLint) {
+    if (config.lintCommand) {
+      result.lint = await runValidationCommand(config.lintCommand, basePath);
+    } else {
+      result.lint = {
+        enabled: true,
+        success: false,
+        stdout: "",
+        stderr: "",
+        error: "Auto lint enabled but no lint command could be resolved",
+      };
+    }
+  }
+
+  if (config.autoTest) {
+    if (config.testCommand) {
+      result.test = await runValidationCommand(config.testCommand, basePath);
+    } else {
+      result.test = {
+        enabled: true,
+        success: false,
+        stdout: "",
+        stderr: "",
+        error: "Auto test enabled but no test command could be resolved",
+      };
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : null;
 };
 
 /**
@@ -379,14 +558,38 @@ export const createCodingAgent = async (
   };
 
   // Wrap tools to ensure they use the correct workspace path
+  const workspaceBasePath = workspacePath || process.cwd();
+
+  const withPostEditValidation = async <TResult extends Record<string, unknown>>(
+    result: TResult,
+  ): Promise<TResult> => {
+    if (!result || result.success !== true) {
+      return result;
+    }
+
+    const validation = await runPostEditValidation(workspaceBasePath);
+    if (!validation) {
+      return result;
+    }
+
+    return {
+      ...result,
+      validation,
+    };
+  };
+
   const wrappedReadFile = wrapTool(readFileTool, async (p: Parameters<typeof readFileTool.execute>[0]) =>
     readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedWriteFile = wrapTool(writeFileTool, async (p: Parameters<typeof writeFileTool.execute>[0]) =>
-    writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    withPostEditValidation(
+      await writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
   const wrappedEditFile = wrapTool(editFileTool, async (p: Parameters<typeof editFileTool.execute>[0]) =>
-    editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    withPostEditValidation(
+      await editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
   const wrappedDeleteFile = wrapTool(deleteFileTool, async (p: Parameters<typeof deleteFileTool.execute>[0]) =>
     deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
@@ -406,6 +609,11 @@ export const createCodingAgent = async (
   );
   const wrappedGetSymbols = wrapTool(getSymbolsTool, async (p: Parameters<typeof getSymbolsTool.execute>[0]) =>
     getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+  const wrappedApplyDiff = wrapTool(applyDiffTool, async (p: Parameters<typeof applyDiffTool.execute>[0]) =>
+    withPostEditValidation(
+      await applyDiffTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
 
   const wrappedSearchFiles = wrapTool(searchFilesTool, async (p: Parameters<typeof searchFilesTool.execute>[0]) =>
@@ -1432,7 +1640,7 @@ User: "Fix the error in server.js"
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
       executeCommand: wrappedExecuteCommand,
-      applyDiff: applyDiffTool,
+      applyDiff: wrappedApplyDiff,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
       // LSP-based code intelligence tools
       getTypeInfo: wrappedGetTypeInfo,

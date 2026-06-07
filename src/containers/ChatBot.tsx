@@ -82,6 +82,14 @@ type ChatToolResult = {
   result?: AnyRecord | null;
 };
 
+type GitSafetyPayload = {
+  enabled?: boolean;
+  gitDetected?: boolean;
+  policyMode?: "off" | "suggest" | "enforce";
+  undoHint?: string;
+  checkpointHint?: string;
+};
+
 type ChatMessagePayload = {
   id?: string;
   message?: string;
@@ -91,6 +99,10 @@ type ChatMessagePayload = {
   isLoading?: boolean;
   isTemporary?: boolean;
   isStreaming?: boolean;
+  autoFixAttempted?: boolean;
+  autoFixFailureCount?: number;
+  reflectionAttemptCount?: number;
+  gitSafety?: GitSafetyPayload;
   toolResults?: ChatToolResult[];
   codeReferences?: any[];
   type?: string;
@@ -888,6 +900,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     newMessages: ChatMessagePayload[],
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     thoughtSteps: string[] = [],
+    autoFixAttempted = false,
+    autoFixFailureCount = 0,
+    reflectionAttemptCount = 0,
+    gitSafety: GitSafetyPayload | undefined = undefined,
   ) => {
     const shouldAnimateTyping = false;
     if (!shouldAnimateTyping) {
@@ -896,6 +912,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         {
           message: text,
           thoughtSteps,
+          autoFixAttempted,
+          autoFixFailureCount,
+          reflectionAttemptCount,
+          gitSafety,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: false,
@@ -920,6 +940,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         {
           message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
           thoughtSteps,
+          autoFixAttempted,
+          autoFixFailureCount,
+          reflectionAttemptCount,
+          gitSafety,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: true,
@@ -937,6 +961,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       {
         message: text,
         thoughtSteps,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         isUserSubmitted: false,
         isComplete: false,
         isLoading: false,
@@ -1625,6 +1653,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
         const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
+        const autoFixAttempted = Boolean(response.data.autoFixAttempted);
+        const autoFixFailureCount = Number.isFinite(response.data.autoFixFailureCount)
+          ? Number(response.data.autoFixFailureCount)
+          : 0;
+        const reflectionAttemptCount = Number.isFinite(response.data.reflectionAttemptCount)
+          ? Number(response.data.reflectionAttemptCount)
+          : 0;
+        const gitSafety =
+          response.data.gitSafety && typeof response.data.gitSafety === "object"
+            ? (response.data.gitSafety as GitSafetyPayload)
+            : undefined;
         const maxStepsReached = response.data.maxStepsReached || false;
         const stepsUsed = response.data.stepsUsed || 0;
         const maxStepsLimit = response.data.maxSteps || maxSteps;
@@ -1662,6 +1701,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {
               message: displayResponse,
               thoughtSteps: normalizedThoughtSteps,
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: false,
@@ -1669,6 +1712,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             },
           ]);
         }
+
+        setMessages((prev: ChatMessagePayload[]) => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
+            };
+          }
+          return updated;
+        });
 
         // Process executed tool results (tools that already ran on server)
         // Update message with executed tool results for UI to process (e.g., diff tabs)
@@ -1830,6 +1888,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             newMessages,
             setMessages,
             normalizedThoughtSteps,
+            autoFixAttempted,
+            autoFixFailureCount,
+            reflectionAttemptCount,
+            gitSafety,
           );
         }
 
@@ -3049,6 +3111,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         isUserSubmitted,
         message,
         thoughtSteps,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         isComplete,
         isLoading,
         isStreaming,
@@ -3091,6 +3157,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
           isStreaming={isStreaming}
+          autoFixAttempted={autoFixAttempted}
+          autoFixFailureCount={autoFixFailureCount}
+          reflectionAttemptCount={reflectionAttemptCount}
+          gitSafety={gitSafety}
           thoughtSteps={thoughtSteps}
           toolResults={toolResults}
           codeReferences={codeReferences}
