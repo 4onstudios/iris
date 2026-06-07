@@ -97,7 +97,7 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import CodeEditor from "../src/containers/CodeEditor";
+import CodeEditor, { dismissEditorOverlayMessage } from "../src/containers/CodeEditor";
 
 const baseProps = {
   language: { label: "Markdown", value: "markdown", compilerId: null, mode: null },
@@ -488,5 +488,22 @@ describe("CodeEditor markdown preview", () => {
     const imageNode = container.querySelector('.markdown-file-preview img');
     expect(imageNode).not.toBeNull();
     expect(imageNode?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+  });
+
+  it("dismisses the Monaco overlay message when present", () => {
+    const editorHost = document.createElement("div");
+    const overlayMessage = document.createElement("div");
+    overlayMessage.className = "monaco-editor-overlaymessage";
+    editorHost.appendChild(overlayMessage);
+
+    expect(dismissEditorOverlayMessage(editorHost)).toBe(true);
+    expect(overlayMessage.style.display).toBe("none");
+    expect(overlayMessage.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("does nothing when the Monaco overlay message is absent", () => {
+    const editorHost = document.createElement("div");
+
+    expect(dismissEditorOverlayMessage(editorHost)).toBe(false);
   });
 });

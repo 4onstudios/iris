@@ -632,6 +632,47 @@ body > .context-view {
   z-index: 12 !important;
 }
 
+.monaco-editor-host .monaco-scrollable-element > .scrollbar {
+  background: transparent !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .visible.scrollbar {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-bg-secondary) 82%, transparent) !important;
+  border-radius: 4px;
+  transition: opacity 100ms linear !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .visible.scrollbar.vertical {
+  right: 2px !important;
+}
+
+.monaco-editor-host:hover .monaco-scrollable-element > .scrollbar.vertical,
+.monaco-editor-host:focus-within .monaco-scrollable-element > .scrollbar.vertical {
+  opacity: 1 !important;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--color-bg-secondary) 82%, transparent) !important;
+  border-radius: 4px;
+}
+
+.monaco-editor-host:hover .monaco-scrollable-element > .scrollbar.vertical > .slider,
+.monaco-editor-host:focus-within .monaco-scrollable-element > .scrollbar.vertical > .slider {
+  opacity: 1 !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .invisible.scrollbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .invisible.fade.scrollbar {
+  transition: opacity 220ms ease-out !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .scrollbar > .slider {
+  border-radius: 3px !important;
+}
+
 .monaco-editor .context-view .monaco-menu,
 .monaco-editor .context-view .suggest-widget,
 .monaco-editor .context-view .parameter-hints-widget,
