@@ -5,6 +5,7 @@ import path from "path";
 import { z } from "zod";
 import os from "os";
 import fs from "fs";
+import { startBackgroundTask } from "./backgroundTasks";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -20,6 +21,8 @@ type ExecuteCommandParams = {
   timeout?: number;
   env?: NodeJS.ProcessEnv;
   detached?: boolean;
+  runInBackground?: boolean;
+  description?: string;
   skipConfirmation?: boolean;
 };
 
@@ -224,6 +227,8 @@ export async function executeCommand({
   timeout = 30000,
   env = {},
   detached = false,
+  runInBackground = false,
+  description,
   skipConfirmation = false,
 }: ExecuteCommandParams): Promise<CommandResult> {
   try {
@@ -333,6 +338,15 @@ export async function executeCommand({
         timeout,
         env,
         detached,
+      });
+    }
+
+    if (runInBackground) {
+      return startBackgroundTask({
+        command,
+        cwd: absoluteCwd,
+        env,
+        description,
       });
     }
 
@@ -867,6 +881,16 @@ export const executeCommandTool = {
       .describe(
         "Run command detached (don't wait for completion) - useful for long-running processes",
       ),
+    runInBackground: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Run the command as a managed background task and return a taskId for TaskList/TaskOutput/TaskStop",
+      ),
+    description: z
+      .string()
+      .optional()
+      .describe("Optional short description for background task tracking"),
     skipConfirmation: z
       .boolean()
       .default(false)

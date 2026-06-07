@@ -20,6 +20,7 @@ import {
   initializeLanguageModelTools,
   getAvailableTools,
 } from "../src/agent/tools/languageModelToolsIntegration";
+import { executeCommand } from "../src/agent/tools/executeCommand";
 import {
   normalizeToolLifecycle,
   type PendingToolCall,
@@ -221,6 +222,16 @@ const isRetryableModelError = (error: unknown): boolean => {
       code === "server_error" ||
       type === "server_error",
   );
+};
+
+const parseSlashTerminalCommand = (input?: string): string | null => {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return null;
+  if (trimmed.startsWith("//")) return null;
+
+  const command = trimmed.slice(1).trim();
+  return command.length > 0 ? command : null;
 };
 
 const generateWithRetry = async (
@@ -500,6 +511,66 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+
+    const slashCommand = parseSlashTerminalCommand(message);
+    if (slashCommand) {
+      const toolArgs = {
+        command: slashCommand,
+        cwd: workspacePath,
+        workspaceRoot: workspacePath,
+        description: `Slash command: ${slashCommand}`,
+      };
+
+      const commandResult = await executeCommand(toolArgs);
+      const status = resolveToolExecutionStatus(commandResult);
+
+      if (status === "pending_confirmation") {
+        return res.json({
+          success: true,
+          response: `Pending approval for command: ${slashCommand}`,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId:
+                (commandResult as { confirmationId?: string }).confirmationId ||
+                "",
+              command: (commandResult as { command?: string }).command || slashCommand,
+              action: (commandResult as { action?: string }).action,
+              target: (commandResult as { target?: string }).target,
+              toolName: "runTerminalCommand",
+              toolArgs,
+            },
+          ],
+          toolCalls: [],
+          executedToolResults: [
+            {
+              name: "runTerminalCommand",
+              args: toolArgs,
+              result: commandResult,
+              status,
+            },
+          ],
+        });
+      }
+
+      return res.json({
+        success: true,
+        response:
+          typeof (commandResult as { stdout?: unknown }).stdout === "string"
+            ? ((commandResult as { stdout?: string }).stdout || "Command executed")
+            : "Command executed",
+        toolCalls: [],
+        executedToolResults: [
+          {
+            name: "runTerminalCommand",
+            args: toolArgs,
+            result: commandResult,
+            status,
+          },
+        ],
+      });
+    }
+
     const mcpDiscovery = allowMcp
       ? await inspectMcpServersForChat(mcpServers, workspacePath)
       : [];

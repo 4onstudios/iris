@@ -53,11 +53,20 @@ import findReferencesTool from "./tools/findReferences";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP";
 import getCodeCompletionTool from "./tools/getCodeCompletion";
 import todoManagerTool from "./tools/todoManager";
+import {
+  taskListTool,
+  taskOutputTool,
+  taskStopTool,
+} from "./tools/backgroundTasks";
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
+import {
+  loadSkillsFromDirectories,
+  type SkillEntry,
+} from "./utils/skillsDiscovery";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -203,8 +212,6 @@ const getModel = (modelId: string) => {
   return openai(normalizedModelId);
 };
 
-type SkillEntry = { name: string; description: string; location: string };
-
 /**
  * Module-level cache of all skill entries, populated lazily on the first call
  * to `loadAllSkills` and retained for the lifetime of the process.
@@ -238,34 +245,8 @@ const escXml = (str: string): string =>
 
 async function loadAllSkills(): Promise<SkillEntry[]> {
   if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
-  const skills: SkillEntry[] = [];
   const candidateDirs = getCandidateSkillsDirs();
-  for (const skillsDir of candidateDirs) {
-    try {
-      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
-        try {
-          const content = await fs.readFile(skillMdPath, "utf8");
-          const nameMatch = content.match(/^name:\s*(.+)$/m);
-          const descMatch = content.match(/^description:\s*(.+)$/m);
-          const name = nameMatch ? nameMatch[1].trim() : entry.name;
-          const description = descMatch
-            ? descMatch[1].trim()
-            : "No description available";
-          // Keep identifiers stable and path-safe for model context.
-          const location = `src/skills/${entry.name}/SKILL.md`;
-          skills.push({ name, description, location });
-        } catch {
-          // skip skill if SKILL.md is unreadable
-        }
-      }
-      if (skills.length > 0) break;
-    } catch {
-      // candidate directory does not exist in this runtime mode; try next
-    }
-  }
+  const skills = await loadSkillsFromDirectories(candidateDirs);
   _allSkillsCache = skills;
   return skills;
 }
@@ -1463,6 +1444,9 @@ User: "Fix the error in server.js"
       getCodeContext: wrappedGetCodeContext,
       // Task management
       todoManager: wrappedTodoManager,
+      taskList: taskListTool,
+      taskOutput: taskOutputTool,
+      taskStop: taskStopTool,
       //for web search
       webSearch: wrappedWebSearch,
       ...mcpTools,
