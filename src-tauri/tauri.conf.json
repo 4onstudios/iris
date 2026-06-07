@@ -17,7 +17,11 @@
         "all": true,
         "scope": [
           "$HOME/*",
-          "$HOME/*/**"
+          "$HOME/*/**",
+          "$HOME/*/.*",
+          "$HOME/*/.*/**",
+          "$HOME/*/**/.*",
+          "$HOME/*/**/.*/**"
         ]
       },
       "dialog": {
