@@ -332,6 +332,47 @@ describe("CodeEditor markdown preview", () => {
     expect(lazySyntaxNode?.textContent).toContain("const value = 1;");
   });
 
+  it("accepts the current diff hunk from the toolbar", async () => {
+    const onResolveDiff = jest.fn();
+    const onRejectDiff = jest.fn();
+    const diff = {
+      id: "hunk-1",
+      sessionVersion: 3,
+      newStart: 1,
+      newLines: 1,
+      oldStart: 1,
+      oldLines: 1,
+      modifiedRangeStart: 1,
+      modifiedRangeLines: 1,
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          diffs={[diff] as any}
+          onResolveDiff={onResolveDiff}
+          onRejectDiff={onRejectDiff}
+          onResolveAllDiffs={jest.fn()}
+          currentFile={{ path: "src/app.ts", name: "app.ts" }}
+        />,
+        container,
+      );
+    });
+
+    const acceptButton = container.querySelector(
+      'button[aria-label="Accept Current Change"]',
+    ) as HTMLButtonElement | null;
+    expect(acceptButton).not.toBeNull();
+
+    await act(async () => {
+      acceptButton?.click();
+    });
+
+    expect(onResolveDiff).toHaveBeenCalledWith(diff);
+    expect(onRejectDiff).not.toHaveBeenCalled();
+  });
+
   it("uses previewUrl for image previews instead of the raw file path", async () => {
     await act(async () => {
       ReactDOM.render(

@@ -40,6 +40,7 @@ import {
 import { withRouter, updateDirtyByPathForContent } from "../library/utilities";
 import {
   createDiffSession,
+  getNextActiveDiffHunkId,
   resolveDiffHunk,
 } from "../library/diffSession";
 
@@ -2918,10 +2919,21 @@ const App = (props: any) => {
   const updateDiffSessionState = (
     filePath: string,
     session: any,
-    options: { syncBuffer?: boolean; forceCurrent?: boolean } = {},
+    options: {
+      syncBuffer?: boolean;
+      forceCurrent?: boolean;
+      preferredActiveHunkId?: string;
+    } = {},
   ) => {
-    const { syncBuffer = true, forceCurrent = false } = options;
+    const {
+      syncBuffer = true,
+      forceCurrent = false,
+      preferredActiveHunkId,
+    } = options;
     const diffPath = `diff://${filePath}`;
+    const nextActiveHunkId =
+      session.hunks.find((hunk: any) => hunk.id === preferredActiveHunkId)?.id ||
+      session.hunks[0]?.id;
 
     setDiffTabs((prev) => {
       const existing = prev[diffPath];
@@ -2949,7 +2961,7 @@ const App = (props: any) => {
     }));
     setActiveDiffHunkIds((prev) => ({
       ...prev,
-      [filePath]: session.hunks[0]?.id,
+      [filePath]: nextActiveHunkId,
     }));
 
     setCurrentDiffData((prev: any) => {
@@ -3236,7 +3248,11 @@ const App = (props: any) => {
     const nextSession = resolveDiffHunk(session, hunkId, action, {
       version: getNextDiffSessionVersion(filePath),
     });
-    updateDiffSessionState(filePath, nextSession);
+    const nextActiveHunkId = getNextActiveDiffHunkId(session, hunkId, nextSession);
+
+    updateDiffSessionState(filePath, nextSession, {
+      preferredActiveHunkId: nextActiveHunkId,
+    });
 
     if (nextSession.hunks.length === 0) {
       finalizeDiffResolution(

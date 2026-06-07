@@ -162,7 +162,7 @@ const createDerivedTheme = ({
   buttonSecondary,
   buttonSecondaryHover,
   terminal = {},
-  diffAlpha = 0.16,
+  diffAlpha = 0.12,
   selectionAlpha = 0.28,
 }: CreateDerivedThemeInput) => ({
   primary,
@@ -183,9 +183,9 @@ const createDerivedTheme = ({
     modifiedBg: hexToRgba(primary, diffAlpha),
   },
   git: {
-    added: status.success,
+    added: `color-mix(in srgb, ${status.success} 78%, ${bg.secondary} 22%)`,
     modified: primary,
-    deleted: status.error,
+    deleted: `color-mix(in srgb, ${status.error} 78%, ${bg.secondary} 22%)`,
   },
   border,
   borderLight,
@@ -277,27 +277,27 @@ export const themes = {
 
     // Status Colors (WCAG AA)
     status: {
-      error: "#F14C4C", // Red
+      error: "#D06A7B", // Soft rose
       warning: "#CCA700", // Orange
-      success: "#4EC9B0", // Green
+      success: "#5FAFA7", // Teal
       info: "#3B8EEA", // Blue
     },
 
     // Code Diff Colors
     diff: {
-      added: "#4EC9B0", // Green
-      addedBg: "rgba(78, 201, 176, 0.15)",
-      removed: "#F14C4C", // Red
-      removedBg: "rgba(241, 76, 76, 0.15)",
+      added: "#5FAFA7", // Teal
+      addedBg: "rgba(95, 175, 167, 0.12)",
+      removed: "#D06A7B", // Soft rose
+      removedBg: "rgba(208, 106, 123, 0.12)",
       modified: "#569CD6", // Blue
-      modifiedBg: "rgba(86, 156, 214, 0.15)",
+      modifiedBg: "rgba(86, 156, 214, 0.12)",
     },
 
     // Git Gutter Colors (Sublime Text style)
     git: {
-      added: "#4EC9B0", // Green bar for new lines
+      added: "color-mix(in srgb, #5FAFA7 78%, #111824 22%)", // Softer teal bar for new lines
       modified: "#569CD6", // Blue bar for modified lines
-      deleted: "#F14C4C", // Red bar for deleted lines
+      deleted: "color-mix(in srgb, #D06A7B 78%, #111824 22%)", // Softer rose bar for deleted lines
     },
 
     // UI Elements
@@ -393,27 +393,27 @@ export const themes = {
 
     // Status Colors (WCAG AA)
     status: {
-      error: "#E81123", // Red
+      error: "#C96477", // Soft rose
       warning: "#FFB900", // Orange
-      success: "#107C10", // Green
+      success: "#2E8B7E", // Teal
       info: "#0078D4", // Blue
     },
 
     // Code Diff Colors
     diff: {
-      added: "#107C10", // Green
-      addedBg: "rgba(16, 124, 16, 0.1)",
-      removed: "#E81123", // Red
-      removedBg: "rgba(232, 17, 35, 0.1)",
+      added: "#2E8B7E", // Teal
+      addedBg: "rgba(46, 139, 126, 0.09)",
+      removed: "#C96477", // Soft rose
+      removedBg: "rgba(201, 100, 119, 0.09)",
       modified: "#0078D4", // Blue
-      modifiedBg: "rgba(0, 120, 212, 0.1)",
+      modifiedBg: "rgba(0, 120, 212, 0.09)",
     },
 
     // Git Gutter Colors (Sublime Text style)
     git: {
-      added: "#107C10", // Green bar for new lines
+      added: "color-mix(in srgb, #2E8B7E 78%, #F3F3F3 22%)", // Softer teal bar for new lines
       modified: "#0078D4", // Blue bar for modified lines
-      deleted: "#E81123", // Red bar for deleted lines
+      deleted: "color-mix(in srgb, #C96477 78%, #F3F3F3 22%)", // Softer rose bar for deleted lines
     },
 
     // UI Elements

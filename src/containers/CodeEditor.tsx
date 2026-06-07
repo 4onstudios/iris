@@ -857,6 +857,19 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return true;
   }, [getNearestDiffIndex]);
 
+  const resolveCurrentDiff = useCallback((action: "accept" | "reject") => {
+    const targetDiffIndex =
+      currentDiffIndexRef.current >= 0
+        ? currentDiffIndexRef.current
+        : getNearestDiffIndex();
+    const targetDiff =
+      targetDiffIndex >= 0 ? (diffsRef.current || [])[targetDiffIndex] : undefined;
+    if (!targetDiff) return false;
+    if (action === "accept") onResolveDiffRef.current?.(targetDiff);
+    else onRejectDiffRef.current?.(targetDiff);
+    return true;
+  }, [getNearestDiffIndex]);
+
   const updateDiffUI = useCallback(() => {
     const editor = editorRef.current;
     const overlay = overlayRef.current;
@@ -1664,7 +1677,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 ));
               })()}
             </div>
-            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)" aria-label="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)" aria-label="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes" aria-label="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Reject All Changes" aria-label="Reject All Changes">Undo All</button></div>}
+            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)" aria-label="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)" aria-label="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => resolveCurrentDiff("accept")} title="Accept Current Change (Cmd/Ctrl+Y)" aria-label="Accept Current Change">Accept Current Change</button><button className="diff-nav-btn reject" onClick={() => resolveCurrentDiff("reject")} title="Discard Current Change (Cmd/Ctrl+N)" aria-label="Discard Current Change">Discard Current Change</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes" aria-label="Accept All Changes">Accept All Changes</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Discard All Changes" aria-label="Discard All Changes">Discard All Changes</button></div>}
           </div>
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
