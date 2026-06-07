@@ -475,6 +475,12 @@ const ChatMessage = ({
         name: t.name || t.tool,
         filePath: t.args?.filePath,
         hasDiff: !!getToolResultValue(t.result).diff,
+        diffHash: (() => {
+          const diff = getToolResultValue(t.result).diff;
+          return typeof diff === "string" && diff.length > 0
+            ? hashString(diff)
+            : null;
+        })(),
       })),
     );
 

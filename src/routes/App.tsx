@@ -5502,6 +5502,7 @@ const App = (props: any) => {
             openFile,
             openFileAsPreview,
             currentFile,
+            dirtyByPath,
             saveCurrentFile,
             closeAllTabs: () => {
               cleanupBlobUrlsForTabs(openTabs, "closeAllTabs");

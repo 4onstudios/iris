@@ -136,6 +136,34 @@
   white-space: nowrap;
 }
 
+.file-status-badge {
+  margin-left: auto;
+  padding-left: 8px;
+  min-width: 12px;
+  text-align: right;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  opacity: 0.95;
+}
+
+.file-status-badge.dirty {
+  color: var(--color-git-modified);
+  font-size: 11px;
+  letter-spacing: 0;
+  transform: translateY(-0.5px);
+}
+
+.file-status-badge.modified {
+  color: var(--color-git-modified);
+}
+
+.file-status-badge.new {
+  color: var(--color-git-added);
+}
+
 .folder-children {
   width: 100%;
 }

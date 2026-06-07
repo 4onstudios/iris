@@ -629,7 +629,7 @@ body > .context-view {
 
 .monaco-editor .minimap,
 .monaco-editor .decorationsOverviewRuler {
-  z-index: 1 !important;
+  z-index: 12 !important;
 }
 
 .monaco-editor .context-view .monaco-menu,

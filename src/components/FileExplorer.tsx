@@ -1,4 +1,11 @@
-import React, { useState, useContext, useRef, useEffect, useLayoutEffect } from "react";
+import React, {
+  useState,
+  useContext,
+  useRef,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+} from "react";
 import { FileContext } from "../routes/App";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import "../styles/FileExplorer.css";
@@ -35,6 +42,11 @@ import {
   isPathWithinHomeDirectory,
   isPathWithinRoot,
 } from "../library/workspaceAccess";
+import {
+  agentHeaders,
+  initDesktopConnection,
+  resolveApiUrl,
+} from "../library/agentApi";
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -102,7 +114,16 @@ const FileExplorer = () => {
   const [fileHandleCache, setFileHandleCache] = useState<Record<string, CachedHandle>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState("");
-  const { openFile, openFileAsPreview, closeAllTabs } = useContext(FileContext);
+  const [gitStatusByPath, setGitStatusByPath] = useState<
+    Record<string, { isNew: boolean; isModified: boolean }>
+  >({});
+  const { openFile, openFileAsPreview, closeAllTabs, dirtyByPath = {} } =
+    useContext(FileContext) as {
+      openFile: (...args: unknown[]) => void;
+      openFileAsPreview?: (...args: unknown[]) => void;
+      closeAllTabs?: () => void;
+      dirtyByPath?: Record<string, boolean>;
+    };
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
@@ -154,6 +175,83 @@ const FileExplorer = () => {
 
     return isPathWithinRoot(targetPath, directoryPath);
   };
+
+  const refreshGitStatuses = useCallback(async () => {
+    if (!isTauriApp) {
+      setGitStatusByPath({});
+      return;
+    }
+
+    const workspacePath = directoryPath || fileStructure?.path;
+    if (!workspacePath) {
+      setGitStatusByPath({});
+      return;
+    }
+
+    await initDesktopConnection().catch(() => undefined);
+    const headers = agentHeaders();
+    if (!headers["X-Desktop-Token"]) {
+      setGitStatusByPath({});
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        `${resolveApiUrl("/api/git/status")}?path=${encodeURIComponent(
+          workspacePath,
+        )}`,
+        {
+          cache: "no-store",
+          headers,
+        },
+      );
+
+      if (!response.ok) {
+        throw new Error(`git status request failed: ${response.status}`);
+      }
+
+      const payload = await response.json();
+      const nextState: Record<string, { isNew: boolean; isModified: boolean }> = {};
+
+      const files = Array.isArray(payload?.files) ? payload.files : [];
+      files.forEach((item: any) => {
+        const filePath = typeof item?.path === "string" ? item.path : "";
+        if (!filePath) {
+          return;
+        }
+
+        const isNew = Boolean(item?.isNew);
+        const isModified = Boolean(item?.isModified) || isNew;
+
+        nextState[filePath] = { isNew, isModified };
+      });
+
+      setGitStatusByPath(nextState);
+    } catch {
+      setGitStatusByPath({});
+    }
+  }, [directoryPath, fileStructure?.path, isTauriApp]);
+
+  useEffect(() => {
+    void refreshGitStatuses();
+
+    if (!isTauriApp) {
+      return;
+    }
+
+    const interval = window.setInterval(() => {
+      void refreshGitStatuses();
+    }, 5000);
+
+    const unsubscribe = eventBus.subscribe(Events.FILE_SAVE, () => {
+      void refreshGitStatuses();
+    });
+
+    return () => {
+      window.clearInterval(interval);
+      unsubscribe();
+    };
+  }, [isTauriApp, refreshGitStatuses]);
 
   // Folders to ignore
   const IGNORE_FOLDERS = [
@@ -1212,6 +1310,65 @@ const FileExplorer = () => {
   };
 
   const renderFileTree = (node: ExplorerNode, level = 0): React.ReactNode => {
+    const getNodeStatus = (targetNode: ExplorerNode) => {
+      if (targetNode.type === "file") {
+        const isDirty = Boolean(dirtyByPath[targetNode.path]);
+        const gitStatus = gitStatusByPath[targetNode.path];
+        const isNew = Boolean(gitStatus?.isNew);
+        const isModified = Boolean(gitStatus?.isModified) || isNew;
+
+        return { isDirty, isNew, isModified };
+      }
+
+      const descendants: ExplorerNode[] = [];
+      const stack = [...(targetNode.children || [])];
+      while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current) continue;
+        descendants.push(current);
+        if (current.type === "folder" && current.children?.length) {
+          stack.push(...current.children);
+        }
+      }
+
+      const hasDirtyFromLoaded = descendants.some(
+        (entry) => entry.type === "file" && dirtyByPath[entry.path],
+      );
+      const hasNewFromLoaded = descendants.some(
+        (entry) => entry.type === "file" && gitStatusByPath[entry.path]?.isNew,
+      );
+      const hasModifiedFromLoaded = descendants.some(
+        (entry) => entry.type === "file" && gitStatusByPath[entry.path]?.isModified,
+      );
+
+      const normalizedPrefix = targetNode.path.replace(/\\/g, "/");
+      const folderPrefix = `${normalizedPrefix}/`;
+
+      const hasDirtyFromKnownPaths = Object.entries(dirtyByPath).some(
+        ([filePath, isDirty]) =>
+          Boolean(isDirty) &&
+          filePath.replace(/\\/g, "/").startsWith(folderPrefix),
+      );
+
+      const hasNewFromKnownPaths = Object.entries(gitStatusByPath).some(
+        ([filePath, status]) =>
+          Boolean(status?.isNew) &&
+          filePath.replace(/\\/g, "/").startsWith(folderPrefix),
+      );
+
+      const hasModifiedFromKnownPaths = Object.entries(gitStatusByPath).some(
+        ([filePath, status]) =>
+          Boolean(status?.isModified) &&
+          filePath.replace(/\\/g, "/").startsWith(folderPrefix),
+      );
+
+      const isDirty = hasDirtyFromLoaded || hasDirtyFromKnownPaths;
+      const isNew = hasNewFromLoaded || hasNewFromKnownPaths;
+      const isModified = hasModifiedFromLoaded || hasModifiedFromKnownPaths || isNew;
+
+      return { isDirty, isNew, isModified };
+    };
+
     if (node.type === "file") {
       // ✅ CRITICAL: Ensure we're passing the full node with path
       if (!node.path) {
@@ -1241,6 +1398,23 @@ const FileExplorer = () => {
             })()}
           </span>
           <span className="file-name">{node.name}</span>
+          {(() => {
+            const status = getNodeStatus(node);
+
+            if (status.isDirty) {
+              return <span className="file-status-badge dirty" title="Unsaved changes">●</span>;
+            }
+
+            if (status.isNew) {
+              return <span className="file-status-badge new" title="New file">U</span>;
+            }
+
+            if (status.isModified) {
+              return <span className="file-status-badge modified" title="Modified">M</span>;
+            }
+
+            return null;
+          })()}
         </div>
       );
     }
@@ -1248,6 +1422,7 @@ const FileExplorer = () => {
     const isExpanded = expandedFolders.has(node.path);
     const FolderIcon = isExpanded ? FolderOpen : Folder;
     const isLoading = node._needsLoad && isExpanded;
+    const folderStatus = getNodeStatus(node);
 
     return (
       <div key={node.path} className="folder-container">
@@ -1269,6 +1444,13 @@ const FileExplorer = () => {
             {node.name}
             {isLoading && <span className="loading-indicator"> ⏳</span>}
           </span>
+          {folderStatus.isDirty ? (
+            <span className="file-status-badge dirty" title="Contains unsaved changes">●</span>
+          ) : folderStatus.isNew ? (
+            <span className="file-status-badge new" title="Contains new files">U</span>
+          ) : folderStatus.isModified ? (
+            <span className="file-status-badge modified" title="Contains modified files">M</span>
+          ) : null}
         </div>
         {isExpanded && node.children && node.children.length > 0 && (
           <div className="folder-children">

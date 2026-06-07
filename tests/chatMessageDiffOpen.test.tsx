@@ -80,4 +80,62 @@ describe("ChatMessage diff auto-open", () => {
       }),
     );
   });
+
+  it("emits OPEN_DIFF_TAB again for a second distinct diff on the same file", async () => {
+    const emitSpy = jest.spyOn(eventBus, "emit");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "Applied first patch",
+          toolResults: [
+            {
+              name: "applyDiff",
+              args: { filePath: "src/example.ts" },
+              result: {
+                success: true,
+                filePath: "src/example.ts",
+                oldContent: "const a = 1;\n",
+                newContent: "const a = 2;\n",
+                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
+              },
+            },
+          ],
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "Applied second patch",
+          toolResults: [
+            {
+              name: "applyDiff",
+              args: { filePath: "src/example.ts" },
+              result: {
+                success: true,
+                filePath: "src/example.ts",
+                oldContent: "const a = 2;\n",
+                newContent: "const a = 3;\n",
+                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 2;\n+const a = 3;\n",
+              },
+            },
+          ],
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    const openDiffCalls = emitSpy.mock.calls.filter(
+      (call) => call[0] === Events.OPEN_DIFF_TAB,
+    );
+
+    expect(openDiffCalls.length).toBe(2);
+  });
 });

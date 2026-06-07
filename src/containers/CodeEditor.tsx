@@ -264,6 +264,27 @@ const getCodeFontSizeBasePx = (): number => {
 const getCodeEditorFontSizePx = (editorZoom = 0): number =>
   Math.round(getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom));
 
+const readCssColorVar = (name: string, fallback: string): string => {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim();
+  return value || fallback;
+};
+
+const getGitIndicatorColor = (
+  kind: "added" | "modified" | "deleted",
+): string => {
+  if (kind === "deleted") {
+    return readCssColorVar("--color-git-deleted", "#f85149");
+  }
+
+  if (kind === "modified") {
+    return readCssColorVar("--color-git-modified", "#e3b341");
+  }
+
+  return readCssColorVar("--color-git-added", "#3fb950");
+};
+
 const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
@@ -886,6 +907,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       const startLine = getDiffAnchorLine(hunk);
       const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
       const changeKind = getGitGutterChangeKind(hunk);
+      const indicatorColor = getGitIndicatorColor(changeKind);
       for (let offset = 0; offset < lineCount; offset += 1) {
         const lineNumber = Math.min(Math.max(1, startLine + offset), model.getLineCount());
         lineDecorations.push({
@@ -911,6 +933,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               offset === 0 ? "cm-inline-diff-gutter-start" : "",
               index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-gutter-end" : "",
             ].filter(Boolean).join(" "),
+            overviewRuler: {
+              color: indicatorColor,
+              position: monacoNs.editor.OverviewRulerLane.Right,
+            },
+            minimap: {
+              color: indicatorColor,
+              position: monacoNs.editor.MinimapPosition.Gutter,
+            },
           },
         });
       }
@@ -1570,7 +1600,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
-    scrollbar: { vertical: "hidden" },
+    scrollbar: { vertical: "auto" },
+    overviewRulerLanes: 3,
     scrollBeyondLastLine: true,
     padding: { top: 10, bottom: 10 },
     renderLineHighlight: "all",
