@@ -111,6 +111,29 @@ function isPathWithinWorkspace(resolvedPath: string, workspacePath: string) {
 }
 
 /**
+ * Try to resolve repository/workspace root by walking upward from cwd.
+ * Supports both ".git" directories and gitdir pointer files.
+ */
+function detectWorkspaceRootFromCwd(cwd: string): string {
+  let current = path.resolve(cwd);
+
+  while (true) {
+    const gitMarker = path.join(current, ".git");
+    if (fs.existsSync(gitMarker)) {
+      return current;
+    }
+
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+
+  return path.resolve(cwd);
+}
+
+/**
  * Validate that a file is safe to execute
  * Checks file type, permissions, and existence
  * @param {string} filePath - The absolute path to the file
@@ -310,13 +333,16 @@ export async function executeCommand({
     }
 
     // Validate cwd stays within workspace (after confirmation)
-    // SECURITY: workspaceRoot should be explicitly provided by agent configuration
-    // Fallback to process.cwd() only as last resort and may not represent actual workspace
-    const validationRoot = workspaceRoot || process.cwd();
+    // SECURITY: workspaceRoot should be explicitly provided by agent configuration.
+    // If omitted, infer repo root from cwd first to avoid false negatives when process cwd
+    // points at nested folders (for example src-tauri).
+    const validationRoot = workspaceRoot
+      ? path.resolve(workspaceRoot)
+      : detectWorkspaceRootFromCwd(absoluteCwd);
 
     if (!workspaceRoot) {
       console.warn(
-        `⚠️  Security warning: workspaceRoot not provided, using process.cwd() for validation: ${validationRoot}`,
+        `⚠️  Security warning: workspaceRoot not provided, inferred workspace root for validation: ${validationRoot}`,
       );
     }
 

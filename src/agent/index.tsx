@@ -736,6 +736,7 @@ export const createCodingAgent = async (
       const actualParams = {
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
+        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
       };
 
       // Use error recovery for terminal commands (with extended timeout handling)

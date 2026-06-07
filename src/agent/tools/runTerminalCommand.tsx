@@ -4,6 +4,7 @@ import { executeCommand } from "./executeCommand";
 type RunTerminalCommandParams = {
   command: string;
   cwd?: string;
+  workspaceRoot?: string;
   timeout?: number;
   env?: NodeJS.ProcessEnv;
   runInBackground?: boolean;
@@ -35,6 +36,7 @@ type CommandResult = Record<string, unknown> & {
 export async function runTerminalCommand({
   command,
   cwd = process.cwd(),
+  workspaceRoot,
   timeout = 30000,
   env = {},
   runInBackground = false,
@@ -45,6 +47,7 @@ export async function runTerminalCommand({
   return executeCommand({
     command,
     cwd,
+    workspaceRoot,
     timeout,
     env,
     runInBackground,
@@ -65,6 +68,12 @@ export const runTerminalCommandTool = {
       .string()
       .default(process.cwd())
       .describe("Current working directory for the command"),
+    workspaceRoot: z
+      .string()
+      .optional()
+      .describe(
+        "Workspace root path for security validation - defaults to inferred repo root",
+      ),
     timeout: z.number().default(30000).describe("Timeout in milliseconds"),
     env: z.record(z.string()).optional().describe("Environment variables"),
     runInBackground: z
