@@ -7,12 +7,12 @@ import {
 import { executeCommand } from "../src/agent/tools/executeCommand";
 
 describe("background task integration", () => {
-  beforeEach(() => {
-    __resetBackgroundTasksForTests();
+  beforeEach(async () => {
+    await __resetBackgroundTasksForTests();
   });
 
-  afterEach(() => {
-    __resetBackgroundTasksForTests();
+  afterEach(async () => {
+    await __resetBackgroundTasksForTests();
   });
 
   it("starts a managed background task via executeCommand and exposes it through task APIs", async () => {
@@ -80,10 +80,10 @@ describe("background task integration", () => {
     expect(start.success).toBe(true);
     const taskId = String(start.taskId);
 
-    const stopped = stopBackgroundTask({
+    const stopped = (await stopBackgroundTask({
       taskId,
       reason: "test stop",
-    }) as { success: boolean; status?: string };
+    })) as { success: boolean; status?: string };
 
     expect(stopped.success).toBe(true);
     expect(stopped.status).toBe("stopped");

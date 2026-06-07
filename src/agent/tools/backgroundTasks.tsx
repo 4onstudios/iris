@@ -21,6 +21,7 @@ type BackgroundTaskRecord = {
   outputTruncated: boolean;
   pid?: number;
   process?: ChildProcess;
+  usesProcessGroup: boolean;
   stopReason?: string;
 };
 
@@ -32,14 +33,107 @@ type StartBackgroundTaskParams = {
 };
 
 const OUTPUT_LIMIT_BYTES = 64 * 1024;
+const TERMINATION_GRACE_MS = 1500;
 const tasks = new Map<string, BackgroundTaskRecord>();
 
-export const __resetBackgroundTasksForTests = () => {
-  for (const task of tasks.values()) {
-    if (task.status === "running") {
-      task.process?.kill("SIGTERM");
-    }
+const waitForProcessExit = async (
+  child: ChildProcess,
+  timeoutMs: number,
+): Promise<boolean> => {
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return true;
   }
+
+  return await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("close", finish);
+      child.off("exit", finish);
+      resolve(true);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      child.off("close", finish);
+      child.off("exit", finish);
+      resolve(false);
+    }, timeoutMs);
+
+    child.once("close", finish);
+    child.once("exit", finish);
+  });
+};
+
+const taskKillOnWindows = async (pid: number, force: boolean): Promise<boolean> => {
+  return await new Promise((resolve) => {
+    const args = ["/PID", String(pid), "/T", ...(force ? ["/F"] : [])];
+    const killer = spawn("taskkill", args, {
+      windowsHide: true,
+      stdio: "ignore",
+    });
+
+    killer.on("error", () => resolve(false));
+    killer.on("close", (code) => resolve(code === 0));
+  });
+};
+
+const sendTerminationSignal = async (
+  task: BackgroundTaskRecord,
+  force: boolean,
+): Promise<boolean> => {
+  const pid = task.pid;
+  if (!pid) return false;
+
+  if (process.platform === "win32") {
+    return taskKillOnWindows(pid, force);
+  }
+
+  try {
+    const signal = force ? "SIGKILL" : "SIGTERM";
+    if (task.usesProcessGroup) {
+      process.kill(-pid, signal);
+      return true;
+    }
+
+    process.kill(pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const terminateTaskProcess = async (task: BackgroundTaskRecord): Promise<boolean> => {
+  const child = task.process;
+  if (!child) return true;
+
+  await sendTerminationSignal(task, false);
+  let exited = await waitForProcessExit(child, TERMINATION_GRACE_MS);
+  if (exited) return true;
+
+  await sendTerminationSignal(task, true);
+  exited = await waitForProcessExit(child, TERMINATION_GRACE_MS);
+  return exited;
+};
+
+export const __resetBackgroundTasksForTests = async () => {
+  const runningTasks = Array.from(tasks.values()).filter(
+    (task) => task.status === "running",
+  );
+
+  await Promise.all(
+    runningTasks.map(async (task) => {
+      task.status = "stopped";
+      task.endedAt = Date.now();
+      task.stopReason = "Stopped by test reset";
+      appendTaskOutput(task, "\n[background-task-stop] Stopped by test reset\n");
+      await terminateTaskProcess(task);
+    }),
+  );
+
   tasks.clear();
 };
 
@@ -66,11 +160,12 @@ export const startBackgroundTask = ({
   description,
 }: StartBackgroundTaskParams) => {
   const id = makeTaskId();
+  const usesProcessGroup = process.platform !== "win32";
   const child = spawn(command, {
     cwd,
     env: { ...process.env, ...env },
     shell: true,
-    detached: false,
+    detached: usesProcessGroup,
   });
 
   const task: BackgroundTaskRecord = {
@@ -84,6 +179,7 @@ export const startBackgroundTask = ({
     outputTruncated: false,
     pid: child.pid,
     process: child,
+    usesProcessGroup,
   };
 
   tasks.set(id, task);
@@ -219,21 +315,19 @@ export const stopBackgroundTask = ({
   task.stopReason = reason;
   appendTaskOutput(task, `\n[background-task-stop] ${reason}\n`);
 
-  const killed = task.process?.kill("SIGTERM") ?? false;
-
-  return {
+  return terminateTaskProcess(task).then((killed) => ({
     success: true,
     taskId,
     status: task.status,
     killed,
     reason,
     message: `Stop signal sent to task ${taskId}`,
-  };
+  }));
 };
 
 export const taskListTool = {
   description:
-    "List background tasks started with run_in_background. Use activeOnly=true by default.",
+    "List background tasks started with runInBackground. Use activeOnly=true by default.",
   parameters: z.object({
     activeOnly: z.boolean().default(true),
     limit: z.number().min(1).max(100).default(20),
@@ -263,5 +357,5 @@ export const taskStopTool = {
     reason: z.string().default("Stopped by TaskStop"),
   }),
   execute: async ({ taskId, reason = "Stopped by TaskStop" }: { taskId: string; reason?: string }) =>
-    stopBackgroundTask({ taskId, reason }),
+    await stopBackgroundTask({ taskId, reason }),
 };

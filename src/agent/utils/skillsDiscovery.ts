@@ -28,7 +28,7 @@ export async function loadSkillsFromDirectories(skillDirs: string[]): Promise<Sk
           const location =
             relativeLocation && !relativeLocation.startsWith("..")
               ? relativeLocation
-              : `src/skills/${entry.name}/SKILL.md`;
+              : skillMdPath;
 
           if (skillsByName.has(name)) {
             console.warn(
@@ -36,7 +36,11 @@ export async function loadSkillsFromDirectories(skillDirs: string[]): Promise<Sk
             );
           }
 
-          skillsByName.set(name, { name, description, location });
+          skillsByName.set(name, {
+            name,
+            description,
+            location: location.replace(/\\/g, "/"),
+          });
         } catch {
           // skip skill if SKILL.md is unreadable
         }

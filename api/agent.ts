@@ -525,15 +525,33 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       const status = resolveToolExecutionStatus(commandResult);
 
       if (status === "pending_confirmation") {
+        const confirmationId =
+          (commandResult as { confirmationId?: string }).confirmationId || "";
+
+        if (!confirmationId) {
+          return res.status(500).json({
+            success: false,
+            error:
+              "Command entered pending confirmation state without confirmationId",
+            toolCalls: [],
+            executedToolResults: [
+              {
+                name: "runTerminalCommand",
+                args: toolArgs,
+                result: commandResult,
+                status,
+              },
+            ],
+          });
+        }
+
         return res.json({
           success: true,
           response: `Pending approval for command: ${slashCommand}`,
           requiresConfirmation: true,
           pendingConfirmations: [
             {
-              confirmationId:
-                (commandResult as { confirmationId?: string }).confirmationId ||
-                "",
+              confirmationId,
               command: (commandResult as { command?: string }).command || slashCommand,
               action: (commandResult as { action?: string }).action,
               target: (commandResult as { target?: string }).target,
@@ -553,12 +571,28 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
         });
       }
 
+      const commandSucceeded = status !== "failed";
+      const commandError =
+        (commandResult as { error?: unknown }).error &&
+        typeof (commandResult as { error?: unknown }).error === "string"
+          ? ((commandResult as { error?: string }).error || "Command failed")
+          : "Command failed";
+      const stdoutText =
+        typeof (commandResult as { stdout?: unknown }).stdout === "string"
+          ? ((commandResult as { stdout?: string }).stdout || "")
+          : "";
+      const stderrText =
+        typeof (commandResult as { stderr?: unknown }).stderr === "string"
+          ? ((commandResult as { stderr?: string }).stderr || "")
+          : "";
+      const responseText = commandSucceeded
+        ? stdoutText || "Command executed"
+        : stderrText || commandError;
+
       return res.json({
-        success: true,
-        response:
-          typeof (commandResult as { stdout?: unknown }).stdout === "string"
-            ? ((commandResult as { stdout?: string }).stdout || "Command executed")
-            : "Command executed",
+        success: commandSucceeded,
+        response: responseText,
+        ...(commandSucceeded ? {} : { error: commandError }),
         toolCalls: [],
         executedToolResults: [
           {
