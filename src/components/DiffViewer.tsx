@@ -198,6 +198,11 @@ const DiffViewer = ({
     [activeHunkId, hunks],
   );
 
+  const activeHunk = useMemo(
+    () => (activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0]),
+    [activeHunkIndex, hunks],
+  );
+
   const monacoThemeName = useMemo(() => {
     const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
     return getThemeName(resolvedTheme, appThemeMode);
@@ -246,17 +251,14 @@ const DiffViewer = ({
   };
 
   const resolveActiveHunk = (action: DiffAction): void => {
-    if (readOnly || !hunks.length) return;
-
-    const targetHunk = activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
-    if (!targetHunk) return;
+    if (readOnly || !activeHunk) return;
 
     if (action === "accept") {
-      onAcceptHunk?.(targetHunk.id, targetHunk.sessionVersion);
+      onAcceptHunk?.(activeHunk.id, activeHunk.sessionVersion);
       return;
     }
 
-    onRejectHunk?.(targetHunk.id, targetHunk.sessionVersion);
+    onRejectHunk?.(activeHunk.id, activeHunk.sessionVersion);
   };
 
   const getModifiedRangeForHunk = (
@@ -584,24 +586,47 @@ const DiffViewer = ({
               <span className="diff-float-accepted">All resolved</span>
             ) : (
               <>
+                {activeHunk && (
+                  <>
+                    <button
+                      className="diff-float-btn accept"
+                      onClick={() => resolveActiveHunk("accept")}
+                      title="Accept Current Change (Cmd/Ctrl+Y)"
+                    >
+                      <CheckMark
+                        width={11}
+                        height={11}
+                        style={{ verticalAlign: "middle", marginRight: 3 }}
+                      />
+                      Accept Current Change
+                    </button>
+                    <button
+                      className="diff-float-btn reject"
+                      onClick={() => resolveActiveHunk("reject")}
+                      title="Discard Current Change (Cmd/Ctrl+N)"
+                    >
+                      Discard Current Change
+                    </button>
+                  </>
+                )}
                 <button
                   className="diff-float-btn accept"
                   onClick={onAccept}
-                  title="Accept Remaining Changes"
+                  title="Accept All Changes"
                 >
                   <CheckMark
                     width={11}
                     height={11}
                     style={{ verticalAlign: "middle", marginRight: 3 }}
                   />
-                  Keep All
+                  Accept All Changes
                 </button>
                 <button
                   className="diff-float-btn reject"
                   onClick={onReject}
-                  title="Discard Remaining Changes"
+                  title="Discard All Changes"
                 >
-                  Undo All
+                  Discard All Changes
                 </button>
               </>
             )}

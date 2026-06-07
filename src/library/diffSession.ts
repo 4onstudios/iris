@@ -569,3 +569,41 @@ export function resolveDiffHunk(
     { version: options.version ?? session.sessionVersion },
   );
 }
+
+export function getNextActiveDiffHunkId(
+  session: DiffSession,
+  resolvedHunkId: string,
+  nextSession: DiffSession,
+): string | undefined {
+  const resolvedHunk = session.hunks.find((hunk) => hunk.id === resolvedHunkId);
+
+  if (!nextSession.hunks.length) {
+    return undefined;
+  }
+
+  if (!resolvedHunk) {
+    return nextSession.hunks[0]?.id;
+  }
+
+  const resolvedAnchor =
+    resolvedHunk.modifiedRangeStart || resolvedHunk.newStart || resolvedHunk.oldStart;
+
+  const nextHunk = nextSession.hunks.find(
+    (hunk) => (hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart) > resolvedAnchor,
+  );
+
+  if (nextHunk) {
+    return nextHunk.id;
+  }
+
+  let previousHunk: DiffSessionHunk | undefined;
+  for (const hunk of nextSession.hunks) {
+    const anchor = hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart;
+    if (anchor >= resolvedAnchor) {
+      break;
+    }
+    previousHunk = hunk;
+  }
+
+  return previousHunk?.id ?? nextSession.hunks[0]?.id;
+}
