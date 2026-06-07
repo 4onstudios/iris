@@ -507,9 +507,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [composerValue, setComposerValue] = useState("");
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const shouldAutoScrollRef = useRef(true);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -886,12 +889,49 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
-      if (messagesEnd.current) {
-        // Use instant scrolling to avoid layout thrash during streaming updates.
+      const container = messagesScrollContainerRef.current;
+      if (container && shouldAutoScrollRef.current) {
+        container.scrollTo({
+          top: container.scrollHeight,
+          behavior: "auto",
+        });
+        setShowJumpToLatest(false);
+      } else if (messagesEnd.current && shouldAutoScrollRef.current) {
+        // Fallback for older layouts that still rely on the sentinel element.
         messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
+        setShowJumpToLatest(false);
       }
       scrollRafRef.current = null;
     });
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const container = messagesScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isNearBottom = distanceFromBottom < 48;
+    shouldAutoScrollRef.current = isNearBottom;
+    setShowJumpToLatest(!isNearBottom);
+  }, []);
+
+  const handleJumpToLatest = useCallback(() => {
+    const container = messagesScrollContainerRef.current;
+    shouldAutoScrollRef.current = true;
+    setShowJumpToLatest(false);
+
+    if (container) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: "smooth",
+      });
+      return;
+    }
+
+    messagesEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, []);
 
   // Simulate streaming by progressively displaying text character by character
@@ -1363,19 +1403,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           usedLiveSseRendering = true;
           let thoughtText = "";
           let answerText = "";
+          let streamRenderTimer: number | null = null;
 
-          // Helper to smoothly animate a delta chunk character-by-character
-          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            if (isThought) {
-              thoughtText += chunk;
-            } else {
-              answerText += chunk;
-            }
-
+          const renderStreamMessage = () => {
+            streamRenderTimer = null;
             setMessages([
               ...newMessages.slice(0, newMessages.length - 1),
               {
-                message: answerText + "▋",
+                message: answerText,
                 thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
                 isUserSubmitted: false,
                 isComplete: false,
@@ -1383,6 +1418,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 isStreaming: true,
               },
             ]);
+          };
+
+          const scheduleStreamRender = () => {
+            if (streamRenderTimer !== null) {
+              return;
+            }
+
+            streamRenderTimer = window.setTimeout(renderStreamMessage, 40);
+          };
+
+          const flushStreamRender = () => {
+            if (streamRenderTimer !== null) {
+              window.clearTimeout(streamRenderTimer);
+            }
+            renderStreamMessage();
+          };
+
+          // Coalesce token deltas so streaming text updates at a steadier visual cadence.
+          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
+            if (isThought) {
+              thoughtText += chunk;
+            } else {
+              answerText += chunk;
+            }
+
+            scheduleStreamRender();
           };
 
           responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
@@ -1393,6 +1454,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               await streamDeltaChunk(delta, false);
             },
           });
+          flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
         }
@@ -3951,9 +4013,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       {messages.length === 0 ? (
         <WelcomeBackdrop />
       ) : (
-        <div id="messages">
-          {renderChatMessages()}
-          <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+        <div className="chatbot-messages-shell">
+          <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
+            {renderChatMessages()}
+            <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+          </div>
+          {showJumpToLatest ? (
+            <button
+              type="button"
+              className="chatbot-jump-latest-button"
+              onClick={handleJumpToLatest}
+              aria-label="Jump to latest message"
+              title="Jump to latest message"
+            >
+              <ChevronRight
+                width={ICON_SIZE.compact}
+                height={ICON_SIZE.compact}
+                className="chatbot-jump-latest-icon"
+              />
+              <span>Latest</span>
+            </button>
+          ) : null}
         </div>
       )}
 
