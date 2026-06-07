@@ -1,7 +1,60 @@
 import fs from "fs/promises";
 import path from "path";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import { z } from "zod";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
+
+const execFileAsync = promisify(execFile);
+
+const normalizeRelativeInputPath = (value: string): string =>
+  value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "");
+
+const findFileViaTerminal = async (
+  cwd: string,
+  query: string,
+): Promise<string | null> => {
+  const normalizedQuery = normalizeRelativeInputPath(query);
+  const baseName = path.basename(normalizedQuery);
+
+  const attempts: Array<string[]> = [];
+
+  if (normalizedQuery && normalizedQuery !== baseName) {
+    attempts.push([
+      ".",
+      "-type",
+      "f",
+      "-path",
+      `./${normalizedQuery}`,
+    ]);
+  }
+
+  if (baseName) {
+    attempts.push([".", "-type", "f", "-name", baseName]);
+  }
+
+  for (const args of attempts) {
+    try {
+      const { stdout } = await execFileAsync("find", args, {
+        cwd,
+        maxBuffer: 1024 * 1024 * 4,
+      });
+
+      const firstMatch = stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)[0];
+
+      if (firstMatch) {
+        return path.resolve(cwd, firstMatch);
+      }
+    } catch {
+      // Ignore and continue to next fallback strategy.
+    }
+  }
+
+  return null;
+};
 
 type ReadFileParams = {
   filePath: string;
@@ -99,20 +152,26 @@ export async function readFile({
     const absolutePath = path.isAbsolute(filePath)
       ? filePath
       : path.join(workspaceRoot, filePath);
+    let readablePath = absolutePath;
 
     // Check if file exists
     try {
-      await fs.access(absolutePath, fs.constants.R_OK);
-    } catch (err) {
-      return {
-        success: false,
-        error: `File not found or not readable: ${filePath}`,
-        attemptedPath: absolutePath,
-      };
+      await fs.access(readablePath, fs.constants.R_OK);
+    } catch {
+      const recoveredPath = await findFileViaTerminal(workspaceRoot, filePath);
+      if (!recoveredPath) {
+        return {
+          success: false,
+          error: `File not found or not readable: ${filePath}`,
+          attemptedPath: absolutePath,
+        };
+      }
+
+      readablePath = recoveredPath;
     }
 
     // Get file stats
-    const stats = await fs.stat(absolutePath);
+    const stats = await fs.stat(readablePath);
 
     if (!stats.isFile()) {
       return {
@@ -122,11 +181,11 @@ export async function readFile({
     }
 
     // Read file content
-    const content = await fs.readFile(absolutePath, encoding);
+    const content = await fs.readFile(readablePath, encoding);
 
     // Parse with knowledge graph if enabled and file is code
     let parseResult: KnowledgeGraphParseResult | null = null;
-    const language = detectLanguage(absolutePath);
+    const language = detectLanguage(readablePath);
     const codeLanguages = [
       "javascript",
       "jsx",
@@ -140,18 +199,18 @@ export async function readFile({
     if (parseWithKnowledgeGraph && codeLanguages.includes(language)) {
       try {
         knowledgeGraph.indexFile({
-          path: absolutePath,
-          name: path.basename(absolutePath),
+          path: readablePath,
+          name: path.basename(readablePath),
           content,
           language,
         });
 
         // Get code summary from knowledge graph
-        const node = knowledgeGraph.nodes.get(absolutePath);
+        const node = knowledgeGraph.nodes.get(readablePath);
         if (node) {
           const components = [];
           knowledgeGraph.nodes.forEach((n) => {
-            if (n.metadata.filePath === absolutePath && n.id !== absolutePath) {
+            if (n.metadata.filePath === readablePath && n.id !== readablePath) {
               components.push({
                 type: n.type,
                 name: String(n.metadata.name || n.id.split(":").pop() || ""),
@@ -183,7 +242,7 @@ export async function readFile({
 
     return {
       success: true,
-      filePath: absolutePath,
+      filePath: readablePath,
       content,
       size: stats.size,
       lastModified: stats.mtime,
