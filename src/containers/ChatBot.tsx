@@ -493,9 +493,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const [composerValue, setComposerValue] = useState("");
-  const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[]>([]);
-  const [slashCommandsLoaded, setSlashCommandsLoaded] = useState(false);
-  const [slashCommandsEnabled, setSlashCommandsEnabled] = useState(false);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
@@ -573,15 +571,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   useEffect(() => {
-    if (!composerValue.startsWith("/") || slashCommandsLoaded) {
+    if (!composerValue.startsWith("/") || slashCommands !== null) {
       return;
     }
 
     const clientEnabled = getClientSlashCommandsEnabled();
     if (!clientEnabled) {
-      setSlashCommandsEnabled(false);
       setSlashCommands([]);
-      setSlashCommandsLoaded(true);
       return;
     }
 
@@ -602,25 +598,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         if (response.ok && payload?.success === true && payload?.enabled === true) {
-          setSlashCommands(
-            Array.isArray(payload.commands)
-              ? payload.commands
-              : [],
-          );
-          setSlashCommandsEnabled(true);
-        } else {
-          setSlashCommandsEnabled(false);
-          setSlashCommands([]);
+          setSlashCommands(Array.isArray(payload.commands) ? payload.commands : []);
+          return;
         }
+
+        setSlashCommands([]);
       } catch (error) {
         if (!cancelled) {
           console.warn("Failed to load slash command metadata", error);
-          setSlashCommandsEnabled(false);
           setSlashCommands([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setSlashCommandsLoaded(true);
         }
       }
     };
@@ -630,7 +616,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       cancelled = true;
     };
-  }, [composerValue, getClientSlashCommandsEnabled, slashCommandsLoaded]);
+  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -3506,10 +3492,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     : "Add files to context";
   const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
   const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
+  const availableSlashCommands = slashCommands || [];
   const slashSuggestions =
-    slashPrefix === null || !slashCommandsEnabled
+    slashPrefix === null
       ? []
-      : slashCommands
+      : availableSlashCommands
           .filter((command) => {
             if (!slashPrefix) {
               return true;

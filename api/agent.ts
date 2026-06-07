@@ -226,20 +226,8 @@ const isRetryableModelError = (error: unknown): boolean => {
   );
 };
 
-const parseSlashTerminalCommand = (input?: string): string | null => {
-  if (!input) return null;
-  const trimmed = input.trim();
-  if (!trimmed.startsWith("/")) return null;
-  if (trimmed.startsWith("//")) return null;
-
-  const command = trimmed.slice(1).trim();
-  return command.length > 0 ? command : null;
-};
-
 type ParsedSlashCommand = {
   name: string;
-  args: string;
-  raw: string;
   shellCommand: string;
 };
 
@@ -292,21 +280,24 @@ const getSlashCommandDescriptors = (): SlashCommandDescriptor[] =>
   }));
 
 const parseSlashCommandRequest = (input?: string): ParsedSlashCommand | null => {
-  const raw = parseSlashTerminalCommand(input);
-  if (!raw) return null;
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return null;
+  if (trimmed.startsWith("//")) return null;
 
-  const [commandName, ...argParts] = raw.split(/\s+/);
+  const rawCommand = trimmed.slice(1).trim();
+  if (!rawCommand) return null;
+
+  const [commandName, ...argParts] = rawCommand.split(/\s+/);
   const name = (commandName || "").trim().toLowerCase();
   const args = argParts.join(" ").trim();
 
   if (!name) return null;
 
   const resolvedCommand = getRegisteredSlashCommand(name);
-  const shellCommand = resolvedCommand?.kind === "shell" ? args : raw;
+  const shellCommand = resolvedCommand?.kind === "shell" ? args : rawCommand;
   return {
     name,
-    args,
-    raw,
     shellCommand,
   };
 };
