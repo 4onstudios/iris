@@ -100,6 +100,14 @@ type ChatMessagePayload = {
   [key: string]: any;
 };
 
+type SlashCommandDescriptor = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases: string[];
+};
+
 type ChatBotProps = {
   auth: AnyRecord;
   isExpanded: boolean;
@@ -484,6 +492,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
+  const [composerValue, setComposerValue] = useState("");
+  const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
+  const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -544,6 +555,68 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     document.addEventListener("mousedown", handleOutsideClick);
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
+
+  const getClientSlashCommandsEnabled = useCallback((): boolean => {
+    try {
+      const savedEnableSlashCommands = localStorage.getItem(
+        "settings.enableSlashCommands",
+      );
+      if (savedEnableSlashCommands === null) {
+        return true;
+      }
+      return Boolean(JSON.parse(savedEnableSlashCommands));
+    } catch {
+      return true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!composerValue.startsWith("/") || slashCommands !== null) {
+      return;
+    }
+
+    const clientEnabled = getClientSlashCommandsEnabled();
+    if (!clientEnabled) {
+      setSlashCommands([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadSlashCommands = async () => {
+      try {
+        const response = await fetch(
+          resolveApiUrl("/api/agent/slash-commands?enableSlashCommands=true"),
+          {
+            headers: agentHeaders(),
+          },
+        );
+        const payload = await response.json().catch(() => ({}));
+
+        if (cancelled) {
+          return;
+        }
+
+        if (response.ok && payload?.success === true && payload?.enabled === true) {
+          setSlashCommands(Array.isArray(payload.commands) ? payload.commands : []);
+          return;
+        }
+
+        setSlashCommands([]);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn("Failed to load slash command metadata", error);
+          setSlashCommands([]);
+        }
+      }
+    };
+
+    void loadSlashCommands();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1211,10 +1284,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // Get maxSteps from settings
         let maxSteps = 25; // Default
+        let enableSlashCommands = true;
         try {
           const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
           if (savedMaxSteps) {
             maxSteps = parseInt(savedMaxSteps);
+          }
+
+          const savedEnableSlashCommands = localStorage.getItem(
+            "settings.enableSlashCommands",
+          );
+          if (savedEnableSlashCommands !== null) {
+            enableSlashCommands = JSON.parse(savedEnableSlashCommands);
           }
         } catch (err) {
           console.warn("Could not load agentMaxSteps setting:", err);
@@ -1234,6 +1315,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
+            enableSlashCommands,
             enabledSkills: !skillsLoading && allSkills.length > 0
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
@@ -3408,6 +3490,83 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const quickAddContextLabel = currentFile?.name
     ? `Add ${currentFile.name} to context`
     : "Add files to context";
+  const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
+  const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
+  const availableSlashCommands = slashCommands || [];
+  const slashSuggestions =
+    slashPrefix === null
+      ? []
+      : availableSlashCommands
+          .filter((command) => {
+            if (!slashPrefix) {
+              return true;
+            }
+
+            return (
+              command.name.toLowerCase().startsWith(slashPrefix) ||
+              command.aliases.some((alias) =>
+                alias.toLowerCase().startsWith(slashPrefix),
+              )
+            );
+          })
+          .slice(0, 6);
+  const showSlashSuggestions = slashSuggestions.length > 0;
+
+  const handleSlashSuggestionSelect = useCallback((commandName: string) => {
+    setComposerValue(`/${commandName} `);
+  }, []);
+
+  useEffect(() => {
+    if (!showSlashSuggestions) {
+      setActiveSlashSuggestionIndex(0);
+      return;
+    }
+
+    setActiveSlashSuggestionIndex((prev) =>
+      Math.min(prev, Math.max(0, slashSuggestions.length - 1)),
+    );
+  }, [showSlashSuggestions, slashSuggestions.length]);
+
+  const handleComposerKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (!showSlashSuggestions) {
+        return false;
+      }
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveSlashSuggestionIndex((prev) =>
+          prev + 1 >= slashSuggestions.length ? 0 : prev + 1,
+        );
+        return true;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveSlashSuggestionIndex((prev) =>
+          prev - 1 < 0 ? slashSuggestions.length - 1 : prev - 1,
+        );
+        return true;
+      }
+
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        const selected = slashSuggestions[activeSlashSuggestionIndex];
+        if (selected) {
+          handleSlashSuggestionSelect(selected.name);
+          return true;
+        }
+      }
+
+      return false;
+    },
+    [
+      activeSlashSuggestionIndex,
+      handleSlashSuggestionSelect,
+      showSlashSuggestions,
+      slashSuggestions,
+    ],
+  );
 
   const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
     return (
@@ -3733,6 +3892,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       >
         <TextField
           onSubmit={onSendMessage}
+          value={composerValue}
+          onValueChange={setComposerValue}
+          onKeyDown={handleComposerKeyDown}
           placeholder={
             isGenerating
               ? "Generating response..."
@@ -3751,6 +3913,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
+              {showSlashSuggestions ? (
+                <div
+                  className="chatbot-slash-suggestions"
+                  role="listbox"
+                  aria-label="Slash command suggestions"
+                >
+                  {slashSuggestions.map((command) => (
+                    <button
+                      key={command.name}
+                      className={`chatbot-slash-suggestion ${
+                        command === slashSuggestions[activeSlashSuggestionIndex]
+                          ? "active"
+                          : ""
+                      }`.trim()}
+                      type="button"
+                      onClick={() => handleSlashSuggestionSelect(command.name)}
+                      title={command.description}
+                      role="option"
+                      aria-selected={
+                        command === slashSuggestions[activeSlashSuggestionIndex]
+                      }
+                    >
+                      <span className="chatbot-slash-suggestion-name">
+                        /{command.name}
+                      </span>
+                      {command.aliases.length > 0 ? (
+                        <span className="chatbot-slash-suggestion-aliases">
+                          {command.aliases.map((alias) => `/${alias}`).join(" ")}
+                        </span>
+                      ) : null}
+                      <span className="chatbot-slash-suggestion-description">
+                        {command.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
               {hasPendingComposerEdits ? (
                 <div className="chatbot-composer-edit-session">
                     <div className="chatbot-composer-session-row">

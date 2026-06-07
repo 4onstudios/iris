@@ -15,6 +15,8 @@ type TextFieldProps = {
   placeholder?: string;
   submitLabel: React.ReactNode;
   onSubmit: (value: string) => void;
+  value?: string;
+  onValueChange?: (value: string) => void;
   disabled?: boolean;
   topContent?: React.ReactNode | ((props: TextFieldRenderProps) => React.ReactNode);
   footerContent?: React.ReactNode | ((props: TextFieldRenderProps) => React.ReactNode);
@@ -28,12 +30,15 @@ type TextFieldProps = {
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
 };
 
 const TextField = ({
   placeholder,
   submitLabel,
   onSubmit,
+  value: controlledValue,
+  onValueChange,
   disabled = false,
   topContent,
   footerContent,
@@ -47,9 +52,22 @@ const TextField = ({
   onDragOver,
   onDragLeave,
   onDrop,
+  onKeyDown: onCustomKeyDown,
 }: TextFieldProps) => {
-  const [value, setValue] = useState("");
+  const [internalValue, setInternalValue] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isControlled = typeof controlledValue === "string";
+  const value = isControlled ? controlledValue : internalValue;
+
+  const setCurrentValue = useCallback(
+    (nextValue: string) => {
+      if (!isControlled) {
+        setInternalValue(nextValue);
+      }
+      onValueChange?.(nextValue);
+    },
+    [isControlled, onValueChange],
+  );
 
   const resizeTextarea = useCallback(() => {
     if (!textareaRef.current) {
@@ -72,21 +90,21 @@ const TextField = ({
   }, [value, resizeTextarea]);
 
   const onChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setValue(event.target.value);
-  }, []);
+    setCurrentValue(event.target.value);
+  }, [setCurrentValue]);
 
   const insertTextAtSelection = useCallback((text: string) => {
     const textarea = textareaRef.current;
     if (!textarea) {
-      setValue((prev) => `${prev}${text}`);
+      setCurrentValue(`${value}${text}`);
       return;
     }
 
     const start = textarea.selectionStart ?? textarea.value.length;
     const end = textarea.selectionEnd ?? textarea.value.length;
     textarea.setRangeText(text, start, end, "end");
-    setValue(textarea.value);
-  }, []);
+    setCurrentValue(textarea.value);
+  }, [setCurrentValue, value]);
 
   const handlePaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -112,11 +130,16 @@ const TextField = ({
     }
 
     onSubmit(value.trimEnd());
-    setValue("");
-  }, [hasValue, value, onSubmit, disabled]);
+    setCurrentValue("");
+  }, [hasValue, value, onSubmit, disabled, setCurrentValue]);
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      const isHandledByParent = onCustomKeyDown?.(event);
+      if (isHandledByParent === true || event.defaultPrevented) {
+        return;
+      }
+
       const isComposing =
         event.nativeEvent?.isComposing ||
         event.keyCode === 229 ||
@@ -131,7 +154,7 @@ const TextField = ({
         onSubmitInput();
       }
     },
-    [onSubmitInput],
+    [onCustomKeyDown, onSubmitInput],
   );
 
   const resolvedFooterContent =

@@ -6,6 +6,8 @@ type RunTerminalCommandParams = {
   cwd?: string;
   timeout?: number;
   env?: NodeJS.ProcessEnv;
+  runInBackground?: boolean;
+  description?: string;
   skipConfirmation?: boolean;
 };
 
@@ -35,6 +37,8 @@ export async function runTerminalCommand({
   cwd = process.cwd(),
   timeout = 30000,
   env = {},
+  runInBackground = false,
+  description,
   skipConfirmation = false,
 }: RunTerminalCommandParams): Promise<CommandResult> {
   // Route through executeCommand for consistent confirmation flow
@@ -43,6 +47,8 @@ export async function runTerminalCommand({
     cwd,
     timeout,
     env,
+    runInBackground,
+    description,
     skipConfirmation,
   });
 }
@@ -61,6 +67,14 @@ export const runTerminalCommandTool = {
       .describe("Current working directory for the command"),
     timeout: z.number().default(30000).describe("Timeout in milliseconds"),
     env: z.record(z.string()).optional().describe("Environment variables"),
+    runInBackground: z
+      .boolean()
+      .default(false)
+      .describe("Run command as managed background task"),
+    description: z
+      .string()
+      .optional()
+      .describe("Optional short task description for background execution"),
     skipConfirmation: z
       .boolean()
       .default(false)

@@ -4,7 +4,7 @@
 
 import React from "react";
 import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { act, Simulate } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, jest, it } from "@jest/globals";
 
 import { convertClipboardPasteToMarkdown } from "../src/containers/utils/pasteMarkdown";
@@ -74,6 +74,70 @@ describe("TextField paste handling", () => {
 
     expect(onPasteMarkdown).toHaveBeenCalledTimes(1);
     expect((textarea as HTMLTextAreaElement).value).toBe("~~~\nconsole.log('hi');\n~~~");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("supports controlled value updates", async () => {
+    const onSubmit = jest.fn();
+    const onValueChange = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        <TextField
+          placeholder="Type"
+          submitLabel="Send"
+          onSubmit={onSubmit}
+          value="/he"
+          onValueChange={onValueChange}
+        />,
+        container,
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea.value).toBe("/he");
+
+    await act(async () => {
+      Simulate.change(textarea, { target: { value: "/help" } });
+    });
+
+    expect(onValueChange).toHaveBeenCalledWith("/help");
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("lets parent intercept Enter key before submit", async () => {
+    const onSubmit = jest.fn();
+    const onKeyDown = jest.fn((event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        return true;
+      }
+      return false;
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        <TextField
+          placeholder="Type"
+          submitLabel="Send"
+          onSubmit={onSubmit}
+          onKeyDown={onKeyDown}
+        />,
+        container,
+      );
+    });
+
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+
+    await act(async () => {
+      Simulate.change(textarea, { target: { value: "/he" } });
+    });
+
+    await act(async () => {
+      Simulate.keyDown(textarea, { key: "Enter" });
+    });
+
+    expect(onKeyDown).toHaveBeenCalled();
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
