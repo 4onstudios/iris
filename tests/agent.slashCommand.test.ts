@@ -68,6 +68,43 @@ const postJson = async (
   });
 };
 
+const getJson = async (
+  baseUrl: string,
+  apiPath: string,
+): Promise<{ status: number; body: any }> => {
+  const url = new URL(`${baseUrl}${apiPath}`);
+
+  return await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: `${url.pathname}${url.search}`,
+        method: "GET",
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          let parsed: unknown = {};
+          try {
+            parsed = text ? JSON.parse(text) : {};
+          } catch {
+            parsed = {};
+          }
+
+          resolve({ status: res.statusCode || 0, body: parsed });
+        });
+      },
+    );
+
+    req.on("error", reject);
+    req.end();
+  });
+};
+
 const startServer = async (): Promise<RunningServer> => {
   const app = express();
   app.use(express.json());
@@ -154,6 +191,60 @@ describe("agent slash command execution", () => {
     }
   });
 
+  it("returns slash command descriptors for client discovery", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await getJson(
+        baseUrl,
+        "/api/agent/slash-commands?enableSlashCommands=true",
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.enabled).toBe(true);
+      expect(response.body.commands).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: "help",
+            kind: "builtin",
+          }),
+          expect.objectContaining({
+            name: "compact",
+            kind: "builtin",
+          }),
+          expect.objectContaining({
+            name: "run",
+            kind: "shell",
+            aliases: ["sh", "shell"],
+          }),
+        ]),
+      );
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("returns no slash command descriptors when env feature flag disables them", async () => {
+    process.env.IRIS_ENABLE_SLASH_COMMANDS = "false";
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await getJson(
+        baseUrl,
+        "/api/agent/slash-commands?enableSlashCommands=true",
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.enabled).toBe(false);
+      expect(response.body.commands).toEqual([]);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("returns a successful slash-command response when executeCommand succeeds", async () => {
     mockExecuteCommand.mockResolvedValue({
       success: true,
@@ -178,6 +269,100 @@ describe("agent slash command execution", () => {
       expect(response.body.success).toBe(true);
       expect(response.body.response).toBe("ok-output");
       expect(response.body.error).toBeUndefined();
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("returns slash command help without invoking shell execution", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "/help",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.response).toContain("Available slash commands:");
+      expect(response.body.response).toContain("/compact");
+      expect(response.body.toolCalls).toEqual([]);
+      expect(response.body.executedToolResults).toEqual([]);
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("returns compact digest for /compact without invoking shell execution", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "/compact",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: true,
+        conversationHistory: [
+          { role: "user", content: "Please inspect slash command behavior" },
+          { role: "assistant", content: "I checked parser and execution path" },
+          { role: "user", content: "Summarize key differences" },
+        ],
+        contextSummary: [
+          { id: "ctx-1", preview: "api/agent.ts slash routing block" },
+        ],
+      }, {
+        "x-desktop-token": "test-token",
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.response).toContain("Conversation compact digest:");
+      expect(response.body.response).toContain("Recent user intents");
+      expect(response.body.toolCalls).toEqual([]);
+      expect(response.body.executedToolResults).toEqual([]);
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("supports /run alias and executes only the provided shell payload", async () => {
+    mockExecuteCommand.mockResolvedValue({
+      success: true,
+      status: "completed",
+      stdout: "alias-ok",
+      stderr: "",
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "/run echo hello",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: true,
+      }, {
+        "x-desktop-token": "test-token",
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.response).toBe("alias-ok");
+      expect(mockExecuteCommand).toHaveBeenCalledWith(
+        expect.objectContaining({
+          command: "echo hello",
+        }),
+      );
       expect(mockCreateCodingAgent).not.toHaveBeenCalled();
     } finally {
       await stopServer(server);

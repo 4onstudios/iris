@@ -403,6 +403,69 @@
     position: relative;
 }
 
+.chatbot-slash-suggestions {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px;
+    border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--color-bg-secondary) 92%, var(--color-bg-primary) 8%);
+}
+
+.chatbot-slash-suggestion {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(0, auto) 1fr;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--color-text-primary);
+    padding: 6px 8px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.chatbot-slash-suggestion:hover {
+    border-color: color-mix(in srgb, var(--color-border) 75%, transparent);
+    background: color-mix(in srgb, var(--color-bg-hover) 80%, transparent);
+}
+
+.chatbot-slash-suggestion.active {
+    border-color: var(--chat-divider-accent);
+    background: color-mix(in srgb, var(--color-bg-hover) 92%, transparent);
+}
+
+.chatbot-slash-suggestion:focus-visible {
+    outline: none;
+    border-color: var(--chat-divider-accent);
+    box-shadow: 0 0 0 1px var(--chat-divider-accent);
+}
+
+.chatbot-slash-suggestion-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--color-text-primary);
+}
+
+.chatbot-slash-suggestion-aliases {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--color-text-secondary);
+    white-space: nowrap;
+}
+
+.chatbot-slash-suggestion-description {
+    min-width: 0;
+    font-size: 11px;
+    color: var(--color-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 .chatbot-composer-session-row {
     display: flex;
     align-items: center;

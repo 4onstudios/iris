@@ -236,21 +236,218 @@ const parseSlashTerminalCommand = (input?: string): string | null => {
   return command.length > 0 ? command : null;
 };
 
+type ParsedSlashCommand = {
+  name: string;
+  args: string;
+  raw: string;
+  shellCommand: string;
+};
+
+type SlashCommandMetadata = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases?: string[];
+};
+
+const REGISTERED_SLASH_COMMANDS: SlashCommandMetadata[] = [
+  {
+    name: "help",
+    description: "Show available slash commands.",
+    executeImmediately: true,
+    kind: "builtin",
+  },
+  {
+    name: "compact",
+    description:
+      "Summarize recent conversation context into a compact digest.",
+    executeImmediately: true,
+    kind: "builtin",
+  },
+  {
+    name: "run",
+    description: "Run a shell command. Example: /run npm test",
+    executeImmediately: false,
+    kind: "shell",
+    aliases: ["sh", "shell"],
+  },
+];
+
+type SlashCommandDescriptor = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases: string[];
+};
+
+const getSlashCommandDescriptors = (): SlashCommandDescriptor[] =>
+  REGISTERED_SLASH_COMMANDS.map((command) => ({
+    name: command.name,
+    description: command.description,
+    executeImmediately: command.executeImmediately,
+    kind: command.kind,
+    aliases: command.aliases || [],
+  }));
+
+const parseSlashCommandRequest = (input?: string): ParsedSlashCommand | null => {
+  const raw = parseSlashTerminalCommand(input);
+  if (!raw) return null;
+
+  const [commandName, ...argParts] = raw.split(/\s+/);
+  const name = (commandName || "").trim().toLowerCase();
+  const args = argParts.join(" ").trim();
+
+  if (!name) return null;
+
+  const resolvedCommand = getRegisteredSlashCommand(name);
+  const shellCommand = resolvedCommand?.kind === "shell" ? args : raw;
+  return {
+    name,
+    args,
+    raw,
+    shellCommand,
+  };
+};
+
+const getRegisteredSlashCommand = (name: string) =>
+  REGISTERED_SLASH_COMMANDS.find(
+    (command) =>
+      command.name === name ||
+      Boolean(command.aliases?.includes(name)),
+  );
+
+const isSlashCommandsFeatureEnabled = (): boolean => {
+  const raw = process.env.IRIS_ENABLE_SLASH_COMMANDS;
+  return raw === undefined
+    ? true
+    : !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
+};
+
+const formatSlashCommandsHelp = () => {
+  const lines = ["Available slash commands:"];
+  for (const command of REGISTERED_SLASH_COMMANDS) {
+    const aliasSuffix =
+      command.aliases && command.aliases.length > 0
+        ? ` (aliases: ${command.aliases.map((alias) => `/${alias}`).join(", ")})`
+        : "";
+    lines.push(`- /${command.name}${aliasSuffix}: ${command.description}`);
+  }
+  return lines.join("\n");
+};
+
+const buildCompactDigest = (
+  conversationHistory?: ConversationMessage[],
+  contextSummary?: ContextSummaryItem[],
+) => {
+  const recentMessages = (conversationHistory || [])
+    .filter((message) => message?.content)
+    .slice(-8);
+  const recentUserMessages = recentMessages
+    .filter((message) => message.role === "user")
+    .slice(-3)
+    .map((message) => message.content.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .map((text) => (text.length > 140 ? `${text.slice(0, 137)}...` : text));
+  const contextItems = (contextSummary || [])
+    .slice(-5)
+    .map((item) => item.preview.trim())
+    .filter(Boolean)
+    .map((text) => (text.length > 120 ? `${text.slice(0, 117)}...` : text));
+
+  const lines = [
+    "Conversation compact digest:",
+    `- Recent messages: ${recentMessages.length}`,
+    `- Context snippets: ${contextItems.length}`,
+  ];
+
+  if (recentUserMessages.length > 0) {
+    lines.push("- Recent user intents:");
+    for (const message of recentUserMessages) {
+      lines.push(`  - ${message}`);
+    }
+  }
+
+  if (contextItems.length > 0) {
+    lines.push("- Context summary excerpts:");
+    for (const item of contextItems) {
+      lines.push(`  - ${item}`);
+    }
+  }
+
+  if (recentUserMessages.length === 0 && contextItems.length === 0) {
+    lines.push("- No prior conversation context is available yet.");
+  }
+
+  return lines.join("\n");
+};
+
+const executeRegisteredSlashCommand = ({
+  parsedCommand,
+  conversationHistory,
+  contextSummary,
+}: {
+  parsedCommand: ParsedSlashCommand;
+  conversationHistory?: ConversationMessage[];
+  contextSummary?: ContextSummaryItem[];
+}) => {
+  const command = getRegisteredSlashCommand(parsedCommand.name);
+  if (!command || command.kind !== "builtin") {
+    return null;
+  }
+
+  if (command.name === "help") {
+    return {
+      success: true,
+      response: formatSlashCommandsHelp(),
+      toolCalls: [],
+      executedToolResults: [],
+    };
+  }
+
+  if (command.name === "compact") {
+    return {
+      success: true,
+      response: buildCompactDigest(conversationHistory, contextSummary),
+      toolCalls: [],
+      executedToolResults: [],
+    };
+  }
+
+  return null;
+};
+
 const isSlashCommandExecutionAllowed = (
   req: Request,
   isTauri: boolean | undefined,
   enableSlashCommands: boolean,
 ): boolean => {
   if (!enableSlashCommands) return false;
-
-  const raw = process.env.IRIS_ENABLE_SLASH_COMMANDS;
-  const enabled =
-    raw === undefined
-      ? true
-      : !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
-  if (!enabled) return false;
+  if (!isSlashCommandsFeatureEnabled()) return false;
   return Boolean(isTauri && hasDesktopAuth(req));
 };
+
+router.get("/slash-commands", (req: Request, res: Response) => {
+  const enableSlashCommandsRaw = String(req.query.enableSlashCommands || "true");
+  const clientEnabled = !["0", "false", "off", "no"].includes(
+    enableSlashCommandsRaw.trim().toLowerCase(),
+  );
+
+  if (!clientEnabled || !isSlashCommandsFeatureEnabled()) {
+    return res.json({
+      success: true,
+      enabled: false,
+      commands: [],
+    });
+  }
+
+  return res.json({
+    success: true,
+    enabled: true,
+    commands: getSlashCommandDescriptors(),
+  });
+});
 
 const generateWithRetry = async (
   agent: GeneratedAgent,
@@ -531,8 +728,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
 
-    const slashCommand = parseSlashTerminalCommand(message);
-    if (slashCommand) {
+    const parsedSlashCommand = parseSlashCommandRequest(message);
+    if (parsedSlashCommand) {
       if (!enableSlashCommands) {
         // User disabled slash command execution in settings; treat this as normal chat input.
       } else if (!isSlashCommandExecutionAllowed(req, isTauri, enableSlashCommands)) {
@@ -544,6 +741,27 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
           executedToolResults: [],
         });
       } else {
+        const builtInSlashResult = executeRegisteredSlashCommand({
+          parsedCommand: parsedSlashCommand,
+          conversationHistory,
+          contextSummary,
+        });
+
+        if (builtInSlashResult) {
+          return res.json(builtInSlashResult);
+        }
+
+        const slashCommand = parsedSlashCommand.shellCommand;
+        if (!slashCommand) {
+          return res.status(400).json({
+            success: false,
+            error:
+              `Slash command '/${parsedSlashCommand.name}' requires a shell command argument`,
+            toolCalls: [],
+            executedToolResults: [],
+          });
+        }
+
         const toolArgs = {
           command: slashCommand,
           cwd: workspacePath,
