@@ -1,24 +1,59 @@
+import fs from "fs/promises";
 import path from "path";
+import { applyPatch, parsePatch } from "diff";
 import { z } from "zod";
+import { generateDiff } from "../utils/diffUtils";
 
 type ApplyDiffParams = {
   filePath: string;
   patch: string;
 };
 
-type ParsedChange = {
-  type: "add" | "remove";
-  line: number;
-  content: string;
+type ApplyDiffSuccessResult = {
+  success: true;
+  filePath: string;
+  size: number;
+  modified: Date;
+  linesAdded: number;
+  linesRemoved: number;
+  diff: string;
+  oldContent: string;
+  newContent: string;
 };
 
-type ApplyDiffResult = {
+type ApplyDiffErrorResult = {
   success: false;
   error: string;
   patch?: string;
   filePath?: string;
   parsedChanges?: number;
-  suggestion?: string;
+};
+
+type ApplyDiffResult = ApplyDiffSuccessResult | ApplyDiffErrorResult;
+
+const normalizeDiffPath = (input?: string): string => {
+  if (!input) return "";
+
+  const normalized = input.trim().replace(/\\/g, "/");
+  if (normalized.startsWith("a/") || normalized.startsWith("b/")) {
+    return normalized.slice(2);
+  }
+
+  return normalized;
+};
+
+const matchesTargetPath = (
+  parsedPath: string,
+  targetAbsolutePath: string,
+): boolean => {
+  if (!parsedPath || parsedPath === "/dev/null") return false;
+
+  const normalizedParsed = parsedPath.replace(/\\/g, "/");
+  const normalizedTarget = targetAbsolutePath.replace(/\\/g, "/");
+  return (
+    normalizedTarget.endsWith(`/${normalizedParsed}`) ||
+    normalizedTarget === normalizedParsed
+  );
 };
 
 /**
@@ -33,9 +68,6 @@ export async function applyDiff({
   patch,
 }: ApplyDiffParams): Promise<ApplyDiffResult> {
   try {
-    // Note: This is a simplified implementation
-    // For production use, consider using a library like 'diff' or 'patch'
-
     if (!filePath || !patch) {
       return {
         success: false,
@@ -45,44 +77,97 @@ export async function applyDiff({
 
     const absolutePath = path.resolve(filePath);
 
-    // Parse the patch
-    const lines = patch.split("\n");
-    const changes: ParsedChange[] = [];
-
-    let currentLine = 0;
-    for (const line of lines) {
-      if (line.startsWith("@@")) {
-        // Parse hunk header: @@ -old_start,old_count +new_start,new_count @@
-        const match = line.match(/@@ -(\d+),?(\d*) \+(\d+),?(\d*) @@/);
-        if (match) {
-          currentLine = parseInt(match[3]);
-        }
-      } else if (line.startsWith("+")) {
-        changes.push({
-          type: "add",
-          line: currentLine++,
-          content: line.slice(1),
-        });
-      } else if (line.startsWith("-")) {
-        changes.push({
-          type: "remove",
-          line: currentLine,
-          content: line.slice(1),
-        });
-      } else if (line.startsWith(" ")) {
-        currentLine++;
-      }
+    const parsedPatches = parsePatch(patch);
+    if (parsedPatches.length === 0) {
+      return {
+        success: false,
+        error: "Invalid unified diff: no patch sections found",
+        patch,
+        filePath: absolutePath,
+      };
     }
 
+    const targetPatch =
+      parsedPatches.find((candidate) => {
+        const oldName = normalizeDiffPath(candidate.oldFileName);
+        const newName = normalizeDiffPath(candidate.newFileName);
+        return (
+          matchesTargetPath(oldName, absolutePath) ||
+          matchesTargetPath(newName, absolutePath)
+        );
+      }) || parsedPatches[0];
+
+    let oldContent = "";
+    let existedBefore = false;
+    try {
+      oldContent = await fs.readFile(absolutePath, "utf8");
+      existedBefore = true;
+    } catch {
+      oldContent = "";
+      existedBefore = false;
+    }
+
+    const oldName = normalizeDiffPath(targetPatch.oldFileName);
+    const newName = normalizeDiffPath(targetPatch.newFileName);
+    const isDelete =
+      oldName !== "/dev/null" && newName === "/dev/null";
+
+    if (isDelete) {
+      if (existedBefore) {
+        await fs.unlink(absolutePath);
+      }
+
+      const { diff, linesAdded, linesRemoved } = generateDiff(
+        oldContent,
+        "",
+        absolutePath,
+      );
+
+      return {
+        success: true,
+        filePath: absolutePath,
+        size: 0,
+        modified: new Date(),
+        linesAdded,
+        linesRemoved,
+        diff,
+        oldContent,
+        newContent: "",
+      };
+    }
+
+    const newContent = applyPatch(oldContent, targetPatch);
+    if (newContent === false) {
+      return {
+        success: false,
+        error:
+          "Failed to apply patch because file content no longer matches patch context",
+        patch,
+        filePath: absolutePath,
+        parsedChanges: targetPatch.hunks?.length || 0,
+      };
+    }
+
+    await fs.mkdir(path.dirname(absolutePath), { recursive: true });
+    await fs.writeFile(absolutePath, newContent, "utf8");
+    const stats = await fs.stat(absolutePath);
+
+    const { diff, linesAdded, linesRemoved } = generateDiff(
+      oldContent,
+      newContent,
+      absolutePath,
+    );
+
     return {
-      success: false,
-      error:
-        "Diff application is not yet fully implemented. Use editFile tool instead for precise edits.",
-      patch,
+      success: true,
       filePath: absolutePath,
-      parsedChanges: changes.length,
-      suggestion:
-        "Use editFile with oldContent/newContent for reliable file modifications",
+      size: stats.size,
+      modified: stats.mtime,
+      linesAdded,
+      linesRemoved,
+      diff,
+      oldContent,
+      newContent,
     };
   } catch (error) {
     const err = error as Error;
@@ -98,7 +183,7 @@ export async function applyDiff({
  */
 export const applyDiffTool = {
   description:
-    "Apply a unified diff patch to a file (Note: Use editFile for reliable edits)",
+    "Apply a unified diff patch to a file",
   parameters: z.object({
     filePath: z.string().describe("The path to the file to patch"),
     patch: z.string().describe("The unified diff patch to apply"),

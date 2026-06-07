@@ -36,6 +36,7 @@ describe("agent file tool terminal fallback", () => {
     }
 
     expect(result.files.some((file) => file.path === dotEnvPath)).toBe(true);
+    expect(result.resolvedBy).toBe("glob");
   });
 
   it("recovers missing direct file path via terminal find fallback", async () => {
@@ -57,6 +58,7 @@ describe("agent file tool terminal fallback", () => {
 
     expect(result.filePath).toBe(dotEnvPath);
     expect(result.content).toContain("DATABASE_URL=");
+    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
   });
 
   it("readFile recovers missing direct file path via terminal find fallback", async () => {
@@ -83,5 +85,6 @@ describe("agent file tool terminal fallback", () => {
 
     expect(actualPath).toBe(expectedPath);
     expect(result.content).toContain("PORT=3000");
+    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
   });
 });

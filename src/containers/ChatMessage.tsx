@@ -95,6 +95,16 @@ type ChatMessageProps = {
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
+  autoFixAttempted?: boolean;
+  autoFixFailureCount?: number;
+  reflectionAttemptCount?: number;
+  gitSafety?: {
+    enabled?: boolean;
+    gitDetected?: boolean;
+    policyMode?: "off" | "suggest" | "enforce";
+    undoHint?: string;
+    checkpointHint?: string;
+  };
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
@@ -387,6 +397,10 @@ const ChatMessage = ({
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
+  autoFixAttempted = false,
+  autoFixFailureCount = 0,
+  reflectionAttemptCount = 0,
+  gitSafety,
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
@@ -658,6 +672,23 @@ const ChatMessage = ({
     const renderedMessageContent = shouldShowWarningBanner
       ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
       : rawMessageContent;
+    const shouldShowAutoFixMeta =
+      !isUserSubmitted && (autoFixAttempted || autoFixFailureCount > 0);
+    const shouldShowReflectionMeta =
+      !isUserSubmitted && reflectionAttemptCount > 0;
+    const shouldShowGitSafetyMeta =
+      !isUserSubmitted &&
+      Boolean(gitSafety?.enabled && gitSafety?.gitDetected && gitSafety?.policyMode !== "off");
+    const gitSafetyHints = [gitSafety?.checkpointHint, gitSafety?.undoHint]
+      .filter((hint): hint is string => typeof hint === "string" && hint.trim().length > 0)
+      .map((hint) => hint.trim());
+    const autoFixLabel = autoFixAttempted
+      ? `Auto-fix attempted${
+          autoFixFailureCount > 0
+            ? ` (${autoFixFailureCount} issue${autoFixFailureCount === 1 ? "" : "s"})`
+            : ""
+        }`
+      : `Validation issues detected (${autoFixFailureCount})`;
 
     // Show the generic thinking state only when there is no streamed content yet.
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
@@ -692,6 +723,36 @@ const ChatMessage = ({
                 </li>
               ))}
             </ol>
+          </details>
+        )}
+        {shouldShowAutoFixMeta && (
+          <div className="assistant-autofix-meta" role="status" aria-live="polite">
+            {autoFixLabel}
+          </div>
+        )}
+        {shouldShowReflectionMeta && (
+          <div className="assistant-autofix-meta assistant-reliability-meta" role="status" aria-live="polite">
+            Reflection passes: {reflectionAttemptCount}
+          </div>
+        )}
+        {shouldShowGitSafetyMeta && (
+          <details className="assistant-gitsafety">
+            <summary
+              className="assistant-autofix-meta assistant-reliability-meta assistant-gitsafety-summary"
+              role="status"
+              aria-live="polite"
+            >
+              Git safety: {gitSafety?.policyMode || "suggest"}
+            </summary>
+            {gitSafetyHints.length > 0 && (
+              <ul className="assistant-gitsafety-list">
+                {gitSafetyHints.map((hint, index) => (
+                  <li key={`git-safety-hint-${index}`} className="assistant-gitsafety-item">
+                    {hint}
+                  </li>
+                ))}
+              </ul>
+            )}
           </details>
         )}
         {shouldShowWarningBanner && (

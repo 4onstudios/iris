@@ -4,6 +4,10 @@ import { glob } from "glob";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { z } from "zod";
+import {
+  findFilesViaRepoMap,
+  rankFileCandidates,
+} from "../utils/repoMapIndex";
 
 const execFileAsync = promisify(execFile);
 
@@ -51,7 +55,7 @@ const findFilesViaTerminal = async (
         .map((line) => path.resolve(cwd, line));
 
       if (matches.length > 0) {
-        return matches;
+        return rankFileCandidates(cwd, query, matches);
       }
     } catch {
       // Ignore and continue to next fallback strategy.
@@ -80,6 +84,7 @@ type FileSearchResult = {
 type SearchFilesReadSuccessResult = {
   success: true;
   filePath: string;
+  resolvedBy: "direct" | "repo_map" | "terminal_find";
   startLine?: number;
   endLine?: number;
   totalLines: number;
@@ -93,6 +98,7 @@ type SearchFilesPatternSuccessResult = {
   success: true;
   message?: string;
   pattern: string;
+  resolvedBy?: "glob" | "repo_map" | "terminal_find" | "repo_map_ranked";
   count?: number;
   files: FileSearchResult[];
 };
@@ -131,12 +137,17 @@ export async function searchFiles({
     if (filePath) {
       const absolutePath = path.resolve(cwd, filePath);
       let readablePath = absolutePath;
+      let resolvedBy: SearchFilesReadSuccessResult["resolvedBy"] = "direct";
 
       // Check if file exists
       try {
         await fs.access(readablePath, fs.constants.R_OK);
       } catch {
-        const recoveredMatches = await findFilesViaTerminal(cwd, filePath);
+        const repoMapMatches = await findFilesViaRepoMap(cwd, filePath, 5);
+        const recoveredMatches =
+          repoMapMatches.length > 0
+            ? repoMapMatches
+            : await findFilesViaTerminal(cwd, filePath);
         if (recoveredMatches.length === 0) {
           return {
             success: false,
@@ -145,6 +156,7 @@ export async function searchFiles({
         }
 
         readablePath = recoveredMatches[0];
+        resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
       }
 
       // Read file content
@@ -171,6 +183,7 @@ export async function searchFiles({
         return {
           success: true,
           filePath: readablePath,
+          resolvedBy,
           startLine: start + 1,
           endLine: Math.min(end, lines.length),
           totalLines: lines.length,
@@ -185,6 +198,7 @@ export async function searchFiles({
       return {
         success: true,
         filePath: readablePath,
+        resolvedBy,
         totalLines: lines.length,
         content,
         lines,
@@ -195,6 +209,7 @@ export async function searchFiles({
 
     // If pattern is provided, search for matching files
     if (pattern) {
+      let resolvedBy: SearchFilesPatternSuccessResult["resolvedBy"] = "glob";
       const files = await glob(pattern, {
         cwd,
         absolute: true,
@@ -213,7 +228,15 @@ export async function searchFiles({
 
       // Fallback to terminal file search for plain names/paths when glob misses.
       if (resolvedFiles.length === 0 && !hasGlobMeta(pattern)) {
-        resolvedFiles = await findFilesViaTerminal(cwd, pattern);
+        const repoMapMatches = await findFilesViaRepoMap(cwd, pattern, 50);
+        resolvedFiles =
+          repoMapMatches.length > 0
+            ? repoMapMatches
+            : await findFilesViaTerminal(cwd, pattern);
+        resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
+      } else if (resolvedFiles.length > 1 && !hasGlobMeta(pattern)) {
+        resolvedFiles = await rankFileCandidates(cwd, pattern, resolvedFiles);
+        resolvedBy = "repo_map_ranked";
       }
 
       if (resolvedFiles.length === 0) {
@@ -221,6 +244,7 @@ export async function searchFiles({
           success: true,
           message: "No files found matching the pattern",
           pattern,
+          resolvedBy,
           files: [],
         };
       }
@@ -249,6 +273,7 @@ export async function searchFiles({
       return {
         success: true,
         pattern,
+        resolvedBy,
         count: resolvedFiles.length,
         files: validFiles,
       };

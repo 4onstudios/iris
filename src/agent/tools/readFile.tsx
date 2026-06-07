@@ -4,6 +4,10 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { z } from "zod";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
+import {
+  findFilesViaRepoMap,
+  rankFileCandidates,
+} from "../utils/repoMapIndex";
 
 const execFileAsync = promisify(execFile);
 
@@ -43,10 +47,18 @@ const findFileViaTerminal = async (
       const firstMatch = stdout
         .split(/\r?\n/)
         .map((line) => line.trim())
-        .filter(Boolean)[0];
+        .filter(Boolean);
 
-      if (firstMatch) {
-        return path.resolve(cwd, firstMatch);
+      const rankedMatches = await rankFileCandidates(
+        cwd,
+        query,
+        firstMatch.map((match) => path.resolve(cwd, match)),
+      );
+
+      const bestMatch = rankedMatches[0];
+
+      if (bestMatch) {
+        return bestMatch;
       }
     } catch {
       // Ignore and continue to next fallback strategy.
@@ -93,6 +105,7 @@ type KnowledgeGraphParseResult =
 type ReadFileSuccessResult = {
   success: true;
   filePath: string;
+  resolvedBy: "direct" | "repo_map" | "terminal_find";
   content: string;
   size: number;
   lastModified: Date;
@@ -153,12 +166,15 @@ export async function readFile({
       ? filePath
       : path.join(workspaceRoot, filePath);
     let readablePath = absolutePath;
+    let resolvedBy: ReadFileSuccessResult["resolvedBy"] = "direct";
 
     // Check if file exists
     try {
       await fs.access(readablePath, fs.constants.R_OK);
     } catch {
-      const recoveredPath = await findFileViaTerminal(workspaceRoot, filePath);
+      const fromRepoMap = await findFilesViaRepoMap(workspaceRoot, filePath, 1);
+      const recoveredPath =
+        fromRepoMap[0] || (await findFileViaTerminal(workspaceRoot, filePath));
       if (!recoveredPath) {
         return {
           success: false,
@@ -168,6 +184,7 @@ export async function readFile({
       }
 
       readablePath = recoveredPath;
+      resolvedBy = fromRepoMap[0] ? "repo_map" : "terminal_find";
     }
 
     // Get file stats
@@ -243,6 +260,7 @@ export async function readFile({
     return {
       success: true,
       filePath: readablePath,
+      resolvedBy,
       content,
       size: stats.size,
       lastModified: stats.mtime,
