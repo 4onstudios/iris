@@ -1,4 +1,5 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
 import { eventBus, Events } from "../library/eventBus";
@@ -9,8 +10,8 @@ import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
 import {
   AiAgent,
+  Gear,
   Terminal,
-  Settings,
   Search,
   Logout,
 } from "../components/icons";
@@ -30,6 +31,8 @@ type HeaderProps = {
 type QuickOpenFile = {
   name: string;
   path: string;
+  /** Workspace-relative path, e.g. src/styles/Header.css */
+  relativePath?: string;
 };
 
 type WorkspaceNode = {
@@ -62,39 +65,89 @@ const Header = ({
   );
   const quickOpenRef = React.useRef<HTMLDivElement | null>(null);
   const quickOpenInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dropdownRef = React.useRef<HTMLDivElement | null>(null);
   const dragStartTimerRef = React.useRef<number | null>(null);
+  const [dropdownRect, setDropdownRect] = React.useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+
+  const updateDropdownRect = React.useCallback(() => {
+    if (quickOpenRef.current) {
+      const r = quickOpenRef.current.getBoundingClientRect();
+      setDropdownRect({ top: r.bottom + 8, left: r.left, width: r.width });
+    }
+  }, []);
 
   const refreshWorkspaceFiles = React.useCallback(() => {
-    const root = (window.workspaceStructure ||
-      window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
+    // In Tauri desktop mode use the native command so we get ALL files,
+    // not just the 2-level-deep in-memory tree snapshot.
+    if (isTauri()) {
+      const workspaceRoot =
+        (typeof window.workspaceRoot === "string" && window.workspaceRoot) ||
+        (window.workspaceStructure as WorkspaceNode | undefined)?.path ||
+        (window.tauriWorkspaceStructure as WorkspaceNode | undefined)?.path;
 
-    if (!root) {
-      setWorkspaceFiles([]);
-      return;
+      if (workspaceRoot) {
+        tauriImport("@tauri-apps/api")
+          .then(({ invoke }) => {
+            type ListResult = { files: Array<{ name: string; path: string; relativePath: string }> };
+            const typedInvoke = invoke as (cmd: string, args?: unknown) => Promise<ListResult>;
+            return typedInvoke("list_workspace_files", { cwd: workspaceRoot });
+          })
+          .then((res) => {
+            setWorkspaceFiles(
+              res.files.map((f) => ({
+                name: f.name,
+                path: f.path,
+                relativePath: f.relativePath,
+              })),
+            );
+          })
+          .catch(() => {
+            // Fall back to tree walker if the command is unavailable.
+            walkTree();
+          });
+        return;
+      }
     }
 
-    const files: QuickOpenFile[] = [];
+    walkTree();
 
-    const walk = (node: WorkspaceNode | undefined) => {
-      if (!node) return;
-      if (node.type === "file" && node.path) {
-        files.push({
-          name:
-            node.name ||
-            String(node.path).split(/[\\/]/).pop() ||
-            String(node.path),
-          path: node.path,
-        });
+    function walkTree() {
+      const root = (window.workspaceStructure ||
+        window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
+
+      if (!root) {
+        setWorkspaceFiles([]);
         return;
       }
 
-      if (Array.isArray(node.children)) {
-        node.children.forEach(walk);
-      }
-    };
+      const files: QuickOpenFile[] = [];
 
-    walk(root);
-    setWorkspaceFiles(files);
+      const walk = (node: WorkspaceNode | undefined) => {
+        if (!node) return;
+        if (node.type === "file" && node.path) {
+          files.push({
+            name:
+              node.name ||
+              String(node.path).split(/[\\/]/).pop() ||
+              String(node.path),
+            path: node.path,
+            relativePath: undefined,
+          });
+          return;
+        }
+
+        if (Array.isArray(node.children)) {
+          node.children.forEach(walk);
+        }
+      };
+
+      walk(root);
+      setWorkspaceFiles(files);
+    }
   }, []);
 
   React.useEffect(() => {
@@ -106,7 +159,9 @@ const Header = ({
 
     const handleOutsideClick = (event: MouseEvent) => {
       const target = event.target as Node | null;
-      if (target && !quickOpenRef.current?.contains(target)) {
+      const inSearch = target && quickOpenRef.current?.contains(target);
+      const inDropdown = target && dropdownRef.current?.contains(target);
+      if (!inSearch && !inDropdown) {
         setIsQuickOpenVisible(false);
       }
     };
@@ -117,11 +172,13 @@ const Header = ({
     const unsubscribeQuickOpenFocus = eventBus.subscribe(
       Events.FOCUS_FILE_QUICK_OPEN,
       () => {
+        updateDropdownRect();
         setIsQuickOpenVisible(true);
         refreshWorkspaceFiles();
         requestAnimationFrame(() => {
           quickOpenInputRef.current?.focus();
           quickOpenInputRef.current?.select();
+          updateDropdownRect(); // re-measure after focus shifts layout
         });
       },
     );
@@ -217,6 +274,22 @@ const Header = ({
     });
   };
 
+  /** Wrap matched segments in <mark> for highlight display */
+  const highlightMatch = (text: string, query: string): React.ReactNode => {
+    if (!query) return text;
+    const lower = text.toLowerCase();
+    const q = query.toLowerCase();
+    const idx = lower.indexOf(q);
+    if (idx === -1) return text;
+    return (
+      <>
+        {text.slice(0, idx)}
+        <mark className="header-result-highlight">{text.slice(idx, idx + q.length)}</mark>
+        {text.slice(idx + q.length)}
+      </>
+    );
+  };
+
   const openQuickFile = (filePath: string) => {
     if (!filePath) return;
 
@@ -226,6 +299,7 @@ const Header = ({
   };
 
   const handleQuickOpenFocus = () => {
+    updateDropdownRect();
     refreshWorkspaceFiles();
     setIsQuickOpenVisible(true);
     setHighlightedResultIndex(0);
@@ -379,6 +453,11 @@ const Header = ({
 
       <div className="header-center">
         {isDesktopShell && (
+          <div className="header-window-title" title={workspacePlaceholder}>
+            {workspacePlaceholder}
+          </div>
+        )}
+        {isDesktopShell && (
           <div className="header-desktop-nav" aria-label="Navigation history">
             <button
               className="header-nav-btn"
@@ -410,6 +489,7 @@ const Header = ({
             value={headerSearchQuery}
             onChange={(e) => {
               setHeaderSearchQuery(e.target.value);
+              updateDropdownRect();
               setIsQuickOpenVisible(true);
               setHighlightedResultIndex(0);
             }}
@@ -420,8 +500,19 @@ const Header = ({
             aria-label="Quick open file"
           />
 
-          {isQuickOpenVisible && (
-            <div className="header-search-results" role="listbox">
+          {isQuickOpenVisible && dropdownRect && createPortal(
+            <div
+              ref={dropdownRef}
+              className="header-search-results"
+              role="listbox"
+              style={{
+                position: "fixed",
+                top: dropdownRect.top,
+                left: dropdownRect.left,
+                width: dropdownRect.width,
+                zIndex: 9999,
+              }}
+            >
               {filteredFiles.length === 0 ? (
                 <div className="header-search-empty">No matching files</div>
               ) : (
@@ -439,58 +530,79 @@ const Header = ({
                     role="option"
                     aria-selected={index === highlightedResultIndex}
                   >
-                    <span className="header-search-result-name">{file.name}</span>
-                    <span className="header-search-result-path">{file.path}</span>
+                    <span className="header-search-result-name">
+                      {highlightMatch(file.name, headerSearchQuery.trim())}
+                    </span>
+                    <span className="header-search-result-path">
+                      {file.relativePath
+                        ? (() => {
+                            const parts = file.relativePath.replace(/\\/g, "/").split("/");
+                            return parts.length > 1
+                              ? parts.slice(0, -1).join("/")
+                              : file.relativePath;
+                          })()
+                        : file.path
+                            .replace(/\\/g, "/")
+                            .split("/")
+                            .slice(0, -1)
+                            .slice(-3)
+                            .join("/")}
+                    </span>
                   </button>
                 ))
               )}
-            </div>
+            </div>,
+            document.body,
           )}
         </div>
       </div>
 
       <div className="buttons">
-        <div className="linkButtons">
+        <div className="desktop-toolbar-left">
           {!isDesktopShell && <ThemeToggle />}
-          {onToggleSettings && (
+          {isDesktopShell && onToggleSettings && (
             <button
               className="settings-toggle-btn"
               onClick={onToggleSettings}
               title="Settings (⌘, / Ctrl+,)"
+              aria-label="Settings"
             >
-              <Settings width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Gear width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
-          {onToggleTerminal && (
+          {isDesktopShell && onToggleTerminal && (
             <button
               className="terminal-toggle-btn"
               onClick={onToggleTerminal}
               title="Toggle Terminal (⌘` / Ctrl+`)"
+              aria-label="Toggle Terminal"
             >
               <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
-          {onUpdateApp && (
+        </div>
+        <div className="desktop-toolbar-right">
+          {isDesktopShell && onUpdateApp && (
             <button
               className="update-app-btn"
               onClick={onUpdateApp}
               title="Open latest AIRIS release"
+              aria-label="Open latest AIRIS release"
             >
               Update
             </button>
           )}
-        </div>
-        {onToggleChatBot && (
-          <div
-            className="code-agent-btn"
-            onClick={onToggleChatBot}
-            title="Toggle AI Assistant (⌘J / Ctrl+J)"
-          >
-            <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
-          </div>
-        )}
-        <div className="ctaButtons">
-          {isAuthenticated ? (
+          {isDesktopShell && onToggleChatBot && (
+            <button
+              className="code-agent-btn"
+              onClick={onToggleChatBot}
+              title="Toggle AI Assistant (⌘J / Ctrl+J)"
+              aria-label="Toggle AI Assistant"
+            >
+              <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
+            </button>
+          )}
+          {isDesktopShell && isAuthenticated && (
             <button
               className="logout-icon-btn"
               onClick={onLogout}
@@ -499,9 +611,19 @@ const Header = ({
             >
               <Logout width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
-          ) : (
-            <>
-              {!isDesktopShell && (
+          )}
+          {!isDesktopShell && (
+            <div className="ctaButtons">
+              {isAuthenticated ? (
+                <button
+                  className="logout-icon-btn"
+                  onClick={onLogout}
+                  title="Logout"
+                  aria-label="Logout"
+                >
+                  <Logout width={ICON_SIZE.section} height={ICON_SIZE.section} />
+                </button>
+              ) : (
                 <>
                   <Button id="signUpButton" isPrimary onClick={onLogin}>
                     Sign up
@@ -511,7 +633,7 @@ const Header = ({
                   </Button>
                 </>
               )}
-            </>
+            </div>
           )}
         </div>
       </div>
