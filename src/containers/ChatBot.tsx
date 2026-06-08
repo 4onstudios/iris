@@ -547,6 +547,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const [composerValue, setComposerValue] = useState("");
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
+  const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
@@ -2600,6 +2602,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
+      const normalizedMessage =
+        typeof message === "string" ? message.trimEnd() : "";
+      if (!normalizedMessage.trim()) {
+        console.groupEnd();
+        return;
+      }
+
+      // Match VS Code chat flow: while a request is running, accept additional
+      // prompts and queue them instead of blocking the composer.
+      if (isGenerating && !isRegeneration) {
+        setQueuedPrompts((prev) => [...prev, normalizedMessage]);
+        console.log("📬 Prompt queued while generating");
+        console.groupEnd();
+        return;
+      }
+
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
@@ -2635,7 +2653,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]
         : [
             ...messages,
-            { message, isUserSubmitted: true, isComplete: false },
+            { message: normalizedMessage, isUserSubmitted: true, isComplete: false },
             {
               message: "",
               isUserSubmitted: false,
@@ -3005,7 +3023,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // ✅ Call the conversation handler
         const result = await handleAIConversationWithTools(
-          message,
+          normalizedMessage,
           selectedModel,
           filesWithContent,
           workspaceRootPath,
@@ -3119,12 +3137,34 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [
       messages,
       auth,
+      isGenerating,
       workspaceRoot,
       filesInContext,
       selectedModel,
       handleAIConversationWithTools,
     ],
   );
+
+  useEffect(() => {
+    if (isGenerating || queuedPrompts.length === 0) {
+      return;
+    }
+
+    const [nextPrompt, ...remaining] = queuedPrompts;
+    setQueuedPrompts(remaining);
+    void onSendMessage(nextPrompt, false);
+  }, [isGenerating, onSendMessage, queuedPrompts]);
+
+  useEffect(() => {
+    if (queuedPrompts.length === 0) {
+      setActiveQueuedPromptIndex(0);
+      return;
+    }
+
+    setActiveQueuedPromptIndex((prev) =>
+      Math.min(prev, Math.max(0, queuedPrompts.length - 1)),
+    );
+  }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
     if (abortControllerRef.current) {
@@ -3771,6 +3811,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setComposerValue(`/${commandName} `);
   }, []);
 
+  const handleQueuedPromptSelect = useCallback((index: number) => {
+    const selectedPrompt = queuedPrompts[index];
+    if (!selectedPrompt) {
+      return;
+    }
+
+    setComposerValue(selectedPrompt);
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, [queuedPrompts]);
+
+  const handleQueuedPromptRemove = useCallback((index: number) => {
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, []);
+
   useEffect(() => {
     if (!showSlashSuggestions) {
       setActiveSlashSuggestionIndex(0);
@@ -3784,6 +3838,40 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleComposerKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey) {
+        if (event.key === "Backspace" || event.key === "Delete") {
+          if (queuedPrompts.length > 0) {
+            event.preventDefault();
+            setQueuedPrompts([]);
+            return true;
+          }
+        }
+      }
+
+      if (event.altKey && queuedPrompts.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setActiveQueuedPromptIndex((prev) =>
+            prev + 1 >= queuedPrompts.length ? 0 : prev + 1,
+          );
+          return true;
+        }
+
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setActiveQueuedPromptIndex((prev) =>
+            prev - 1 < 0 ? queuedPrompts.length - 1 : prev - 1,
+          );
+          return true;
+        }
+
+        if (event.key === "Enter") {
+          event.preventDefault();
+          handleQueuedPromptSelect(activeQueuedPromptIndex);
+          return true;
+        }
+      }
+
       if (!showSlashSuggestions) {
         return false;
       }
@@ -3817,7 +3905,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     },
     [
       activeSlashSuggestionIndex,
+      activeQueuedPromptIndex,
       handleSlashSuggestionSelect,
+      handleQueuedPromptSelect,
+      queuedPrompts,
       showSlashSuggestions,
       slashSuggestions,
     ],
@@ -4166,11 +4257,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onKeyDown={handleComposerKeyDown}
           placeholder={
             isGenerating
-              ? "Generating response..."
+              ? "Add follow-up while generating"
               : "Describe what to build next"
           }
           submitLabel={<Send className="svg-color-stroke-primary" />}
-          disabled={isGenerating}
+          disabled={false}
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
@@ -4217,6 +4308,62 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       </span>
                     </button>
                   ))}
+                </div>
+              ) : null}
+
+              {queuedPrompts.length > 0 ? (
+                <div
+                  className="chatbot-queued-prompts-preview"
+                  role="listbox"
+                  aria-label="Queued prompts"
+                >
+                  <div className="chatbot-queued-prompts-preview-header">
+                    <span className="chatbot-queued-prompts-preview-title">
+                      Queued Prompts
+                    </span>
+                    <span className="chatbot-queued-prompts-shortcuts">
+                      Alt+↑/↓ move · Alt+Enter load · Cmd/Ctrl+Shift+⌫ clear
+                    </span>
+                  </div>
+                  <div className="chatbot-queued-prompts-list">
+                    {queuedPrompts.slice(0, 5).map((prompt, index) => {
+                      const isActive = index === activeQueuedPromptIndex;
+                      return (
+                        <div
+                          key={`${prompt}-${index}`}
+                          className={`chatbot-queued-prompts-item ${
+                            isActive ? "active" : ""
+                          }`.trim()}
+                        >
+                          <button
+                            className="chatbot-queued-prompts-item-button"
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            title={prompt}
+                            onMouseEnter={() => setActiveQueuedPromptIndex(index)}
+                            onClick={() => handleQueuedPromptSelect(index)}
+                          >
+                            {prompt}
+                          </button>
+                          <button
+                            className="chatbot-queued-prompts-item-remove"
+                            type="button"
+                            title="Remove queued prompt"
+                            aria-label="Remove queued prompt"
+                            onClick={() => handleQueuedPromptRemove(index)}
+                          >
+                            <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {queuedPrompts.length > 5 ? (
+                      <div className="chatbot-queued-prompts-more">
+                        +{queuedPrompts.length - 5} more queued
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
 
@@ -4541,17 +4688,62 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 />
               </div>
               <div className="chatbot-composer-toolbar-right">
+                {(() => {
+                  const canQueuePrompt = isGenerating && hasValue && !disabled;
+                  const sendAction = canQueuePrompt
+                    ? submit
+                    : isGenerating
+                      ? onStopGeneration
+                      : submit;
+                  const sendTitle = canQueuePrompt
+                    ? "Queue follow-up prompt"
+                    : isGenerating
+                      ? "Stop generating"
+                      : "Send message";
+                  const sendLabel = canQueuePrompt
+                    ? "Queue follow-up prompt"
+                    : isGenerating
+                      ? "Stop generating"
+                      : "Send message";
+
+                  return (
+                    <>
+                {queuedPrompts.length > 0 ? (
+                  <div className="chatbot-queued-prompts-indicator" title={`${queuedPrompts.length} queued prompt${queuedPrompts.length === 1 ? "" : "s"}`}>
+                    <span className="chatbot-queued-prompts-count">
+                      Queued {queuedPrompts.length}
+                    </span>
+                    <button
+                      className="chatbot-queued-prompts-clear"
+                      type="button"
+                      onClick={() => setQueuedPrompts([])}
+                      title="Clear queued prompts"
+                      aria-label="Clear queued prompts"
+                    >
+                      <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  </div>
+                ) : null}
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
-                  onClick={isGenerating ? onStopGeneration : submit}
+                  onClick={sendAction}
                   type="button"
                   disabled={!isGenerating && (!hasValue || disabled)}
-                  title={isGenerating ? "Stop generating" : "Send message"}
-                  aria-label={isGenerating ? "Stop generating" : "Send message"}
+                  title={sendTitle}
+                  aria-label={sendLabel}
                   aria-pressed={isGenerating}
                 >
-                  {isGenerating ? <Close width={ICON_SIZE.control} height={ICON_SIZE.control} /> : <Send />}
+                  {canQueuePrompt ? (
+                    <Send />
+                  ) : isGenerating ? (
+                    <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
+                  ) : (
+                    <Send />
+                  )}
                 </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}

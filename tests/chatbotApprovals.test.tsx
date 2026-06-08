@@ -62,6 +62,11 @@ jest.mock("../src/components/ModelSelector", () => ({
   getModelContextWindow: () => "400K",
 }));
 
+jest.mock("../src/components/Settings", () => ({
+  __esModule: true,
+  syncApiKeysToBackend: jest.fn(async () => ({ success: true })),
+}));
+
 jest.mock("../src/components/icons", () => ({
   __esModule: true,
   Send: () => null,
@@ -371,22 +376,32 @@ describe("ChatBot approval modes", () => {
       bypassOption.click();
     });
 
-    fetchMock.mockResolvedValueOnce(
-      makeJsonResponse({
-        success: true,
-        requiresConfirmation: true,
-        pendingConfirmations: [
-          {
-            confirmationId: "conf-bypass-tauri-1",
-            command: "echo tauri bypass",
-            action: "run",
-            target: "terminal",
-            toolName: "runTerminalCommand",
-            toolArgs: { command: "echo tauri bypass" },
-          },
-        ],
-      }),
-    );
+    fetchMock.mockImplementation(async (url: string) => {
+      const requestUrl = String(url);
+
+      if (requestUrl.includes("/api/agent/chat")) {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-bypass-tauri-1",
+              command: "echo tauri bypass",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "echo tauri bypass" },
+            },
+          ],
+        });
+      }
+
+      if (requestUrl.includes("/api/agent/keys")) {
+        return makeJsonResponse({ success: true, keys: {} });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
 
