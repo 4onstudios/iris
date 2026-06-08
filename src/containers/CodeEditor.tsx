@@ -24,7 +24,6 @@ import { ICON_SIZE } from "../library/iconSizes";
 import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-import { isTauri } from "../library/tauri";
 
 type LanguageOption = {
   label: string;
@@ -667,6 +666,14 @@ const defineMonacoThemes = (monaco: Monaco) => {
         "editorHoverWidget.foreground": theme.text.primary,
         "editorHoverWidget.border": theme.border,
         "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
+        "menu.background": theme.bg.secondary,
+        "menu.foreground": theme.text.primary,
+        "menu.selectionBackground": theme.bg.hover ?? theme.bg.tertiary,
+        "menu.selectionForeground": theme.text.primary,
+        "menu.separatorBackground": theme.border,
+        "editorWidget.background": theme.bg.secondary,
+        "editorWidget.foreground": theme.text.primary,
+        "editorWidget.border": theme.border,
       },
     };
 

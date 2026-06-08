@@ -673,39 +673,51 @@ body > .context-view {
   border-radius: 3px !important;
 }
 
-.monaco-editor .context-view .monaco-menu,
-.monaco-editor .context-view .suggest-widget,
-.monaco-editor .context-view .parameter-hints-widget,
-.monaco-editor .context-view .action-widget,
-body > .context-view .monaco-menu,
-body > .context-view .suggest-widget,
-body > .context-view .parameter-hints-widget,
-body > .context-view .action-widget {
-  background: var(--color-bg-secondary) !important;
-  background-color: var(--color-bg-secondary) !important;
-  border: 1px solid var(--color-border) !important;
-  box-shadow: 0 14px 32px var(--color-shadow), 0 0 0 1px color-mix(in srgb, var(--color-border-light) 72%, transparent) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
+/* ── Monaco context / suggest / action menus ───────────────────────────────
+   Monaco paints the menu background via its theme token `menu.background`
+   (registered in defineTheme in CodeEditor.tsx). The CSS below rounds the
+   corners, adds the shadow, and keeps the full-viewport .context-view
+   wrapper transparent so it doesn't block the page.
+   ─────────────────────────────────────────────────────────────────────────── */
 
-.monaco-editor .context-view .monaco-list,
-.monaco-editor .context-view .monaco-list-rows,
-.monaco-editor .context-view .monaco-list-row,
-.monaco-editor .context-view .action-widget .title,
-body > .context-view .monaco-list,
-body > .context-view .monaco-list-rows,
-body > .context-view .monaco-list-row,
-body > .context-view .action-widget .title {
+/* Full-viewport overlay wrapper — must stay transparent */
+.context-view {
   background: transparent !important;
+  background-color: transparent !important;
 }
 
-.monaco-editor .context-view .monaco-list-row.focused,
-.monaco-editor .context-view .monaco-list-row.selected,
-.monaco-editor .context-view .monaco-list-row:hover,
-body > .context-view .monaco-list-row.focused,
-body > .context-view .monaco-list-row.selected,
-body > .context-view .monaco-list-row:hover {
+/* Ensure Monaco menu tokens always resolve, even if overlay mounts outside editor root */
+.monaco-editor,
+.context-view,
+.monaco-menu-container,
+body {
+  --vscode-menu-background: var(--color-bg-secondary);
+  --vscode-menu-foreground: var(--color-text-primary);
+  --vscode-menu-selectionBackground: var(--color-bg-hover);
+  --vscode-menu-selectionForeground: var(--color-text-primary);
+  --vscode-menu-separatorBackground: var(--color-border);
+}
+
+/* Actual visible panels — shape & shadow only; color comes from Monaco theme */
+.monaco-menu,
+.context-view .suggest-widget,
+.context-view .parameter-hints-widget,
+.context-view .action-widget {
+  background: var(--vscode-menu-background, var(--color-bg-secondary)) !important;
+  background-color: var(--vscode-menu-background, var(--color-bg-secondary)) !important;
+  color: var(--vscode-menu-foreground, var(--color-text-primary)) !important;
+  border: 1px solid var(--color-border) !important;
+  border-radius: 12px !important;
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.14) !important;
+  overflow: hidden !important;
+}
+
+/* Row hover / focus */
+.context-view .monaco-list-row.focused,
+.context-view .monaco-list-row.selected,
+.context-view .monaco-list-row:hover {
   background: var(--color-bg-hover) !important;
 }
 
