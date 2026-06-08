@@ -927,9 +927,9 @@
     justify-content: space-between;
     gap: 8px;
     min-height: 22px;
-    font-size: 10.5px;
-    line-height: 1;
-    color: var(--color-text-tertiary);
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--color-text-secondary);
     width: calc(100% + 24px);
     margin-left: -12px;
     margin-right: -12px;
@@ -1052,7 +1052,7 @@
 }
 
 .chatbot-context-spinner.idle {
-    opacity: 0.5;
+    opacity: 0.7;
 }
 
 .chatbot-context-window-label,

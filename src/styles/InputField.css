@@ -21,6 +21,7 @@
 
 #inputFieldArea:focus-within {
     border-color: var(--color-primary);
+    box-shadow: 0 0 0 2px var(--color-primary-alpha);
 }
 
 #inputFieldValue {
@@ -41,8 +42,8 @@
 }
 
 #inputFieldValue::placeholder {
-    color: var(--color-text-primary);
-    opacity: 0.72;
+    color: var(--color-text-secondary);
+    opacity: 0.92;
 }
 
 #sendInputButton {

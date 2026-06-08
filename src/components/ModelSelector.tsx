@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import Star from "./icons/Star";
 import "../styles/ModelSelector.css";
 
@@ -42,6 +42,39 @@ const resolveModelId = (modelId: string): string =>
   LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
 
 const AVAILABLE_MODELS: ModelOption[] = [
+  // OpenRouter (unified gateway — any model slug works with an `openrouter/` prefix)
+  {
+    id: "openrouter/openai/gpt-latest",
+    name: "GPT (latest via OpenRouter)",
+    description: "Newest OpenAI flagship routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "400K",
+  },
+  {
+    id: "openrouter/anthropic/claude-sonnet-latest",
+    name: "Claude Sonnet (via OpenRouter)",
+    description: "Latest Anthropic Sonnet routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/google/gemini-2.5-pro",
+    name: "Gemini 2.5 Pro (via OpenRouter)",
+    description: "Google Gemini 2.5 Pro routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/deepseek/deepseek-chat",
+    name: "DeepSeek Chat (via OpenRouter)",
+    description: "Cost-effective DeepSeek model routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 2,
+    contextWindow: "164K",
+  },
   // Other Models (non-Anthropic)
   {
     id: "gemini-2.5-pro",
@@ -195,13 +228,52 @@ const ModelSelector = ({
   className = "",
 }: ModelSelectorProps) => {
   const [isOpen, setIsOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const dropdownScrollRef = useRef<HTMLDivElement | null>(null);
+  const optionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const shouldAutoScrollRef = useRef(false);
+  const selectorIdRef = useRef(
+    `model-selector-${Math.random().toString(36).slice(2, 10)}`,
+  );
+  const dropdownId = `${selectorIdRef.current}-dropdown`;
+  const searchHintId = `${selectorIdRef.current}-search-hint`;
+  const searchStatusId = `${selectorIdRef.current}-search-status`;
 
   const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
     AVAILABLE_MODELS.find((m) => m.id === resolvedSelectedModel) || AVAILABLE_MODELS[0];
-  const anthropicModels = AVAILABLE_MODELS.filter((m) => m.provider === "Anthropic");
-  const otherModels = AVAILABLE_MODELS.filter((m) => m.provider !== "Anthropic");
+
+  const filteredModels = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return AVAILABLE_MODELS;
+    return AVAILABLE_MODELS.filter((m) =>
+      [m.name, m.description, m.provider, m.id]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+    );
+  }, [searchQuery]);
+
+  const anthropicModels = filteredModels.filter((m) => m.provider === "Anthropic");
+  const otherModels = filteredModels.filter((m) => m.provider !== "Anthropic");
+  const orderedModels = useMemo(
+    () => [...otherModels, ...anthropicModels],
+    [otherModels, anthropicModels],
+  );
+  const activeModelId =
+    activeIndex >= 0 && activeIndex < orderedModels.length
+      ? orderedModels[activeIndex]?.id
+      : undefined;
+  const searchStatusMessage =
+    orderedModels.length === 0
+      ? searchQuery
+        ? `No models match ${searchQuery}.`
+        : "No models available."
+      : `${orderedModels.length} model${orderedModels.length === 1 ? "" : "s"} available. Use up and down arrow keys to move through results, then press Enter to select.`;
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -219,9 +291,142 @@ const ModelSelector = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Reset the search and focus the input each time the dropdown opens.
+  useEffect(() => {
+    if (isOpen) {
+      setSearchQuery("");
+      shouldAutoScrollRef.current = false;
+      setActiveIndex(0);
+      const id = window.setTimeout(() => {
+        searchInputRef.current?.focus();
+        if (dropdownScrollRef.current) {
+          dropdownScrollRef.current.scrollTop = 0;
+        }
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setActiveIndex(-1);
+      return;
+    }
+
+    if (orderedModels.length === 0) {
+      setActiveIndex(-1);
+      return;
+    }
+
+    setActiveIndex((current) => {
+      if (current >= 0 && current < orderedModels.length) {
+        return current;
+      }
+
+      return 0;
+    });
+  }, [isOpen, orderedModels]);
+
+  useEffect(() => {
+    if (!isOpen || !activeModelId) return;
+    if (!shouldAutoScrollRef.current) return;
+
+    shouldAutoScrollRef.current = false;
+    optionRefs.current[activeModelId]?.scrollIntoView({ block: "nearest" });
+  }, [activeModelId, isOpen]);
+
+  const closeDropdown = (restoreFocus = false) => {
+    setIsOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => triggerButtonRef.current?.focus(), 0);
+    }
+  };
+
   const handleModelSelect = (modelId: string) => {
     onModelChange(modelId);
-    setIsOpen(false);
+    closeDropdown(true);
+  };
+
+  const moveActiveIndex = (direction: 1 | -1) => {
+    if (orderedModels.length === 0) return;
+
+    shouldAutoScrollRef.current = true;
+    setActiveIndex((current) => {
+      if (current < 0) {
+        return direction > 0 ? 0 : orderedModels.length - 1;
+      }
+
+      return (current + direction + orderedModels.length) % orderedModels.length;
+    });
+  };
+
+  const renderModelOption = (model: ModelOption) => {
+    const isSelected = model.id === resolvedSelectedModel;
+    const isActive = model.id === activeModelId;
+    const optionId = `model-selector-option-${model.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+    const descriptionId = `${optionId}-description`;
+    const metaId = `${optionId}-meta`;
+    const tierLabel = model.tier >= 3 ? "high capability" : model.tier === 2 ? "balanced" : "fast";
+
+    return (
+      <button
+        type="button"
+        key={model.id}
+        ref={(node) => {
+          optionRefs.current[model.id] = node;
+        }}
+        id={optionId}
+        className={`model-selector-option ${isSelected ? "selected" : ""} ${
+          isActive ? "active" : ""
+        }`.trim()}
+        onMouseEnter={() => {
+          shouldAutoScrollRef.current = false;
+          setActiveIndex(orderedModels.findIndex((entry) => entry.id === model.id));
+        }}
+        onClick={() => handleModelSelect(model.id)}
+        tabIndex={-1}
+        aria-describedby={`${descriptionId} ${metaId}`}
+        aria-label={`${model.name}, ${model.provider}, ${tierLabel}, ${model.contextWindow} context${isSelected ? ", selected" : ""}`}
+      >
+        <div className="model-option-header">
+          <div className="model-option-name-with-stars">
+            <span className="model-option-name">{model.name}</span>
+            {model.tier && (
+              <div className="model-option-stars" aria-hidden="true">
+                {[...Array(model.tier)].map((_, i) => (
+                  <Star key={i} size={12} filled={true} />
+                ))}
+              </div>
+            )}
+          </div>
+          {isSelected && (
+            <svg
+              className="model-option-check"
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              focusable="false"
+            >
+              <path
+                d="M13.5 4L6 11.5L2.5 8"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+        </div>
+        <span className="model-option-description" id={descriptionId}>{model.description}</span>
+        <div className="model-option-meta-row" id={metaId}>
+          <span className="model-option-provider">{model.provider}</span>
+          <span className="model-option-context-window">{model.contextWindow}</span>
+        </div>
+      </button>
+    );
   };
 
   return (
@@ -232,9 +437,14 @@ const ModelSelector = ({
       ref={dropdownRef}
     >
       <button
+        type="button"
+        ref={triggerButtonRef}
         className={`model-selector-button ${compact ? "compact" : ""}`.trim()}
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        aria-controls={isOpen ? dropdownId : undefined}
+        aria-label={`Select AI model. Current model: ${currentModel.name}`}
       >
         <div
           className={`model-selector-current ${
@@ -255,6 +465,8 @@ const ModelSelector = ({
             viewBox="0 0 16 16"
             fill="none"
             xmlns="http://www.w3.org/2000/svg"
+            aria-hidden="true"
+            focusable="false"
           >
             <path
               d="M4 6L8 10L12 6"
@@ -268,104 +480,119 @@ const ModelSelector = ({
       </button>
 
       {isOpen && (
-        <div className="model-selector-dropdown">
-          <div className="model-option-provider">Other Models</div>
-          {otherModels.map((model) => (
-            <button
-              key={model.id}
-              className={`model-selector-option ${
-                model.id === resolvedSelectedModel ? "selected" : ""
-              }`}
-              onClick={() => handleModelSelect(model.id)}
+        <div
+          className="model-selector-dropdown"
+          id={dropdownId}
+          role="dialog"
+          aria-label="Model selection"
+          aria-modal="false"
+        >
+          <div className="model-selector-search">
+            <svg
+              className="model-selector-search-icon"
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
+              aria-hidden="true"
+              focusable="false"
             >
-              <div className="model-option-header">
-                <div className="model-option-name-with-stars">
-                  <span className="model-option-name">{model.name}</span>
-                  {model.tier && (
-                    <div className="model-option-stars">
-                      {[...Array(model.tier)].map((_, i) => (
-                        <Star key={i} size={12} filled={true} />
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {model.id === resolvedSelectedModel && (
-                  <svg
-                    className="model-option-check"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path
-                      d="M13.5 4L6 11.5L2.5 8"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                )}
-              </div>
-              <span className="model-option-description">
-                {model.description}
-              </span>
-              <div className="model-option-meta-row">
-                <span className="model-option-provider">{model.provider}</span>
-                <span className="model-option-context-window">{model.contextWindow}</span>
-              </div>
-            </button>
-          ))}
+              <path
+                d="M7 12A5 5 0 107 2a5 5 0 000 10zM13.5 13.5L10.5 10.5"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="model-selector-search-input"
+              placeholder="Search models..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  moveActiveIndex(1);
+                  return;
+                }
 
-          <div className="model-option-provider">Anthropic Models</div>
-          {anthropicModels.map((model) => (
-            <button
-              key={model.id}
-              className={`model-selector-option ${
-                model.id === resolvedSelectedModel ? "selected" : ""
-              }`}
-              onClick={() => handleModelSelect(model.id)}
-            >
-              <div className="model-option-header">
-                <div className="model-option-name-with-stars">
-                  <span className="model-option-name">{model.name}</span>
-                  {model.tier && (
-                    <div className="model-option-stars">
-                      {[...Array(model.tier)].map((_, i) => (
-                        <Star key={i} size={12} filled={true} />
-                      ))}
-                    </div>
-                  )}
-                </div>
-                {model.id === resolvedSelectedModel && (
-                  <svg
-                    className="model-option-check"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 16 16"
-                    fill="none"
-                    xmlns="http://www.w3.org/2000/svg"
-                  >
-                    <path
-                      d="M13.5 4L6 11.5L2.5 8"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
-                )}
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  moveActiveIndex(-1);
+                  return;
+                }
+
+                if (e.key === "Home") {
+                  e.preventDefault();
+                  if (orderedModels.length > 0) {
+                    shouldAutoScrollRef.current = true;
+                    setActiveIndex(0);
+                  }
+                  return;
+                }
+
+                if (e.key === "End") {
+                  e.preventDefault();
+                  if (orderedModels.length > 0) {
+                    shouldAutoScrollRef.current = true;
+                    setActiveIndex(orderedModels.length - 1);
+                  }
+                  return;
+                }
+
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  if (activeModelId) {
+                    handleModelSelect(activeModelId);
+                  }
+                  return;
+                }
+
+                if (e.key === "Escape") {
+                  if (searchQuery) {
+                    setSearchQuery("");
+                  } else {
+                    closeDropdown(true);
+                  }
+                }
+              }}
+              aria-label="Search models"
+              aria-describedby={`${searchHintId} ${searchStatusId}`}
+            />
+          </div>
+
+          <p className="model-selector-sr-only" id={searchHintId}>
+            Filter the available models. Use the up and down arrow keys to move through results and press Enter to select the highlighted model.
+          </p>
+          <p className="model-selector-sr-only" id={searchStatusId} aria-live="polite">
+            {searchStatusMessage}
+          </p>
+
+          <div className="model-selector-dropdown-scroll" ref={dropdownScrollRef}>
+            {otherModels.length === 0 && anthropicModels.length === 0 && (
+              <div className="model-selector-empty" role="status" aria-live="polite">
+                No models match "{searchQuery}"
               </div>
-              <span className="model-option-description">
-                {model.description}
-              </span>
-              <div className="model-option-meta-row">
-                <span className="model-option-provider">{model.provider}</span>
-                <span className="model-option-context-window">{model.contextWindow}</span>
+            )}
+
+            {otherModels.length > 0 && (
+              <div className="model-option-provider" role="heading" aria-level={2}>
+                Other Models
               </div>
-            </button>
-          ))}
+            )}
+            {otherModels.map(renderModelOption)}
+
+            {anthropicModels.length > 0 && (
+              <div className="model-option-provider" role="heading" aria-level={2}>
+                Anthropic Models
+              </div>
+            )}
+            {anthropicModels.map(renderModelOption)}
+          </div>
         </div>
       )}
     </div>

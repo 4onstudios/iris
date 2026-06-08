@@ -344,6 +344,30 @@ const getModel = (modelId: string) => {
     apiKey: localApiKey,
   });
 
+  // OpenRouter unified gateway (OpenAI-compatible). Model IDs are explicitly
+  // namespaced with an `openrouter/` prefix to avoid colliding with the
+  // provider-routing heuristics below (e.g. an OpenRouter slug like
+  // `google/gemini-2.0-flash` would otherwise be routed to Google directly).
+  if (normalizedModelId.startsWith("openrouter/")) {
+    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+    if (!openrouterApiKey) {
+      console.warn(
+        "[agent] OPENROUTER_API_KEY is not set; OpenRouter requests will fail until a key is configured in Settings.",
+      );
+    }
+    const openrouter = createOpenAI({
+      baseURL: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
+      apiKey: openrouterApiKey,
+      // Optional attribution headers surface the app on OpenRouter leaderboards.
+      headers: {
+        "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://github.com/osimuka/iris",
+        "X-Title": process.env.OPENROUTER_SITE_NAME || "Iris",
+      },
+    });
+    const cleanId = normalizedModelId.slice("openrouter/".length);
+    return openrouter(cleanId);
+  }
+
   // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)
   if (isLocalModelId(normalizedModelId)) {
     const cleanId = normalizedModelId.startsWith("ollama/")
