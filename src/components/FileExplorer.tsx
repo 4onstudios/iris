@@ -1442,7 +1442,16 @@ const FileExplorer = () => {
           <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           <span className="folder-name">
             {node.name}
-            {isLoading && <span className="loading-indicator"> ⏳</span>}
+            {isLoading && (
+              <span className="loading-indicator" aria-hidden="true">
+                <svg viewBox="0 0 16 16" focusable="false">
+                  <path
+                    d="M4 2h8v2c0 1.5-.86 2.87-2.22 3.53L8.9 8l.88.47C11.14 9.13 12 10.5 12 12v2H4v-2c0-1.5.86-2.87 2.22-3.53L7.1 8l-.88-.47C4.86 6.87 4 5.5 4 4V2Zm1.5 1.5V4c0 .95.55 1.83 1.42 2.27L8 6.83l1.08-.56A2.56 2.56 0 0 0 10.5 4v-.5h-5Zm5 9V12c0-.95-.55-1.83-1.42-2.27L8 9.17l-1.08.56A2.56 2.56 0 0 0 5.5 12v.5h5Z"
+                    fill="currentColor"
+                  />
+                </svg>
+              </span>
+            )}
           </span>
           {folderStatus.isDirty ? (
             <span className="file-status-badge dirty" title="Contains unsaved changes">●</span>

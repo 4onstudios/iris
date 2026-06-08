@@ -668,6 +668,7 @@ const defineMonacoThemes = (monaco: Monaco) => {
         "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
         "menu.background": theme.bg.secondary,
         "menu.foreground": theme.text.primary,
+        "menu.border": theme.border,
         "menu.selectionBackground": theme.bg.hover ?? theme.bg.tertiary,
         "menu.selectionForeground": theme.text.primary,
         "menu.separatorBackground": theme.border,

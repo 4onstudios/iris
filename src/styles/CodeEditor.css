@@ -690,35 +690,14 @@ body > .context-view {
 .monaco-editor,
 .context-view,
 .monaco-menu-container,
+body > div.shadow-root-host,
 body {
   --vscode-menu-background: var(--color-bg-secondary);
   --vscode-menu-foreground: var(--color-text-primary);
+  --vscode-menu-border: var(--color-border);
   --vscode-menu-selectionBackground: var(--color-bg-hover);
   --vscode-menu-selectionForeground: var(--color-text-primary);
   --vscode-menu-separatorBackground: var(--color-border);
-}
-
-/* Actual visible panels — shape & shadow only; color comes from Monaco theme */
-.monaco-menu,
-.context-view .suggest-widget,
-.context-view .parameter-hints-widget,
-.context-view .action-widget {
-  background: var(--vscode-menu-background, var(--color-bg-secondary)) !important;
-  background-color: var(--vscode-menu-background, var(--color-bg-secondary)) !important;
-  color: var(--vscode-menu-foreground, var(--color-text-primary)) !important;
-  border: 1px solid var(--color-border) !important;
-  border-radius: 12px !important;
-  box-shadow:
-    0 8px 28px rgba(0, 0, 0, 0.28),
-    0 2px 6px rgba(0, 0, 0, 0.14) !important;
-  overflow: hidden !important;
-}
-
-/* Row hover / focus */
-.context-view .monaco-list-row.focused,
-.context-view .monaco-list-row.selected,
-.context-view .monaco-list-row:hover {
-  background: var(--color-bg-hover) !important;
 }
 
 /* CodeMirror 6 Theme Overrides */
