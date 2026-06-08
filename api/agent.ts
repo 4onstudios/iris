@@ -1430,12 +1430,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const finalText = await streamResult.text;
         const streamedToolCalls = await streamResult.toolCalls;
-        const mappedToolCalls: PendingToolCall[] = (streamedToolCalls || [])
-          .filter((call) => !!call?.toolName)
-          .map((call) => ({
-            name: call.toolName,
+        const mappedToolCalls: PendingToolCall[] = (streamedToolCalls || []).reduce<
+          PendingToolCall[]
+        >((calls, call) => {
+          const toolName = call?.toolName;
+          if (typeof toolName !== "string" || toolName.length === 0) {
+            return calls;
+          }
+
+          calls.push({
+            name: toolName,
             args: call.args || {},
-          }));
+          });
+
+          return calls;
+        }, []);
 
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
@@ -2361,6 +2370,8 @@ const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "OPENROUTER_BASE_URL",
   "OLLAMA_BASE_URL",
   "OLLAMA_API_KEY",
 ]);

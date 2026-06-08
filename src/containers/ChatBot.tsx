@@ -502,6 +502,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const shouldAutoScrollRef = useRef(true);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
+  const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const approvalMenuIdsRef = useRef({
+    buttonId: `approval-mode-button-${Math.random().toString(36).slice(2, 10)}`,
+    menuId: `approval-mode-menu-${Math.random().toString(36).slice(2, 10)}`,
+  });
+  const approvalModes = [
+    "Default Approvals",
+    "Bypass Approvals",
+    "Autopilot (Preview)",
+  ] as const;
+
+  const closeApprovalMenu = (restoreFocus = false) => {
+    setIsApprovalMenuOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => approvalMenuButtonRef.current?.focus(), 0);
+    }
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -550,13 +568,95 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         target instanceof Node &&
         !approvalMenuRef.current.contains(target)
       ) {
-        setIsApprovalMenuOpen(false);
+        closeApprovalMenu();
       }
     };
 
     document.addEventListener("mousedown", handleOutsideClick);
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
+
+  useEffect(() => {
+    if (!isApprovalMenuOpen) {
+      return undefined;
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeApprovalMenu(true);
+      }
+    };
+
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isApprovalMenuOpen]);
+
+  useEffect(() => {
+    if (!isApprovalMenuOpen) {
+      return;
+    }
+
+    const selectedOption = approvalOptionRefs.current[approvalMode];
+    if (selectedOption) {
+      window.setTimeout(() => selectedOption.focus(), 0);
+    }
+  }, [approvalMode, isApprovalMenuOpen]);
+
+  const handleApprovalModeChange = (
+    nextMode: (typeof approvalModes)[number],
+  ) => {
+    setApprovalMode(nextMode);
+    closeApprovalMenu(true);
+  };
+
+  const moveApprovalModeFocus = (direction: 1 | -1) => {
+    const currentIndex = approvalModes.indexOf(approvalMode);
+    const nextIndex =
+      currentIndex >= 0
+        ? (currentIndex + direction + approvalModes.length) % approvalModes.length
+        : 0;
+    const nextMode = approvalModes[nextIndex];
+    setApprovalMode(nextMode);
+    approvalOptionRefs.current[nextMode]?.focus();
+  };
+
+  const handleApprovalOptionKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    mode: (typeof approvalModes)[number],
+  ) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      moveApprovalModeFocus(1);
+      return;
+    }
+
+    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      moveApprovalModeFocus(-1);
+      return;
+    }
+
+    if (event.key === "Home") {
+      event.preventDefault();
+      setApprovalMode(approvalModes[0]);
+      approvalOptionRefs.current[approvalModes[0]]?.focus();
+      return;
+    }
+
+    if (event.key === "End") {
+      event.preventDefault();
+      const lastMode = approvalModes[approvalModes.length - 1];
+      setApprovalMode(lastMode);
+      approvalOptionRefs.current[lastMode]?.focus();
+      return;
+    }
+
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      handleApprovalModeChange(mode);
+    }
+  };
 
   const getClientSlashCommandsEnabled = useCallback((): boolean => {
     try {
@@ -878,10 +978,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     scrollRafRef.current = requestAnimationFrame(() => {
       const container = messagesScrollContainerRef.current;
       if (container && shouldAutoScrollRef.current) {
-        container.scrollTo({
-          top: container.scrollHeight,
-          behavior: "auto",
-        });
+        if (typeof container.scrollTo === "function") {
+          container.scrollTo({
+            top: container.scrollHeight,
+            behavior: "auto",
+          });
+        } else {
+          container.scrollTop = container.scrollHeight;
+        }
         setShowJumpToLatest(false);
       } else if (messagesEnd.current && shouldAutoScrollRef.current) {
         // Fallback for older layouts that still rely on the sentinel element.
@@ -3822,6 +3926,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           <span className="chatbot-header-channel">CHAT</span>
           <div className="chatbot-header-actions">
             <button
+              type="button"
               className="chatbot-new-session-button"
               onClick={() => {
                 void handleCreateChatSession();
@@ -3832,6 +3937,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
             <button
+              type="button"
               className="chatbot-delete-session-button"
               onClick={() => {
                 void handleDeleteChatSession();
@@ -3844,6 +3950,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             </button>
             {activeChatSessionId && (
               <button
+                type="button"
                 className="clear-chat-button"
                 onClick={() => {
                   void onClearChat();
@@ -3857,6 +3964,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
             {onHide && (
               <button
+                type="button"
                 className="chatbot-hide-button"
                 onClick={onHide}
                 title="Hide chat panel"
@@ -3869,6 +3977,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </div>
         <div className="chatbot-session-row">
           <button
+            type="button"
             className="chatbot-open-session-button"
             onClick={() => {
               const targetSessionId = selectedChatSessionId || activeChatSessionId;
@@ -4351,11 +4460,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             <span className="chatbot-context-meta-separator">|</span>
             <div className="chatbot-context-approvals" ref={approvalMenuRef}>
               <button
+                ref={approvalMenuButtonRef}
                 className="chatbot-context-approvals-button"
                 type="button"
                 aria-label="Approval mode"
-                aria-haspopup="menu"
+                id={approvalMenuIdsRef.current.buttonId}
+                aria-haspopup="dialog"
                 aria-expanded={isApprovalMenuOpen}
+                aria-controls={isApprovalMenuOpen ? approvalMenuIdsRef.current.menuId : undefined}
                 title={`Approval mode: ${approvalMode}`}
                 onClick={() => setIsApprovalMenuOpen((prev) => !prev)}
               >
@@ -4378,43 +4490,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </svg>
               </button>
               {isApprovalMenuOpen && (
-                <div className="chatbot-context-approvals-menu" role="menu" aria-label="Approval mode options">
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Default Approvals" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Default Approvals"}
-                    onClick={() => {
-                      setApprovalMode("Default Approvals");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Default Approvals
-                  </button>
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Bypass Approvals" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Bypass Approvals"}
-                    onClick={() => {
-                      setApprovalMode("Bypass Approvals");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Bypass Approvals
-                  </button>
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Autopilot (Preview)" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Autopilot (Preview)"}
-                    onClick={() => {
-                      setApprovalMode("Autopilot (Preview)");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Autopilot (Preview)
-                  </button>
+                <div
+                  className="chatbot-context-approvals-menu"
+                  id={approvalMenuIdsRef.current.menuId}
+                  role="radiogroup"
+                  aria-labelledby={approvalMenuIdsRef.current.buttonId}
+                >
+                  {approvalModes.map((mode) => (
+                    <button
+                      key={mode}
+                      ref={(node) => {
+                        approvalOptionRefs.current[mode] = node;
+                      }}
+                      className={`chatbot-context-approvals-option ${approvalMode === mode ? "selected" : ""}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={approvalMode === mode}
+                      tabIndex={approvalMode === mode ? 0 : -1}
+                      onClick={() => {
+                        handleApprovalModeChange(mode);
+                      }}
+                      onKeyDown={(event) => handleApprovalOptionKeyDown(event, mode)}
+                    >
+                      {mode}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>

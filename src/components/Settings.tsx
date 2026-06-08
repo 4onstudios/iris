@@ -110,6 +110,22 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
     secret: true,
   },
   {
+    id: "OPENROUTER_API_KEY",
+    label: "OpenRouter",
+    placeholder: "sk-or-...",
+    description:
+      "Unified key for OpenRouter models (any 'openrouter/...' model slug)",
+    secret: true,
+  },
+  {
+    id: "OPENROUTER_BASE_URL",
+    label: "OpenRouter Base URL",
+    placeholder: "https://openrouter.ai/api/v1",
+    description:
+      "Optional override for the OpenRouter API endpoint",
+    secret: false,
+  },
+  {
     id: "OLLAMA_BASE_URL",
     label: "Local Model Base URL",
     placeholder: "http://127.0.0.1:11434/v1",
