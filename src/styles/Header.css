@@ -29,6 +29,12 @@
   color: var(--color-titlebar-text);
 }
 
+#root > div > div.header.header-desktop {
+  border-bottom: 1px solid color-mix(in srgb, var(--color-titlebar-border) 90%, transparent);
+  background: linear-gradient(180deg, var(--color-titlebar-bg-start) 0%, var(--color-titlebar-bg-end) 100%);
+  color: var(--color-titlebar-text);
+}
+
 .header-desktop .logo {
   display: none;
 }
@@ -138,7 +144,7 @@
   height: 20px;
   border: none;
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-titlebar-search-placeholder);
   opacity: 0.92;
   border-radius: 5px;
   display: inline-flex;
@@ -161,7 +167,7 @@
 
 .header-desktop .header-nav-btn:disabled:hover {
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-titlebar-search-placeholder);
 }
 
 .header-desktop .buttons {
@@ -220,6 +226,16 @@
   background: color-mix(in srgb, var(--color-titlebar-chrome-bg) 88%, transparent);
 }
 
+.header-desktop .settings-toggle-btn:hover,
+.header-desktop .terminal-toggle-btn:hover,
+.header-desktop .logout-icon-btn:hover,
+.header-desktop .code-agent-btn:hover {
+  background: color-mix(in srgb, var(--color-titlebar-chrome-bg) 72%, var(--color-titlebar-chrome-hover) 28%);
+  border-color: color-mix(in srgb, var(--color-titlebar-chrome-border) 78%, transparent);
+  color: var(--color-titlebar-text);
+  transform: none;
+}
+
 .header-search:focus-within {
   border-color: var(--color-primary);
   box-shadow: 0 0 0 2px rgba(20, 115, 230, 0.15);
@@ -228,6 +244,10 @@
 .header-search-icon {
   color: var(--color-text-secondary);
   flex: 0 0 auto;
+}
+
+.header-desktop .header-search-icon {
+  color: var(--color-titlebar-search-placeholder);
 }
 
 .header-search-input {
@@ -257,6 +277,11 @@
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   z-index: 30;
   padding: 6px;
+}
+
+.header-desktop .header-search-results {
+  background: color-mix(in srgb, var(--color-titlebar-bg-end) 96%, var(--color-bg-secondary) 4%);
+  border: 1px solid color-mix(in srgb, var(--color-titlebar-border) 82%, transparent);
 }
 
 .header-search-result {
@@ -408,9 +433,9 @@
 }
 
 .update-app-btn {
-  border: 1px solid #1473e6;
-  background: #1473e6;
-  color: #ffffff;
+  border: 1px solid var(--color-button-primary);
+  background: var(--color-button-primary);
+  color: var(--color-text-inverse);
   border-radius: 7px;
   padding: 6px 12px;
   font-size: 12px;
@@ -422,12 +447,29 @@
 }
 
 .update-app-btn:hover {
-  background: #0f5fc0;
-  border-color: #0f5fc0;
+  background: var(--color-button-primary-hover);
+  border-color: var(--color-button-primary-hover);
 }
 
 .update-app-btn:active {
   transform: translateY(1px);
+}
+
+.header-desktop .update-app-btn {
+  border-color: var(--color-titlebar-accent-bg);
+  background: var(--color-titlebar-accent-bg);
+  color: var(--color-titlebar-accent-text);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-titlebar-accent-bg) 28%, transparent);
+}
+
+.header-desktop .update-app-btn:hover {
+  background: var(--color-titlebar-accent-hover);
+  border-color: var(--color-titlebar-accent-hover);
+}
+
+.header-desktop .update-app-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-titlebar-accent-bg) 45%, transparent);
+  outline-offset: 1px;
 }
 
 .discordIcon {

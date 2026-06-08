@@ -1601,6 +1601,11 @@ const getDeclarationSyntaxColor = (mode: string, theme: ReturnType<typeof getThe
 export const getCSSVariables = (mode: string = DEFAULT_THEME_MODE) => {
   const theme = getTheme(mode);
   const declarationSyntaxColor = getDeclarationSyntaxColor(mode, theme);
+  const normalizedMode = normalizeThemeMode(mode);
+  const isLightMode = LIGHT_THEME_MODES.has(normalizedMode);
+  const titlebarChromeHover = isLightMode
+    ? "rgba(0, 0, 0, 0.08)"
+    : "rgba(255, 255, 255, 0.08)";
   return `
     /* Primary Colors */
     --color-primary: ${theme.primary};
@@ -1662,6 +1667,23 @@ export const getCSSVariables = (mode: string = DEFAULT_THEME_MODE) => {
     --color-border: ${theme.border};
     --color-border-light: ${theme.borderLight};
     --color-shadow: ${theme.shadow};
+
+    /* Desktop titlebar chrome */
+    --color-titlebar-bg-start: ${theme.bg.secondary};
+    --color-titlebar-bg-end: ${theme.bg.primary};
+    --color-titlebar-border: ${theme.border};
+    --color-titlebar-text: ${theme.text.primary};
+    --color-titlebar-search-bg: ${theme.bg.tertiary};
+    --color-titlebar-search-border: ${theme.borderLight};
+    --color-titlebar-search-text: ${theme.text.primary};
+    --color-titlebar-search-placeholder: ${theme.text.tertiary};
+    --color-titlebar-chrome-bg: ${theme.bg.tertiary};
+    --color-titlebar-agent-bg: ${theme.bg.selected};
+    --color-titlebar-chrome-border: ${theme.borderLight};
+    --color-titlebar-chrome-hover: ${titlebarChromeHover};
+    --color-titlebar-accent-bg: ${theme.primary};
+    --color-titlebar-accent-hover: ${theme.primaryHover};
+    --color-titlebar-accent-text: ${theme.text.inverse};
     
     /* Button Colors */
     --color-button-primary: ${theme.button.primary};
