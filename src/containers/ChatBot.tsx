@@ -540,6 +540,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return Math.min(usedTokens / totalTokens, 1);
   }, [messages, filesInContext, selectedModelContextWindow]);
   const contextUsagePercent = Math.round(contextUsageRatio * 100);
+  const isContextWarning = contextUsageRatio >= 0.7 && contextUsageRatio < 0.9;
   const isContextFull = contextUsageRatio >= 0.9;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
@@ -1337,6 +1338,53 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       role: "user",
       content: initialMessage,
     });
+
+    const isOpenRouterModel = (candidateModelId: string): boolean => {
+      const normalized = (candidateModelId || "").toLowerCase();
+      if (!normalized) return false;
+      if (normalized.startsWith("openrouter/")) return true;
+      if (!normalized.includes("/")) return false;
+      if (normalized.startsWith("google/")) return false;
+      if (normalized.startsWith("ollama/")) return false;
+      if (normalized.startsWith("local/")) return false;
+      return true;
+    };
+
+    // In desktop mode, refresh backend env vars from local key storage before
+    // the first request. This prevents stale "Not synced" keys from causing
+    // provider failures mid-chat.
+    if (isTauri()) {
+      try {
+        await initDesktopConnection();
+        const settingsModule = await import("../components/Settings");
+        await settingsModule.syncApiKeysToBackend?.();
+
+        if (isOpenRouterModel(modelId)) {
+          const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
+            headers: agentHeaders(),
+          });
+          if (keyStatusRes.ok) {
+            const keyStatus = await keyStatusRes.json();
+            const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
+            if (!hasOpenRouterKey) {
+              throw new Error(
+                "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
+              );
+            }
+          }
+        }
+      } catch (syncError) {
+        const message =
+          syncError instanceof Error
+            ? syncError.message
+            : "Failed to sync API keys before sending request.";
+        console.warn("[chat] API key preflight failed:", message);
+        return {
+          success: false,
+          error: message,
+        };
+      }
+    }
 
     if (isDevelopment) {
       console.log("📜 Conversation history:", {
@@ -4581,7 +4629,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextFull ? " full" : ""}`}
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
               style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
               title={
@@ -4589,6 +4637,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ? "Loading context"
                   : isContextFull
                     ? `Context almost full (${contextUsagePercent}% used)`
+                    : isContextWarning
+                      ? `Context filling up (${contextUsagePercent}% used)`
                     : `Context ${contextUsagePercent}% used`
               }
             />

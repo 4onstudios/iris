@@ -7,6 +7,7 @@ type ModelOption = {
   name: string;
   description: string;
   provider: string;
+  origin?: "openrouter" | "direct";
   tier: number;
   contextWindow: string;
 };
@@ -19,6 +20,7 @@ type ModelSelectorProps = {
 };
 
 const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
+  "openrouter/openai/gpt-latest": "openrouter/openrouter/free",
   "claude-haiku-4.5": "claude-haiku-4-5",
   "claude-haiku-4-5-20251001": "claude-haiku-4-5",
   "claude-sonnet-4": "claude-sonnet-4-6",
@@ -41,16 +43,24 @@ const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
 const resolveModelId = (modelId: string): string =>
   LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
 
+const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
+  "openrouter/xiaomi/mimo-v2.5",
+  "openrouter/minimax/minimax-m3",
+  "openrouter/deepseek/deepseek-v4-flash",
+]);
+
+const resolveModelOrigin = (model: ModelOption): "openrouter" | "direct" => {
+  if (model.origin) return model.origin;
+  return model.id.startsWith("openrouter/") ? "openrouter" : "direct";
+};
+
+const ORIGIN_LABELS: Record<"openrouter" | "direct", string> = {
+  openrouter: "via OpenRouter",
+  direct: "direct",
+};
+
 const AVAILABLE_MODELS: ModelOption[] = [
   // OpenRouter (unified gateway — any model slug works with an `openrouter/` prefix)
-  {
-    id: "openrouter/openai/gpt-latest",
-    name: "GPT (latest via OpenRouter)",
-    description: "Newest OpenAI flagship routed through OpenRouter",
-    provider: "OpenRouter",
-    tier: 3,
-    contextWindow: "400K",
-  },
   {
     id: "openrouter/anthropic/claude-sonnet-latest",
     name: "Claude Sonnet (via OpenRouter)",
@@ -74,6 +84,110 @@ const AVAILABLE_MODELS: ModelOption[] = [
     provider: "OpenRouter",
     tier: 2,
     contextWindow: "164K",
+  },
+  {
+    id: "openrouter/xiaomi/mimo-v2.5",
+    name: "MiMo-V2.5 (via OpenRouter)",
+    description: "Top-ranked programming model on OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/minimax/minimax-m3",
+    name: "MiniMax M3 (via OpenRouter)",
+    description: "High-performing programming model on OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/deepseek/deepseek-v4-flash",
+    name: "DeepSeek V4 Flash (via OpenRouter)",
+    description: "Fast top-tier coding model from OpenRouter programming rankings",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/openai/gpt-5.5",
+    name: "GPT-5.5 (via OpenRouter)",
+    description: "OpenAI GPT-5.5 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/openai/gpt-5.5-pro",
+    name: "GPT-5.5 Pro (via OpenRouter)",
+    description: "OpenAI GPT-5.5 Pro routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/anthropic/claude-haiku-4.5",
+    name: "Claude Haiku 4.5 (via OpenRouter)",
+    description: "Anthropic Claude Haiku 4.5 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 2,
+    contextWindow: "200K",
+  },
+  {
+    id: "openrouter/anthropic/claude-opus-4.1",
+    name: "Claude Opus 4.1 (via OpenRouter)",
+    description: "Anthropic Claude Opus 4.1 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/google/gemini-2.5-flash",
+    name: "Gemini 2.5 Flash (via OpenRouter)",
+    description: "Google Gemini 2.5 Flash routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 2,
+    contextWindow: "1M",
+  },
+  {
+    id: "openrouter/openrouter/free",
+    name: "OpenRouter Free Router",
+    description: "Automatic free-tier model routing via OpenRouter",
+    provider: "OpenRouter",
+    tier: 1,
+    contextWindow: "Varies",
+  },
+  {
+    id: "openrouter/openai/gpt-oss-20b:free",
+    name: "GPT-OSS 20B (Free via OpenRouter)",
+    description: "OpenAI GPT-OSS 20B free-tier route",
+    provider: "OpenRouter",
+    tier: 1,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/openai/gpt-oss-120b:free",
+    name: "GPT-OSS 120B (Free via OpenRouter)",
+    description: "OpenAI GPT-OSS 120B free-tier route",
+    provider: "OpenRouter",
+    tier: 1,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/z-ai/glm-4.5-air:free",
+    name: "GLM-4.5 Air (Free via OpenRouter)",
+    description: "Z.AI GLM-4.5 Air free-tier route",
+    provider: "OpenRouter",
+    tier: 1,
+    contextWindow: "128K",
+  },
+  {
+    id: "openrouter/poolside/laguna-xs.2:free",
+    name: "Laguna XS 2 (Free via OpenRouter)",
+    description: "Poolside Laguna XS 2 free-tier route",
+    provider: "OpenRouter",
+    tier: 1,
+    contextWindow: "64K",
   },
   // Other Models (non-Anthropic)
   {
@@ -216,9 +330,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
   },
 ];
 
+const MODELS_WITH_ORIGIN: ModelOption[] = AVAILABLE_MODELS.map((model) => ({
+  ...model,
+  origin: resolveModelOrigin(model),
+}));
+
 export const getModelContextWindow = (modelId: string): string => {
   const resolvedModelId = resolveModelId(modelId);
-  return AVAILABLE_MODELS.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
+  return MODELS_WITH_ORIGIN.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
 };
 
 const ModelSelector = ({
@@ -245,12 +364,12 @@ const ModelSelector = ({
 
   const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
-    AVAILABLE_MODELS.find((m) => m.id === resolvedSelectedModel) || AVAILABLE_MODELS[0];
+    MODELS_WITH_ORIGIN.find((m) => m.id === resolvedSelectedModel) || MODELS_WITH_ORIGIN[0];
 
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return AVAILABLE_MODELS;
-    return AVAILABLE_MODELS.filter((m) =>
+    if (!query) return MODELS_WITH_ORIGIN;
+    return MODELS_WITH_ORIGIN.filter((m) =>
       [m.name, m.description, m.provider, m.id]
         .join(" ")
         .toLowerCase()
@@ -260,9 +379,15 @@ const ModelSelector = ({
 
   const anthropicModels = filteredModels.filter((m) => m.provider === "Anthropic");
   const otherModels = filteredModels.filter((m) => m.provider !== "Anthropic");
+  const topProgrammingModels = otherModels.filter((m) =>
+    TOP_PROGRAMMING_OPENROUTER_IDS.has(m.id),
+  );
+  const remainingOtherModels = otherModels.filter(
+    (m) => !TOP_PROGRAMMING_OPENROUTER_IDS.has(m.id),
+  );
   const orderedModels = useMemo(
-    () => [...otherModels, ...anthropicModels],
-    [otherModels, anthropicModels],
+    () => [...topProgrammingModels, ...remainingOtherModels, ...anthropicModels],
+    [topProgrammingModels, remainingOtherModels, anthropicModels],
   );
   const activeModelId =
     activeIndex >= 0 && activeIndex < orderedModels.length
@@ -366,6 +491,8 @@ const ModelSelector = ({
     const optionId = `model-selector-option-${model.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const descriptionId = `${optionId}-description`;
     const metaId = `${optionId}-meta`;
+    const modelOrigin = resolveModelOrigin(model);
+    const originLabel = ORIGIN_LABELS[modelOrigin];
     const tierLabel = model.tier >= 3 ? "high capability" : model.tier === 2 ? "balanced" : "fast";
 
     return (
@@ -386,7 +513,7 @@ const ModelSelector = ({
         onClick={() => handleModelSelect(model.id)}
         tabIndex={-1}
         aria-describedby={`${descriptionId} ${metaId}`}
-        aria-label={`${model.name}, ${model.provider}, ${tierLabel}, ${model.contextWindow} context${isSelected ? ", selected" : ""}`}
+        aria-label={`${model.name}, ${model.provider}, ${originLabel}, ${tierLabel}, ${model.contextWindow} context${isSelected ? ", selected" : ""}`}
       >
         <div className="model-option-header">
           <div className="model-option-name-with-stars">
@@ -423,6 +550,9 @@ const ModelSelector = ({
         <span className="model-option-description" id={descriptionId}>{model.description}</span>
         <div className="model-option-meta-row" id={metaId}>
           <span className="model-option-provider">{model.provider}</span>
+          {modelOrigin === "openrouter" && (
+            <span className="model-option-origin">{originLabel}</span>
+          )}
           <span className="model-option-context-window">{model.contextWindow}</span>
         </div>
       </button>
@@ -579,12 +709,19 @@ const ModelSelector = ({
               </div>
             )}
 
-            {otherModels.length > 0 && (
+            {topProgrammingModels.length > 0 && (
+              <div className="model-option-provider" role="heading" aria-level={2}>
+                Top Programming (OpenRouter)
+              </div>
+            )}
+            {topProgrammingModels.map(renderModelOption)}
+
+            {remainingOtherModels.length > 0 && (
               <div className="model-option-provider" role="heading" aria-level={2}>
                 Other Models
               </div>
             )}
-            {otherModels.map(renderModelOption)}
+            {remainingOtherModels.map(renderModelOption)}
 
             {anthropicModels.length > 0 && (
               <div className="model-option-provider" role="heading" aria-level={2}>

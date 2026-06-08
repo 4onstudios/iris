@@ -224,6 +224,11 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // constructor or the cache key.
 // ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
+const MAX_INLINE_FILE_CONTENT_CHARS = 12000;
+const MAX_CONTEXT_INFO_CHARS = 140000;
+const MAX_PROMPT_CHARS = 220000;
+const MAX_CONVERSATION_MESSAGES = 24;
+const MAX_CONVERSATION_MESSAGE_CHARS = 12000;
 const agentCache = new Map<string, GeneratedAgent>();
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
 
@@ -239,6 +244,37 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+
+const truncateText = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 31))}\n\n[truncated: prompt budget exceeded]`;
+};
+
+const truncateMiddle = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value;
+  const marker = "\n\n[truncated middle content for prompt budget]\n\n";
+  if (maxChars <= marker.length + 2) {
+    return truncateText(value, maxChars);
+  }
+
+  const remaining = maxChars - marker.length;
+  const head = Math.floor(remaining * 0.7);
+  const tail = remaining - head;
+  return `${value.slice(0, head)}${marker}${value.slice(Math.max(0, value.length - tail))}`;
+};
+
+const budgetConversationHistory = (
+  history?: ConversationMessage[],
+): ConversationMessage[] => {
+  if (!history || history.length === 0) return [];
+
+  return history
+    .slice(-MAX_CONVERSATION_MESSAGES)
+    .map((message) => ({
+      ...message,
+      content: truncateText(message.content || "", MAX_CONVERSATION_MESSAGE_CHARS),
+    }));
+};
 
 const isRetryableModelError = (error: unknown): boolean => {
   const err = error as {
@@ -1212,7 +1248,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           contextInfo += `\n**Path:** \`${file.path}\`\n`;
 
           if (file.content) {
-            contextInfo += `\`\`\`\n${file.content}\n\`\`\`\n`;
+            const inlineContent = truncateText(
+              file.content,
+              MAX_INLINE_FILE_CONTENT_CHARS,
+            );
+            contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } else if (file.skippedReason) {
             contextInfo += `*Skipped inline file: ${file.skippedReason}*\n`;
           } else if (file.error) {
@@ -1234,7 +1274,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               : path.join(workspacePath, file.path);
 
             const content = await fs.readFile(filePath, "utf8");
-            contextInfo += `\`\`\`\n${content}\n\`\`\`\n`;
+            const inlineContent = truncateText(content, MAX_INLINE_FILE_CONTENT_CHARS);
+            contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } catch (err) {
             contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
           }
@@ -1249,11 +1290,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
+    const budgetedContextInfo = truncateMiddle(contextInfo, MAX_CONTEXT_INFO_CHARS);
+    const budgetedConversationHistory = budgetConversationHistory(conversationHistory);
+
     // Construct prompt from history if available to maintain context
     let prompt: string;
-    if (conversationHistory && conversationHistory.length > 0) {
+    if (budgetedConversationHistory.length > 0) {
       // Check if the last message contains tool results
-      const lastMessage = conversationHistory[conversationHistory.length - 1];
+      const lastMessage =
+        budgetedConversationHistory[budgetedConversationHistory.length - 1];
       const hasToolResults =
         lastMessage &&
         lastMessage.content &&
@@ -1261,13 +1306,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           lastMessage.content.includes("Tool:"));
 
       // Format history as a transcript
-      prompt = conversationHistory
+      prompt = budgetedConversationHistory
         .map((m) => {
           const roleLabel = m.role === "user" ? "User" : "Assistant";
           return `**${roleLabel}:** ${m.content}`;
         })
         .join("\n\n");
-      prompt += `\n\n${contextInfo}`;
+      prompt += `\n\n${budgetedContextInfo}`;
 
       // If tool results were just provided, explicitly ask for a response
       if (hasToolResults) {
@@ -1275,8 +1320,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
       }
     } else {
-      prompt = `${message}${contextInfo}`;
+      prompt = `${truncateText(message, MAX_CONVERSATION_MESSAGE_CHARS)}${budgetedContextInfo}`;
     }
+
+    prompt = truncateMiddle(prompt, MAX_PROMPT_CHARS);
 
     // Generate response with agent
     // When tools are executed on frontend (web or Tauri), we need to handle continuation
@@ -2384,8 +2431,10 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
   }
 
   const applied: string[] = [];
+
   for (const [name, value] of Object.entries(keys)) {
     if (!ALLOWED_KEY_NAMES.has(name)) continue;
+
     if (typeof value === "string" && value.length > 0) {
       process.env[name] = value;
       applied.push(name);

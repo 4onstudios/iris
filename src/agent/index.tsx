@@ -2,6 +2,7 @@ import { Agent } from "@mastra/core/agent";
 import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import fs from "fs/promises";
 import path from "path";
 import { exec } from "child_process";
@@ -344,18 +345,14 @@ const getModel = (modelId: string) => {
     apiKey: localApiKey,
   });
 
-  // OpenRouter unified gateway (OpenAI-compatible). Model IDs are explicitly
-  // namespaced with an `openrouter/` prefix to avoid colliding with the
-  // provider-routing heuristics below (e.g. an OpenRouter slug like
-  // `google/gemini-2.0-flash` would otherwise be routed to Google directly).
-  if (normalizedModelId.startsWith("openrouter/")) {
+  const resolveOpenrouterModel = (candidateModelId: string) => {
     const openrouterApiKey = process.env.OPENROUTER_API_KEY;
     if (!openrouterApiKey) {
-      console.warn(
-        "[agent] OPENROUTER_API_KEY is not set; OpenRouter requests will fail until a key is configured in Settings.",
+      throw new Error(
+        "OpenRouter API key is not configured. Set OPENROUTER_API_KEY in Settings and click Save API Keys.",
       );
     }
-    const openrouter = createOpenAI({
+    const openrouter = createOpenRouter({
       baseURL: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
       apiKey: openrouterApiKey,
       // Optional attribution headers surface the app on OpenRouter leaderboards.
@@ -364,8 +361,46 @@ const getModel = (modelId: string) => {
         "X-Title": process.env.OPENROUTER_SITE_NAME || "Iris",
       },
     });
+
+    const openrouterAliasMap: Record<string, string> = {
+      "openai/gpt-latest": "openrouter/free",
+      "~openai/gpt-latest": "openrouter/free",
+    };
+    let resolvedOpenrouterModelId = openrouterAliasMap[candidateModelId] || candidateModelId;
+
+    // Free provider-specific routes are frequently burst-limited upstream.
+    // Route them through OpenRouter's free router to improve availability.
+    if (resolvedOpenrouterModelId.endsWith(":free")) {
+      resolvedOpenrouterModelId = "openrouter/free";
+    }
+
+    if (resolvedOpenrouterModelId !== candidateModelId) {
+      console.warn(
+        `[agent] mapped OpenRouter model alias '${candidateModelId}' -> '${resolvedOpenrouterModelId}'`,
+      );
+    }
+
+    return openrouter.chat(resolvedOpenrouterModelId);
+  };
+
+  // OpenRouter unified gateway (OpenAI-compatible). Model IDs are explicitly
+  // namespaced with an `openrouter/` prefix to avoid colliding with the
+  // provider-routing heuristics below (e.g. an OpenRouter slug like
+  // `google/gemini-2.0-flash` would otherwise be routed to Google directly).
+  if (normalizedModelId.startsWith("openrouter/")) {
     const cleanId = normalizedModelId.slice("openrouter/".length);
-    return openrouter(cleanId);
+    return resolveOpenrouterModel(cleanId);
+  }
+
+  // Some callers may already pass a raw OpenRouter slug (e.g. xiaomi/mimo-v2.5)
+  // without the `openrouter/` namespace. Treat these as OpenRouter models.
+  if (
+    normalizedModelId.includes("/") &&
+    !normalizedModelId.startsWith("google/") &&
+    !normalizedModelId.startsWith("ollama/") &&
+    !normalizedModelId.startsWith("local/")
+  ) {
+    return resolveOpenrouterModel(normalizedModelId);
   }
 
   // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)

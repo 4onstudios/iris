@@ -1068,7 +1068,7 @@
     inset: 0;
     border-radius: inherit;
     background: conic-gradient(
-        color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-bg-primary) 30%) var(--context-usage, 0%),
+        #ffffff var(--context-usage, 0%),
         color-mix(in srgb, var(--color-border) 60%, var(--color-bg-primary) 40%) 0
     );
 }
@@ -1086,10 +1086,17 @@
     opacity: 1;
 }
 
+.chatbot-context-spinner.idle.warning::before {
+    background: conic-gradient(
+        #facc15 var(--context-usage, 100%),
+        color-mix(in srgb, var(--color-border) 60%, var(--color-bg-primary) 40%) 0
+    );
+}
+
 .chatbot-context-spinner.idle.full::before {
     background: conic-gradient(
-        var(--color-danger, #e5484d) var(--context-usage, 100%),
-        transparent 0
+        #ef4444 var(--context-usage, 100%),
+        color-mix(in srgb, var(--color-border) 60%, var(--color-bg-primary) 40%) 0
     );
 }
 

@@ -151,14 +151,14 @@ describe("ModelSelector", () => {
     const activeOption = container.querySelector(
       ".model-selector-option.active .model-option-name",
     );
-    expect(activeOption?.textContent).toBe("Claude Sonnet (via OpenRouter)");
+    expect(activeOption?.textContent).toBe("MiniMax M3 (via OpenRouter)");
 
     await act(async () => {
       Simulate.keyDown(searchInput, { key: "Enter" });
     });
 
     expect(onModelChange).toHaveBeenCalledWith(
-      "openrouter/anthropic/claude-sonnet-latest",
+      "openrouter/minimax/minimax-m3",
     );
   });
 
