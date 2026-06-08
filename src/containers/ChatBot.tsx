@@ -25,34 +25,22 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import {
-  clearDesktopWorkspacePath,
-  clearWindowState,
-  getDesktopWorkspacePath,
-} from "../library/desktopWorkspace";
+import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { clearPersistedData } from "../library/fileSystemDB";
 import {
-  clearLocalChatSessionStorage,
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
   type ChatSessionSummary,
   type StoredChatMessage,
 } from "../library/chatSessionStore";
-import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
-import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
-import { APP_ZOOM_STORAGE_KEYS } from "../library/appZoom";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
-  API_KEYS_STORAGE_KEY,
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
-import {
-  MCP_SERVERS_STORAGE_KEY,
-  getEnabledMcpServersFromStorage,
-} from "../library/mcpSettings";
+import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -497,7 +485,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
   >("Default Approvals");
   const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
-  const [isClearingAll, setIsClearingAll] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
@@ -3043,76 +3030,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, [activeChatSessionId]);
 
-  const onClearAll = useCallback(async () => {
-    if (isClearingAll) {
-      return;
-    }
-
-    const confirmed = await dialog.confirm(
-      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
-      { title: "Confirm Clear Data" },
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setIsClearingAll(true);
-
-    try {
-      const appKeys: string[] = [
-        API_KEYS_STORAGE_KEY,
-        "settings.localRuntimeLastTestedAt",
-        "settings.autoSave",
-        "settings.autoSaveDelay",
-        "settings.agentMaxSteps",
-        EDITOR_THEME_STORAGE_KEY,
-        APP_ZOOM_STORAGE_KEYS.ui,
-        APP_ZOOM_STORAGE_KEYS.uiLegacy,
-        APP_ZOOM_STORAGE_KEYS.editor,
-        APP_ZOOM_STORAGE_KEYS.editorLegacy,
-        APP_ZOOM_STORAGE_KEYS.legacy,
-        SKILLS_STORAGE_KEY,
-        MCP_SERVERS_STORAGE_KEY,
-        "iris_conversation_history",
-        "iris_context_store",
-        "tauriDirectoryPath",
-      ];
-
-      for (const key of appKeys) {
-        localStorage.removeItem(key);
-      }
-
-      clearLocalChatSessionStorage();
-
-      if (contextStoreRef.current) {
-        contextStoreRef.current.clear();
-      }
-
-      setFilesInContext([]);
-      setCurrentFileChanges([]);
-      setMessages([]);
-      setChatSessionSummaries([]);
-      setActiveChatSessionId(null);
-      setSelectedChatSessionId(null);
-
-      await clearPersistedData();
-
-      clearDesktopWorkspacePath();
-      clearWindowState();
-
-      eventBus.emit(Events.CLEAR_ALL_TABS);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
-      console.log("🧹 All local app data cleared");
-
-      window.location.reload();
-    } catch (error) {
-      console.error("❌ Failed to clear all app data:", error);
-    } finally {
-      setIsClearingAll(false);
-    }
-  }, [isClearingAll]);
-
   const onContinueAction = useCallback(
     (action, data) => {
       console.log("Continue action:", action, data);
@@ -3924,15 +3841,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               disabled={!selectedChatSessionId && !activeChatSessionId}
             >
               <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
-            <button
-              className="clear-all-button"
-              onClick={onClearAll}
-              title="Clear all local app data"
-              aria-label="Clear all local app data"
-              disabled={isClearingAll}
-            >
-              <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
             {activeChatSessionId && (
               <button
