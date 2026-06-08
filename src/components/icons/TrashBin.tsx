@@ -26,35 +26,35 @@ const TrashBin = ({
     <path
       d="M5.5 7H18.5"
       stroke={color}
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
       d="M9 7V5.8C9 5.35817 9.35817 5 9.8 5H14.2C14.6418 5 15 5.35817 15 5.8V7"
       stroke={color}
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
       d="M8.2 9.2V17.4C8.2 18.2837 8.91635 19 9.8 19H14.2C15.0837 19 15.8 18.2837 15.8 17.4V9.2"
       stroke={color}
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
       d="M10.8 11.2V16.2"
       stroke={color}
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
       d="M13.2 11.2V16.2"
       stroke={color}
-      strokeWidth="1.8"
+      strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
