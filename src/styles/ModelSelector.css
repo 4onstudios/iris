@@ -12,6 +12,10 @@
   flex: 0 1 auto;
 }
 
+.model-selector.open {
+  z-index: 1400;
+}
+
 .model-selector-button {
   width: 100%;
   padding: 8px 12px;
@@ -121,7 +125,7 @@
   border: 1px solid var(--color-border-light);
   border-radius: 12px;
   box-shadow: 0 18px 48px var(--color-shadow), 0 0 0 1px var(--color-border-light);
-  z-index: 1200;
+  z-index: 1401;
   overflow: hidden;
   animation: slideUp 0.15s ease;
   max-height: 400px;
@@ -137,6 +141,15 @@
   max-width: calc(100vw - 24px);
   max-height: 320px;
   animation: slideUpCompact 0.15s ease;
+}
+
+.model-selector-dropdown--portal {
+  position: fixed;
+  left: 0;
+  right: auto;
+  bottom: 0;
+  z-index: 5000;
+  animation: none;
 }
 
 .model-selector-dropdown-scroll {

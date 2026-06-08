@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import Star from "./icons/Star";
 import "../styles/ModelSelector.css";
 
@@ -346,10 +347,19 @@ const ModelSelector = ({
   compact = false,
   className = "",
 }: ModelSelectorProps) => {
+  type DropdownPosition = {
+    left: number;
+    bottom: number;
+    width: number;
+    maxHeight: number;
+  };
+
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [dropdownPosition, setDropdownPosition] = useState<DropdownPosition | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const dropdownPanelRef = useRef<HTMLDivElement | null>(null);
   const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const dropdownScrollRef = useRef<HTMLDivElement | null>(null);
@@ -400,13 +410,33 @@ const ModelSelector = ({
         : "No models available."
       : `${orderedModels.length} model${orderedModels.length === 1 ? "" : "s"} available. Use up and down arrow keys to move through results, then press Enter to select.`;
 
+  const updateDropdownPosition = useCallback(() => {
+    const trigger = triggerButtonRef.current;
+    if (!trigger) return;
+
+    const rect = trigger.getBoundingClientRect();
+    const viewportPadding = 12;
+    const preferredWidth = compact ? 300 : rect.width;
+    const maxAllowedWidth = Math.max(220, window.innerWidth - viewportPadding * 2);
+    const width = Math.min(preferredWidth, maxAllowedWidth);
+    const left = Math.max(
+      viewportPadding,
+      Math.min(rect.left, window.innerWidth - width - viewportPadding),
+    );
+    const bottom = Math.max(viewportPadding, window.innerHeight - rect.top + 10);
+    const maxHeight = Math.max(180, Math.min(compact ? 320 : 400, rect.top - viewportPadding));
+
+    setDropdownPosition({ left, bottom, width, maxHeight });
+  }, [compact]);
+
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target;
       if (
         dropdownRef.current &&
         target instanceof Node &&
-        !dropdownRef.current.contains(target)
+        !dropdownRef.current.contains(target) &&
+        (!dropdownPanelRef.current || !dropdownPanelRef.current.contains(target))
       ) {
         setIsOpen(false);
       }
@@ -422,6 +452,7 @@ const ModelSelector = ({
       setSearchQuery("");
       shouldAutoScrollRef.current = false;
       setActiveIndex(0);
+      updateDropdownPosition();
       const id = window.setTimeout(() => {
         searchInputRef.current?.focus();
         if (dropdownScrollRef.current) {
@@ -430,7 +461,20 @@ const ModelSelector = ({
       }, 0);
       return () => window.clearTimeout(id);
     }
-  }, [isOpen]);
+  }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleViewportUpdate = () => updateDropdownPosition();
+    window.addEventListener("resize", handleViewportUpdate);
+    window.addEventListener("scroll", handleViewportUpdate, true);
+
+    return () => {
+      window.removeEventListener("resize", handleViewportUpdate);
+      window.removeEventListener("scroll", handleViewportUpdate, true);
+    };
+  }, [isOpen, updateDropdownPosition]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -563,7 +607,7 @@ const ModelSelector = ({
     <div
       className={`model-selector ${
         compact ? "compact" : ""
-      } ${className}`.trim()}
+      } ${isOpen ? "open" : ""} ${className}`.trim()}
       ref={dropdownRef}
     >
       <button
@@ -609,13 +653,21 @@ const ModelSelector = ({
         </div>
       </button>
 
-      {isOpen && (
+      {isOpen && dropdownPosition
+        ? createPortal(
         <div
-          className="model-selector-dropdown"
+          className="model-selector-dropdown model-selector-dropdown--portal"
           id={dropdownId}
           role="dialog"
           aria-label="Model selection"
           aria-modal="false"
+          ref={dropdownPanelRef}
+          style={{
+            left: `${dropdownPosition.left}px`,
+            bottom: `${dropdownPosition.bottom}px`,
+            width: `${dropdownPosition.width}px`,
+            maxHeight: `${dropdownPosition.maxHeight}px`,
+          }}
         >
           <div className="model-selector-search">
             <svg
@@ -730,8 +782,10 @@ const ModelSelector = ({
             )}
             {anthropicModels.map(renderModelOption)}
           </div>
-        </div>
-      )}
+        </div>,
+        document.body,
+      )
+        : null}
     </div>
   );
 };
