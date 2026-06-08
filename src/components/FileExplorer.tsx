@@ -1125,6 +1125,21 @@ const FileExplorer = () => {
             return;
           }
 
+          const currentWorkspacePath =
+            directoryPath || getDesktopWorkspacePath() || fileStructure?.path || null;
+          const hasWorkspaceOpenInCurrentWindow =
+            typeof currentWorkspacePath === "string" &&
+            currentWorkspacePath.trim().length > 0;
+
+          if (!hasWorkspaceOpenInCurrentWindow) {
+            // Reuse the current window when it has no workspace loaded yet.
+            if (closeAllTabs) {
+              closeAllTabs();
+            }
+            await loadTauriFolder(selected);
+            return;
+          }
+
           const openedInNewWindow = await openDesktopWorkspaceWindow(selected);
           if (openedInNewWindow) {
             return;

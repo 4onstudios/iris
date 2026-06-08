@@ -8,10 +8,12 @@ import { act } from "react-dom/test-utils";
 
 const mockLoadDirectoryHandle = jest.fn();
 const mockUpdateWorkspace = jest.fn();
-const mockEventBusSubscribe = jest.fn(() => jest.fn());
+const mockEventBusSubscribe = jest.fn((..._args: unknown[]) => jest.fn());
 const mockIsTauri = jest.fn(() => false);
 const mockDialogOpen = jest.fn();
 const mockOpenDesktopWorkspaceWindow = jest.fn();
+const mockGetDesktopWorkspacePath = jest.fn(() => null as string | null);
+const mockTauriReadDir = jest.fn();
 
 jest.mock("../src/styles/FileExplorer.css", () => ({}), { virtual: true });
 
@@ -37,24 +39,24 @@ jest.mock("../src/contexts/WorkspaceContext", () => ({
 }));
 
 jest.mock("../src/library/tauri", () => ({
-  isTauri: (...args: unknown[]) => mockIsTauri(...args),
+  isTauri: () => mockIsTauri(),
   tauriPath: {
     homeDir: jest.fn(async () => "/Users/test"),
   },
   fileSystem: {
-    readDir: jest.fn(),
+    readDir: (path: string) => mockTauriReadDir(path),
   },
   dialog: {
-    open: (...args: unknown[]) => mockDialogOpen(...args),
+    open: (options: unknown) => mockDialogOpen(options),
   },
 }));
 
 jest.mock("../src/library/desktopWorkspace", () => ({
-  getDesktopWorkspacePath: jest.fn(() => null),
+  getDesktopWorkspacePath: () => mockGetDesktopWorkspacePath(),
   setDesktopWorkspacePath: jest.fn(),
   clearDesktopWorkspacePath: jest.fn(),
-  openDesktopWorkspaceWindow: (...args: unknown[]) =>
-    mockOpenDesktopWorkspaceWindow(...args),
+  openDesktopWorkspaceWindow: (workspacePath: string) =>
+    mockOpenDesktopWorkspaceWindow(workspacePath),
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -87,7 +89,8 @@ jest.mock("../src/library/tauriImport", () => ({
 
 jest.mock("../src/library/eventBus", () => ({
   eventBus: {
-    subscribe: (...args: unknown[]) => mockEventBusSubscribe(...args),
+    subscribe: (eventName: unknown, handler: unknown) =>
+      mockEventBusSubscribe(eventName, handler),
     emit: jest.fn(),
   },
   Events: {
@@ -109,7 +112,9 @@ jest.mock("../src/components/icons", () => ({
 }));
 
 import FileExplorer from "../src/components/FileExplorer";
-const { FileContext } = require("../src/routes/App");
+const { FileContext } = require("../src/routes/App") as {
+  FileContext: React.Context<any>;
+};
 
 const flushPromises = async () => {
   await act(async () => {
@@ -130,6 +135,10 @@ describe("FileExplorer refresh bootstrap", () => {
     mockIsTauri.mockReturnValue(false);
     mockDialogOpen.mockReset();
     mockOpenDesktopWorkspaceWindow.mockReset();
+    mockGetDesktopWorkspacePath.mockReset();
+    mockGetDesktopWorkspacePath.mockReturnValue(null);
+    mockTauriReadDir.mockReset();
+    mockTauriReadDir.mockResolvedValue([]);
     localStorage.clear();
 
     mockLoadDirectoryHandle.mockResolvedValue(null);
@@ -188,8 +197,51 @@ describe("FileExplorer refresh bootstrap", () => {
     expect(container.textContent).toContain("hello.ts");
   });
 
-  it("opens a new desktop window when a native folder is selected", async () => {
+  it("loads folder in current window when no workspace is open", async () => {
     mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/Users/test/project");
+    mockOpenDesktopWorkspaceWindow.mockResolvedValue(true);
+    const closeAllTabs = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs,
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    expect(openFolderButton).toBeTruthy();
+
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    expect(mockDialogOpen).toHaveBeenCalledWith({
+      directory: true,
+      multiple: false,
+      title: "Select Folder",
+    });
+    expect(mockOpenDesktopWorkspaceWindow).not.toHaveBeenCalled();
+    expect(closeAllTabs).toHaveBeenCalledTimes(1);
+    expect(mockTauriReadDir).toHaveBeenCalledWith("/Users/test/project");
+  });
+
+  it("opens a new desktop window when a workspace is already open", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockGetDesktopWorkspacePath.mockReturnValue("/Users/test/existing-workspace");
     mockDialogOpen.mockResolvedValue("/Users/test/project");
     mockOpenDesktopWorkspaceWindow.mockResolvedValue(true);
     const closeAllTabs = jest.fn();
