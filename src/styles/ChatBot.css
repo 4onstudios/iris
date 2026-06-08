@@ -1037,22 +1037,60 @@
 }
 
 .chatbot-context-spinner {
-    width: 10px;
-    height: 10px;
+    width: 11px;
+    height: 11px;
     border-radius: 999px;
     border: 1.5px solid var(--color-border);
     border-top-color: var(--color-text-tertiary);
     flex: 0 0 auto;
+    position: relative;
+    overflow: hidden;
 }
 
 .chatbot-context-spinner.loading {
+    background: none;
     border-top-color: var(--color-primary);
     border-right-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
     animation: chatbot-context-spin 0.8s linear infinite;
 }
 
+/* Idle circle doubles as a context-usage gauge: it fills clockwise as the
+   conversation grows toward the model's context window. */
 .chatbot-context-spinner.idle {
-    opacity: 0.7;
+    border: none;
+    background: none;
+    opacity: 1;
+}
+
+.chatbot-context-spinner.idle::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: conic-gradient(
+        color-mix(in srgb, var(--color-text-secondary) 70%, var(--color-bg-primary) 30%) var(--context-usage, 0%),
+        color-mix(in srgb, var(--color-border) 60%, var(--color-bg-primary) 40%) 0
+    );
+}
+
+.chatbot-context-spinner.idle::after {
+    content: "";
+    position: absolute;
+    inset: 1.75px;
+    border-radius: inherit;
+    background: var(--color-bg-primary);
+}
+
+/* When the context is (nearly) full the gauge turns red, like VS Code. */
+.chatbot-context-spinner.idle.full {
+    opacity: 1;
+}
+
+.chatbot-context-spinner.idle.full::before {
+    background: conic-gradient(
+        var(--color-danger, #e5484d) var(--context-usage, 100%),
+        transparent 0
+    );
 }
 
 .chatbot-context-window-label,

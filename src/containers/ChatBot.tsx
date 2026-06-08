@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -456,6 +456,46 @@ const executeCommandConfirmation = async ({
   };
 };
 
+// Parse a context-window label like "400K" or "1M" into an absolute token count.
+const parseContextWindowTokens = (label: string): number => {
+  const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
+  if (!match) {
+    return 0;
+  }
+  const value = parseFloat(match[1]);
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  const unit = match[2].toUpperCase();
+  const multiplier = unit === "M" ? 1_000_000 : unit === "K" ? 1_000 : 1;
+  return Math.round(value * multiplier);
+};
+
+// Rough token estimate (~4 chars per token) for the current conversation.
+const estimateConversationTokens = (msgs: ChatMessagePayload[]): number => {
+  let chars = 0;
+  for (const msg of msgs) {
+    if (typeof msg.message === "string") {
+      chars += msg.message.length;
+    }
+    if (Array.isArray(msg.thoughtSteps)) {
+      for (const step of msg.thoughtSteps) {
+        chars += typeof step === "string" ? step.length : 0;
+      }
+    }
+    if (Array.isArray(msg.toolResults)) {
+      for (const toolResult of msg.toolResults) {
+        try {
+          chars += JSON.stringify(toolResult ?? "").length;
+        } catch {
+          // Ignore values that cannot be serialized.
+        }
+      }
+    }
+  }
+  return Math.ceil(chars / 4);
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
@@ -487,6 +527,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
+  const contextUsageRatio = useMemo(() => {
+    const totalTokens = parseContextWindowTokens(selectedModelContextWindow);
+    if (!totalTokens) {
+      return 0;
+    }
+    let usedTokens = estimateConversationTokens(messages);
+    for (const file of filesInContext) {
+      const content = typeof file?.content === "string" ? file.content : "";
+      usedTokens += Math.ceil(content.length / 4);
+    }
+    return Math.min(usedTokens / totalTokens, 1);
+  }, [messages, filesInContext, selectedModelContextWindow]);
+  const contextUsagePercent = Math.round(contextUsageRatio * 100);
+  const isContextFull = contextUsageRatio >= 0.9;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
@@ -4527,9 +4581,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}`}
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextFull ? " full" : ""}`}
+              style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
-              title={showContextSpinner ? "Loading context" : "Context ready"}
+              title={
+                showContextSpinner
+                  ? "Loading context"
+                  : isContextFull
+                    ? `Context almost full (${contextUsagePercent}% used)`
+                    : `Context ${contextUsagePercent}% used`
+              }
             />
           </div>
         </div>
