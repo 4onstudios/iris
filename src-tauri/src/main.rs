@@ -268,6 +268,7 @@ fn main() {
             get_desktop_token,
             get_agent_port,
             search::search_files,
+            search::list_workspace_files,
             terminal::create_terminal,
             terminal::write_to_terminal,
             terminal::resize_terminal,

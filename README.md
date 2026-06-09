@@ -97,6 +97,7 @@ Set provider keys in the app under **Settings → API Keys**.
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
 - `GOOGLE_GENERATIVE_AI_API_KEY`
+- `OPENROUTER_API_KEY` — unified gateway; select any `openrouter/<provider>/<model>` slug
 
 This is the recommended setup path for enterprise BYOK usage.
 

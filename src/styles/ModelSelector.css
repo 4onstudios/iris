@@ -12,6 +12,10 @@
   flex: 0 1 auto;
 }
 
+.model-selector.open {
+  z-index: 1400;
+}
+
 .model-selector-button {
   width: 100%;
   padding: 8px 12px;
@@ -42,7 +46,7 @@
   border-color: transparent;
 }
 
-.model-selector-button:focus {
+.model-selector-button:focus-visible {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 2px var(--color-primary-alpha);
@@ -68,12 +72,12 @@
 }
 
 .model-selector.compact .model-selector-name {
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 110px;
+  max-width: 92px;
 }
 
 .model-selector-tier {
@@ -85,18 +89,18 @@
 }
 
 .model-selector.compact .model-selector-tier {
-  font-size: 11px;
+  font-size: 10px;
 }
 
 
 @media (max-width: 820px) {
   .model-selector.compact .model-selector-name {
-    max-width: 88px;
+    max-width: 78px;
   }
 }
 
 .model-selector-chevron {
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   transition: transform 0.2s ease;
   flex-shrink: 0;
 }
@@ -115,25 +119,140 @@
   bottom: calc(100% + 10px);
   left: 0;
   right: 0;
+  display: flex;
+  flex-direction: column;
   background-color: var(--color-bg-primary);
   border: 1px solid var(--color-border-light);
   border-radius: 12px;
   box-shadow: 0 18px 48px var(--color-shadow), 0 0 0 1px var(--color-border-light);
-  z-index: 1200;
+  z-index: 1401;
   overflow: hidden;
   animation: slideUp 0.15s ease;
   max-height: 400px;
-  overflow-y: auto;
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
 
 .model-selector.compact .model-selector-dropdown {
-  left: 50%;
+  left: 0;
   right: auto;
-  transform: translateX(-50%);
-  width: clamp(0px, calc(100vw - 64px), 360px);
+  transform: none;
+  width: min(300px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: 320px;
   animation: slideUpCompact 0.15s ease;
+}
+
+.model-selector-dropdown--portal {
+  position: fixed;
+  left: 0;
+  right: auto;
+  bottom: 0;
+  z-index: 5000;
+  animation: none;
+}
+
+.model-selector-dropdown-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+}
+
+.model-selector.compact .model-selector-search {
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.model-selector.compact .model-selector-search-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.model-selector.compact .model-selector-search-input {
+  font-size: 12px;
+}
+
+.model-selector.compact .model-selector-option {
+  padding: 9px 12px;
+  gap: 3px;
+}
+
+.model-selector.compact .model-option-name {
+  font-size: 12px;
+}
+
+.model-selector.compact .model-option-description {
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.model-selector.compact .model-option-provider,
+.model-selector.compact .model-option-context-window,
+.model-selector.compact .model-selector-empty {
+  font-size: 10px;
+}
+
+/* Quick search box pinned to the top of the dropdown */
+.model-selector-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  background-color: var(--color-bg-primary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.model-selector-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.model-selector-search-icon {
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.model-selector-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-family: var(--app-mono-font-family);
+}
+
+.model-selector-search-input:focus-visible {
+  outline: none;
+}
+
+.model-selector-search-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.model-selector-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.model-selector-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @keyframes slideUp {
@@ -150,11 +269,11 @@
 @keyframes slideUpCompact {
   from {
     opacity: 0;
-    transform: translateX(-50%) translateY(8px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translateY(0);
   }
 }
 
@@ -181,8 +300,34 @@
   background-color: var(--color-bg-secondary);
 }
 
+.model-selector-option.active {
+  background-color: var(--color-bg-secondary);
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.model-selector-option:focus-visible {
+  outline: none;
+  background-color: var(--color-bg-secondary);
+  box-shadow: inset 0 0 0 2px var(--color-primary);
+}
+
 .model-selector-option.selected {
   background-color: var(--color-bg-tertiary);
+}
+
+.model-selector-option.selected.active {
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .model-selector-dropdown,
+  .model-selector.compact .model-selector-dropdown,
+  .model-selector-chevron,
+  .model-selector-button,
+  .model-selector-option {
+    animation: none;
+    transition: none;
+  }
 }
 
 .model-option-header {
@@ -219,13 +364,13 @@
 
 .model-option-description {
   font-size: 12px;
-  color: var(--color-text-secondary);
+  color: var(--color-text-primary);
   line-height: 1.4;
 }
 
 .model-option-provider {
   font-size: 11px;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-style: italic;
 }
 
@@ -238,27 +383,27 @@
 
 .model-option-context-window {
   font-size: 11px;
-  color: var(--color-text-tertiary);
+  color: var(--color-text-secondary);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 
 /* Scrollbar styling for dropdown */
-.model-selector-dropdown::-webkit-scrollbar {
+.model-selector-dropdown-scroll::-webkit-scrollbar {
   width: 8px;
 }
 
-.model-selector-dropdown::-webkit-scrollbar-track {
+.model-selector-dropdown-scroll::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.model-selector-dropdown::-webkit-scrollbar-thumb {
+.model-selector-dropdown-scroll::-webkit-scrollbar-thumb {
   background-color: var(--color-border);
   border-radius: 4px;
 }
 
-.model-selector-dropdown::-webkit-scrollbar-thumb:hover {
+.model-selector-dropdown-scroll::-webkit-scrollbar-thumb:hover {
   background-color: var(--color-text-tertiary);
 }
 

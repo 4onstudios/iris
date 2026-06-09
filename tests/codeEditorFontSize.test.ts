@@ -41,7 +41,13 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import { getCodeEditorFontSizePx, getMonacoOverflowWidgetOptions } from "../src/containers/CodeEditor";
+import {
+  getActiveLineIndicatorColor,
+  getCodeEditorFontSizePx,
+  getMonacoOverflowWidgetOptions,
+  getScrollThumbLine,
+} from "../src/containers/CodeEditor";
+import { getTheme } from "../src/library/theme";
 import { isTauri } from "../src/library/tauri";
 
 describe("getCodeEditorFontSizePx", () => {
@@ -82,5 +88,40 @@ describe("getMonacoOverflowWidgetOptions", () => {
       fixedOverflowWidgets: true,
       overflowWidgetsDomNode: document.body,
     });
+  });
+});
+
+describe("getActiveLineIndicatorColor", () => {
+  it("uses a semi-transparent version of the resolved theme primary accent", () => {
+    expect(getActiveLineIndicatorColor("dark")).toBe("rgba(25, 216, 255, 0.5)");
+    expect(getActiveLineIndicatorColor("light")).toBe("rgba(0, 127, 162, 0.5)");
+  });
+
+  it("falls back to the default theme for unknown modes", () => {
+    expect(getActiveLineIndicatorColor("unknown-mode")).toBe(
+      "rgba(25, 216, 255, 0.5)",
+    );
+  });
+});
+
+describe("getScrollThumbLine", () => {
+  it("maps the top scroll position to the first line", () => {
+    expect(getScrollThumbLine(0, 1000, 200, 400)).toBe(1);
+  });
+
+  it("maps the bottom scroll position to the last line", () => {
+    expect(getScrollThumbLine(800, 1000, 200, 400)).toBe(400);
+  });
+
+  it("maps an intermediate thumb position proportionally", () => {
+    expect(getScrollThumbLine(400, 1000, 200, 400)).toBe(201);
+  });
+
+  it("returns the first line when content is not scrollable", () => {
+    expect(getScrollThumbLine(0, 200, 200, 400)).toBe(1);
+  });
+
+  it("returns undefined when the model has no lines", () => {
+    expect(getScrollThumbLine(0, 1000, 200, 0)).toBeUndefined();
   });
 });

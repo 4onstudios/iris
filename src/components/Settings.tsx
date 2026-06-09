@@ -34,6 +34,7 @@ type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
   agentMaxSteps: number;
+  enableSlashCommands: boolean;
 };
 
 type ThemeOption = { value: string; label: string };
@@ -82,6 +83,7 @@ const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
+  ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
 };
 
 // API key definitions
@@ -106,6 +108,22 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
     placeholder: "AI...",
     description: "Required for Gemini Pro and other Google AI models",
     secret: true,
+  },
+  {
+    id: "OPENROUTER_API_KEY",
+    label: "OpenRouter",
+    placeholder: "sk-or-...",
+    description:
+      "Unified key for OpenRouter models (any 'openrouter/...' model slug)",
+    secret: true,
+  },
+  {
+    id: "OPENROUTER_BASE_URL",
+    label: "OpenRouter Base URL",
+    placeholder: "https://openrouter.ai/api/v1",
+    description:
+      "Optional override for the OpenRouter API endpoint",
+    secret: false,
   },
   {
     id: "OLLAMA_BASE_URL",
@@ -220,6 +238,7 @@ const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
+  enableSlashCommands: true,
 };
 
 // Settings storage
@@ -228,6 +247,9 @@ const loadSettings = () => {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
+    const enableSlashCommands = localStorage.getItem(
+      SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+    );
 
     return {
       autoSave:
@@ -240,6 +262,10 @@ const loadSettings = () => {
         agentMaxSteps !== null
           ? parseInt(agentMaxSteps)
           : DEFAULT_SETTINGS.agentMaxSteps,
+      enableSlashCommands:
+        enableSlashCommands !== null
+          ? JSON.parse(enableSlashCommands)
+          : DEFAULT_SETTINGS.enableSlashCommands,
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -260,6 +286,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.AGENT_MAX_STEPS,
       settings.agentMaxSteps.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+      JSON.stringify(settings.enableSlashCommands),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -697,6 +727,7 @@ const Settings = ({
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
+        SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
@@ -831,6 +862,14 @@ const Settings = ({
         min: 1,
         max: 100,
         step: 1,
+      },
+      {
+        id: "enableSlashCommands",
+        label: "Enable Slash Commands",
+        description:
+          "Allow /command input in the composer to run as terminal commands.",
+        type: "toggle",
+        value: settings.enableSlashCommands,
       },
     ],
   };

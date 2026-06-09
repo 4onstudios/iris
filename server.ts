@@ -36,6 +36,14 @@ type GdScriptLintDiagnostic = {
   ruleId: string | null;
 };
 
+type GitStatusEntry = {
+  path: string;
+  relativePath: string;
+  status: string;
+  isNew: boolean;
+  isModified: boolean;
+};
+
 // Load environment variables
 dotenv.config();
 
@@ -304,8 +312,50 @@ const parseGitDiffHunks = (diffText: string, relativePath: string): GitDiffHunkP
   return hunks;
 };
 
+const parseGitStatusEntries = (stdout: string, repoRoot: string): GitStatusEntry[] => {
+  const entries = stdout.split("\0").filter(Boolean);
+  const statuses: GitStatusEntry[] = [];
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index];
+    if (entry.length < 3) {
+      continue;
+    }
+
+    const status = entry.slice(0, 2);
+    let relativePath = entry.slice(3);
+
+    // In porcelain -z mode, rename/copy entries are followed by a second NUL-delimited path.
+    if ((status[0] === "R" || status[0] === "C") && entries[index + 1]) {
+      relativePath = entries[index + 1];
+      index += 1;
+    }
+
+    if (!relativePath) {
+      continue;
+    }
+
+    const absolutePath = path.resolve(repoRoot, relativePath);
+    const compactStatus = status.replace(/\s/g, "");
+    const isUntracked = status === "??";
+    const isNew = isUntracked || status.includes("A");
+    const isModified = !isUntracked && compactStatus.length > 0;
+
+    statuses.push({
+      path: absolutePath,
+      relativePath,
+      status,
+      isNew,
+      isModified,
+    });
+  }
+
+  return statuses;
+};
+
 // Increase timeout for long-running agent operations (LSP, large codebases)
 const TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+const REQUEST_BODY_LIMIT = process.env.IRIS_REQUEST_BODY_LIMIT || "25mb";
 
 // Origins the Tauri webview is served from (varies by platform/version).
 const TAURI_ORIGINS = new Set([
@@ -344,8 +394,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   next();
 });
 
-// Parse JSON bodies
-app.use(express.json());
+// Parse large JSON/urlencoded bodies for agent payloads (diffs, context snapshots)
+app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
+app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
 app.use("/api/agent", agentRouter);
@@ -384,6 +435,20 @@ app.post("/api/gdscript/lint", requireDesktopAuth, async (req: Request, res: Res
     console.error("GDScript lint error:", error);
     return res.status(500).json({ error: err.message || "Failed to lint GDScript" });
   }
+});
+
+// Return JSON for oversized payloads instead of HTML error pages.
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  if (err?.type === "entity.too.large" || err?.status === 413) {
+    return res.status(413).json({
+      success: false,
+      error: "Request payload too large",
+      code: "PAYLOAD_TOO_LARGE",
+      limit: REQUEST_BODY_LIMIT,
+    });
+  }
+
+  return next(err);
 });
 
 app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {
@@ -470,6 +535,48 @@ app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Resp
     });
   } catch {
     return res.json({ hunks: [], tracked: false });
+  }
+});
+
+app.get("/api/git/status", requireDesktopAuth, async (req: Request, res: Response) => {
+  const targetPath = typeof req.query.path === "string" ? req.query.path : "";
+
+  if (!targetPath) {
+    return res.status(400).json({ error: "Missing path" });
+  }
+
+  try {
+    const absolutePath = path.resolve(targetPath);
+    const { stdout: repoRootStdout } = await execFileAsync("git", [
+      "-C",
+      absolutePath,
+      "rev-parse",
+      "--show-toplevel",
+    ]);
+    const repoRoot = repoRootStdout.trim();
+
+    if (!repoRoot) {
+      return res.json({ files: [], repoRoot: "" });
+    }
+
+    const { stdout: statusStdout } = await execFileAsync("git", [
+      "-C",
+      repoRoot,
+      "status",
+      "--porcelain=v1",
+      "-z",
+      "--untracked-files=all",
+    ], {
+      maxBuffer: 10 * 1024 * 1024,
+      encoding: "utf8",
+    });
+
+    return res.json({
+      files: parseGitStatusEntries(statusStdout, repoRoot),
+      repoRoot,
+    });
+  } catch {
+    return res.json({ files: [], repoRoot: "" });
   }
 });
 

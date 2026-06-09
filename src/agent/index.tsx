@@ -2,8 +2,11 @@ import { Agent } from "@mastra/core/agent";
 import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import fs from "fs/promises";
 import path from "path";
+import { exec } from "child_process";
+import { promisify } from "util";
 import { fileURLToPath } from "url";
 
 // Resolve iris's own skills directory relative to this module so it works
@@ -53,11 +56,20 @@ import findReferencesTool from "./tools/findReferences";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP";
 import getCodeCompletionTool from "./tools/getCodeCompletion";
 import todoManagerTool from "./tools/todoManager";
+import {
+  taskListTool,
+  taskOutputTool,
+  taskStopTool,
+} from "./tools/backgroundTasks";
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
 import { lspManager } from "../library/lspManager";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
+import {
+  loadSkillsFromDirectories,
+  type SkillEntry,
+} from "./utils/skillsDiscovery";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -86,6 +98,183 @@ type ToolLike<TParams extends ToolParams = ToolParams, TResult extends ToolResul
   // eslint-disable-next-line no-unused-vars
   execute: (params: TParams) => Promise<TResult>;
   [key: string]: unknown;
+};
+
+type ValidationCommandConfig = {
+  autoLint: boolean;
+  autoTest: boolean;
+  lintCommand?: string;
+  testCommand?: string;
+};
+
+type ValidationCommandResult = {
+  enabled: boolean;
+  command?: string;
+  success: boolean;
+  stdout: string;
+  stderr: string;
+  error?: string;
+  durationMs?: number;
+};
+
+type PostEditValidation = {
+  lint?: ValidationCommandResult;
+  test?: ValidationCommandResult;
+};
+
+const execAsync = promisify(exec);
+const validationConfigCache = new Map<string, ValidationCommandConfig>();
+
+const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boolean => {
+  if (value === undefined) return defaultValue;
+  const normalized = value.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return defaultValue;
+};
+
+const resolvePackageManager = async (
+  basePath: string,
+): Promise<"npm" | "yarn" | "pnpm"> => {
+  try {
+    await fs.access(path.join(basePath, "pnpm-lock.yaml"));
+    return "pnpm";
+  } catch {
+    // Keep checking other lockfiles.
+  }
+
+  try {
+    await fs.access(path.join(basePath, "yarn.lock"));
+    return "yarn";
+  } catch {
+    // Default fallback.
+  }
+
+  return "npm";
+};
+
+const buildScriptCommand = (
+  packageManager: "npm" | "yarn" | "pnpm",
+  script: string,
+): string => {
+  if (packageManager === "yarn") {
+    return `yarn -s ${script}`;
+  }
+  if (packageManager === "pnpm") {
+    return `pnpm -s run ${script}`;
+  }
+  return `npm run --silent ${script}`;
+};
+
+const resolveValidationConfig = async (
+  basePath: string,
+): Promise<ValidationCommandConfig> => {
+  if (validationConfigCache.has(basePath)) {
+    return validationConfigCache.get(basePath)!;
+  }
+
+  const config: ValidationCommandConfig = {
+    autoLint: isEnabledByEnv(process.env.IRIS_AGENT_AUTO_LINT, false),
+    autoTest: isEnabledByEnv(process.env.IRIS_AGENT_AUTO_TEST, false),
+    lintCommand: process.env.IRIS_AGENT_LINT_CMD || undefined,
+    testCommand: process.env.IRIS_AGENT_TEST_CMD || undefined,
+  };
+
+  if ((!config.lintCommand && config.autoLint) || (!config.testCommand && config.autoTest)) {
+    try {
+      const packageManager = await resolvePackageManager(basePath);
+      const packageJsonPath = path.join(basePath, "package.json");
+      const packageJsonContent = await fs.readFile(packageJsonPath, "utf8");
+      const packageJson = JSON.parse(packageJsonContent) as {
+        scripts?: Record<string, unknown>;
+      };
+      const scripts = packageJson.scripts || {};
+
+      if (!config.lintCommand && config.autoLint && typeof scripts.lint === "string") {
+        config.lintCommand = buildScriptCommand(packageManager, "lint");
+      }
+
+      if (!config.testCommand && config.autoTest && typeof scripts.test === "string") {
+        config.testCommand = buildScriptCommand(packageManager, "test");
+      }
+    } catch {
+      // No package.json or unreadable config; keep explicit env commands only.
+    }
+  }
+
+  validationConfigCache.set(basePath, config);
+  return config;
+};
+
+const runValidationCommand = async (
+  command: string,
+  cwd: string,
+): Promise<ValidationCommandResult> => {
+  const start = Date.now();
+
+  try {
+    const { stdout, stderr } = await execAsync(command, {
+      cwd,
+      timeout: 120000,
+      maxBuffer: 1024 * 1024 * 8,
+      env: process.env,
+    });
+
+    return {
+      enabled: true,
+      command,
+      success: true,
+      stdout: String(stdout || "").trim(),
+      stderr: String(stderr || "").trim(),
+      durationMs: Date.now() - start,
+    };
+  } catch (error) {
+    const err = error as Error & { stdout?: string; stderr?: string };
+    return {
+      enabled: true,
+      command,
+      success: false,
+      stdout: String(err.stdout || "").trim(),
+      stderr: String(err.stderr || "").trim(),
+      error: err.message,
+      durationMs: Date.now() - start,
+    };
+  }
+};
+
+const runPostEditValidation = async (basePath: string): Promise<PostEditValidation | null> => {
+  const config = await resolveValidationConfig(basePath);
+  const result: PostEditValidation = {};
+
+  if (config.autoLint) {
+    if (config.lintCommand) {
+      result.lint = await runValidationCommand(config.lintCommand, basePath);
+    } else {
+      result.lint = {
+        enabled: true,
+        success: false,
+        stdout: "",
+        stderr: "",
+        error: "Auto lint enabled but no lint command could be resolved",
+      };
+    }
+  }
+
+  if (config.autoTest) {
+    if (config.testCommand) {
+      result.test = await runValidationCommand(config.testCommand, basePath);
+    } else {
+      result.test = {
+        enabled: true,
+        success: false,
+        stdout: "",
+        stderr: "",
+        error: "Auto test enabled but no test command could be resolved",
+      };
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : null;
 };
 
 /**
@@ -156,6 +345,64 @@ const getModel = (modelId: string) => {
     apiKey: localApiKey,
   });
 
+  const resolveOpenrouterModel = (candidateModelId: string) => {
+    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+    if (!openrouterApiKey) {
+      throw new Error(
+        "OpenRouter API key is not configured. Set OPENROUTER_API_KEY in Settings and click Save API Keys.",
+      );
+    }
+    const openrouter = createOpenRouter({
+      baseURL: process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1",
+      apiKey: openrouterApiKey,
+      // Optional attribution headers surface the app on OpenRouter leaderboards.
+      headers: {
+        "HTTP-Referer": process.env.OPENROUTER_SITE_URL || "https://github.com/osimuka/iris",
+        "X-Title": process.env.OPENROUTER_SITE_NAME || "Iris",
+      },
+    });
+
+    const openrouterAliasMap: Record<string, string> = {
+      "openai/gpt-latest": "openrouter/free",
+      "~openai/gpt-latest": "openrouter/free",
+    };
+    let resolvedOpenrouterModelId = openrouterAliasMap[candidateModelId] || candidateModelId;
+
+    // Free provider-specific routes are frequently burst-limited upstream.
+    // Route them through OpenRouter's free router to improve availability.
+    if (resolvedOpenrouterModelId.endsWith(":free")) {
+      resolvedOpenrouterModelId = "openrouter/free";
+    }
+
+    if (resolvedOpenrouterModelId !== candidateModelId) {
+      console.warn(
+        `[agent] mapped OpenRouter model alias '${candidateModelId}' -> '${resolvedOpenrouterModelId}'`,
+      );
+    }
+
+    return openrouter.chat(resolvedOpenrouterModelId);
+  };
+
+  // OpenRouter unified gateway (OpenAI-compatible). Model IDs are explicitly
+  // namespaced with an `openrouter/` prefix to avoid colliding with the
+  // provider-routing heuristics below (e.g. an OpenRouter slug like
+  // `google/gemini-2.0-flash` would otherwise be routed to Google directly).
+  if (normalizedModelId.startsWith("openrouter/")) {
+    const cleanId = normalizedModelId.slice("openrouter/".length);
+    return resolveOpenrouterModel(cleanId);
+  }
+
+  // Some callers may already pass a raw OpenRouter slug (e.g. xiaomi/mimo-v2.5)
+  // without the `openrouter/` namespace. Treat these as OpenRouter models.
+  if (
+    normalizedModelId.includes("/") &&
+    !normalizedModelId.startsWith("google/") &&
+    !normalizedModelId.startsWith("ollama/") &&
+    !normalizedModelId.startsWith("local/")
+  ) {
+    return resolveOpenrouterModel(normalizedModelId);
+  }
+
   // USB-local or self-hosted OpenAI-compatible models (e.g. Ollama)
   if (isLocalModelId(normalizedModelId)) {
     const cleanId = normalizedModelId.startsWith("ollama/")
@@ -203,8 +450,6 @@ const getModel = (modelId: string) => {
   return openai(normalizedModelId);
 };
 
-type SkillEntry = { name: string; description: string; location: string };
-
 /**
  * Module-level cache of all skill entries, populated lazily on the first call
  * to `loadAllSkills` and retained for the lifetime of the process.
@@ -238,34 +483,8 @@ const escXml = (str: string): string =>
 
 async function loadAllSkills(): Promise<SkillEntry[]> {
   if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
-  const skills: SkillEntry[] = [];
   const candidateDirs = getCandidateSkillsDirs();
-  for (const skillsDir of candidateDirs) {
-    try {
-      const entries = await fs.readdir(skillsDir, { withFileTypes: true });
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        const skillMdPath = path.join(skillsDir, entry.name, "SKILL.md");
-        try {
-          const content = await fs.readFile(skillMdPath, "utf8");
-          const nameMatch = content.match(/^name:\s*(.+)$/m);
-          const descMatch = content.match(/^description:\s*(.+)$/m);
-          const name = nameMatch ? nameMatch[1].trim() : entry.name;
-          const description = descMatch
-            ? descMatch[1].trim()
-            : "No description available";
-          // Keep identifiers stable and path-safe for model context.
-          const location = `src/skills/${entry.name}/SKILL.md`;
-          skills.push({ name, description, location });
-        } catch {
-          // skip skill if SKILL.md is unreadable
-        }
-      }
-      if (skills.length > 0) break;
-    } catch {
-      // candidate directory does not exist in this runtime mode; try next
-    }
-  }
+  const skills = await loadSkillsFromDirectories(candidateDirs);
   _allSkillsCache = skills;
   return skills;
 }
@@ -398,14 +617,38 @@ export const createCodingAgent = async (
   };
 
   // Wrap tools to ensure they use the correct workspace path
+  const workspaceBasePath = workspacePath || process.cwd();
+
+  const withPostEditValidation = async <TResult extends Record<string, unknown>>(
+    result: TResult,
+  ): Promise<TResult> => {
+    if (!result || result.success !== true) {
+      return result;
+    }
+
+    const validation = await runPostEditValidation(workspaceBasePath);
+    if (!validation) {
+      return result;
+    }
+
+    return {
+      ...result,
+      validation,
+    };
+  };
+
   const wrappedReadFile = wrapTool(readFileTool, async (p: Parameters<typeof readFileTool.execute>[0]) =>
     readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
   );
   const wrappedWriteFile = wrapTool(writeFileTool, async (p: Parameters<typeof writeFileTool.execute>[0]) =>
-    writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    withPostEditValidation(
+      await writeFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
   const wrappedEditFile = wrapTool(editFileTool, async (p: Parameters<typeof editFileTool.execute>[0]) =>
-    editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    withPostEditValidation(
+      await editFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
   const wrappedDeleteFile = wrapTool(deleteFileTool, async (p: Parameters<typeof deleteFileTool.execute>[0]) =>
     deleteFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
@@ -425,6 +668,11 @@ export const createCodingAgent = async (
   );
   const wrappedGetSymbols = wrapTool(getSymbolsTool, async (p: Parameters<typeof getSymbolsTool.execute>[0]) =>
     getSymbolsTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+  const wrappedApplyDiff = wrapTool(applyDiffTool, async (p: Parameters<typeof applyDiffTool.execute>[0]) =>
+    withPostEditValidation(
+      await applyDiffTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    ),
   );
 
   const wrappedSearchFiles = wrapTool(searchFilesTool, async (p: Parameters<typeof searchFilesTool.execute>[0]) =>
@@ -547,6 +795,7 @@ export const createCodingAgent = async (
       const actualParams = {
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
+        workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
       };
 
       // Use error recovery for terminal commands (with extended timeout handling)
@@ -1451,7 +1700,7 @@ User: "Fix the error in server.js"
       getSymbols: wrappedGetSymbols,
       runTerminalCommand: wrappedRunTerminalCommand,
       executeCommand: wrappedExecuteCommand,
-      applyDiff: applyDiffTool,
+      applyDiff: wrappedApplyDiff,
       queryKnowledgeGraph: wrappedQueryKnowledgeGraph,
       // LSP-based code intelligence tools
       getTypeInfo: wrappedGetTypeInfo,
@@ -1463,6 +1712,9 @@ User: "Fix the error in server.js"
       getCodeContext: wrappedGetCodeContext,
       // Task management
       todoManager: wrappedTodoManager,
+      taskList: taskListTool,
+      taskOutput: taskOutputTool,
+      taskStop: taskStopTool,
       //for web search
       webSearch: wrappedWebSearch,
       ...mcpTools,

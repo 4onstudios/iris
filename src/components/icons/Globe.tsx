@@ -23,12 +23,18 @@ const Globe = ({
     xmlns="http://www.w3.org/2000/svg"
     {...props}
   >
-    <circle cx="12" cy="12" r="10" stroke={color} strokeWidth="1.5" />
-    <line x1="2" y1="12" x2="22" y2="12" stroke={color} strokeWidth="1.5" />
+    <circle cx="12" cy="12" r="9" stroke={color} strokeWidth="1.75" />
     <path
-      d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"
+      d="M3 12H21"
       stroke={color}
-      strokeWidth="1.5"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+    />
+    <path
+      d="M12 3C15 7 15 17 12 21C9 17 9 7 12 3Z"
+      stroke={color}
+      strokeWidth="1.75"
+      strokeLinejoin="round"
     />
   </svg>
 );

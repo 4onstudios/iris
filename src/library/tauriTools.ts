@@ -1,8 +1,62 @@
 // Tauri API functions - imported dynamically to avoid build errors in web mode
 import { tauriImport } from "./tauriImport";
+import { eventBus, Events } from "./eventBus";
 
-let readTextFile, readDir, exists, writeTextFile, mkdir, remove, renameFile;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let readTextFile: any, readDir: any, exists: any, writeTextFile: any, mkdir: any, remove: any, renameFile: any;
 let tauriImportsInitialized = false;
+
+type AnyArgs = Record<string, any>;
+
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+// Same hash algorithm used in ChatMessage.tsx so diffKeys are consistent
+const hashString = (str: string): string => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+};
+
+/**
+ * VS Code-style: emit OPEN_DIFF_TAB immediately at the point of file write,
+ * independent of chat message rendering or tool name matching.
+ */
+const emitFileWritten = ({
+  filePath,
+  oldContent,
+  newContent,
+  diff,
+  linesAdded,
+  linesRemoved,
+}: {
+  filePath: string;
+  oldContent: string;
+  newContent: string;
+  diff: string;
+  linesAdded: number;
+  linesRemoved: number;
+}) => {
+  if (!diff || oldContent === newContent) {
+    return;
+  }
+  eventBus.emit(Events.OPEN_DIFF_TAB, {
+    filePath,
+    diffContent: diff,
+    linesAdded,
+    linesRemoved,
+    originalContent: oldContent,
+    modifiedContent: newContent,
+    fileExisted: true,
+    diffKey: `${filePath}-${hashString(diff)}`,
+    onAccept: null,
+    onReject: null,
+  });
+};
 
 // Initialize Tauri imports only when in Tauri environment
 const initTauriImports = async () => {
@@ -26,7 +80,7 @@ const initTauriImports = async () => {
 };
 
 export const tauriTools = {
-  async readFile(args) {
+  async readFile(args: AnyArgs) {
     const { filePath, encoding = "utf8", isWebMode = false } = args;
     void encoding;
 
@@ -34,8 +88,8 @@ export const tauriTools = {
     if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
       try {
         // Helper to get file handle from path
-        const getFileHandle = async (root, path) => {
-          const parts = path.split("/").filter((p) => p && p !== ".");
+        const getFileHandle = async (root: any, path: string) => {
+          const parts = path.split("/").filter((p: string) => p && p !== ".");
           let current = root;
 
           // Navigate to directory
@@ -67,7 +121,7 @@ export const tauriTools = {
       } catch (err) {
         return {
           success: false,
-          error: `Web Read Error: ${err.message}`,
+          error: `Web Read Error: ${getErrorMessage(err)}`,
           filePath,
         };
       }
@@ -87,13 +141,13 @@ export const tauriTools = {
     } catch (err) {
       return {
         success: false,
-        error: err.message,
+        error: getErrorMessage(err),
         filePath,
       };
     }
   },
 
-  async writeFile(args) {
+  async writeFile(args: AnyArgs) {
     const {
       filePath,
       content,
@@ -107,7 +161,7 @@ export const tauriTools = {
         const cleanPath = filePath
           .replace(/^\/workspace\/[^/]+\//, "")
           .replace(/^\//, "");
-        const parts = cleanPath.split("/").filter((p) => p && p !== ".");
+        const parts = cleanPath.split("/").filter((p: string) => p && p !== ".");
         let current = window.directoryHandle;
 
         // Try to read existing content for diff
@@ -154,7 +208,7 @@ export const tauriTools = {
         const diffLines = diff.split("\n");
         let linesAdded = 0;
         let linesRemoved = 0;
-        diffLines.forEach((line) => {
+        diffLines.forEach((line: string) => {
           if (line.startsWith("+") && !line.startsWith("+++")) {
             linesAdded++;
           } else if (line.startsWith("-") && !line.startsWith("---")) {
@@ -162,6 +216,7 @@ export const tauriTools = {
           }
         });
 
+        emitFileWritten({ filePath, oldContent, newContent: content, diff, linesAdded, linesRemoved });
         return {
           success: true,
           filePath,
@@ -176,7 +231,7 @@ export const tauriTools = {
       } catch (err) {
         return {
           success: false,
-          error: `Web Write Error: ${err.message}`,
+          error: `Web Write Error: ${getErrorMessage(err)}`,
           filePath,
         };
       }
@@ -221,7 +276,7 @@ export const tauriTools = {
       const diffLines = diff.split("\n");
       let linesAdded = 0;
       let linesRemoved = 0;
-      diffLines.forEach((line) => {
+      diffLines.forEach((line: string) => {
         if (line.startsWith("+") && !line.startsWith("+++")) {
           linesAdded++;
         } else if (line.startsWith("-") && !line.startsWith("---")) {
@@ -229,6 +284,7 @@ export const tauriTools = {
         }
       });
 
+      emitFileWritten({ filePath, oldContent, newContent: content, diff, linesAdded, linesRemoved });
       return {
         success: true,
         filePath,
@@ -243,13 +299,13 @@ export const tauriTools = {
     } catch (err) {
       return {
         success: false,
-        error: err.message,
+        error: getErrorMessage(err),
         filePath,
       };
     }
   },
 
-  async listDirectory(args) {
+  async listDirectory(args: AnyArgs) {
     const {
       dirPath,
       recursive = false,
@@ -268,16 +324,20 @@ export const tauriTools = {
 
         // Navigate to target directory if not root
         if (cleanPath && cleanPath !== ".") {
-          const parts = cleanPath.split("/").filter((p) => p && p !== ".");
+          const parts = cleanPath.split("/").filter((p: string) => p && p !== ".");
           for (const part of parts) {
             rootHandle = await rootHandle.getDirectoryHandle(part);
           }
         }
 
-        const listDir = async (handle, currentPath, depth) => {
+        const listDir = async (
+          handle: any,
+          currentPath: string,
+          depth: number,
+        ): Promise<any[]> => {
           if (depth > maxDepth) return [];
 
-          const items = [];
+          const items: any[] = [];
           for await (const entry of handle.values()) {
             if (!includeHidden && entry.name.startsWith(".")) continue;
 
@@ -300,9 +360,9 @@ export const tauriTools = {
         };
 
         const contents = await listDir(rootHandle, cleanPath, 0);
-        const files = contents.filter((item) => item.type === "file");
+        const files = contents.filter((item: any) => item.type === "file");
         const directories = contents.filter(
-          (item) => item.type === "directory",
+          (item: any) => item.type === "directory",
         );
 
         return {
@@ -318,7 +378,7 @@ export const tauriTools = {
       } catch (err) {
         return {
           success: false,
-          error: `Web List Error: ${err.message}`,
+          error: `Web List Error: ${getErrorMessage(err)}`,
         };
       }
     }
@@ -335,11 +395,11 @@ export const tauriTools = {
         };
       }
 
-      const listDir = async (path, depth = 0) => {
+      const listDir = async (path: string, depth = 0): Promise<any[]> => {
         if (depth > maxDepth) return [];
 
         const entries = await readDir(path, { recursive: false });
-        const items = [];
+        const items: any[] = [];
 
         for (const entry of entries) {
           if (!includeHidden && entry.name.startsWith(".")) {
@@ -363,8 +423,8 @@ export const tauriTools = {
       };
 
       const contents = await listDir(dirPath);
-      const files = contents.filter((item) => item.type === "file");
-      const directories = contents.filter((item) => item.type === "directory");
+      const files = contents.filter((item: any) => item.type === "file");
+      const directories = contents.filter((item: any) => item.type === "directory");
 
       return {
         success: true,
@@ -379,12 +439,12 @@ export const tauriTools = {
     } catch (err) {
       return {
         success: false,
-        error: err.message,
+        error: getErrorMessage(err),
       };
     }
   },
 
-  async searchFiles(args) {
+  async searchFiles(args: AnyArgs) {
     const {
       pattern,
       filePath,
@@ -398,10 +458,14 @@ export const tauriTools = {
     if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
       try {
         // Helper to search files recursively
-        const searchDir = async (dirHandle, currentPath = "", depth = 0) => {
+        const searchDir = async (
+          dirHandle: any,
+          currentPath = "",
+          depth = 0,
+        ): Promise<any[]> => {
           if (depth > 3) return [];
 
-          const matches = [];
+          const matches: any[] = [];
           for await (const entry of dirHandle.values()) {
             const fullPath = currentPath
               ? `${currentPath}/${entry.name}`
@@ -447,7 +511,7 @@ export const tauriTools = {
       } catch (err) {
         return {
           success: false,
-          error: `Web Search Error: ${err.message}`,
+          error: `Web Search Error: ${getErrorMessage(err)}`,
         };
       }
     }
@@ -511,12 +575,12 @@ export const tauriTools = {
 
       // If pattern is provided, search for matching files
       if (pattern && cwd) {
-        const searchDir = async (dir, depth = 0) => {
+        const searchDir = async (dir: string, depth = 0): Promise<any[]> => {
           if (depth > 3) return [];
 
           try {
             const entries = await readDir(dir, { recursive: false });
-            const matches = [];
+            const matches: any[] = [];
 
             for (const entry of entries) {
               const fullPath = `${dir}/${entry.name}`.replace(/\/+/g, "/");
@@ -549,7 +613,7 @@ export const tauriTools = {
             }
 
             return matches;
-          } catch (err) {
+          } catch (_err) {
             return [];
           }
         };
@@ -571,12 +635,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async grepSearch(args) {
+  async grepSearch(args: AnyArgs) {
     const {
       searchText,
       filePattern = "**/*",
@@ -590,13 +654,17 @@ export const tauriTools = {
     // Web Mode Support
     if (isWebMode && typeof window !== "undefined" && window.directoryHandle) {
       try {
-        const results = [];
+        const results: any[] = [];
         const searchPattern = caseSensitive
           ? new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
           : new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
 
         // Helper to search files recursively
-        const searchInDir = async (dirHandle, currentPath = "", depth = 0) => {
+        const searchInDir = async (
+          dirHandle: any,
+          currentPath = "",
+          depth = 0,
+        ): Promise<void> => {
           if (depth > 3 || results.length >= maxResults) return;
 
           for await (const entry of dirHandle.values()) {
@@ -621,8 +689,8 @@ export const tauriTools = {
                 const content = await file.text();
                 const lines = content.split("\n");
 
-                const matches = [];
-                lines.forEach((line, index) => {
+                const matches: any[] = [];
+                lines.forEach((line: string, index: number) => {
                   if (searchPattern.test(line)) {
                     matches.push({
                       lineNumber: index + 1,
@@ -655,7 +723,7 @@ export const tauriTools = {
       } catch (err) {
         return {
           success: false,
-          error: `Web Grep Error: ${err.message}`,
+          error: `Web Grep Error: ${getErrorMessage(err)}`,
         };
       }
     }
@@ -673,10 +741,10 @@ export const tauriTools = {
         caseSensitive ? "g" : "gi",
       );
 
-      const results = [];
+      const results: any[] = [];
       let totalMatches = 0;
 
-      const searchInDir = async (dir, depth = 0) => {
+      const searchInDir = async (dir: string, depth = 0): Promise<void> => {
         if (depth > 3 || totalMatches >= maxResults) return;
 
         try {
@@ -699,7 +767,7 @@ export const tauriTools = {
               try {
                 const content = await readTextFile(fullPath);
                 const lines = content.split("\n");
-                const fileMatches = [];
+                const fileMatches: any[] = [];
 
                 for (let i = 0; i < lines.length; i++) {
                   if (totalMatches >= maxResults) break;
@@ -728,12 +796,12 @@ export const tauriTools = {
                     matches: fileMatches,
                   });
                 }
-              } catch (err) {
+              } catch (_err) {
                 // Skip files that can't be read
               }
             }
           }
-        } catch (err) {
+        } catch (_err) {
           // Skip directories that can't be read
         }
       };
@@ -753,12 +821,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async getWorkspaceInfo(args) {
+  async getWorkspaceInfo(args: AnyArgs) {
     const {
       workspacePath,
       includeTree = false,
@@ -786,7 +854,7 @@ export const tauriTools = {
         let fileCount = 0;
         let dirCount = 0;
 
-        const countItems = (node) => {
+        const countItems = (node: any): void => {
           if (node.type === "file") {
             fileCount++;
           } else if (node.type === "folder") {
@@ -854,7 +922,7 @@ export const tauriTools = {
       if (includeTree) {
         console.log("🌲 Building directory tree...");
 
-        const buildTree = async (dir, depth = 0) => {
+        const buildTree = async (dir: string, depth = 0): Promise<any[]> => {
           if (depth > maxDepth) {
             console.log(`⏸️ Max depth ${maxDepth} reached at: ${dir}`);
             return [];
@@ -902,7 +970,7 @@ export const tauriTools = {
           } catch (err) {
             console.error(
               `❌ Error reading directory ${dir}:`,
-              err?.message || String(err) || "Unknown error",
+              getErrorMessage(err) || "Unknown error",
             );
             return [];
           }
@@ -930,19 +998,20 @@ export const tauriTools = {
       };
     } catch (error) {
       console.error("❌ getWorkspaceInfo error:", error);
-      console.error("Error message:", error.message);
-      console.error("Error stack:", error.stack);
+      const normalizedError = error instanceof Error ? error : undefined;
+      console.error("Error message:", getErrorMessage(error));
+      console.error("Error stack:", normalizedError?.stack);
       console.groupEnd();
 
       return {
         success: false,
-        error: error.message || String(error),
+        error: getErrorMessage(error),
         workspacePath,
       };
     }
   },
 
-  async editFile(args) {
+  async editFile(args: AnyArgs) {
     const {
       filePath,
       oldContent,
@@ -1020,7 +1089,7 @@ export const tauriTools = {
       const diffLines = diff.split("\n");
       let linesAdded = 0;
       let linesRemoved = 0;
-      diffLines.forEach((line) => {
+      diffLines.forEach((line: string) => {
         if (line.startsWith("+") && !line.startsWith("+++")) {
           linesAdded++;
         } else if (line.startsWith("-") && !line.startsWith("---")) {
@@ -1028,6 +1097,7 @@ export const tauriTools = {
         }
       });
 
+      emitFileWritten({ filePath, oldContent: currentContent, newContent: updatedContent, diff, linesAdded, linesRemoved });
       return {
         success: true,
         filePath,
@@ -1042,12 +1112,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async deleteFile(args) {
+  async deleteFile(args: AnyArgs) {
     const { filePath } = args;
 
     // Initialize Tauri imports if needed
@@ -1072,12 +1142,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async renameFile(args) {
+  async renameFile(args: AnyArgs) {
     const { oldPath, newPath } = args;
 
     // Initialize Tauri imports if needed
@@ -1109,12 +1179,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async createDirectory(args) {
+  async createDirectory(args: AnyArgs) {
     const { dirPath, recursive = true } = args;
 
     // Initialize Tauri imports if needed
@@ -1142,12 +1212,12 @@ export const tauriTools = {
     } catch (error) {
       return {
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
       };
     }
   },
 
-  async getSymbols(args) {
+  async getSymbols(args: AnyArgs) {
     void args;
     // Simplified version - full implementation would need a parser
     return {
@@ -1157,7 +1227,7 @@ export const tauriTools = {
     };
   },
 
-  async runTerminalCommand(args) {
+  async runTerminalCommand(args: AnyArgs) {
     void args;
     // Terminal commands would require shell plugin
     return {
@@ -1166,7 +1236,7 @@ export const tauriTools = {
     };
   },
 
-  async applyDiff(args) {
+  async applyDiff(args: AnyArgs) {
     void args;
     return {
       success: false,
@@ -1174,7 +1244,7 @@ export const tauriTools = {
     };
   },
 
-  async findFileContent(args) {
+  async findFileContent(args: AnyArgs) {
     const { rootFolder, fileName, isWebMode = false } = args;
 
     // Web mode: Use File System Access API
@@ -1184,7 +1254,7 @@ export const tauriTools = {
       window.workspaceStructure
     ) {
       // Recursively search the workspace structure
-      const searchInStructure = (node, currentPath = "") => {
+      const searchInStructure = (node: any, currentPath = ""): any => {
         const nodePath = currentPath
           ? `${currentPath}/${node.name}`
           : node.name;
@@ -1233,7 +1303,7 @@ export const tauriTools = {
           found: true,
           path: searchResult.path,
           content: null,
-          error: `Error reading file: ${err.message}`,
+          error: `Error reading file: ${getErrorMessage(err)}`,
         };
       }
     }
@@ -1250,7 +1320,7 @@ export const tauriTools = {
       }
 
       // Recursively search for the file
-      const searchDirectory = async (dirPath) => {
+      const searchDirectory = async (dirPath: string): Promise<any> => {
         try {
           const entries = await readDir(dirPath);
 
@@ -1283,14 +1353,14 @@ export const tauriTools = {
                   found: true,
                   path: fullPath,
                   content: null,
-                  error: `Error reading file: ${err.message}`,
+                  error: `Error reading file: ${getErrorMessage(err)}`,
                 };
               }
             }
           }
 
           return { found: false };
-        } catch (err) {
+        } catch (_err) {
           // Directory not readable, skip
           return { found: false };
         }
@@ -1309,7 +1379,7 @@ export const tauriTools = {
     } catch (err) {
       return {
         found: false,
-        error: err.message,
+        error: err instanceof Error ? err.message : String(err),
       };
     }
   },

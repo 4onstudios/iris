@@ -220,7 +220,7 @@ function buildChangedLineSegments(
   const removedSegments: DiffSessionLineSegment[] = [];
   const addedSegments: DiffSessionLineSegment[] = [];
 
-  parts.forEach((part) => {
+  parts.forEach((part: { value: string; added: any; removed: any; }) => {
     const text = part.value || "";
     if (!text) {
       return;
@@ -251,7 +251,7 @@ function buildChangedLineSegments(
 }
 
 function getUnchangedCharacterCount(left: string, right: string): number {
-  return diffWordsWithSpace(left, right).reduce((count, part) => {
+  return diffWordsWithSpace(left, right).reduce((count: any, part: { added: any; removed: any; value: string | any[]; }) => {
     if (part.added || part.removed) {
       return count;
     }
@@ -568,4 +568,42 @@ export function resolveDiffHunk(
     nextModified,
     { version: options.version ?? session.sessionVersion },
   );
+}
+
+export function getNextActiveDiffHunkId(
+  session: DiffSession,
+  resolvedHunkId: string,
+  nextSession: DiffSession,
+): string | undefined {
+  const resolvedHunk = session.hunks.find((hunk) => hunk.id === resolvedHunkId);
+
+  if (!nextSession.hunks.length) {
+    return undefined;
+  }
+
+  if (!resolvedHunk) {
+    return nextSession.hunks[0]?.id;
+  }
+
+  const resolvedAnchor =
+    resolvedHunk.modifiedRangeStart || resolvedHunk.newStart || resolvedHunk.oldStart;
+
+  const nextHunk = nextSession.hunks.find(
+    (hunk) => (hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart) > resolvedAnchor,
+  );
+
+  if (nextHunk) {
+    return nextHunk.id;
+  }
+
+  let previousHunk: DiffSessionHunk | undefined;
+  for (const hunk of nextSession.hunks) {
+    const anchor = hunk.modifiedRangeStart || hunk.newStart || hunk.oldStart;
+    if (anchor >= resolvedAnchor) {
+      break;
+    }
+    previousHunk = hunk;
+  }
+
+  return previousHunk?.id ?? nextSession.hunks[0]?.id;
 }

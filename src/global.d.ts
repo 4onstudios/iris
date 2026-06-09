@@ -6,6 +6,7 @@ declare module "*.css" {
 
 declare module "xterm/css/xterm.css" {}
 declare module "../styles/Xterm.css" {}
+declare module "diff";
 declare module "*.png" {
   const value: string;
   export default value;
@@ -88,6 +89,16 @@ declare global {
     eventBus?: {
       emit: (event: string, data?: any) => void;
     };
+    __Events?: {
+      OPEN_DIFF_TAB: string;
+    };
+    forceOpenDiffTab?: (payload?: {
+      filePath?: string;
+      originalContent?: string;
+      modifiedContent?: string;
+      diffContent?: string;
+    }) => { filePath: string; diffKey: string };
+    clearDiffTabDedup?: () => { cleared: true };
     lastEditorChange?: number;
     workspaceRoot?: string;
     showDirectoryPicker?: (

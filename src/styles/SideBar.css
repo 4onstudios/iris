@@ -45,6 +45,11 @@
       font-size: var(--app-sidebar-font-size);
     }
 
+    .sidebar-tab-content {
+      height: 100%;
+      min-height: 0;
+    }
+
     /* Observability Panel - Full Height */
     .sidebar-panel .observability-panel {
       height: 100%;

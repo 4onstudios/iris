@@ -31,6 +31,14 @@ jest.mock("@monaco-editor/react", () => ({
       );
     }
   },
+  DiffEditor: (props: any) => (
+    <div
+      data-testid="monaco-diff-editor"
+      data-original={props?.original || ""}
+      data-modified={props?.modified || ""}
+      data-language={props?.language || ""}
+    />
+  ),
   useMonaco: () => null,
 }));
 jest.mock("monaco-editor", () => ({}));
@@ -97,13 +105,14 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import CodeEditor from "../src/containers/CodeEditor";
+import CodeEditor, { dismissEditorOverlayMessage } from "../src/containers/CodeEditor";
 
 const baseProps = {
   language: { label: "Markdown", value: "markdown", compilerId: null, mode: null },
   onSelectLanguage: jest.fn(),
   isRateLimited: false,
   diffs: [],
+  code: [],
   onChange: jest.fn(),
 };
 
@@ -196,6 +205,44 @@ describe("CodeEditor markdown preview", () => {
     }
 
     expect(new Set(mountIds).size).toBe(1);
+  });
+
+  it("uses DiffEditor for active diff sessions", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          diffs={[
+            {
+              id: "hunk-1",
+              newStart: 1,
+              newLines: 1,
+              oldStart: 1,
+              oldLines: 1,
+            } as any,
+          ]}
+          code={["const updated = true;"]}
+          currentFile={{
+            path: "src/app.ts",
+            name: "app.ts",
+          }}
+          currentDiffData={{
+            filePath: "src/app.ts",
+            originalContent: "const updated = false;",
+            modifiedContent: "const updated = true;",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const diffNode = container.querySelector('[data-testid="monaco-diff-editor"]');
+    const monacoNode = container.querySelector('[data-testid="monaco-editor"]');
+
+    expect(diffNode).not.toBeNull();
+    expect(diffNode?.getAttribute("data-original")).toBe("const updated = false;");
+    expect(diffNode?.getAttribute("data-modified")).toBe("const updated = true;");
+    expect(monacoNode).toBeNull();
   });
 
   it("uses the correct viewer for non-code file types without mounting Monaco", async () => {
@@ -332,6 +379,48 @@ describe("CodeEditor markdown preview", () => {
     expect(lazySyntaxNode?.textContent).toContain("const value = 1;");
   });
 
+  it("accepts the current diff hunk from the toolbar", async () => {
+    const onResolveDiff = jest.fn();
+    const onRejectDiff = jest.fn();
+    const diff = {
+      id: "hunk-1",
+      sessionVersion: 3,
+      newStart: 1,
+      newLines: 1,
+      oldStart: 1,
+      oldLines: 1,
+      modifiedRangeStart: 1,
+      modifiedRangeLines: 1,
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          diffs={[diff] as any}
+          code={["const value = 1;"]}
+          onResolveDiff={onResolveDiff}
+          onRejectDiff={onRejectDiff}
+          onResolveAllDiffs={jest.fn()}
+          currentFile={{ path: "src/app.ts", name: "app.ts" }}
+        />,
+        container,
+      );
+    });
+
+    const acceptButton = container.querySelector(
+      'button[aria-label="Accept Current Change"]',
+    ) as HTMLButtonElement | null;
+    expect(acceptButton).not.toBeNull();
+
+    await act(async () => {
+      acceptButton?.click();
+    });
+
+    expect(onResolveDiff).toHaveBeenCalledWith(diff);
+    expect(onRejectDiff).not.toHaveBeenCalled();
+  });
+
   it("uses previewUrl for image previews instead of the raw file path", async () => {
     await act(async () => {
       ReactDOM.render(
@@ -447,5 +536,22 @@ describe("CodeEditor markdown preview", () => {
     const imageNode = container.querySelector('.markdown-file-preview img');
     expect(imageNode).not.toBeNull();
     expect(imageNode?.getAttribute("src")?.startsWith("data:image/svg+xml")).toBe(true);
+  });
+
+  it("dismisses the Monaco overlay message when present", () => {
+    const editorHost = document.createElement("div");
+    const overlayMessage = document.createElement("div");
+    overlayMessage.className = "monaco-editor-overlaymessage";
+    editorHost.appendChild(overlayMessage);
+
+    expect(dismissEditorOverlayMessage(editorHost)).toBe(true);
+    expect(overlayMessage.style.display).toBe("none");
+    expect(overlayMessage.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("does nothing when the Monaco overlay message is absent", () => {
+    const editorHost = document.createElement("div");
+
+    expect(dismissEditorOverlayMessage(editorHost)).toBe(false);
   });
 });

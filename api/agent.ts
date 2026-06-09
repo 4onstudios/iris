@@ -20,6 +20,7 @@ import {
   initializeLanguageModelTools,
   getAvailableTools,
 } from "../src/agent/tools/languageModelToolsIntegration";
+import { executeCommand } from "../src/agent/tools/executeCommand";
 import {
   normalizeToolLifecycle,
   type PendingToolCall,
@@ -66,6 +67,7 @@ type AgentChatRequestBody = {
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
   enabledSkills?: string[];
+  enableSlashCommands?: boolean;
   mcpServers?: unknown;
   stream?: boolean;
 };
@@ -74,6 +76,7 @@ type CommandConfirmationRequestBody = {
   confirmationId?: string;
   approved?: boolean;
   toolArgs?: Record<string, unknown>;
+  workspaceRoot?: string;
 };
 
 type McpCallRequestBody = {
@@ -144,6 +147,38 @@ type ToolExecutionStatus =
   | "pending_confirmation"
   | "unknown";
 
+type ValidationFailure = {
+  phase: "lint" | "test";
+  command?: string;
+  error?: string;
+  stdout?: string;
+  stderr?: string;
+};
+
+type ToolExecutionFailure = {
+  toolName: string;
+  args?: Record<string, unknown>;
+  error?: string;
+  status: ToolExecutionStatus;
+};
+
+type ModelExecutionProfile = {
+  generateRetryAttempts: number;
+  reflectionMaxAttempts: number;
+  reflectionRetryAttempts: number;
+  reflectionMaxSteps: number;
+  maxStepsCapDesktop: number;
+  maxStepsCapWeb: number;
+};
+
+type GitSafetyMetadata = {
+  enabled: boolean;
+  gitDetected: boolean;
+  policyMode: "off" | "suggest" | "enforce";
+  undoHint?: string;
+  checkpointHint?: string;
+};
+
 type McpDiscoverySummary = {
   name: string;
   command: string;
@@ -189,8 +224,15 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // constructor or the cache key.
 // ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
+const MAX_INLINE_FILE_CONTENT_CHARS = 12000;
+const MAX_CONTEXT_INFO_CHARS = 140000;
+const MAX_PROMPT_CHARS = 220000;
+const MAX_CONVERSATION_MESSAGES = 24;
+const MAX_CONVERSATION_MESSAGE_CHARS = 12000;
 const agentCache = new Map<string, GeneratedAgent>();
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
+
+const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
 
 const isSafeSessionId = (sessionId: string) =>
   /^[A-Za-z0-9._:-]+$/.test(sessionId);
@@ -202,6 +244,37 @@ const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
     setTimeout(resolve, ms);
   });
+
+const truncateText = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value;
+  return `${value.slice(0, Math.max(0, maxChars - 31))}\n\n[truncated: prompt budget exceeded]`;
+};
+
+const truncateMiddle = (value: string, maxChars: number): string => {
+  if (value.length <= maxChars) return value;
+  const marker = "\n\n[truncated middle content for prompt budget]\n\n";
+  if (maxChars <= marker.length + 2) {
+    return truncateText(value, maxChars);
+  }
+
+  const remaining = maxChars - marker.length;
+  const head = Math.floor(remaining * 0.7);
+  const tail = remaining - head;
+  return `${value.slice(0, head)}${marker}${value.slice(Math.max(0, value.length - tail))}`;
+};
+
+const budgetConversationHistory = (
+  history?: ConversationMessage[],
+): ConversationMessage[] => {
+  if (!history || history.length === 0) return [];
+
+  return history
+    .slice(-MAX_CONVERSATION_MESSAGES)
+    .map((message) => ({
+      ...message,
+      content: truncateText(message.content || "", MAX_CONVERSATION_MESSAGE_CHARS),
+    }));
+};
 
 const isRetryableModelError = (error: unknown): boolean => {
   const err = error as {
@@ -222,6 +295,220 @@ const isRetryableModelError = (error: unknown): boolean => {
       type === "server_error",
   );
 };
+
+type ParsedSlashCommand = {
+  name: string;
+  shellCommand: string;
+};
+
+type SlashCommandMetadata = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases?: string[];
+};
+
+const REGISTERED_SLASH_COMMANDS: SlashCommandMetadata[] = [
+  {
+    name: "help",
+    description: "Show available slash commands.",
+    executeImmediately: true,
+    kind: "builtin",
+  },
+  {
+    name: "compact",
+    description:
+      "Summarize recent conversation context into a compact digest.",
+    executeImmediately: true,
+    kind: "builtin",
+  },
+  {
+    name: "run",
+    description: "Run a shell command. Example: /run npm test",
+    executeImmediately: false,
+    kind: "shell",
+    aliases: ["sh", "shell"],
+  },
+];
+
+type SlashCommandDescriptor = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases: string[];
+};
+
+const getSlashCommandDescriptors = (): SlashCommandDescriptor[] =>
+  REGISTERED_SLASH_COMMANDS.map((command) => ({
+    name: command.name,
+    description: command.description,
+    executeImmediately: command.executeImmediately,
+    kind: command.kind,
+    aliases: command.aliases || [],
+  }));
+
+const parseSlashCommandRequest = (input?: string): ParsedSlashCommand | null => {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return null;
+  if (trimmed.startsWith("//")) return null;
+
+  const rawCommand = trimmed.slice(1).trim();
+  if (!rawCommand) return null;
+
+  const [commandName, ...argParts] = rawCommand.split(/\s+/);
+  const name = (commandName || "").trim().toLowerCase();
+  const args = argParts.join(" ").trim();
+
+  if (!name) return null;
+
+  const resolvedCommand = getRegisteredSlashCommand(name);
+  const shellCommand = resolvedCommand?.kind === "shell" ? args : rawCommand;
+  return {
+    name,
+    shellCommand,
+  };
+};
+
+const getRegisteredSlashCommand = (name: string) =>
+  REGISTERED_SLASH_COMMANDS.find(
+    (command) =>
+      command.name === name ||
+      Boolean(command.aliases?.includes(name)),
+  );
+
+const isSlashCommandsFeatureEnabled = (): boolean => {
+  const raw = process.env.IRIS_ENABLE_SLASH_COMMANDS;
+  return raw === undefined
+    ? true
+    : !["0", "false", "off", "no"].includes(raw.trim().toLowerCase());
+};
+
+const formatSlashCommandsHelp = () => {
+  const lines = ["Available slash commands:"];
+  for (const command of REGISTERED_SLASH_COMMANDS) {
+    const aliasSuffix =
+      command.aliases && command.aliases.length > 0
+        ? ` (aliases: ${command.aliases.map((alias) => `/${alias}`).join(", ")})`
+        : "";
+    lines.push(`- /${command.name}${aliasSuffix}: ${command.description}`);
+  }
+  return lines.join("\n");
+};
+
+const buildCompactDigest = (
+  conversationHistory?: ConversationMessage[],
+  contextSummary?: ContextSummaryItem[],
+) => {
+  const recentMessages = (conversationHistory || [])
+    .filter((message) => message?.content)
+    .slice(-8);
+  const recentUserMessages = recentMessages
+    .filter((message) => message.role === "user")
+    .slice(-3)
+    .map((message) => message.content.replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .map((text) => (text.length > 140 ? `${text.slice(0, 137)}...` : text));
+  const contextItems = (contextSummary || [])
+    .slice(-5)
+    .map((item) => item.preview.trim())
+    .filter(Boolean)
+    .map((text) => (text.length > 120 ? `${text.slice(0, 117)}...` : text));
+
+  const lines = [
+    "Conversation compact digest:",
+    `- Recent messages: ${recentMessages.length}`,
+    `- Context snippets: ${contextItems.length}`,
+  ];
+
+  if (recentUserMessages.length > 0) {
+    lines.push("- Recent user intents:");
+    for (const message of recentUserMessages) {
+      lines.push(`  - ${message}`);
+    }
+  }
+
+  if (contextItems.length > 0) {
+    lines.push("- Context summary excerpts:");
+    for (const item of contextItems) {
+      lines.push(`  - ${item}`);
+    }
+  }
+
+  if (recentUserMessages.length === 0 && contextItems.length === 0) {
+    lines.push("- No prior conversation context is available yet.");
+  }
+
+  return lines.join("\n");
+};
+
+const executeRegisteredSlashCommand = ({
+  parsedCommand,
+  conversationHistory,
+  contextSummary,
+}: {
+  parsedCommand: ParsedSlashCommand;
+  conversationHistory?: ConversationMessage[];
+  contextSummary?: ContextSummaryItem[];
+}) => {
+  const command = getRegisteredSlashCommand(parsedCommand.name);
+  if (!command || command.kind !== "builtin") {
+    return null;
+  }
+
+  if (command.name === "help") {
+    return {
+      success: true,
+      response: formatSlashCommandsHelp(),
+      toolCalls: [],
+      executedToolResults: [],
+    };
+  }
+
+  if (command.name === "compact") {
+    return {
+      success: true,
+      response: buildCompactDigest(conversationHistory, contextSummary),
+      toolCalls: [],
+      executedToolResults: [],
+    };
+  }
+
+  return null;
+};
+
+const isSlashCommandExecutionAllowed = (
+  req: Request,
+  isTauri: boolean | undefined,
+  enableSlashCommands: boolean,
+): boolean => {
+  if (!enableSlashCommands) return false;
+  if (!isSlashCommandsFeatureEnabled()) return false;
+  return Boolean(isTauri && hasDesktopAuth(req));
+};
+
+router.get("/slash-commands", (req: Request, res: Response) => {
+  const enableSlashCommandsRaw = String(req.query.enableSlashCommands || "true");
+  const clientEnabled = !["0", "false", "off", "no"].includes(
+    enableSlashCommandsRaw.trim().toLowerCase(),
+  );
+
+  if (!clientEnabled || !isSlashCommandsFeatureEnabled()) {
+    return res.json({
+      success: true,
+      enabled: false,
+      commands: [],
+    });
+  }
+
+  return res.json({
+    success: true,
+    enabled: true,
+    commands: getSlashCommandDescriptors(),
+  });
+});
 
 const generateWithRetry = async (
   agent: GeneratedAgent,
@@ -410,6 +697,172 @@ const resolveToolExecutionStatus = (result: unknown): ToolExecutionStatus => {
   return "completed";
 };
 
+const getToolResultPayload = (result: unknown): Record<string, unknown> | null => {
+  if (!result || typeof result !== "object") {
+    return null;
+  }
+
+  const direct = result as Record<string, unknown>;
+  const nestedValue = direct.value;
+  if (nestedValue && typeof nestedValue === "object") {
+    return nestedValue as Record<string, unknown>;
+  }
+
+  return direct;
+};
+
+const extractValidationFailures = (
+  executedToolResults: Array<{ result: unknown }>,
+): ValidationFailure[] => {
+  const failures: ValidationFailure[] = [];
+
+  for (const toolResult of executedToolResults) {
+    const payload = getToolResultPayload(toolResult.result);
+    if (!payload) continue;
+
+    const validation = payload.validation;
+    if (!validation || typeof validation !== "object") continue;
+
+    for (const phase of ["lint", "test"] as const) {
+      const phaseResult = (validation as Record<string, unknown>)[phase];
+      if (!phaseResult || typeof phaseResult !== "object") continue;
+
+      const record = phaseResult as Record<string, unknown>;
+      if (record.enabled !== true || record.success !== false) continue;
+
+      failures.push({
+        phase,
+        command: typeof record.command === "string" ? record.command : undefined,
+        error: typeof record.error === "string" ? record.error : undefined,
+        stdout: typeof record.stdout === "string" ? record.stdout : undefined,
+        stderr: typeof record.stderr === "string" ? record.stderr : undefined,
+      });
+    }
+  }
+
+  return failures;
+};
+
+const isAutoFixValidationEnabled = (): boolean => {
+  const raw = process.env.IRIS_AGENT_AUTO_FIX_VALIDATION;
+  if (!raw) return true;
+
+  const normalized = raw.trim().toLowerCase();
+  if (["1", "true", "yes", "on"].includes(normalized)) return true;
+  if (["0", "false", "no", "off"].includes(normalized)) return false;
+  return true;
+};
+
+const asPositiveInt = (
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+};
+
+const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
+  const normalized = modelId.toLowerCase();
+
+  const baseProfile: ModelExecutionProfile = {
+    generateRetryAttempts: 3,
+    reflectionMaxAttempts: 2,
+    reflectionRetryAttempts: 2,
+    reflectionMaxSteps: 8,
+    maxStepsCapDesktop: 25,
+    maxStepsCapWeb: 3,
+  };
+
+  if (normalized.includes("gpt-5") || normalized.includes("o3") || normalized.includes("o4")) {
+    baseProfile.reflectionMaxAttempts = 3;
+    baseProfile.reflectionMaxSteps = 10;
+  } else if (normalized.includes("claude")) {
+    baseProfile.reflectionMaxAttempts = 2;
+    baseProfile.reflectionMaxSteps = 8;
+  } else if (normalized.includes("gemini")) {
+    baseProfile.reflectionMaxAttempts = 2;
+    baseProfile.reflectionMaxSteps = 7;
+  }
+
+  baseProfile.generateRetryAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_MODEL_RETRY_ATTEMPTS,
+    baseProfile.generateRetryAttempts,
+    1,
+    5,
+  );
+  baseProfile.reflectionMaxAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_MAX,
+    baseProfile.reflectionMaxAttempts,
+    1,
+    4,
+  );
+  baseProfile.reflectionRetryAttempts = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_RETRY_ATTEMPTS,
+    baseProfile.reflectionRetryAttempts,
+    1,
+    4,
+  );
+  baseProfile.reflectionMaxSteps = asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_MAX_STEPS,
+    baseProfile.reflectionMaxSteps,
+    1,
+    20,
+  );
+
+  return baseProfile;
+};
+
+const extractToolExecutionFailures = (
+  executedToolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown; status: ToolExecutionStatus }>,
+): ToolExecutionFailure[] => {
+  const failures: ToolExecutionFailure[] = [];
+
+  for (const toolResult of executedToolResults) {
+    if (toolResult.status !== "failed") continue;
+
+    const payload = getToolResultPayload(toolResult.result) || {};
+    const error =
+      typeof payload.error === "string"
+        ? payload.error
+        : typeof (toolResult.result as { error?: unknown })?.error === "string"
+          ? ((toolResult.result as { error?: string }).error || "")
+          : undefined;
+
+    failures.push({
+      toolName: toolResult.name,
+      args: toolResult.args,
+      error,
+      status: toolResult.status,
+    });
+  }
+
+  return failures;
+};
+
+const resolveGitSafetyMode = (): "off" | "suggest" | "enforce" => {
+  const raw = (process.env.IRIS_AGENT_GIT_SAFETY_MODE || "suggest").trim().toLowerCase();
+  if (raw === "off") return "off";
+  if (raw === "enforce") return "enforce";
+  return "suggest";
+};
+
+const detectGitRepo = async (workspacePath: string): Promise<boolean> => {
+  try {
+    await fs.access(path.join(workspacePath, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasSuccessfulEditExecution = (
+  executedToolResults: Array<{ name: string; status: ToolExecutionStatus }>,
+): boolean => executedToolResults.some((result) => EDIT_TOOL_NAMES.has(result.name) && result.status === "completed");
+
 /**
  * Format directory tree for display
  */
@@ -468,6 +921,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       isTauri,
       contextSummary, // Accumulated context from previous interactions
       enabledSkills,
+      enableSlashCommands = true,
       mcpServers: rawMcpServers,
     } = req.body;
 
@@ -500,6 +954,162 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    const modelProfile = getModelExecutionProfile(modelId);
+    const gitSafetyMode = resolveGitSafetyMode();
+    const gitDetected = await detectGitRepo(workspacePath);
+
+    const parsedSlashCommand = parseSlashCommandRequest(message);
+    if (parsedSlashCommand) {
+      if (!enableSlashCommands) {
+        // User disabled slash command execution in settings; treat this as normal chat input.
+      } else if (!isSlashCommandExecutionAllowed(req, isTauri, enableSlashCommands)) {
+        return res.status(403).json({
+          success: false,
+          error:
+            "Slash command execution is disabled or not allowed in this context",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      } else {
+        const builtInSlashResult = executeRegisteredSlashCommand({
+          parsedCommand: parsedSlashCommand,
+          conversationHistory,
+          contextSummary,
+        });
+
+        if (builtInSlashResult) {
+          return res.json(builtInSlashResult);
+        }
+
+        const slashCommand = parsedSlashCommand.shellCommand;
+        if (!slashCommand) {
+          return res.status(400).json({
+            success: false,
+            error:
+              `Slash command '/${parsedSlashCommand.name}' requires a shell command argument`,
+            toolCalls: [],
+            executedToolResults: [],
+          });
+        }
+
+        const toolArgs = {
+          command: slashCommand,
+          cwd: workspacePath,
+          description: `Slash command: ${slashCommand}`,
+        };
+
+        const commandResult = await executeCommand({
+          ...toolArgs,
+          workspaceRoot: workspacePath,
+        });
+        const status = resolveToolExecutionStatus(commandResult);
+
+        if (status === "pending_confirmation") {
+          const confirmationId =
+            (commandResult as { confirmationId?: string }).confirmationId || "";
+
+          if (!confirmationId) {
+            return res.status(500).json({
+              success: false,
+              error:
+                "Command entered pending confirmation state without confirmationId",
+              toolCalls: [],
+              executedToolResults: [
+                {
+                  name: "executeCommand",
+                  args: toolArgs,
+                  result: commandResult,
+                  status,
+                },
+              ],
+            });
+          }
+
+          return res.json({
+            success: true,
+            response: `Pending approval for command: ${slashCommand}`,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId,
+                command: (commandResult as { command?: string }).command || slashCommand,
+                action: (commandResult as { action?: string }).action,
+                target: (commandResult as { target?: string }).target,
+                toolName: "executeCommand",
+                toolArgs,
+              },
+            ],
+            toolCalls: [],
+            executedToolResults: [
+              {
+                name: "executeCommand",
+                args: toolArgs,
+                result: commandResult,
+                status,
+              },
+            ],
+          });
+        }
+
+        if (status === "pending" || status === "in_progress") {
+          return res.json({
+            success: false,
+            response:
+              status === "in_progress"
+                ? "Command is still running"
+                : "Command is pending",
+            status,
+            taskId:
+              typeof (commandResult as { taskId?: unknown }).taskId === "string"
+                ? (commandResult as { taskId?: string }).taskId
+                : undefined,
+            toolCalls: [],
+            executedToolResults: [
+              {
+                name: "executeCommand",
+                args: toolArgs,
+                result: commandResult,
+                status,
+              },
+            ],
+          });
+        }
+
+        const commandSucceeded = status === "completed";
+        const commandError =
+          (commandResult as { error?: unknown }).error &&
+          typeof (commandResult as { error?: unknown }).error === "string"
+            ? ((commandResult as { error?: string }).error || "Command failed")
+            : "Command failed";
+        const stdoutText =
+          typeof (commandResult as { stdout?: unknown }).stdout === "string"
+            ? ((commandResult as { stdout?: string }).stdout || "")
+            : "";
+        const stderrText =
+          typeof (commandResult as { stderr?: unknown }).stderr === "string"
+            ? ((commandResult as { stderr?: string }).stderr || "")
+            : "";
+        const responseText = commandSucceeded
+          ? stdoutText || "Command executed"
+          : stderrText || commandError;
+
+        return res.json({
+          success: commandSucceeded,
+          response: responseText,
+          ...(commandSucceeded ? {} : { error: commandError }),
+          toolCalls: [],
+          executedToolResults: [
+            {
+              name: "executeCommand",
+              args: toolArgs,
+              result: commandResult,
+              status,
+            },
+          ],
+        });
+      }
+    }
+
     const mcpDiscovery = allowMcp
       ? await inspectMcpServersForChat(mcpServers, workspacePath)
       : [];
@@ -583,6 +1193,14 @@ ${formatDirectoryTree(workspaceStructure)}
   2. All file paths should be relative to: ${workspacePath}
   3. Use relative paths (e.g., 'src/index.js') with file tools`;
 
+      if (gitDetected && gitSafetyMode !== "off") {
+        contextInfo += `
+- **Git Safety:** repository detected.
+  - Before broad edits, create a checkpoint commit: \`git add -A && git commit -m "checkpoint: before agent changes"\`
+  - Prefer reversible edits and avoid destructive git commands.
+  - If edits fail, provide undo guidance and a minimal recovery plan.`;
+      }
+
       // Add environment snapshot if this is the first message
       if (envSnapshotMarkdown) {
         contextInfo += `
@@ -630,7 +1248,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           contextInfo += `\n**Path:** \`${file.path}\`\n`;
 
           if (file.content) {
-            contextInfo += `\`\`\`\n${file.content}\n\`\`\`\n`;
+            const inlineContent = truncateText(
+              file.content,
+              MAX_INLINE_FILE_CONTENT_CHARS,
+            );
+            contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } else if (file.skippedReason) {
             contextInfo += `*Skipped inline file: ${file.skippedReason}*\n`;
           } else if (file.error) {
@@ -652,7 +1274,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               : path.join(workspacePath, file.path);
 
             const content = await fs.readFile(filePath, "utf8");
-            contextInfo += `\`\`\`\n${content}\n\`\`\`\n`;
+            const inlineContent = truncateText(content, MAX_INLINE_FILE_CONTENT_CHARS);
+            contextInfo += `\`\`\`\n${inlineContent}\n\`\`\`\n`;
           } catch (err) {
             contextInfo += `*Error reading file: ${(err as Error).message}*\n`;
           }
@@ -667,11 +1290,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
+    const budgetedContextInfo = truncateMiddle(contextInfo, MAX_CONTEXT_INFO_CHARS);
+    const budgetedConversationHistory = budgetConversationHistory(conversationHistory);
+
     // Construct prompt from history if available to maintain context
     let prompt: string;
-    if (conversationHistory && conversationHistory.length > 0) {
+    if (budgetedConversationHistory.length > 0) {
       // Check if the last message contains tool results
-      const lastMessage = conversationHistory[conversationHistory.length - 1];
+      const lastMessage =
+        budgetedConversationHistory[budgetedConversationHistory.length - 1];
       const hasToolResults =
         lastMessage &&
         lastMessage.content &&
@@ -679,13 +1306,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           lastMessage.content.includes("Tool:"));
 
       // Format history as a transcript
-      prompt = conversationHistory
+      prompt = budgetedConversationHistory
         .map((m) => {
           const roleLabel = m.role === "user" ? "User" : "Assistant";
           return `**${roleLabel}:** ${m.content}`;
         })
         .join("\n\n");
-      prompt += `\n\n${contextInfo}`;
+      prompt += `\n\n${budgetedContextInfo}`;
 
       // If tool results were just provided, explicitly ask for a response
       if (hasToolResults) {
@@ -693,8 +1320,10 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
       }
     } else {
-      prompt = `${message}${contextInfo}`;
+      prompt = `${truncateText(message, MAX_CONVERSATION_MESSAGE_CHARS)}${budgetedContextInfo}`;
     }
+
+    prompt = truncateMiddle(prompt, MAX_PROMPT_CHARS);
 
     // Generate response with agent
     // When tools are executed on frontend (web or Tauri), we need to handle continuation
@@ -710,8 +1339,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
 
-    // Get maxSteps from request body or use default
-    let maxSteps = req.body.maxSteps || (isWebWorkspace ? 1 : 25); // Default: 25 for desktop, 1 for web
+    // Get maxSteps from request body or model profile defaults, then clamp.
+    const requestedMaxSteps = req.body.maxSteps;
+    const defaultMaxSteps = isWebWorkspace ? 1 : modelProfile.maxStepsCapDesktop;
+    const hardCap = isWebWorkspace
+      ? modelProfile.maxStepsCapWeb
+      : modelProfile.maxStepsCapDesktop;
+    let maxSteps = Math.max(
+      1,
+      Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
+    );
 
     const generateOptions = {
       maxSteps: maxSteps,
@@ -840,12 +1477,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const finalText = await streamResult.text;
         const streamedToolCalls = await streamResult.toolCalls;
-        const mappedToolCalls: PendingToolCall[] = (streamedToolCalls || [])
-          .filter((call) => !!call?.toolName)
-          .map((call) => ({
-            name: call.toolName,
+        const mappedToolCalls: PendingToolCall[] = (streamedToolCalls || []).reduce<
+          PendingToolCall[]
+        >((calls, call) => {
+          const toolName = call?.toolName;
+          if (typeof toolName !== "string" || toolName.length === 0) {
+            return calls;
+          }
+
+          calls.push({
+            name: toolName,
             args: call.args || {},
-          }));
+          });
+
+          return calls;
+        }, []);
 
         const normalizedStreamLifecycle = normalizeToolLifecycle(
           [...streamedPendingToolCalls, ...mappedToolCalls],
@@ -872,6 +1518,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           executedToolResults: normalizedStreamExecutedResults,
           thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
           model: modelId,
+          autoFixAttempted: false,
+          autoFixFailureCount: 0,
           maxStepsReached: false,
           stepsUsed: 0,
           maxSteps: maxSteps,
@@ -889,7 +1537,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
-    const result = await generateWithRetry(agent, prompt, generateOptions);
+    const result = await generateWithRetry(
+      agent,
+      prompt,
+      generateOptions,
+      modelProfile.generateRetryAttempts,
+    );
 
     console.log("=== AGENT RESULT ===");
     console.log("Text:", result.text);
@@ -1095,24 +1748,281 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     console.log("Thought steps count:", uniqueThoughtSteps.length);
 
     // Check if any tool results are pending user confirmation
-    const pendingConfirmations = normalizedExecutedToolResults.filter(
-      (toolResult) =>
-        toolResult.result?.status === "pending_confirmation" ||
-        toolResult.result?.value?.status === "pending_confirmation",
+    let pendingConfirmations = normalizedExecutedToolResults.filter(
+      (toolResult) => resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
     );
+    let stepsCount = result.steps?.length || 0;
+    let effectiveMaxSteps = maxSteps;
+    let autoFixAttempted = false;
+    let autoFixFailureCount = 0;
+    let reflectionAttemptCount = 0;
+
+    // Bounded reflection loop: target failed validation/tool execution with explicit retry context.
+    if (
+      isAutoFixValidationEnabled() &&
+      pendingConfirmations.length === 0 &&
+      normalizedToolCalls.length === 0
+    ) {
+      let reflectionAttempt = 0;
+      const reflectionCap = modelProfile.reflectionMaxAttempts;
+
+      while (reflectionAttempt < reflectionCap) {
+        const validationFailures = extractValidationFailures(normalizedExecutedToolResults);
+        const toolFailures = extractToolExecutionFailures(normalizedExecutedToolResults);
+        const detectedFailureCount = validationFailures.length + toolFailures.length;
+        autoFixFailureCount = Math.max(autoFixFailureCount, detectedFailureCount);
+
+        if (detectedFailureCount === 0) {
+          break;
+        }
+
+        reflectionAttempt += 1;
+        reflectionAttemptCount = reflectionAttempt;
+        autoFixAttempted = true;
+
+        const validationFailureReport = validationFailures
+          .map((failure, index) => {
+            const chunks = [
+              `${index + 1}. ${failure.phase.toUpperCase()} failed`,
+              failure.command ? `Command: ${failure.command}` : undefined,
+              failure.error ? `Error: ${failure.error}` : undefined,
+              failure.stderr ? `stderr:\n${failure.stderr}` : undefined,
+              failure.stdout ? `stdout:\n${failure.stdout}` : undefined,
+            ].filter(Boolean);
+
+            return chunks.join("\n");
+          })
+          .join("\n\n");
+
+        const toolFailureReport = toolFailures
+          .map((failure, index) => {
+            const chunks = [
+              `${index + 1}. Tool \`${failure.toolName}\` failed`,
+              `Status: ${failure.status}`,
+              failure.error ? `Error: ${failure.error}` : undefined,
+              failure.args ? `Args: ${JSON.stringify(failure.args)}` : undefined,
+            ].filter(Boolean);
+            return chunks.join("\n");
+          })
+          .join("\n\n");
+
+        const autoFixPrompt = `${prompt}\n\nA prior attempt produced failures. Perform a targeted repair pass for attempt ${reflectionAttempt}/${reflectionCap}.\n\n${
+          validationFailureReport
+            ? `Validation failures:\n${validationFailureReport}\n\n`
+            : ""
+        }${
+          toolFailureReport
+            ? `Tool execution failures:\n${toolFailureReport}\n\n`
+            : ""
+        }Requirements:\n- Focus only on the listed failures.\n- If patch/tool matching failed, retry with tighter file targeting and explicit paths.\n- Keep edits minimal and reversible.\n- Stop after this repair pass.`;
+
+        const autoFixOptions = {
+          maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
+        };
+
+        const autoFixResult = await generateWithRetry(
+          agent,
+          autoFixPrompt,
+          autoFixOptions,
+          modelProfile.reflectionRetryAttempts,
+        );
+
+        let autoFixResponseText = autoFixResult.text || "";
+        if (autoFixResponseText.length > 12000) {
+          autoFixResponseText = truncateEnvironmentResponse(autoFixResponseText);
+        }
+
+        responseText = autoFixResponseText;
+
+        const autoFixToolCalls: PendingToolCall[] = [];
+        const autoFixExecutedToolResults: ExecutedToolResult[] = [];
+        const autoFixToolCallArgs = new Map<string, Record<string, unknown>>();
+        const autoFixThoughtSteps: string[] = [];
+
+        if (autoFixResult.steps && autoFixResult.steps.length > 0) {
+          const lastStep = autoFixResult.steps[autoFixResult.steps.length - 1];
+
+          autoFixResult.steps.forEach((step) => {
+            if (!step.content || !Array.isArray(step.content)) return;
+
+            step.content.forEach((item) => {
+              const maybeText = (item as { text?: unknown }).text;
+              if (item.type === "text" && typeof maybeText === "string") {
+                const text = maybeText.trim();
+                if (text.length > 0) {
+                  autoFixThoughtSteps.push(text);
+                }
+              }
+            });
+
+            step.content.forEach((item) => {
+              if (item.type === "tool-call" && item.toolName && item.toolCallId) {
+                autoFixToolCallArgs.set(item.toolCallId, item.args || item.input || {});
+              }
+            });
+
+            step.content.forEach((item) => {
+              if (item.type === "tool-result" && item.toolName) {
+                const args = item.toolCallId
+                  ? autoFixToolCallArgs.get(item.toolCallId) || {}
+                  : item.args || {};
+                let toolResult: unknown;
+                if ("result" in item) {
+                  toolResult = item.result;
+                } else if ("output" in item) {
+                  toolResult = item.output;
+                } else if ("content" in item && item.type === "tool-result") {
+                  toolResult = item.content;
+                } else if ("data" in item) {
+                  toolResult = item.data;
+                }
+
+                autoFixExecutedToolResults.push({
+                  name: item.toolName,
+                  args,
+                  result: toolResult,
+                  toolCallId: item.toolCallId,
+                });
+              }
+            });
+          });
+
+          if (lastStep.content && Array.isArray(lastStep.content)) {
+            lastStep.content.forEach((item) => {
+              if (item.type === "tool-call" && item.toolName) {
+                let args: Record<string, unknown> = item.input || item.args || {};
+                if (isWebWorkspace && item.toolName === "getWorkspaceInfo") {
+                  const rest = { ...args };
+                  delete (rest as Record<string, unknown>).workspacePath;
+                  args = rest;
+                }
+
+                autoFixToolCalls.push({
+                  name: item.toolName,
+                  args,
+                  toolCallId: item.toolCallId,
+                });
+              }
+            });
+          }
+        }
+
+        if (
+          autoFixToolCalls.length === 0 &&
+          autoFixResult.toolCalls &&
+          autoFixResult.toolCalls.length > 0
+        ) {
+          autoFixResult.toolCalls.forEach((call) => {
+            if (!call || !call.toolName) return;
+
+            let args: Record<string, unknown> = call.args || {};
+            if (isWebWorkspace && call.toolName === "getWorkspaceInfo") {
+              const rest = { ...args };
+              delete (rest as Record<string, unknown>).workspacePath;
+              args = rest;
+            }
+
+            autoFixToolCalls.push({
+              name: call.toolName,
+              args,
+            });
+          });
+        }
+
+        const autoFixNormalizedLifecycle = normalizeToolLifecycle(
+          autoFixToolCalls,
+          autoFixExecutedToolResults,
+        );
+
+        const autoFixNormalizedToolCalls = autoFixNormalizedLifecycle.pendingToolCalls.map(
+          (call) => ({
+            name: call.name,
+            args: call.args,
+            status: "pending" as ToolExecutionStatus,
+          }),
+        );
+
+        const autoFixNormalizedExecutedResults =
+          autoFixNormalizedLifecycle.executedToolResults.map((toolResult) => ({
+            name: toolResult.name,
+            args: toolResult.args,
+            result: toolResult.result,
+            status: resolveToolExecutionStatus(toolResult.result),
+          }));
+
+        const uniqueAutoFixThoughtSteps = Array.from(
+          new Set(
+            autoFixThoughtSteps
+              .map((t) => t.trim())
+              .filter((t) => t.length > 0 && t !== responseText.trim()),
+          ),
+        );
+
+        normalizedToolCalls.length = 0;
+        normalizedToolCalls.push(...autoFixNormalizedToolCalls);
+        normalizedExecutedToolResults.length = 0;
+        normalizedExecutedToolResults.push(...autoFixNormalizedExecutedResults);
+        uniqueThoughtSteps.length = 0;
+        uniqueThoughtSteps.push(...uniqueAutoFixThoughtSteps);
+
+        pendingConfirmations = normalizedExecutedToolResults.filter(
+          (toolResult) =>
+            resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
+        );
+        stepsCount = autoFixResult.steps?.length || 0;
+        effectiveMaxSteps = autoFixOptions.maxSteps;
+
+        if (pendingConfirmations.length > 0 || normalizedToolCalls.length > 0) {
+          break;
+        }
+      }
+    }
+
+    const gitSafety: GitSafetyMetadata = {
+      enabled: gitSafetyMode !== "off",
+      gitDetected,
+      policyMode: gitSafetyMode,
+    };
+
+    if (
+      gitDetected &&
+      gitSafetyMode !== "off" &&
+      hasSuccessfulEditExecution(normalizedExecutedToolResults)
+    ) {
+      gitSafety.checkpointHint =
+        "Create a checkpoint commit: git add -A && git commit -m \"checkpoint: agent changes\"";
+      gitSafety.undoHint =
+        "Undo unstaged edits safely: git restore -- <file>; inspect with git diff first.";
+    }
 
     if (pendingConfirmations.length > 0) {
       // Return special response for command confirmation
       return res.json({
         success: true,
         requiresConfirmation: true,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         pendingConfirmations: pendingConfirmations.map((tool) => {
-          const result = tool.result?.value || tool.result;
+          const resultPayload = getToolResultPayload(tool.result) || {};
           return {
-            confirmationId: result.confirmationId,
-            command: result.command,
-            action: result.action,
-            target: result.target,
+            confirmationId:
+              typeof resultPayload.confirmationId === "string"
+                ? resultPayload.confirmationId
+                : undefined,
+            command:
+              typeof resultPayload.command === "string"
+                ? resultPayload.command
+                : undefined,
+            action:
+              typeof resultPayload.action === "string"
+                ? resultPayload.action
+                : undefined,
+            target:
+              typeof resultPayload.target === "string"
+                ? resultPayload.target
+                : undefined,
             toolName: tool.name,
             toolArgs: tool.args,
           };
@@ -1123,11 +2033,11 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     // Check if max steps was reached
-    const stepsCount = result.steps?.length || 0;
-    const maxStepsReached = stepsCount >= maxSteps && normalizedToolCalls.length > 0;
+    const maxStepsReached =
+      stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
 
     console.log(
-      `📊 Steps used: ${stepsCount}/${maxSteps} - Max reached: ${maxStepsReached}`,
+      `📊 Steps used: ${stepsCount}/${effectiveMaxSteps} - Max reached: ${maxStepsReached}`,
     );
 
     // ✅ FIX: Return the correct response object
@@ -1138,9 +2048,13 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       executedToolResults: normalizedExecutedToolResults, // Tools that were already executed with results
       thoughtSteps: uniqueThoughtSteps,
       model: modelId,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
       maxStepsReached: maxStepsReached, // Indicate if max steps was reached
       stepsUsed: stepsCount,
-      maxSteps: maxSteps,
+      maxSteps: effectiveMaxSteps,
     });
   } catch (error) {
     const err = error as Error;
@@ -1182,7 +2096,7 @@ router.post(
   "/command-confirmation",
   async (req: Request<{}, {}, CommandConfirmationRequestBody>, res: Response) => {
     try {
-      const { confirmationId, approved, toolArgs } = req.body;
+      const { confirmationId, approved, toolArgs, workspaceRoot } = req.body;
 
       if (!confirmationId || typeof approved !== "boolean") {
         return res.status(400).json({
@@ -1213,6 +2127,12 @@ router.post(
       // Execute with approval bypass (since user already approved)
       const result = await executeCommand({
         ...toolArgs,
+        workspaceRoot:
+          typeof workspaceRoot === "string" && workspaceRoot.trim().length > 0
+            ? workspaceRoot
+            : typeof toolArgs?.cwd === "string" && toolArgs.cwd.trim().length > 0
+              ? toolArgs.cwd
+              : process.cwd(),
         skipConfirmation: true, // Flag to bypass confirmation check
       });
 
@@ -1497,6 +2417,8 @@ const ALLOWED_KEY_NAMES = new Set([
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "OPENROUTER_BASE_URL",
   "OLLAMA_BASE_URL",
   "OLLAMA_API_KEY",
 ]);
@@ -1509,8 +2431,10 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
   }
 
   const applied: string[] = [];
+
   for (const [name, value] of Object.entries(keys)) {
     if (!ALLOWED_KEY_NAMES.has(name)) continue;
+
     if (typeof value === "string" && value.length > 0) {
       process.env[name] = value;
       applied.push(name);

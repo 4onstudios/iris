@@ -95,6 +95,16 @@ type ChatMessageProps = {
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
+  autoFixAttempted?: boolean;
+  autoFixFailureCount?: number;
+  reflectionAttemptCount?: number;
+  gitSafety?: {
+    enabled?: boolean;
+    gitDetected?: boolean;
+    policyMode?: "off" | "suggest" | "enforce";
+    undoHint?: string;
+    checkpointHint?: string;
+  };
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
@@ -104,6 +114,7 @@ type ChatMessageProps = {
     // eslint-disable-next-line no-unused-vars
     | ((...args: [string, (number | string | null)?]) => void)
     | undefined;
+  suppressDiffAutoOpen?: boolean;
   [key: string]: unknown;
 };
 
@@ -137,6 +148,92 @@ const hashString = (str: string): string => {
     hash |= 0; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
+};
+
+const isDiffPayloadResult = (
+  result: ToolResultValue,
+): result is ToolResultValue & { diff: string } => {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+
+  if (result.success === false || result.is_error === true) {
+    return false;
+  }
+
+  if (typeof result.error === "string" && result.error.trim().length > 0) {
+    return false;
+  }
+
+  return (
+    typeof result.diff === "string" &&
+    result.diff.length > 0
+  );
+};
+
+const normalizeText = (value: unknown): string => {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.replace(/\r\n/g, "\n");
+};
+
+const prefixedDiffLines = (value: string, prefix: string): string => {
+  const lines = value.split("\n");
+  return lines.map((line) => `${prefix}${line}`).join("\n");
+};
+
+const buildSyntheticDiff = (
+  filePath: string,
+  oldContent: string,
+  newContent: string,
+): string => {
+  return [
+    `--- a/${filePath}`,
+    `+++ b/${filePath}`,
+    "@@",
+    prefixedDiffLines(oldContent, "-"),
+    prefixedDiffLines(newContent, "+"),
+  ].join("\n");
+};
+
+const getFallbackEditFromArgs = (
+  toolResult: ToolResultItem,
+): {
+  filePath: string;
+  oldContent: string;
+  newContent: string;
+  diff: string;
+  fileExisted: boolean;
+} | null => {
+  const args = (toolResult.args || {}) as Record<string, unknown>;
+  const filePath =
+    (typeof args.filePath === "string" && args.filePath) ||
+    (typeof args.path === "string" && args.path) ||
+    "";
+
+  if (!filePath) {
+    return null;
+  }
+
+  const oldContent = normalizeText(args.old_string ?? args.oldContent);
+  const newContent = normalizeText(args.new_string ?? args.newContent);
+
+  if (!oldContent && !newContent) {
+    return null;
+  }
+
+  if (oldContent === newContent) {
+    return null;
+  }
+
+  return {
+    filePath,
+    oldContent,
+    newContent,
+    diff: buildSyntheticDiff(filePath, oldContent, newContent),
+    fileExisted: true,
+  };
 };
 
 type LanguageInferencePreference = "typescript" | "javascript";
@@ -387,11 +484,16 @@ const ChatMessage = ({
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
+  autoFixAttempted = false,
+  autoFixFailureCount = 0,
+  reflectionAttemptCount = 0,
+  gitSafety,
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
   onContinueAction = undefined,
   onFileClick = undefined,
+  suppressDiffAutoOpen = false,
 }: ChatMessageProps) => {
   const languageInferencePreference = getLanguageInferencePreference();
 
@@ -453,6 +555,10 @@ const ChatMessage = ({
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
+    if (suppressDiffAutoOpen) {
+      return;
+    }
+
     if (!stableToolResults || stableToolResults.length === 0) return;
 
     // Create a signature for the current toolResults to detect actual changes
@@ -461,6 +567,12 @@ const ChatMessage = ({
         name: t.name || t.tool,
         filePath: t.args?.filePath,
         hasDiff: !!getToolResultValue(t.result).diff,
+        diffHash: (() => {
+          const diff = getToolResultValue(t.result).diff;
+          return typeof diff === "string" && diff.length > 0
+            ? hashString(diff)
+            : null;
+        })(),
       })),
     );
 
@@ -480,11 +592,8 @@ const ChatMessage = ({
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
 
-      if (
-        (name === "editFile" || name === "writeFile") &&
-        result?.success &&
-        result.diff
-      ) {
+      if (isDiffPayloadResult(result)) {
+        const diffContent = result.diff;
         const filePath =
           result.filePath || toolResult.args?.filePath || "unknown";
 
@@ -496,16 +605,36 @@ const ChatMessage = ({
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
-              : result.oldContent,
+              : result.oldContent ?? "",
           newContent: result.newContent ?? result.content ?? "",
-          diff: result.diff,
-          linesAdded: (result.diff.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved: (result.diff.match(/^-(?!-)/gm) || []).length,
+          diff: diffContent,
+          linesAdded: (diffContent.match(/^\+(?!\+)/gm) || []).length,
+          linesRemoved: (diffContent.match(/^-(?!-)/gm) || []).length,
           // If any step indicates a newly created file, keep that flag.
           fileExisted:
             existing?.fileExisted === false
               ? false
               : result.fileExisted !== false,
+        });
+      } else {
+        const fallback = getFallbackEditFromArgs(toolResult);
+        if (!fallback) {
+          return;
+        }
+
+        const existing = perFileChanges.get(fallback.filePath);
+        perFileChanges.set(fallback.filePath, {
+          filePath: fallback.filePath,
+          oldContent:
+            existing?.oldContent !== undefined
+              ? existing.oldContent
+              : fallback.oldContent,
+          newContent: fallback.newContent,
+          diff: fallback.diff,
+          linesAdded: (fallback.diff.match(/^\+(?!\+)/gm) || []).length,
+          linesRemoved: (fallback.diff.match(/^-(?!-)/gm) || []).length,
+          fileExisted:
+            existing?.fileExisted === false ? false : fallback.fileExisted,
         });
       }
     });
@@ -526,8 +655,6 @@ const ChatMessage = ({
 
       // Only emit once per unique diff (within current session)
       if (!globalOpenedDiffs.has(diffKey)) {
-        console.log("📊 Agent made file changes, opening diff tab for:", filePath);
-
         eventBus.emit(Events.OPEN_DIFF_TAB, {
           filePath,
           diffContent: diff,
@@ -557,7 +684,7 @@ const ChatMessage = ({
         });
       }
     });
-  }, [stableToolResults]);
+  }, [stableToolResults, suppressDiffAutoOpen]);
 
   /* Utilities */
 
@@ -658,6 +785,23 @@ const ChatMessage = ({
     const renderedMessageContent = shouldShowWarningBanner
       ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
       : rawMessageContent;
+    const shouldShowAutoFixMeta =
+      !isUserSubmitted && (autoFixAttempted || autoFixFailureCount > 0);
+    const shouldShowReflectionMeta =
+      !isUserSubmitted && reflectionAttemptCount > 0;
+    const shouldShowGitSafetyMeta =
+      !isUserSubmitted &&
+      Boolean(gitSafety?.enabled && gitSafety?.gitDetected && gitSafety?.policyMode !== "off");
+    const gitSafetyHints = [gitSafety?.checkpointHint, gitSafety?.undoHint]
+      .filter((hint): hint is string => typeof hint === "string" && hint.trim().length > 0)
+      .map((hint) => hint.trim());
+    const autoFixLabel = autoFixAttempted
+      ? `Auto-fix attempted${
+          autoFixFailureCount > 0
+            ? ` (${autoFixFailureCount} issue${autoFixFailureCount === 1 ? "" : "s"})`
+            : ""
+        }`
+      : `Validation issues detected (${autoFixFailureCount})`;
 
     // Show the generic thinking state only when there is no streamed content yet.
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
@@ -692,6 +836,36 @@ const ChatMessage = ({
                 </li>
               ))}
             </ol>
+          </details>
+        )}
+        {shouldShowAutoFixMeta && (
+          <div className="assistant-autofix-meta" role="status" aria-live="polite">
+            {autoFixLabel}
+          </div>
+        )}
+        {shouldShowReflectionMeta && (
+          <div className="assistant-autofix-meta assistant-reliability-meta" role="status" aria-live="polite">
+            Reflection passes: {reflectionAttemptCount}
+          </div>
+        )}
+        {shouldShowGitSafetyMeta && (
+          <details className="assistant-gitsafety">
+            <summary
+              className="assistant-autofix-meta assistant-reliability-meta assistant-gitsafety-summary"
+              role="status"
+              aria-live="polite"
+            >
+              Git safety: {gitSafety?.policyMode || "suggest"}
+            </summary>
+            {gitSafetyHints.length > 0 && (
+              <ul className="assistant-gitsafety-list">
+                {gitSafetyHints.map((hint, index) => (
+                  <li key={`git-safety-hint-${index}`} className="assistant-gitsafety-item">
+                    {hint}
+                  </li>
+                ))}
+              </ul>
+            )}
           </details>
         )}
         {shouldShowWarningBanner && (
@@ -931,7 +1105,7 @@ const ChatMessage = ({
       if (name === "regexSearch" && result?.success && result.results) {
         return false; // Will be shown by renderToolResults
       }
-      if (name === "editFile" && result?.success && result.diff) {
+      if (isDiffPayloadResult(result)) {
         return false; // Will be shown by renderToolResults
       }
       if (result?.files && Array.isArray(result.files)) {
@@ -991,32 +1165,27 @@ const ChatMessage = ({
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
-      const toolName = toolResult.name || toolResult.tool;
-
       // Check for file edit/write results with diff information
-      if (
-        (toolName === "editFile" || toolName === "writeFile") &&
-        result?.success &&
-        result.diff
-      ) {
+      if (isDiffPayloadResult(result)) {
+        const diffContent = result.diff;
         // Use linesAdded/linesRemoved from result if available, otherwise calculate from diff
         const linesAdded =
-          result.linesAdded ?? (result.diff.match(/^\+[^+]/gm) || []).length;
+          result.linesAdded ?? (diffContent.match(/^\+[^+]/gm) || []).length;
         const linesRemoved =
-          result.linesRemoved ?? (result.diff.match(/^-[^-]/gm) || []).length;
+          result.linesRemoved ?? (diffContent.match(/^-[^-]/gm) || []).length;
         const filePath =
           result.filePath || toolResult.args?.filePath || "unknown";
 
         const existing = fileChangesMap.get(filePath);
         fileChangesMap.set(filePath, {
           filePath,
-          diff: result.diff,
+          diff: diffContent,
           linesAdded,
           linesRemoved,
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
-              : result.oldContent,
+              : result.oldContent ?? "",
           newContent: result.newContent ?? result.content ?? "",
           fileExisted:
             existing?.fileExisted === false
@@ -1040,49 +1209,38 @@ const ChatMessage = ({
             fileChanges={fileChanges}
             showActions={false}
             onKeepAll={() => {
-              console.log(
-                "Keeping all changes:",
-                fileChanges.map((f) => f.filePath),
-              );
-
-              // Single source of truth: keep all closes all diff tabs as accepted.
               for (const file of fileChanges) {
-                eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                eventBus.emit(Events.OPEN_DIFF_TAB, {
                   filePath: file.filePath,
-                  accept: true,
-                  newContent: file.newContent,
-                });
-              }
-
-              // Emit event to collapse the footer panel
-              console.log("🔥 Emitting CHANGES_ACCEPTED event");
-              eventBus.emit(Events.CHANGES_ACCEPTED);
-            }}
-            onUndoAll={async () => {
-              console.log(
-                "Undoing all changes:",
-                fileChanges.map((f) => f.filePath),
-              );
-
-              // Revert each file to its old content by emitting reject events
-              for (const file of fileChanges) {
-                console.log(
-                  `♻️ Reverting ${file.filePath} to original content`,
-                );
-
-                // Emit event to revert this specific file
-                // The app-level handler performs the actual revert + save/delete.
-                eventBus.emit(Events.CLOSE_DIFF_TAB, {
-                  filePath: file.filePath,
-                  revert: true,
-                  oldContent: file.oldContent,
+                  originalContent: file.oldContent || "",
+                  modifiedContent: file.newContent || "",
+                  diffContent: file.diff,
+                  linesAdded: file.linesAdded,
+                  linesRemoved: file.linesRemoved,
                   fileExisted: file.fileExisted !== false,
                 });
               }
 
-              // Emit event to collapse the footer panel
-              console.log("🔥 Emitting CHANGES_UNDONE event");
-              eventBus.emit(Events.CHANGES_UNDONE);
+              eventBus.emit(Events.EDITOR_ALERT, {
+                message: "Review the opened diff tabs and accept or reject each hunk.",
+              });
+            }}
+            onUndoAll={async () => {
+              for (const file of fileChanges) {
+                eventBus.emit(Events.OPEN_DIFF_TAB, {
+                  filePath: file.filePath,
+                  originalContent: file.oldContent || "",
+                  modifiedContent: file.newContent || "",
+                  diffContent: file.diff,
+                  linesAdded: file.linesAdded,
+                  linesRemoved: file.linesRemoved,
+                  fileExisted: file.fileExisted !== false,
+                });
+              }
+
+              eventBus.emit(Events.EDITOR_ALERT, {
+                message: "Use the diff tabs to reject hunks instead of bulk undo.",
+              });
             }}
           />
         )}

@@ -78,6 +78,9 @@
   --color-titlebar-agent-bg: #1e2430;
   --color-titlebar-chrome-border: #3d4350;
   --color-titlebar-chrome-hover: rgba(255, 255, 255, 0.08);
+  --color-titlebar-accent-bg: #2a8cff;
+  --color-titlebar-accent-hover: #1f7deb;
+  --color-titlebar-accent-text: #f8fbff;
   
   /* Button Colors */
   --color-button-primary: #19D8FF;
@@ -160,6 +163,9 @@
   --color-titlebar-agent-bg: #eef4ff;
   --color-titlebar-chrome-border: #c3ccd8;
   --color-titlebar-chrome-hover: rgba(0, 0, 0, 0.08);
+  --color-titlebar-accent-bg: #0b67d6;
+  --color-titlebar-accent-hover: #0859bc;
+  --color-titlebar-accent-text: #ffffff;
   
   /* Button Colors */
   --color-button-primary: #007FA2;

@@ -76,8 +76,28 @@
 
 .aiResponse .messageContent {
     color: var(--color-text-primary);
-    transition: none;
+    transition: opacity 0.16s ease-out;
     will-change: auto;
+}
+
+.aiResponse .messageContent.streaming {
+    animation: chat-stream-fade-in 0.18s ease-out both;
+    will-change: opacity;
+}
+
+@keyframes chat-stream-fade-in {
+    from {
+        opacity: 0.62;
+    }
+    to {
+        opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .aiResponse .messageContent.streaming {
+        animation: none;
+    }
 }
 
 .messageContent.chunk-ease-in {
@@ -142,6 +162,70 @@
 .assistant-thoughts-item {
     margin: 0;
     animation: none;
+}
+
+.assistant-autofix-meta {
+    display: inline-flex;
+    align-items: center;
+    margin: 0 0 10px 0;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--color-border);
+    background: var(--color-overlay-subtle);
+    color: var(--color-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+}
+
+.assistant-reliability-meta {
+    margin-left: 6px;
+    background: color-mix(in srgb, var(--color-overlay-subtle) 75%, var(--color-bg-primary) 25%);
+}
+
+.assistant-gitsafety {
+    display: inline-flex;
+    flex-direction: column;
+    margin: 0 0 10px 0;
+}
+
+.assistant-gitsafety-summary {
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    margin: 0;
+}
+
+.assistant-gitsafety-summary::-webkit-details-marker {
+    display: none;
+}
+
+.assistant-gitsafety-summary::after {
+    content: "▾";
+    margin-left: 8px;
+    font-size: 10px;
+    opacity: 0.8;
+    transition: transform 0.15s ease;
+}
+
+.assistant-gitsafety:not([open]) .assistant-gitsafety-summary::after {
+    transform: rotate(-90deg);
+}
+
+.assistant-gitsafety-list {
+    margin: 6px 0 0 14px;
+    padding: 0 0 0 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    color: var(--color-text-secondary);
+    font-size: 11px;
+    line-height: 1.35;
+}
+
+.assistant-gitsafety-item {
+    margin: 0;
 }
 
 @keyframes chat-thought-ease-in {

@@ -1,8 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
-import ChatMessage from "./ChatMessage";
+import ChatMessage, { globalOpenedDiffs } from "./ChatMessage";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -25,34 +25,22 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import {
-  clearDesktopWorkspacePath,
-  clearWindowState,
-  getDesktopWorkspacePath,
-} from "../library/desktopWorkspace";
+import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { clearPersistedData } from "../library/fileSystemDB";
 import {
-  clearLocalChatSessionStorage,
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
   type ChatSessionSummary,
   type StoredChatMessage,
 } from "../library/chatSessionStore";
-import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPreferences";
-import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
-import { APP_ZOOM_STORAGE_KEYS } from "../library/appZoom";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
-  API_KEYS_STORAGE_KEY,
   checkLocalRuntimeConnectionCached,
   getLocalRuntimeConfigFromStorage,
   isLocalModelId,
 } from "../library/localRuntime";
-import {
-  MCP_SERVERS_STORAGE_KEY,
-  getEnabledMcpServersFromStorage,
-} from "../library/mcpSettings";
+import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
@@ -82,6 +70,14 @@ type ChatToolResult = {
   result?: AnyRecord | null;
 };
 
+type GitSafetyPayload = {
+  enabled?: boolean;
+  gitDetected?: boolean;
+  policyMode?: "off" | "suggest" | "enforce";
+  undoHint?: string;
+  checkpointHint?: string;
+};
+
 type ChatMessagePayload = {
   id?: string;
   message?: string;
@@ -91,6 +87,10 @@ type ChatMessagePayload = {
   isLoading?: boolean;
   isTemporary?: boolean;
   isStreaming?: boolean;
+  autoFixAttempted?: boolean;
+  autoFixFailureCount?: number;
+  reflectionAttemptCount?: number;
+  gitSafety?: GitSafetyPayload;
   toolResults?: ChatToolResult[];
   codeReferences?: any[];
   type?: string;
@@ -98,6 +98,14 @@ type ChatMessagePayload = {
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
   [key: string]: any;
+};
+
+type SlashCommandDescriptor = {
+  name: string;
+  description: string;
+  executeImmediately: boolean;
+  kind: "builtin" | "shell";
+  aliases: string[];
 };
 
 type ChatBotProps = {
@@ -362,6 +370,42 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   return rawResult;
 };
 
+const hashString = (str: string): string => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+};
+
+const normalizeText = (value: unknown): string => {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.replace(/\r\n/g, "\n");
+};
+
+const prefixedDiffLines = (value: string, prefix: string): string => {
+  const lines = value.split("\n");
+  return lines.map((line) => `${prefix}${line}`).join("\n");
+};
+
+const buildSyntheticDiff = (
+  filePath: string,
+  oldContent: string,
+  newContent: string,
+): string => {
+  return [
+    `--- a/${filePath}`,
+    `+++ b/${filePath}`,
+    "@@",
+    prefixedDiffLines(oldContent, "-"),
+    prefixedDiffLines(newContent, "+"),
+  ].join("\n");
+};
+
 const TERMINAL_REF_TIMEOUT = 2000;
 const TERMINAL_READY_TIMEOUT = 5000;
 
@@ -448,6 +492,46 @@ const executeCommandConfirmation = async ({
   };
 };
 
+// Parse a context-window label like "400K" or "1M" into an absolute token count.
+const parseContextWindowTokens = (label: string): number => {
+  const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
+  if (!match) {
+    return 0;
+  }
+  const value = parseFloat(match[1]);
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  const unit = match[2].toUpperCase();
+  const multiplier = unit === "M" ? 1_000_000 : unit === "K" ? 1_000 : 1;
+  return Math.round(value * multiplier);
+};
+
+// Rough token estimate (~4 chars per token) for the current conversation.
+const estimateConversationTokens = (msgs: ChatMessagePayload[]): number => {
+  let chars = 0;
+  for (const msg of msgs) {
+    if (typeof msg.message === "string") {
+      chars += msg.message.length;
+    }
+    if (Array.isArray(msg.thoughtSteps)) {
+      for (const step of msg.thoughtSteps) {
+        chars += typeof step === "string" ? step.length : 0;
+      }
+    }
+    if (Array.isArray(msg.toolResults)) {
+      for (const toolResult of msg.toolResults) {
+        try {
+          chars += JSON.stringify(toolResult ?? "").length;
+        } catch {
+          // Ignore values that cannot be serialized.
+        }
+      }
+    }
+  }
+  return Math.ceil(chars / 4);
+};
+
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
@@ -477,18 +561,58 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
   >("Default Approvals");
   const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
-  const [isClearingAll, setIsClearingAll] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
+  const contextUsageRatio = useMemo(() => {
+    const totalTokens = parseContextWindowTokens(selectedModelContextWindow);
+    if (!totalTokens) {
+      return 0;
+    }
+    let usedTokens = estimateConversationTokens(messages);
+    for (const file of filesInContext) {
+      const content = typeof file?.content === "string" ? file.content : "";
+      usedTokens += Math.ceil(content.length / 4);
+    }
+    return Math.min(usedTokens / totalTokens, 1);
+  }, [messages, filesInContext, selectedModelContextWindow]);
+  const contextUsagePercent = Math.round(contextUsageRatio * 100);
+  const isContextWarning = contextUsageRatio >= 0.7 && contextUsageRatio < 0.9;
+  const isContextFull = contextUsageRatio >= 0.9;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
   const [areChangesAccepted, setAreChangesAccepted] = useState(false);
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
+  const [composerValue, setComposerValue] = useState("");
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
+  const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
+  const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const shouldAutoScrollRef = useRef(true);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
+  const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const approvalMenuIdsRef = useRef({
+    buttonId: `approval-mode-button-${Math.random().toString(36).slice(2, 10)}`,
+    menuId: `approval-mode-menu-${Math.random().toString(36).slice(2, 10)}`,
+  });
+  const approvalModes = [
+    "Default Approvals",
+    "Bypass Approvals",
+    "Autopilot (Preview)",
+  ] as const;
+
+  const closeApprovalMenu = (restoreFocus = false) => {
+    setIsApprovalMenuOpen(false);
+    if (restoreFocus) {
+      window.setTimeout(() => approvalMenuButtonRef.current?.focus(), 0);
+    }
+  };
 
   useEffect(() => {
     let disposed = false;
@@ -537,13 +661,157 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         target instanceof Node &&
         !approvalMenuRef.current.contains(target)
       ) {
-        setIsApprovalMenuOpen(false);
+        closeApprovalMenu();
       }
     };
 
     document.addEventListener("mousedown", handleOutsideClick);
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
+
+  useEffect(() => {
+    if (!isApprovalMenuOpen) {
+      return undefined;
+    }
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeApprovalMenu(true);
+      }
+    };
+
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isApprovalMenuOpen]);
+
+  useEffect(() => {
+    if (!isApprovalMenuOpen) {
+      return;
+    }
+
+    const selectedOption = approvalOptionRefs.current[approvalMode];
+    if (selectedOption) {
+      window.setTimeout(() => selectedOption.focus(), 0);
+    }
+  }, [approvalMode, isApprovalMenuOpen]);
+
+  const handleApprovalModeChange = (
+    nextMode: (typeof approvalModes)[number],
+  ) => {
+    setApprovalMode(nextMode);
+    closeApprovalMenu(true);
+  };
+
+  const moveApprovalModeFocus = (direction: 1 | -1) => {
+    const currentIndex = approvalModes.indexOf(approvalMode);
+    const nextIndex =
+      currentIndex >= 0
+        ? (currentIndex + direction + approvalModes.length) % approvalModes.length
+        : 0;
+    const nextMode = approvalModes[nextIndex];
+    setApprovalMode(nextMode);
+    approvalOptionRefs.current[nextMode]?.focus();
+  };
+
+  const handleApprovalOptionKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    mode: (typeof approvalModes)[number],
+  ) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      moveApprovalModeFocus(1);
+      return;
+    }
+
+    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      moveApprovalModeFocus(-1);
+      return;
+    }
+
+    if (event.key === "Home") {
+      event.preventDefault();
+      setApprovalMode(approvalModes[0]);
+      approvalOptionRefs.current[approvalModes[0]]?.focus();
+      return;
+    }
+
+    if (event.key === "End") {
+      event.preventDefault();
+      const lastMode = approvalModes[approvalModes.length - 1];
+      setApprovalMode(lastMode);
+      approvalOptionRefs.current[lastMode]?.focus();
+      return;
+    }
+
+    if (event.key === " " || event.key === "Enter") {
+      event.preventDefault();
+      handleApprovalModeChange(mode);
+    }
+  };
+
+  const getClientSlashCommandsEnabled = useCallback((): boolean => {
+    try {
+      const savedEnableSlashCommands = localStorage.getItem(
+        "settings.enableSlashCommands",
+      );
+      if (savedEnableSlashCommands === null) {
+        return true;
+      }
+      return Boolean(JSON.parse(savedEnableSlashCommands));
+    } catch {
+      return true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!composerValue.startsWith("/") || slashCommands !== null) {
+      return;
+    }
+
+    const clientEnabled = getClientSlashCommandsEnabled();
+    if (!clientEnabled) {
+      setSlashCommands([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadSlashCommands = async () => {
+      try {
+        const response = await fetch(
+          resolveApiUrl("/api/agent/slash-commands?enableSlashCommands=true"),
+          {
+            headers: agentHeaders(),
+          },
+        );
+        const payload = await response.json().catch(() => ({}));
+
+        if (cancelled) {
+          return;
+        }
+
+        if (response.ok && payload?.success === true && payload?.enabled === true) {
+          setSlashCommands(Array.isArray(payload.commands) ? payload.commands : []);
+          return;
+        }
+
+        setSlashCommands([]);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn("Failed to load slash command metadata", error);
+          setSlashCommands([]);
+        }
+      }
+    };
+
+    void loadSlashCommands();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -565,52 +833,84 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage?.toolResults
     ) {
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ name, tool, args, result }: AnyRecord) => {
-        const isFileEditTool =
-          name === "editFile" ||
-          name === "writeFile" ||
-          name === "edit_file" ||
-          name === "write_file" ||
-          tool === "editFile" ||
-          tool === "writeFile" ||
-          tool === "edit_file" ||
-          tool === "write_file";
-
+      lastMessage.toolResults.forEach(({ args, result }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
+        const filePath =
+          resolvedResult?.filePath ||
+          resolvedResult?.path ||
+          args?.filePath ||
+          args?.path;
 
-        if (isFileEditTool && resolvedResult?.diff) {
-          const filePath =
-            resolvedResult.filePath ||
-            resolvedResult.path ||
-            args?.filePath;
-          if (filePath) {
-            const existing = fileChangesMap.get(filePath);
-            fileChangesMap.set(filePath, {
-              filePath,
-              diff: resolvedResult.diff,
-              linesAdded:
-                resolvedResult.linesAdded ??
-                (resolvedResult.diff.match(/^\+[^+]/gm) || []).length,
-              linesRemoved:
-                resolvedResult.linesRemoved ??
-                (resolvedResult.diff.match(/^-[^-]/gm) || []).length,
-              oldContent:
-                existing?.oldContent !== undefined
-                  ? existing.oldContent
-                  : resolvedResult.oldContent,
-              newContent:
-                resolvedResult.newContent ?? resolvedResult.content ?? "",
-              fileExisted:
-                existing?.fileExisted === false
-                  ? false
-                  : resolvedResult.fileExisted !== false,
-            });
-          }
+        if (!filePath) {
+          return;
         }
+
+        const hasDirectDiff =
+          typeof resolvedResult?.diff === "string" &&
+          resolvedResult.diff.length > 0;
+
+        const fallbackOld = normalizeText(args?.old_string ?? args?.oldContent);
+        const fallbackNew = normalizeText(args?.new_string ?? args?.newContent);
+        const hasFallbackDiff = fallbackOld.length > 0 || fallbackNew.length > 0;
+
+        if (!hasDirectDiff && !hasFallbackDiff) {
+          return;
+        }
+
+        const diff = hasDirectDiff
+          ? resolvedResult.diff
+          : buildSyntheticDiff(filePath, fallbackOld, fallbackNew);
+
+        const oldContent = hasDirectDiff
+          ? resolvedResult.oldContent
+          : fallbackOld;
+        const newContent = hasDirectDiff
+          ? resolvedResult.newContent ?? resolvedResult.content ?? ""
+          : fallbackNew;
+
+        const existing = fileChangesMap.get(filePath);
+        fileChangesMap.set(filePath, {
+          filePath,
+          diff,
+          linesAdded:
+            resolvedResult.linesAdded ?? (diff.match(/^\+(?!\+)/gm) || []).length,
+          linesRemoved:
+            resolvedResult.linesRemoved ?? (diff.match(/^-(?!-)/gm) || []).length,
+          oldContent:
+            existing?.oldContent !== undefined
+              ? existing.oldContent
+              : oldContent,
+          newContent,
+          fileExisted:
+            existing?.fileExisted === false
+              ? false
+              : resolvedResult.fileExisted !== false,
+        });
       });
 
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
+        changes.forEach((change) => {
+          const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
+          if (!globalOpenedDiffs.has(diffKey)) {
+            eventBus.emit(Events.OPEN_DIFF_TAB, {
+              filePath: change.filePath,
+              diffContent: change.diff,
+              linesAdded: change.linesAdded,
+              linesRemoved: change.linesRemoved,
+              originalContent: change.oldContent || "",
+              modifiedContent: change.newContent || "",
+              defaultContent:
+                typeof currentFile?.content === "string" &&
+                currentFile.path === change.filePath
+                  ? currentFile.content
+                  : undefined,
+              fileExisted: change.fileExisted !== false,
+              diffKey,
+            });
+          }
+        });
+
         setCurrentFileChanges(changes);
         setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
         setIsComposerEditListExpanded(true);
@@ -801,12 +1101,53 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
-      if (messagesEnd.current) {
-        // Use instant scrolling to avoid layout thrash during streaming updates.
+      const container = messagesScrollContainerRef.current;
+      if (container && shouldAutoScrollRef.current) {
+        if (typeof container.scrollTo === "function") {
+          container.scrollTo({
+            top: container.scrollHeight,
+            behavior: "auto",
+          });
+        } else {
+          container.scrollTop = container.scrollHeight;
+        }
+        setShowJumpToLatest(false);
+      } else if (messagesEnd.current && shouldAutoScrollRef.current) {
+        // Fallback for older layouts that still rely on the sentinel element.
         messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
+        setShowJumpToLatest(false);
       }
       scrollRafRef.current = null;
     });
+  }, []);
+
+  const handleMessagesScroll = useCallback(() => {
+    const container = messagesScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    const isNearBottom = distanceFromBottom < 48;
+    shouldAutoScrollRef.current = isNearBottom;
+    setShowJumpToLatest(!isNearBottom);
+  }, []);
+
+  const handleJumpToLatest = useCallback(() => {
+    const container = messagesScrollContainerRef.current;
+    shouldAutoScrollRef.current = true;
+    setShowJumpToLatest(false);
+
+    if (container) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: "smooth",
+      });
+      return;
+    }
+
+    messagesEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, []);
 
   // Simulate streaming by progressively displaying text character by character
@@ -815,6 +1156,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     newMessages: ChatMessagePayload[],
     setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     thoughtSteps: string[] = [],
+    autoFixAttempted = false,
+    autoFixFailureCount = 0,
+    reflectionAttemptCount = 0,
+    gitSafety: GitSafetyPayload | undefined = undefined,
   ) => {
     const shouldAnimateTyping = false;
     if (!shouldAnimateTyping) {
@@ -823,6 +1168,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         {
           message: text,
           thoughtSteps,
+          autoFixAttempted,
+          autoFixFailureCount,
+          reflectionAttemptCount,
+          gitSafety,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: false,
@@ -847,6 +1196,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         {
           message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
           thoughtSteps,
+          autoFixAttempted,
+          autoFixFailureCount,
+          reflectionAttemptCount,
+          gitSafety,
           isUserSubmitted: false,
           isComplete: false,
           isLoading: true,
@@ -864,6 +1217,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       {
         message: text,
         thoughtSteps,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         isUserSubmitted: false,
         isComplete: false,
         isLoading: false,
@@ -1052,6 +1409,53 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       content: initialMessage,
     });
 
+    const isOpenRouterModel = (candidateModelId: string): boolean => {
+      const normalized = (candidateModelId || "").toLowerCase();
+      if (!normalized) return false;
+      if (normalized.startsWith("openrouter/")) return true;
+      if (!normalized.includes("/")) return false;
+      if (normalized.startsWith("google/")) return false;
+      if (normalized.startsWith("ollama/")) return false;
+      if (normalized.startsWith("local/")) return false;
+      return true;
+    };
+
+    // In desktop mode, refresh backend env vars from local key storage before
+    // the first request. This prevents stale "Not synced" keys from causing
+    // provider failures mid-chat.
+    if (isTauri()) {
+      try {
+        await initDesktopConnection();
+        const settingsModule = await import("../components/Settings");
+        await settingsModule.syncApiKeysToBackend?.();
+
+        if (isOpenRouterModel(modelId)) {
+          const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
+            headers: agentHeaders(),
+          });
+          if (keyStatusRes.ok) {
+            const keyStatus = await keyStatusRes.json();
+            const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
+            if (!hasOpenRouterKey) {
+              throw new Error(
+                "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
+              );
+            }
+          }
+        }
+      } catch (syncError) {
+        const message =
+          syncError instanceof Error
+            ? syncError.message
+            : "Failed to sync API keys before sending request.";
+        console.warn("[chat] API key preflight failed:", message);
+        return {
+          success: false,
+          error: message,
+        };
+      }
+    }
+
     if (isDevelopment) {
       console.log("📜 Conversation history:", {
         totalMessages: conversationMessages.length,
@@ -1211,10 +1615,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // Get maxSteps from settings
         let maxSteps = 25; // Default
+        let enableSlashCommands = true;
         try {
           const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
           if (savedMaxSteps) {
             maxSteps = parseInt(savedMaxSteps);
+          }
+
+          const savedEnableSlashCommands = localStorage.getItem(
+            "settings.enableSlashCommands",
+          );
+          if (savedEnableSlashCommands !== null) {
+            enableSlashCommands = JSON.parse(savedEnableSlashCommands);
           }
         } catch (err) {
           console.warn("Could not load agentMaxSteps setting:", err);
@@ -1234,6 +1646,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
             maxSteps,
+            enableSlashCommands,
             enabledSkills: !skillsLoading && allSkills.length > 0
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
@@ -1253,19 +1666,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           usedLiveSseRendering = true;
           let thoughtText = "";
           let answerText = "";
+          let streamRenderTimer: number | null = null;
 
-          // Helper to smoothly animate a delta chunk character-by-character
-          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            if (isThought) {
-              thoughtText += chunk;
-            } else {
-              answerText += chunk;
-            }
-
+          const renderStreamMessage = () => {
+            streamRenderTimer = null;
             setMessages([
               ...newMessages.slice(0, newMessages.length - 1),
               {
-                message: answerText + "▋",
+                message: answerText,
                 thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
                 isUserSubmitted: false,
                 isComplete: false,
@@ -1273,6 +1681,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 isStreaming: true,
               },
             ]);
+          };
+
+          const scheduleStreamRender = () => {
+            if (streamRenderTimer !== null) {
+              return;
+            }
+
+            streamRenderTimer = window.setTimeout(renderStreamMessage, 40);
+          };
+
+          const flushStreamRender = () => {
+            if (streamRenderTimer !== null) {
+              window.clearTimeout(streamRenderTimer);
+            }
+            renderStreamMessage();
+          };
+
+          // Coalesce token deltas so streaming text updates at a steadier visual cadence.
+          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
+            if (isThought) {
+              thoughtText += chunk;
+            } else {
+              answerText += chunk;
+            }
+
+            scheduleStreamRender();
           };
 
           responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
@@ -1283,6 +1717,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               await streamDeltaChunk(delta, false);
             },
           });
+          flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
         }
@@ -1543,6 +1978,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
         const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
+        const autoFixAttempted = Boolean(response.data.autoFixAttempted);
+        const autoFixFailureCount = Number.isFinite(response.data.autoFixFailureCount)
+          ? Number(response.data.autoFixFailureCount)
+          : 0;
+        const reflectionAttemptCount = Number.isFinite(response.data.reflectionAttemptCount)
+          ? Number(response.data.reflectionAttemptCount)
+          : 0;
+        const gitSafety =
+          response.data.gitSafety && typeof response.data.gitSafety === "object"
+            ? (response.data.gitSafety as GitSafetyPayload)
+            : undefined;
         const maxStepsReached = response.data.maxStepsReached || false;
         const stepsUsed = response.data.stepsUsed || 0;
         const maxStepsLimit = response.data.maxSteps || maxSteps;
@@ -1580,6 +2026,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {
               message: displayResponse,
               thoughtSteps: normalizedThoughtSteps,
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: false,
@@ -1587,6 +2037,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             },
           ]);
         }
+
+        setMessages((prev: ChatMessagePayload[]) => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
+            };
+          }
+          return updated;
+        });
 
         // Process executed tool results (tools that already ran on server)
         // Update message with executed tool results for UI to process (e.g., diff tabs)
@@ -1748,6 +2213,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             newMessages,
             setMessages,
             normalizedThoughtSteps,
+            autoFixAttempted,
+            autoFixFailureCount,
+            reflectionAttemptCount,
+            gitSafety,
           );
         }
 
@@ -2201,6 +2670,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
+      const normalizedMessage =
+        typeof message === "string" ? message.trimEnd() : "";
+      if (!normalizedMessage.trim()) {
+        console.groupEnd();
+        return;
+      }
+
+      // Match VS Code chat flow: while a request is running, accept additional
+      // prompts and queue them instead of blocking the composer.
+      if (isGenerating && !isRegeneration) {
+        setQueuedPrompts((prev) => [...prev, normalizedMessage]);
+        console.log("📬 Prompt queued while generating");
+        console.groupEnd();
+        return;
+      }
+
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
@@ -2236,7 +2721,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]
         : [
             ...messages,
-            { message, isUserSubmitted: true, isComplete: false },
+            { message: normalizedMessage, isUserSubmitted: true, isComplete: false },
             {
               message: "",
               isUserSubmitted: false,
@@ -2606,7 +3091,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // ✅ Call the conversation handler
         const result = await handleAIConversationWithTools(
-          message,
+          normalizedMessage,
           selectedModel,
           filesWithContent,
           workspaceRootPath,
@@ -2720,12 +3205,34 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [
       messages,
       auth,
+      isGenerating,
       workspaceRoot,
       filesInContext,
       selectedModel,
       handleAIConversationWithTools,
     ],
   );
+
+  useEffect(() => {
+    if (isGenerating || queuedPrompts.length === 0) {
+      return;
+    }
+
+    const [nextPrompt, ...remaining] = queuedPrompts;
+    setQueuedPrompts(remaining);
+    void onSendMessage(nextPrompt, false);
+  }, [isGenerating, onSendMessage, queuedPrompts]);
+
+  useEffect(() => {
+    if (queuedPrompts.length === 0) {
+      setActiveQueuedPromptIndex(0);
+      return;
+    }
+
+    setActiveQueuedPromptIndex((prev) =>
+      Math.min(prev, Math.max(0, queuedPrompts.length - 1)),
+    );
+  }, [queuedPrompts]);
 
   const onStopGeneration = useCallback(() => {
     if (abortControllerRef.current) {
@@ -2837,76 +3344,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, [activeChatSessionId]);
 
-  const onClearAll = useCallback(async () => {
-    if (isClearingAll) {
-      return;
-    }
-
-    const confirmed = await dialog.confirm(
-      "Clear all local app data? This removes saved settings, chat history, and local runtime configuration.",
-      { title: "Confirm Clear Data" },
-    );
-
-    if (!confirmed) {
-      return;
-    }
-
-    setIsClearingAll(true);
-
-    try {
-      const appKeys: string[] = [
-        API_KEYS_STORAGE_KEY,
-        "settings.localRuntimeLastTestedAt",
-        "settings.autoSave",
-        "settings.autoSaveDelay",
-        "settings.agentMaxSteps",
-        EDITOR_THEME_STORAGE_KEY,
-        APP_ZOOM_STORAGE_KEYS.ui,
-        APP_ZOOM_STORAGE_KEYS.uiLegacy,
-        APP_ZOOM_STORAGE_KEYS.editor,
-        APP_ZOOM_STORAGE_KEYS.editorLegacy,
-        APP_ZOOM_STORAGE_KEYS.legacy,
-        SKILLS_STORAGE_KEY,
-        MCP_SERVERS_STORAGE_KEY,
-        "iris_conversation_history",
-        "iris_context_store",
-        "tauriDirectoryPath",
-      ];
-
-      for (const key of appKeys) {
-        localStorage.removeItem(key);
-      }
-
-      clearLocalChatSessionStorage();
-
-      if (contextStoreRef.current) {
-        contextStoreRef.current.clear();
-      }
-
-      setFilesInContext([]);
-      setCurrentFileChanges([]);
-      setMessages([]);
-      setChatSessionSummaries([]);
-      setActiveChatSessionId(null);
-      setSelectedChatSessionId(null);
-
-      await clearPersistedData();
-
-      clearDesktopWorkspacePath();
-      clearWindowState();
-
-      eventBus.emit(Events.CLEAR_ALL_TABS);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
-      console.log("🧹 All local app data cleared");
-
-      window.location.reload();
-    } catch (error) {
-      console.error("❌ Failed to clear all app data:", error);
-    } finally {
-      setIsClearingAll(false);
-    }
-  }, [isClearingAll]);
-
   const onContinueAction = useCallback(
     (action, data) => {
       console.log("Continue action:", action, data);
@@ -2967,6 +3404,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         isUserSubmitted,
         message,
         thoughtSteps,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
         isComplete,
         isLoading,
         isStreaming,
@@ -3009,11 +3450,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
           isStreaming={isStreaming}
+          autoFixAttempted={autoFixAttempted}
+          autoFixFailureCount={autoFixFailureCount}
+          reflectionAttemptCount={reflectionAttemptCount}
+          gitSafety={gitSafety}
           thoughtSteps={thoughtSteps}
           toolResults={toolResults}
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
+          suppressDiffAutoOpen={true}
         >
           {message}
         </ChatMessage>
@@ -3285,6 +3731,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       linesRemoved: file.linesRemoved,
       originalContent: file.oldContent || "",
       modifiedContent: file.newContent || "",
+      defaultContent:
+        typeof currentFile?.content === "string" &&
+        currentFile.path === file.filePath
+          ? currentFile.content
+          : undefined,
       fileExisted: file.fileExisted !== false,
     });
   }, []);
@@ -3408,6 +3859,134 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const quickAddContextLabel = currentFile?.name
     ? `Add ${currentFile.name} to context`
     : "Add files to context";
+  const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
+  const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
+  const availableSlashCommands = slashCommands || [];
+  const slashSuggestions =
+    slashPrefix === null
+      ? []
+      : availableSlashCommands
+          .filter((command) => {
+            if (!slashPrefix) {
+              return true;
+            }
+
+            return (
+              command.name.toLowerCase().startsWith(slashPrefix) ||
+              command.aliases.some((alias) =>
+                alias.toLowerCase().startsWith(slashPrefix),
+              )
+            );
+          })
+          .slice(0, 6);
+  const showSlashSuggestions = slashSuggestions.length > 0;
+
+  const handleSlashSuggestionSelect = useCallback((commandName: string) => {
+    setComposerValue(`/${commandName} `);
+  }, []);
+
+  const handleQueuedPromptSelect = useCallback((index: number) => {
+    const selectedPrompt = queuedPrompts[index];
+    if (!selectedPrompt) {
+      return;
+    }
+
+    setComposerValue(selectedPrompt);
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, [queuedPrompts]);
+
+  const handleQueuedPromptRemove = useCallback((index: number) => {
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, []);
+
+  useEffect(() => {
+    if (!showSlashSuggestions) {
+      setActiveSlashSuggestionIndex(0);
+      return;
+    }
+
+    setActiveSlashSuggestionIndex((prev) =>
+      Math.min(prev, Math.max(0, slashSuggestions.length - 1)),
+    );
+  }, [showSlashSuggestions, slashSuggestions.length]);
+
+  const handleComposerKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey) {
+        if (event.key === "Backspace" || event.key === "Delete") {
+          if (queuedPrompts.length > 0) {
+            event.preventDefault();
+            setQueuedPrompts([]);
+            return true;
+          }
+        }
+      }
+
+      if (event.altKey && queuedPrompts.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          setActiveQueuedPromptIndex((prev) =>
+            prev + 1 >= queuedPrompts.length ? 0 : prev + 1,
+          );
+          return true;
+        }
+
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          setActiveQueuedPromptIndex((prev) =>
+            prev - 1 < 0 ? queuedPrompts.length - 1 : prev - 1,
+          );
+          return true;
+        }
+
+        if (event.key === "Enter") {
+          event.preventDefault();
+          handleQueuedPromptSelect(activeQueuedPromptIndex);
+          return true;
+        }
+      }
+
+      if (!showSlashSuggestions) {
+        return false;
+      }
+
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setActiveSlashSuggestionIndex((prev) =>
+          prev + 1 >= slashSuggestions.length ? 0 : prev + 1,
+        );
+        return true;
+      }
+
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setActiveSlashSuggestionIndex((prev) =>
+          prev - 1 < 0 ? slashSuggestions.length - 1 : prev - 1,
+        );
+        return true;
+      }
+
+      if (event.key === "Enter" || event.key === "Tab") {
+        event.preventDefault();
+        const selected = slashSuggestions[activeSlashSuggestionIndex];
+        if (selected) {
+          handleSlashSuggestionSelect(selected.name);
+          return true;
+        }
+      }
+
+      return false;
+    },
+    [
+      activeSlashSuggestionIndex,
+      activeQueuedPromptIndex,
+      handleSlashSuggestionSelect,
+      handleQueuedPromptSelect,
+      queuedPrompts,
+      showSlashSuggestions,
+      slashSuggestions,
+    ],
+  );
 
   const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
     return (
@@ -3614,6 +4193,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           <span className="chatbot-header-channel">CHAT</span>
           <div className="chatbot-header-actions">
             <button
+              type="button"
               className="chatbot-new-session-button"
               onClick={() => {
                 void handleCreateChatSession();
@@ -3624,6 +4204,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
             <button
+              type="button"
               className="chatbot-delete-session-button"
               onClick={() => {
                 void handleDeleteChatSession();
@@ -3634,17 +4215,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             >
               <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
-            <button
-              className="clear-all-button"
-              onClick={onClearAll}
-              title="Clear all local app data"
-              aria-label="Clear all local app data"
-              disabled={isClearingAll}
-            >
-              <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
             {activeChatSessionId && (
               <button
+                type="button"
                 className="clear-chat-button"
                 onClick={() => {
                   void onClearChat();
@@ -3658,6 +4231,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
             {onHide && (
               <button
+                type="button"
                 className="chatbot-hide-button"
                 onClick={onHide}
                 title="Hide chat panel"
@@ -3670,6 +4244,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </div>
         <div className="chatbot-session-row">
           <button
+            type="button"
             className="chatbot-open-session-button"
             onClick={() => {
               const targetSessionId = selectedChatSessionId || activeChatSessionId;
@@ -3722,9 +4297,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       {messages.length === 0 ? (
         <WelcomeBackdrop />
       ) : (
-        <div id="messages">
-          {renderChatMessages()}
-          <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+        <div className="chatbot-messages-shell">
+          <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
+            {renderChatMessages()}
+            <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
+          </div>
+          {showJumpToLatest ? (
+            <button
+              type="button"
+              className="chatbot-jump-latest-button"
+              onClick={handleJumpToLatest}
+              aria-label="Jump to latest message"
+              title="Jump to latest message"
+            >
+              <ChevronRight
+                width={ICON_SIZE.compact}
+                height={ICON_SIZE.compact}
+                className="chatbot-jump-latest-icon"
+              />
+              <span>Latest</span>
+            </button>
+          ) : null}
         </div>
       )}
 
@@ -3733,13 +4326,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       >
         <TextField
           onSubmit={onSendMessage}
+          value={composerValue}
+          onValueChange={setComposerValue}
+          onKeyDown={handleComposerKeyDown}
           placeholder={
             isGenerating
-              ? "Generating response..."
+              ? "Add follow-up while generating"
               : "Describe what to build next"
           }
           submitLabel={<Send className="svg-color-stroke-primary" />}
-          disabled={isGenerating}
+          disabled={false}
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
@@ -3751,6 +4347,100 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
+              {showSlashSuggestions ? (
+                <div
+                  className="chatbot-slash-suggestions"
+                  role="listbox"
+                  aria-label="Slash command suggestions"
+                >
+                  {slashSuggestions.map((command) => (
+                    <button
+                      key={command.name}
+                      className={`chatbot-slash-suggestion ${
+                        command === slashSuggestions[activeSlashSuggestionIndex]
+                          ? "active"
+                          : ""
+                      }`.trim()}
+                      type="button"
+                      onClick={() => handleSlashSuggestionSelect(command.name)}
+                      title={command.description}
+                      role="option"
+                      aria-selected={
+                        command === slashSuggestions[activeSlashSuggestionIndex]
+                      }
+                    >
+                      <span className="chatbot-slash-suggestion-name">
+                        /{command.name}
+                      </span>
+                      {command.aliases.length > 0 ? (
+                        <span className="chatbot-slash-suggestion-aliases">
+                          {command.aliases.map((alias) => `/${alias}`).join(" ")}
+                        </span>
+                      ) : null}
+                      <span className="chatbot-slash-suggestion-description">
+                        {command.description}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+
+              {queuedPrompts.length > 0 ? (
+                <div
+                  className="chatbot-queued-prompts-preview"
+                  role="listbox"
+                  aria-label="Queued prompts"
+                >
+                  <div className="chatbot-queued-prompts-preview-header">
+                    <span className="chatbot-queued-prompts-preview-title">
+                      Queued Prompts
+                    </span>
+                    <span className="chatbot-queued-prompts-shortcuts">
+                      Alt+↑/↓ move · Alt+Enter load · Cmd/Ctrl+Shift+⌫ clear
+                    </span>
+                  </div>
+                  <div className="chatbot-queued-prompts-list">
+                    {queuedPrompts.slice(0, 5).map((prompt, index) => {
+                      const isActive = index === activeQueuedPromptIndex;
+                      return (
+                        <div
+                          key={`${prompt}-${index}`}
+                          className={`chatbot-queued-prompts-item ${
+                            isActive ? "active" : ""
+                          }`.trim()}
+                        >
+                          <button
+                            className="chatbot-queued-prompts-item-button"
+                            type="button"
+                            role="option"
+                            aria-selected={isActive}
+                            title={prompt}
+                            onMouseEnter={() => setActiveQueuedPromptIndex(index)}
+                            onClick={() => handleQueuedPromptSelect(index)}
+                          >
+                            {prompt}
+                          </button>
+                          <button
+                            className="chatbot-queued-prompts-item-remove"
+                            type="button"
+                            title="Remove queued prompt"
+                            aria-label="Remove queued prompt"
+                            onClick={() => handleQueuedPromptRemove(index)}
+                          >
+                            <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {queuedPrompts.length > 5 ? (
+                      <div className="chatbot-queued-prompts-more">
+                        +{queuedPrompts.length - 5} more queued
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
               {hasPendingComposerEdits ? (
                 <div className="chatbot-composer-edit-session">
                     <div className="chatbot-composer-session-row">
@@ -4072,17 +4762,62 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 />
               </div>
               <div className="chatbot-composer-toolbar-right">
+                {(() => {
+                  const canQueuePrompt = isGenerating && hasValue && !disabled;
+                  const sendAction = canQueuePrompt
+                    ? submit
+                    : isGenerating
+                      ? onStopGeneration
+                      : submit;
+                  const sendTitle = canQueuePrompt
+                    ? "Queue follow-up prompt"
+                    : isGenerating
+                      ? "Stop generating"
+                      : "Send message";
+                  const sendLabel = canQueuePrompt
+                    ? "Queue follow-up prompt"
+                    : isGenerating
+                      ? "Stop generating"
+                      : "Send message";
+
+                  return (
+                    <>
+                {queuedPrompts.length > 0 ? (
+                  <div className="chatbot-queued-prompts-indicator" title={`${queuedPrompts.length} queued prompt${queuedPrompts.length === 1 ? "" : "s"}`}>
+                    <span className="chatbot-queued-prompts-count">
+                      Queued {queuedPrompts.length}
+                    </span>
+                    <button
+                      className="chatbot-queued-prompts-clear"
+                      type="button"
+                      onClick={() => setQueuedPrompts([])}
+                      title="Clear queued prompts"
+                      aria-label="Clear queued prompts"
+                    >
+                      <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  </div>
+                ) : null}
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
-                  onClick={isGenerating ? onStopGeneration : submit}
+                  onClick={sendAction}
                   type="button"
                   disabled={!isGenerating && (!hasValue || disabled)}
-                  title={isGenerating ? "Stop generating" : "Send message"}
-                  aria-label={isGenerating ? "Stop generating" : "Send message"}
+                  title={sendTitle}
+                  aria-label={sendLabel}
                   aria-pressed={isGenerating}
                 >
-                  {isGenerating ? <Close width={ICON_SIZE.control} height={ICON_SIZE.control} /> : <Send />}
+                  {canQueuePrompt ? (
+                    <Send />
+                  ) : isGenerating ? (
+                    <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
+                  ) : (
+                    <Send />
+                  )}
                 </button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -4093,11 +4828,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             <span className="chatbot-context-meta-separator">|</span>
             <div className="chatbot-context-approvals" ref={approvalMenuRef}>
               <button
+                ref={approvalMenuButtonRef}
                 className="chatbot-context-approvals-button"
                 type="button"
                 aria-label="Approval mode"
-                aria-haspopup="menu"
+                id={approvalMenuIdsRef.current.buttonId}
+                aria-haspopup="dialog"
                 aria-expanded={isApprovalMenuOpen}
+                aria-controls={isApprovalMenuOpen ? approvalMenuIdsRef.current.menuId : undefined}
                 title={`Approval mode: ${approvalMode}`}
                 onClick={() => setIsApprovalMenuOpen((prev) => !prev)}
               >
@@ -4120,43 +4858,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </svg>
               </button>
               {isApprovalMenuOpen && (
-                <div className="chatbot-context-approvals-menu" role="menu" aria-label="Approval mode options">
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Default Approvals" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Default Approvals"}
-                    onClick={() => {
-                      setApprovalMode("Default Approvals");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Default Approvals
-                  </button>
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Bypass Approvals" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Bypass Approvals"}
-                    onClick={() => {
-                      setApprovalMode("Bypass Approvals");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Bypass Approvals
-                  </button>
-                  <button
-                    className={`chatbot-context-approvals-option ${approvalMode === "Autopilot (Preview)" ? "selected" : ""}`}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={approvalMode === "Autopilot (Preview)"}
-                    onClick={() => {
-                      setApprovalMode("Autopilot (Preview)");
-                      setIsApprovalMenuOpen(false);
-                    }}
-                  >
-                    Autopilot (Preview)
-                  </button>
+                <div
+                  className="chatbot-context-approvals-menu"
+                  id={approvalMenuIdsRef.current.menuId}
+                  role="radiogroup"
+                  aria-labelledby={approvalMenuIdsRef.current.buttonId}
+                >
+                  {approvalModes.map((mode) => (
+                    <button
+                      key={mode}
+                      ref={(node) => {
+                        approvalOptionRefs.current[mode] = node;
+                      }}
+                      className={`chatbot-context-approvals-option ${approvalMode === mode ? "selected" : ""}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={approvalMode === mode}
+                      tabIndex={approvalMode === mode ? 0 : -1}
+                      onClick={() => {
+                        handleApprovalModeChange(mode);
+                      }}
+                      onKeyDown={(event) => handleApprovalOptionKeyDown(event, mode)}
+                    >
+                      {mode}
+                    </button>
+                  ))}
                 </div>
               )}
             </div>
@@ -4169,9 +4895,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}`}
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
+              style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
-              title={showContextSpinner ? "Loading context" : "Context ready"}
+              title={
+                showContextSpinner
+                  ? "Loading context"
+                  : isContextFull
+                    ? `Context almost full (${contextUsagePercent}% used)`
+                    : isContextWarning
+                      ? `Context filling up (${contextUsagePercent}% used)`
+                    : `Context ${contextUsagePercent}% used`
+              }
             />
           </div>
         </div>

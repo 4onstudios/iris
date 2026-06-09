@@ -84,10 +84,12 @@ const stopServer = async (server: http.Server): Promise<void> => {
 describe("desktop auth for mutable agent endpoints", () => {
   const originalTauriBundled = process.env.TAURI_BUNDLED;
   const originalDesktopToken = process.env.IRIS_DESKTOP_TOKEN;
+  const originalOpenrouterKey = process.env.OPENROUTER_API_KEY;
 
   beforeEach(() => {
     process.env.TAURI_BUNDLED = "1";
     process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
+    delete process.env.OPENROUTER_API_KEY;
   });
 
   afterAll(() => {
@@ -101,6 +103,12 @@ describe("desktop auth for mutable agent endpoints", () => {
       delete process.env.IRIS_DESKTOP_TOKEN;
     } else {
       process.env.IRIS_DESKTOP_TOKEN = originalDesktopToken;
+    }
+
+    if (originalOpenrouterKey === undefined) {
+      delete process.env.OPENROUTER_API_KEY;
+    } else {
+      process.env.OPENROUTER_API_KEY = originalOpenrouterKey;
     }
   });
 
@@ -153,6 +161,32 @@ describe("desktop auth for mutable agent endpoints", () => {
 
       expect(writeRes.status).toBe(403);
       expect(deleteRes.status).toBe(403);
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("syncs OpenRouter key via /api/agent/keys", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const headers = {
+        "X-Desktop-Token": "desktop-secret",
+      };
+
+      const res = await postJson(
+        baseUrl,
+        "/api/agent/keys",
+        {
+          keys: {
+            OPENROUTER_API_KEY: "or-key-123",
+          },
+        },
+        headers,
+      );
+
+      expect(res.status).toBe(200);
+      expect(process.env.OPENROUTER_API_KEY).toBe("or-key-123");
     } finally {
       await stopServer(server);
     }

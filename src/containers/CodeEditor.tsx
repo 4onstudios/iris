@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import MonacoEditor, { useMonaco } from "@monaco-editor/react";
+import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";
@@ -24,7 +24,6 @@ import { ICON_SIZE } from "../library/iconSizes";
 import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
-import { isTauri } from "../library/tauri";
 
 type LanguageOption = {
   label: string;
@@ -154,6 +153,26 @@ export const getGitDiffPollIntervalMs = (backoffLevel: number): number => {
   );
 };
 
+export const dismissEditorOverlayMessage = (
+  container?: ParentNode | null,
+): boolean => {
+  if (!container) {
+    return false;
+  }
+
+  const overlayMessage = container.querySelector<HTMLElement>(
+    ".monaco-editor-overlaymessage",
+  );
+
+  if (!overlayMessage) {
+    return false;
+  }
+
+  overlayMessage.style.display = "none";
+  overlayMessage.setAttribute("aria-hidden", "true");
+  return true;
+};
+
 export const areGitDiffHunksEqual = (
   left: DiffSessionHunk[],
   right: DiffSessionHunk[],
@@ -263,6 +282,68 @@ const getCodeFontSizeBasePx = (): number => {
 
 const getCodeEditorFontSizePx = (editorZoom = 0): number =>
   Math.round(getCodeFontSizeBasePx() * editorZoomLevelToScale(editorZoom));
+
+const readCssColorVar = (name: string, fallback: string): string => {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue(name)
+    .trim();
+  return value || fallback;
+};
+
+const withAlpha = (color: string, alpha: number): string => {
+  if (/^#[0-9a-f]{6}$/i.test(color)) {
+    const red = parseInt(color.slice(1, 3), 16);
+    const green = parseInt(color.slice(3, 5), 16);
+    const blue = parseInt(color.slice(5, 7), 16);
+    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+  }
+
+  if (/^#[0-9a-f]{3}$/i.test(color)) {
+    const red = parseInt(`${color[1]}${color[1]}`, 16);
+    const green = parseInt(`${color[2]}${color[2]}`, 16);
+    const blue = parseInt(`${color[3]}${color[3]}`, 16);
+    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+  }
+
+  return color;
+};
+
+const getGitIndicatorColor = (
+  kind: "added" | "modified" | "deleted",
+): string => {
+  if (kind === "deleted") {
+    return readCssColorVar("--color-git-deleted", "#f85149");
+  }
+
+  if (kind === "modified") {
+    return readCssColorVar("--color-git-modified", "#e3b341");
+  }
+
+  return readCssColorVar("--color-git-added", "#3fb950");
+};
+
+export const getActiveLineIndicatorColor = (themeMode: string): string =>
+  withAlpha(getTheme(normalizeThemeMode(themeMode)).primary, 0.5);
+
+export const getScrollThumbLine = (
+  scrollTop: number,
+  scrollHeight: number,
+  viewportHeight: number,
+  lineCount: number,
+): number | undefined => {
+  if (lineCount < 1) {
+    return undefined;
+  }
+
+  const maxScrollTop = Math.max(0, scrollHeight - viewportHeight);
+  if (maxScrollTop <= 0) {
+    return 1;
+  }
+
+  const normalizedScrollTop = Math.min(Math.max(0, scrollTop), maxScrollTop);
+  const ratio = normalizedScrollTop / maxScrollTop;
+  return Math.min(lineCount, Math.max(1, Math.round(ratio * (lineCount - 1)) + 1));
+};
 
 const LANGUAGES: LanguageOption[] = [
   { label: "Python", value: "python", compilerId: 116, mode: null },
@@ -577,10 +658,23 @@ const defineMonacoThemes = (monaco: Monaco) => {
         "diffEditor.insertedLineBackground": theme.diff.addedBg,
         "diffEditor.removedLineBackground": theme.diff.removedBg,
         "minimap.background": theme.bg.primary,
+        "scrollbar.shadow": "#00000000",
+        "scrollbarSlider.background": `${theme.text.tertiary}b3`,
+        "scrollbarSlider.hoverBackground": `${theme.text.secondary}d9`,
+        "scrollbarSlider.activeBackground": `${theme.text.primary}f0`,
         "editorHoverWidget.background": theme.bg.secondary,
         "editorHoverWidget.foreground": theme.text.primary,
         "editorHoverWidget.border": theme.border,
         "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
+        "menu.background": theme.bg.secondary,
+        "menu.foreground": theme.text.primary,
+        "menu.border": theme.border,
+        "menu.selectionBackground": theme.bg.hover ?? theme.bg.tertiary,
+        "menu.selectionForeground": theme.text.primary,
+        "menu.separatorBackground": theme.border,
+        "editorWidget.background": theme.bg.secondary,
+        "editorWidget.foreground": theme.text.primary,
+        "editorWidget.border": theme.border,
       },
     };
 
@@ -648,7 +742,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => { }, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -681,6 +775,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     () => getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode),
     [editorThemeId, appThemeMode],
   );
+  const activeLineIndicatorColor = useMemo(
+    () => getActiveLineIndicatorColor(resolveEditorTheme(editorThemeId, appThemeMode)),
+    [editorThemeId, appThemeMode],
+  );
 
   const editorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
@@ -702,9 +800,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   >(() => false);
   const initialContentRef = useRef<string | null>(null);
   const highlightTimeoutRef = useRef<number | null>(null);
+  const scrollIndicatorAnimationFrameRef = useRef<number | null>(null);
+  const pendingScrollIndicatorLineRef = useRef<number | undefined>(undefined);
   const suppressChangeRef = useRef(false);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
+  const activeLineIndicatorDecorationsRef = useRef<string[]>([]);
   const declarationNameDecorationsRef = useRef<string[]>([]);
   const declarationDecorationTimerRef = useRef<number | null>(null);
   const declarationDecorationIdleCallbackRef = useRef<number | null>(null);
@@ -857,6 +958,19 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return true;
   }, [getNearestDiffIndex]);
 
+  const resolveCurrentDiff = useCallback((action: "accept" | "reject") => {
+    const targetDiffIndex =
+      currentDiffIndexRef.current >= 0
+        ? currentDiffIndexRef.current
+        : getNearestDiffIndex();
+    const targetDiff =
+      targetDiffIndex >= 0 ? (diffsRef.current || [])[targetDiffIndex] : undefined;
+    if (!targetDiff) return false;
+    if (action === "accept") onResolveDiffRef.current?.(targetDiff);
+    else onRejectDiffRef.current?.(targetDiff);
+    return true;
+  }, [getNearestDiffIndex]);
+
   const updateDiffUI = useCallback(() => {
     const editor = editorRef.current;
     const overlay = overlayRef.current;
@@ -873,6 +987,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       const startLine = getDiffAnchorLine(hunk);
       const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
       const changeKind = getGitGutterChangeKind(hunk);
+      const indicatorColor = getGitIndicatorColor(changeKind);
       for (let offset = 0; offset < lineCount; offset += 1) {
         const lineNumber = Math.min(Math.max(1, startLine + offset), model.getLineCount());
         lineDecorations.push({
@@ -898,6 +1013,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               offset === 0 ? "cm-inline-diff-gutter-start" : "",
               index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-gutter-end" : "",
             ].filter(Boolean).join(" "),
+            overviewRuler: {
+              color: indicatorColor,
+              position: monacoNs.editor.OverviewRulerLane.Right,
+            },
+            minimap: {
+              color: indicatorColor,
+              position: monacoNs.editor.MinimapPosition.Gutter,
+            },
           },
         });
       }
@@ -987,6 +1110,57 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     declarationNameDecorationsRef.current = editor.deltaDecorations(declarationNameDecorationsRef.current, decorations);
   }, [language.value]);
+
+  const updateActiveLineIndicator = useCallback((lineNumber?: number) => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    const monacoNs = monacoRef.current;
+
+    if (!editor || !model || !monacoNs) {
+      return;
+    }
+
+    if (!lineNumber || lineNumber < 1) {
+      activeLineIndicatorDecorationsRef.current = editor.deltaDecorations(
+        activeLineIndicatorDecorationsRef.current,
+        [],
+      );
+      return;
+    }
+
+    const clampedLineNumber = Math.min(lineNumber, model.getLineCount());
+    activeLineIndicatorDecorationsRef.current = editor.deltaDecorations(
+      activeLineIndicatorDecorationsRef.current,
+      [
+        {
+          range: new monacoNs.Range(clampedLineNumber, 1, clampedLineNumber, 1),
+          options: {
+            overviewRuler: {
+              color: activeLineIndicatorColor,
+              position: monacoNs.editor.OverviewRulerLane.Full,
+            },
+            minimap: {
+              color: activeLineIndicatorColor,
+              position: monacoNs.editor.MinimapPosition.Inline,
+            },
+          },
+        },
+      ],
+    );
+  }, [activeLineIndicatorColor]);
+
+  const scheduleActiveLineIndicator = useCallback((lineNumber?: number) => {
+    pendingScrollIndicatorLineRef.current = lineNumber;
+
+    if (scrollIndicatorAnimationFrameRef.current !== null) {
+      return;
+    }
+
+    scrollIndicatorAnimationFrameRef.current = window.requestAnimationFrame(() => {
+      scrollIndicatorAnimationFrameRef.current = null;
+      updateActiveLineIndicator(pendingScrollIndicatorLineRef.current);
+    });
+  }, [updateActiveLineIndicator]);
 
   const scheduleDeclarationNameDecorations = useCallback(() => {
     const win = window as Window & {
@@ -1266,7 +1440,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       setIsModified(false);
     }
     scheduleDeclarationNameDecorations();
-  }, [code, currentFile?.path, scheduleDeclarationNameDecorations]);
+    updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+  }, [code, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1275,7 +1450,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     if (!editor || !model || !monacoNs) return;
     monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
     scheduleDeclarationNameDecorations();
-  }, [language, scheduleDeclarationNameDecorations]);
+    updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+  }, [language, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+
+  useEffect(() => {
+    updateActiveLineIndicator(editorRef.current?.getPosition()?.lineNumber || 1);
+  }, [activeLineIndicatorColor, updateActiveLineIndicator]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -1368,6 +1548,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (declarationDecorationIdleCallbackRef.current) {
         win.cancelIdleCallback?.(declarationDecorationIdleCallbackRef.current);
       }
+      if (scrollIndicatorAnimationFrameRef.current !== null) {
+        win.cancelAnimationFrame(scrollIndicatorAnimationFrameRef.current);
+      }
     };
   }, []);
 
@@ -1406,6 +1589,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
+
+    const dismissOverlayMessage = () => {
+      dismissEditorOverlayMessage(editorContainerRef.current);
+    };
 
     const model = editor.getModel();
     if (model) {
@@ -1454,6 +1641,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     editor.onDidChangeCursorPosition((event) => {
       setCursorPosition({ line: event.position.lineNumber, col: event.position.column });
+      updateActiveLineIndicator(event.position.lineNumber);
+    });
+
+    editor.onDidFocusEditorText(() => {
+      dismissOverlayMessage();
+    });
+
+    editor.onMouseDown(() => {
+      dismissOverlayMessage();
     });
 
     editor.onDidChangeCursorSelection((event) => {
@@ -1506,6 +1702,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     });
 
     editor.onDidScrollChange(() => {
+      dismissOverlayMessage();
+      scheduleActiveLineIndicator(
+        getScrollThumbLine(
+          editor.getScrollTop(),
+          editor.getScrollHeight(),
+          editor.getLayoutInfo().height,
+          editor.getModel()?.getLineCount() || 0,
+        ),
+      );
       if (overlayRef.current) {
         overlayRef.current.style.transform = `translateY(${-editor.getScrollTop()}px)`;
       }
@@ -1517,12 +1722,29 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     });
 
     updateDiffUI();
+    updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+    dismissOverlayMessage();
+  };
+
+  const handleDiffEditorMount = (
+    editor: MonacoType.editor.IStandaloneDiffEditor,
+    monacoNs: Monaco,
+  ) => {
+    handleEditorMount(editor.getModifiedEditor(), monacoNs);
   };
 
   const handleLanguageSelect = (lang: LanguageOption) => {
     onSelectLanguage(lang);
     setShowLanguageDropdown(false);
   };
+
+  const handleEditorContainerMouseDownCapture = useCallback(() => {
+    dismissEditorOverlayMessage(editorContainerRef.current);
+  }, []);
+
+  const handleEditorContainerWheelCapture = useCallback(() => {
+    dismissEditorOverlayMessage(editorContainerRef.current);
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -1557,7 +1779,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
-    scrollbar: { vertical: "hidden" },
+    scrollbar: {
+      vertical: "auto",
+      horizontal: "auto",
+      verticalScrollbarSize: 8,
+      horizontalScrollbarSize: 8,
+      useShadows: false,
+      alwaysConsumeMouseWheel: false,
+    },
+    overviewRulerLanes: 3,
     scrollBeyondLastLine: true,
     padding: { top: 10, bottom: 10 },
     renderLineHighlight: "all",
@@ -1605,6 +1835,60 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.blobUrl;
 
   const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
+  const inlineDiffData = useMemo(() => {
+    if (!currentDiffData || typeof currentDiffData !== "object") {
+      return null;
+    }
+
+    const payload = currentDiffData as {
+      filePath?: unknown;
+      originalContent?: unknown;
+      modifiedContent?: unknown;
+      session?: {
+        originalContent?: unknown;
+        modifiedContent?: unknown;
+      };
+    };
+
+    if (!currentFile?.path || payload.filePath !== currentFile.path) {
+      return null;
+    }
+
+    const sessionOriginal = payload.session?.originalContent;
+    const sessionModified = payload.session?.modifiedContent;
+    const originalContent =
+      typeof sessionOriginal === "string"
+        ? sessionOriginal
+        : payload.originalContent;
+    const modifiedContent =
+      typeof sessionModified === "string"
+        ? sessionModified
+        : payload.modifiedContent;
+
+    if (typeof originalContent !== "string") {
+      return null;
+    }
+
+    const result = {
+      originalContent,
+      modifiedContent:
+        typeof modifiedContent === "string"
+          ? modifiedContent
+          : markdownContent,
+    };
+
+    console.log("[DIFF-SOURCE] CodeEditor inlineDiffData", {
+      filePath: currentFile.path,
+      originalFrom: typeof sessionOriginal === "string" ? "session" : "payload",
+      modifiedFrom: typeof sessionModified === "string" ? "session" : "payload_or_editor",
+      originalLength: result.originalContent.length,
+      modifiedLength: result.modifiedContent.length,
+    });
+
+    return result;
+  }, [currentDiffData, currentFile?.path, markdownContent]);
+  const shouldUseDiffEditor = diffs.length > 0 && !!inlineDiffData;
+
   const svgPreviewDataUri = useMemo(() => {
     if (!isSvgFile || !showSvgPreview) {
       return "";
@@ -1664,7 +1948,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 ));
               })()}
             </div>
-            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)" aria-label="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)" aria-label="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes" aria-label="Accept All Changes">Keep All</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Reject All Changes" aria-label="Reject All Changes">Undo All</button></div>}
+            {diffs.length !== 0 && <div id="diffOptions"><button className="diff-nav-btn" onClick={() => navigateDiff(-1)} title="Previous Change (Shift+F7)" aria-label="Previous Change (Shift+F7)">^</button><span className="diff-nav-pos">{currentDiffIndex >= 0 ? currentDiffIndex + 1 : 0}/{diffs.length}</span><button className="diff-nav-btn" onClick={() => navigateDiff(1)} title="Next Change (F7)" aria-label="Next Change (F7)">v</button><button className="diff-nav-btn accept" onClick={() => resolveCurrentDiff("accept")} title="Accept Current Change (Cmd/Ctrl+Y)" aria-label="Accept Current Change">Accept Current Change</button><button className="diff-nav-btn reject" onClick={() => resolveCurrentDiff("reject")} title="Discard Current Change (Cmd/Ctrl+N)" aria-label="Discard Current Change">Discard Current Change</button><button className="diff-nav-btn accept" onClick={() => onResolveAllDiffs?.()} title="Accept All Changes" aria-label="Accept All Changes">Accept All Changes</button><button className="diff-nav-btn reject" onClick={() => onResolveAllDiffs?.(false)} title="Discard All Changes" aria-label="Discard All Changes">Discard All Changes</button></div>}
           </div>
           <div id={!isRateLimited ? "codeMirrorContainer" : "rateLimitedCodeMirrorContainer"}>
             {renderPaywall()}
@@ -1730,19 +2014,41 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                 </div>
               </div>
             ) : (
-              <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }}>
-                <MonacoEditor
-                  path={currentFile?.path || "untitled://editor"}
-                  language={mapLanguageToMonaco(language.value)}
-                  theme={activeMonacoTheme}
-                  beforeMount={handleEditorBeforeMount}
-                  value={markdownContent}
-                  onMount={handleEditorMount}
-                  options={editorOptions}
-                  keepCurrentModel={true}
-                  loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
-                />
-                <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+              <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }} onMouseDownCapture={handleEditorContainerMouseDownCapture} onWheelCapture={handleEditorContainerWheelCapture}>
+                {shouldUseDiffEditor ? (
+                  <DiffEditor
+                    key={`inline-diff-${currentFile?.path || "untitled"}`}
+                    original={inlineDiffData.originalContent}
+                    modified={inlineDiffData.modifiedContent}
+                    language={mapLanguageToMonaco(language.value)}
+                    theme={activeMonacoTheme}
+                    beforeMount={handleEditorBeforeMount}
+                    onMount={handleDiffEditorMount}
+                    options={{
+                      ...editorOptions,
+                      renderSideBySide: true,
+                      renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
+                      hideUnchangedRegions: { enabled: false },
+                      readOnly: Boolean(isRateLimited || currentFile?.readOnly),
+                      originalEditable: false,
+                    }}
+                  />
+                ) : (
+                  <>
+                    <MonacoEditor
+                      path={currentFile?.path || "untitled://editor"}
+                      language={mapLanguageToMonaco(language.value)}
+                      theme={activeMonacoTheme}
+                      beforeMount={handleEditorBeforeMount}
+                      value={markdownContent}
+                      onMount={handleEditorMount}
+                      options={editorOptions}
+                      keepCurrentModel={true}
+                      loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                    />
+                    <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+                  </>
+                )}
               </div>
             )}
           </div>

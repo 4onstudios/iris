@@ -5,6 +5,7 @@ import path from "path";
 import { z } from "zod";
 import os from "os";
 import fs from "fs";
+import { startBackgroundTask } from "./backgroundTasks";
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
@@ -20,6 +21,8 @@ type ExecuteCommandParams = {
   timeout?: number;
   env?: NodeJS.ProcessEnv;
   detached?: boolean;
+  runInBackground?: boolean;
+  description?: string;
   skipConfirmation?: boolean;
 };
 
@@ -105,6 +108,29 @@ function isPathWithinWorkspace(resolvedPath: string, workspacePath: string) {
     normalizedResolved.startsWith(normalizedWorkspace + path.sep) ||
     normalizedResolved === normalizedWorkspace
   );
+}
+
+/**
+ * Try to resolve repository/workspace root by walking upward from cwd.
+ * Supports both ".git" directories and gitdir pointer files.
+ */
+function detectWorkspaceRootFromCwd(cwd: string): string {
+  let current = path.resolve(cwd);
+
+  while (true) {
+    const gitMarker = path.join(current, ".git");
+    if (fs.existsSync(gitMarker)) {
+      return current;
+    }
+
+    const parent = path.dirname(current);
+    if (parent === current) {
+      break;
+    }
+    current = parent;
+  }
+
+  return path.resolve(cwd);
 }
 
 /**
@@ -224,6 +250,8 @@ export async function executeCommand({
   timeout = 30000,
   env = {},
   detached = false,
+  runInBackground = false,
+  description,
   skipConfirmation = false,
 }: ExecuteCommandParams): Promise<CommandResult> {
   try {
@@ -305,13 +333,16 @@ export async function executeCommand({
     }
 
     // Validate cwd stays within workspace (after confirmation)
-    // SECURITY: workspaceRoot should be explicitly provided by agent configuration
-    // Fallback to process.cwd() only as last resort and may not represent actual workspace
-    const validationRoot = workspaceRoot || process.cwd();
+    // SECURITY: workspaceRoot should be explicitly provided by agent configuration.
+    // If omitted, infer repo root from cwd first to avoid false negatives when process cwd
+    // points at nested folders (for example src-tauri).
+    const validationRoot = workspaceRoot
+      ? path.resolve(workspaceRoot)
+      : detectWorkspaceRootFromCwd(absoluteCwd);
 
     if (!workspaceRoot) {
       console.warn(
-        `⚠️  Security warning: workspaceRoot not provided, using process.cwd() for validation: ${validationRoot}`,
+        `⚠️  Security warning: workspaceRoot not provided, inferred workspace root for validation: ${validationRoot}`,
       );
     }
 
@@ -333,6 +364,15 @@ export async function executeCommand({
         timeout,
         env,
         detached,
+      });
+    }
+
+    if (runInBackground) {
+      return startBackgroundTask({
+        command,
+        cwd: absoluteCwd,
+        env,
+        description,
       });
     }
 
@@ -867,6 +907,16 @@ export const executeCommandTool = {
       .describe(
         "Run command detached (don't wait for completion) - useful for long-running processes",
       ),
+    runInBackground: z
+      .boolean()
+      .default(false)
+      .describe(
+        "Run the command as a managed background task and return a taskId for TaskList/TaskOutput/TaskStop",
+      ),
+    description: z
+      .string()
+      .optional()
+      .describe("Optional short description for background task tracking"),
     skipConfirmation: z
       .boolean()
       .default(false)

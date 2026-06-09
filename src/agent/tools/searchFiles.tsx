@@ -1,7 +1,69 @@
 import fs from "fs/promises";
 import path from "path";
 import { glob } from "glob";
+import { execFile } from "child_process";
+import { promisify } from "util";
 import { z } from "zod";
+import {
+  findFilesViaRepoMap,
+  rankFileCandidates,
+} from "../utils/repoMapIndex";
+
+const execFileAsync = promisify(execFile);
+
+const normalizeRelativeInputPath = (value: string): string =>
+  value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "");
+
+const hasGlobMeta = (value: string): boolean => /[*?[\]{}]/.test(value);
+
+const findFilesViaTerminal = async (
+  cwd: string,
+  query: string,
+): Promise<string[]> => {
+  const normalizedQuery = normalizeRelativeInputPath(query);
+  const baseName = path.basename(normalizedQuery);
+
+  const attempts: Array<string[]> = [];
+
+  // Exact relative path match first (most deterministic).
+  if (normalizedQuery && normalizedQuery !== baseName) {
+    attempts.push([
+      ".",
+      "-type",
+      "f",
+      "-path",
+      `./${normalizedQuery}`,
+    ]);
+  }
+
+  // Then basename match to recover from partial/incorrect relative paths.
+  if (baseName) {
+    attempts.push([".", "-type", "f", "-name", baseName]);
+  }
+
+  for (const args of attempts) {
+    try {
+      const { stdout } = await execFileAsync("find", args, {
+        cwd,
+        maxBuffer: 1024 * 1024 * 4,
+      });
+
+      const matches = stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => path.resolve(cwd, line));
+
+      if (matches.length > 0) {
+        return rankFileCandidates(cwd, query, matches);
+      }
+    } catch {
+      // Ignore and continue to next fallback strategy.
+    }
+  }
+
+  return [];
+};
 
 type SearchFilesParams = {
   pattern?: string;
@@ -22,6 +84,7 @@ type FileSearchResult = {
 type SearchFilesReadSuccessResult = {
   success: true;
   filePath: string;
+  resolvedBy: "direct" | "repo_map" | "terminal_find";
   startLine?: number;
   endLine?: number;
   totalLines: number;
@@ -35,6 +98,7 @@ type SearchFilesPatternSuccessResult = {
   success: true;
   message?: string;
   pattern: string;
+  resolvedBy?: "glob" | "repo_map" | "terminal_find" | "repo_map_ranked";
   count?: number;
   files: FileSearchResult[];
 };
@@ -72,23 +136,35 @@ export async function searchFiles({
     // If filePath is provided, read that specific file
     if (filePath) {
       const absolutePath = path.resolve(cwd, filePath);
+      let readablePath = absolutePath;
+      let resolvedBy: SearchFilesReadSuccessResult["resolvedBy"] = "direct";
 
       // Check if file exists
       try {
-        await fs.access(absolutePath, fs.constants.R_OK);
-      } catch (err) {
-        return {
-          success: false,
-          error: `File not found or not readable: ${filePath}`,
-        };
+        await fs.access(readablePath, fs.constants.R_OK);
+      } catch {
+        const repoMapMatches = await findFilesViaRepoMap(cwd, filePath, 5);
+        const recoveredMatches =
+          repoMapMatches.length > 0
+            ? repoMapMatches
+            : await findFilesViaTerminal(cwd, filePath);
+        if (recoveredMatches.length === 0) {
+          return {
+            success: false,
+            error: `File not found or not readable: ${filePath}`,
+          };
+        }
+
+        readablePath = recoveredMatches[0];
+        resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
       }
 
       // Read file content
-      const content = await fs.readFile(absolutePath, encoding);
+      const content = await fs.readFile(readablePath, encoding);
       const lines = content.split("\n");
 
       // Get stats
-      const stats = await fs.stat(absolutePath);
+      const stats = await fs.stat(readablePath);
 
       // If line range is specified, extract those lines
       if (startLine !== undefined || endLine !== undefined) {
@@ -106,7 +182,8 @@ export async function searchFiles({
 
         return {
           success: true,
-          filePath: absolutePath,
+          filePath: readablePath,
+          resolvedBy,
           startLine: start + 1,
           endLine: Math.min(end, lines.length),
           totalLines: lines.length,
@@ -120,7 +197,8 @@ export async function searchFiles({
       // Return entire file if no line range specified
       return {
         success: true,
-        filePath: absolutePath,
+        filePath: readablePath,
+        resolvedBy,
         totalLines: lines.length,
         content,
         lines,
@@ -131,10 +209,13 @@ export async function searchFiles({
 
     // If pattern is provided, search for matching files
     if (pattern) {
+      let resolvedBy: SearchFilesPatternSuccessResult["resolvedBy"] = "glob";
       const files = await glob(pattern, {
         cwd,
         absolute: true,
         nodir: true,
+        dot: true,
+        matchBase: true,
         ignore: [
           "**/node_modules/**",
           "**/dist/**",
@@ -143,18 +224,34 @@ export async function searchFiles({
         ],
       });
 
-      if (files.length === 0) {
+      let resolvedFiles = files;
+
+      // Fallback to terminal file search for plain names/paths when glob misses.
+      if (resolvedFiles.length === 0 && !hasGlobMeta(pattern)) {
+        const repoMapMatches = await findFilesViaRepoMap(cwd, pattern, 50);
+        resolvedFiles =
+          repoMapMatches.length > 0
+            ? repoMapMatches
+            : await findFilesViaTerminal(cwd, pattern);
+        resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
+      } else if (resolvedFiles.length > 1 && !hasGlobMeta(pattern)) {
+        resolvedFiles = await rankFileCandidates(cwd, pattern, resolvedFiles);
+        resolvedBy = "repo_map_ranked";
+      }
+
+      if (resolvedFiles.length === 0) {
         return {
           success: true,
           message: "No files found matching the pattern",
           pattern,
+          resolvedBy,
           files: [],
         };
       }
 
       // Get file details
       const fileDetails = await Promise.all(
-        files.map(async (file) => {
+        resolvedFiles.map(async (file) => {
           try {
             const stats = await fs.stat(file);
             return {
@@ -176,7 +273,8 @@ export async function searchFiles({
       return {
         success: true,
         pattern,
-        count: files.length,
+        resolvedBy,
+        count: resolvedFiles.length,
         files: validFiles,
       };
     }

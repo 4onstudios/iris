@@ -629,43 +629,75 @@ body > .context-view {
 
 .monaco-editor .minimap,
 .monaco-editor .decorationsOverviewRuler {
-  z-index: 1 !important;
+  z-index: 12 !important;
 }
 
-.monaco-editor .context-view .monaco-menu,
-.monaco-editor .context-view .suggest-widget,
-.monaco-editor .context-view .parameter-hints-widget,
-.monaco-editor .context-view .action-widget,
-body > .context-view .monaco-menu,
-body > .context-view .suggest-widget,
-body > .context-view .parameter-hints-widget,
-body > .context-view .action-widget {
-  background: var(--color-bg-secondary) !important;
-  background-color: var(--color-bg-secondary) !important;
-  border: 1px solid var(--color-border) !important;
-  box-shadow: 0 14px 32px var(--color-shadow), 0 0 0 1px color-mix(in srgb, var(--color-border-light) 72%, transparent) !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-.monaco-editor .context-view .monaco-list,
-.monaco-editor .context-view .monaco-list-rows,
-.monaco-editor .context-view .monaco-list-row,
-.monaco-editor .context-view .action-widget .title,
-body > .context-view .monaco-list,
-body > .context-view .monaco-list-rows,
-body > .context-view .monaco-list-row,
-body > .context-view .action-widget .title {
+.monaco-editor-host .monaco-scrollable-element > .scrollbar {
   background: transparent !important;
 }
 
-.monaco-editor .context-view .monaco-list-row.focused,
-.monaco-editor .context-view .monaco-list-row.selected,
-.monaco-editor .context-view .monaco-list-row:hover,
-body > .context-view .monaco-list-row.focused,
-body > .context-view .monaco-list-row.selected,
-body > .context-view .monaco-list-row:hover {
-  background: var(--color-bg-hover) !important;
+.monaco-editor-host .monaco-scrollable-element > .visible.scrollbar {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-bg-secondary) 82%, transparent) !important;
+  border-radius: 4px;
+  transition: opacity 100ms linear !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .visible.scrollbar.vertical {
+  right: 2px !important;
+}
+
+.monaco-editor-host:hover .monaco-scrollable-element > .scrollbar.vertical,
+.monaco-editor-host:focus-within .monaco-scrollable-element > .scrollbar.vertical {
+  opacity: 1 !important;
+  pointer-events: auto;
+  background: color-mix(in srgb, var(--color-bg-secondary) 82%, transparent) !important;
+  border-radius: 4px;
+}
+
+.monaco-editor-host:hover .monaco-scrollable-element > .scrollbar.vertical > .slider,
+.monaco-editor-host:focus-within .monaco-scrollable-element > .scrollbar.vertical > .slider {
+  opacity: 1 !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .invisible.scrollbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .invisible.fade.scrollbar {
+  transition: opacity 220ms ease-out !important;
+}
+
+.monaco-editor-host .monaco-scrollable-element > .scrollbar > .slider {
+  border-radius: 3px !important;
+}
+
+/* ── Monaco context / suggest / action menus ───────────────────────────────
+   Monaco paints the menu background via its theme token `menu.background`
+   (registered in defineTheme in CodeEditor.tsx). The CSS below rounds the
+   corners, adds the shadow, and keeps the full-viewport .context-view
+   wrapper transparent so it doesn't block the page.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* Full-viewport overlay wrapper — must stay transparent */
+.context-view {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+/* Ensure Monaco menu tokens always resolve, even if overlay mounts outside editor root */
+.monaco-editor,
+.context-view,
+.monaco-menu-container,
+body > div.shadow-root-host,
+body {
+  --vscode-menu-background: var(--color-bg-secondary);
+  --vscode-menu-foreground: var(--color-text-primary);
+  --vscode-menu-border: var(--color-border);
+  --vscode-menu-selectionBackground: var(--color-bg-hover);
+  --vscode-menu-selectionForeground: var(--color-text-primary);
+  --vscode-menu-separatorBackground: var(--color-border);
 }
 
 /* CodeMirror 6 Theme Overrides */

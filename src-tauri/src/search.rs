@@ -31,6 +31,77 @@ const EXCLUDED_SEARCH_DIRS: &[&str] = &[
 ];
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct WorkspaceFile {
+    /// Absolute path to the file.
+    pub path: String,
+    /// File name (last path component).
+    pub name: String,
+    /// Path relative to the workspace root.
+    #[serde(rename = "relativePath")]
+    pub relative_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ListFilesResponse {
+    pub files: Vec<WorkspaceFile>,
+}
+
+/// List every non-binary file in a workspace directory, skipping noisy
+/// folders (node_modules, .git, build outputs, etc.).
+#[tauri::command]
+pub fn list_workspace_files(cwd: String) -> Result<ListFilesResponse, String> {
+    let cwd_path = Path::new(&cwd);
+
+    if !cwd_path.exists() {
+        return Err(format!("Workspace path does not exist: {}", cwd));
+    }
+
+    let mut files = Vec::new();
+
+    for entry in WalkDir::new(cwd_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            if e.file_type().is_dir() {
+                return !EXCLUDED_SEARCH_DIRS.iter().any(|dir| *dir == name);
+            }
+            true
+        })
+    {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+
+        if !entry.file_type().is_file() {
+            continue;
+        }
+
+        let abs_path = entry.path();
+
+        let relative_path = abs_path
+            .strip_prefix(cwd_path)
+            .unwrap_or(abs_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        let name = abs_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        files.push(WorkspaceFile {
+            path: abs_path.to_string_lossy().into_owned(),
+            name,
+            relative_path,
+        });
+    }
+
+    Ok(ListFilesResponse { files })
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct SearchMatch {
     #[serde(rename = "lineNumber")]
     pub line_number: usize,

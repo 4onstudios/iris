@@ -24,9 +24,9 @@ const Warning = ({
       xmlns="http://www.w3.org/2000/svg"
       {...props}
     >
-      <path d="M12 3L22 20H2L12 3Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
-      <path d="M12 9V14" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
-      <circle cx="12" cy="17" r="1" stroke={color} strokeWidth="1.75" />
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke={color} strokeWidth="1.75" strokeLinejoin="round" />
+      <path d="M12 9V13" stroke={color} strokeWidth="1.75" strokeLinecap="round" />
+      <circle cx="12" cy="17" r="1" fill={color} />
     </svg>
   );
 };
