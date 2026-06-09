@@ -236,8 +236,6 @@ const getFallbackEditFromArgs = (
   };
 };
 
-const shouldDebugDiffToolDetection = process.env.NODE_ENV !== "production";
-
 type LanguageInferencePreference = "typescript" | "javascript";
 
 const getLanguageInferencePreference = (): LanguageInferencePreference => {
@@ -594,19 +592,6 @@ const ChatMessage = ({
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
 
-      if (shouldDebugDiffToolDetection) {
-        console.log("[DIFF-DEBUG] tool result", {
-          toolName: name,
-          matchedAsFileEdit: isDiffPayloadResult(result),
-          success: result?.success,
-          hasDiff: Boolean(result?.diff),
-          filePath:
-            result?.filePath ||
-            toolResult.args?.filePath ||
-            (toolResult.args as Record<string, unknown> | undefined)?.path,
-        });
-      }
-
       if (isDiffPayloadResult(result)) {
         const diffContent = result.diff;
         const filePath =
@@ -670,8 +655,6 @@ const ChatMessage = ({
 
       // Only emit once per unique diff (within current session)
       if (!globalOpenedDiffs.has(diffKey)) {
-        console.log("📊 Agent made file changes, opening diff tab for:", filePath);
-
         eventBus.emit(Events.OPEN_DIFF_TAB, {
           filePath,
           diffContent: diff,
@@ -698,11 +681,6 @@ const ChatMessage = ({
               fileExisted,
             });
           },
-        });
-      } else if (shouldDebugDiffToolDetection) {
-        console.log("[DIFF-DEBUG] skipping duplicate diff key", {
-          filePath,
-          diffKey,
         });
       }
     });
