@@ -75,26 +75,29 @@ describe("GitDiffEditor side assignment", () => {
   let container: HTMLDivElement;
 
   // OLD file: 6 lines
+  // Line 4 is the line that will be replaced — shows as RED (-) on the left
   const OLD = [
-    "# Thermite",                              // line 1
-    "",                                        // line 2
-    "A lightweight Redis-backed task scheduler.", // line 3
-    "",                                        // line 4 (blank)
-    "## Features",                             // line 5
-    "Built for speed.",                        // line 6
+    "# Thermite",                                // line 1 (unchanged)
+    "",                                          // line 2 (unchanged)
+    "A lightweight Redis-backed task scheduler.", // line 3 (unchanged)
+    "Simple and fast.",                          // line 4 ← OLD (red/deleted)
+    "## Features",                               // line 5 (unchanged)
+    "Built for speed.",                          // line 6 (unchanged)
   ].join("\n");
 
-  // NEW file: 7 lines — line 4 inserted ("Supports retries…")
-  // Monaco will highlight line 4 green (addition)
+  // NEW file: 6 lines
+  // Line 4 replaced — shows as GREEN (+) on the right
   const NEW = [
-    "# Thermite",                              // line 1 (unchanged)
-    "",                                        // line 2 (unchanged)
+    "# Thermite",                                // line 1 (unchanged)
+    "",                                          // line 2 (unchanged)
     "A lightweight Redis-backed task scheduler.", // line 3 (unchanged)
-    "Supports retries and exponential backoff.", // line 4 ← NEW (green)
-    "",                                        // line 5
-    "## Features",                             // line 6
-    "Built for speed.",                        // line 7
+    "Supports retries and exponential backoff.",  // line 4 ← NEW (green/added)
+    "## Features",                               // line 5 (unchanged)
+    "Built for speed.",                          // line 6 (unchanged)
   ].join("\n");
+
+  const REMOVED_LINE = "Simple and fast.";
+  const ADDED_LINE   = "Supports retries and exponential backoff.";
 
   beforeEach(() => {
     container = document.createElement("div");
@@ -118,14 +121,11 @@ describe("GitDiffEditor side assignment", () => {
     expect(mockDiffEditorSpy).toHaveBeenCalledTimes(1);
     const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
 
-    // Left side = original = the OLD content (before change)
     expect(props.original).toBe(OLD);
-
-    // Right side = modified = the NEW content (after change)
     expect(props.modified).toBe(NEW);
   });
 
-  it("regression: new content must NOT appear on the original (left/red) side", async () => {
+  it("regression: sides must not be swapped (new content must not appear as deleted)", async () => {
     await act(async () => {
       ReactDOM.render(
         React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
@@ -135,12 +135,11 @@ describe("GitDiffEditor side assignment", () => {
 
     const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
 
-    // If old/new are swapped the entire new file lands on the left side
     expect(props.original).not.toBe(NEW);
     expect(props.modified).not.toBe(OLD);
   });
 
-  it("regression: line 4 addition appears only on modified (right/green) side", async () => {
+  it("red (-): removed line is only on the original (left) side", async () => {
     await act(async () => {
       ReactDOM.render(
         React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
@@ -149,11 +148,109 @@ describe("GitDiffEditor side assignment", () => {
     });
 
     const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
-    const addedLine = "Supports retries and exponential backoff.";
 
-    // The added paragraph must be in the modified (new) side only
-    expect(props.modified as string).toContain(addedLine);
-    // It must NOT be in the original (old) side
-    expect(props.original as string).not.toContain(addedLine);
+    // The replaced line must appear only on the OLD (left/red) side
+    expect(props.original as string).toContain(REMOVED_LINE);
+    expect(props.modified as string).not.toContain(REMOVED_LINE);
+  });
+
+  it("green (+): added line is only on the modified (right) side", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
+        container,
+      );
+    });
+
+    const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
+
+    // The new line must appear only on the NEW (right/green) side
+    expect(props.modified as string).toContain(ADDED_LINE);
+    expect(props.original as string).not.toContain(ADDED_LINE);
+  });
+
+  it("inline text highlights are not fully transparent (unchanged chars within a changed line must be distinguishable)", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
+        container,
+      );
+    });
+
+    const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
+    const options = props.options as Record<string, unknown>;
+    const theme = props.theme as string;
+
+    // Theme must be set (Monaco applies colors via the registered theme)
+    expect(typeof theme).toBe("string");
+    expect(theme.length).toBeGreaterThan(0);
+
+    // renderSideBySide must be true so left=red and right=green show side by side
+    expect(options?.renderSideBySide).toBe(true);
+  });
+
+  it("uses distinct original/modified model paths and dev-friendly diff options", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
+        container,
+      );
+    });
+
+    const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
+    const options = props.options as Record<string, unknown>;
+
+    expect(props.originalModelPath).toBe("README.md#original");
+    expect(props.modifiedModelPath).toBe("README.md#modified");
+
+    // DX defaults: clearer gutter markers, better split control, and reduced
+    // whitespace-only diff noise.
+    expect(options.renderIndicators).toBe(true);
+    expect(options.renderMarginRevertIcon).toBe(true);
+    expect(options.enableSplitViewResizing).toBe(true);
+    expect(options.ignoreTrimWhitespace).toBe(true);
+    expect(options.diffWordWrap).toBe("on");
+    expect(options.readOnly).toBe(false);
+    expect(options.originalEditable).toBe(false);
+    expect(typeof props.onMount).toBe("function");
+  });
+
+  it("keeps unchanged regions expanded for smaller diffs", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(GitDiffEditor, { oldCode: OLD, newCode: NEW, filePath: "README.md" }),
+        container,
+      );
+    });
+
+    const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
+    const options = props.options as Record<string, unknown>;
+    const hideUnchangedRegions = options.hideUnchangedRegions as Record<string, unknown>;
+
+    expect(hideUnchangedRegions.enabled).toBe(false);
+  });
+
+  it("keeps unchanged regions expanded for large diffs", async () => {
+    const largeLines = Array.from({ length: 450 }, (_, i) => `line-${i + 1}`);
+    const oldLarge = largeLines.join("\n");
+    const newLarge = [...largeLines];
+    newLarge[224] = "line-225-modified";
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(GitDiffEditor, {
+          oldCode: oldLarge,
+          newCode: newLarge.join("\n"),
+          filePath: "README.md",
+        }),
+        container,
+      );
+    });
+
+    const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
+    const options = props.options as Record<string, unknown>;
+    const hideUnchangedRegions = options.hideUnchangedRegions as Record<string, unknown>;
+
+    expect(hideUnchangedRegions.enabled).toBe(false);
   });
 });

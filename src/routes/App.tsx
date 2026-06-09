@@ -751,6 +751,7 @@ const App = (props: any) => {
   // Ref to track current file content without triggering re-renders
   const fileContentsRef = useRef<Record<string, string>>(fileContents);
   const originalContentsRef = useRef<Record<string, any>>(originalContents);
+  const diffTabsRef = useRef<Record<string, any>>(diffTabs);
   const currentFileRef = useRef<any>(currentFile);
   const openTabsRef = useRef<AppTab[]>(openTabs);
   const activeTabRef = useRef<string | null>(activeTab);
@@ -787,6 +788,10 @@ const App = (props: any) => {
   useEffect(() => {
     originalContentsRef.current = originalContents;
   }, [originalContents]);
+
+  useEffect(() => {
+    diffTabsRef.current = diffTabs;
+  }, [diffTabs]);
 
   useEffect(() => {
     openTabsRef.current = openTabs;
@@ -1177,28 +1182,38 @@ const App = (props: any) => {
         const isNewFileRevert = revert && fileExisted === false;
         let shouldCloseDiff = true;
 
-        // If accept flag is set, update baseline to the new (accepted) content
-        if (accept && newContent !== undefined) {
+        // If accept flag is set, update baseline to the new (accepted) content.
+        // Prefer the live diff tab modified content so per-hunk reject/keep
+        // edits inside the diff editor are preserved.
+        const liveDiffEntry = diffTabsRef.current[diffPath];
+        const acceptedContent =
+          typeof liveDiffEntry?.modifiedContent === "string"
+            ? liveDiffEntry.modifiedContent
+            : typeof liveDiffEntry?.session?.modifiedContent === "string"
+              ? liveDiffEntry.session.modifiedContent
+              : newContent;
+
+        if (accept && acceptedContent !== undefined) {
           console.log(`✅ Accepting changes for ${filePath} - updating baseline`);
 
           setFileContents((prev) => ({
             ...prev,
-            [filePath]: newContent,
+            [filePath]: acceptedContent,
           }));
           fileContentsRef.current = {
             ...fileContentsRef.current,
-            [filePath]: newContent,
+            [filePath]: acceptedContent,
           };
 
           if (activeTabRef.current === filePath) {
             setState((prevState) => ({
               ...prevState,
-              code: newContent.split("\n"),
+              code: acceptedContent.split("\n"),
             }));
           }
 
           const newOriginal = {
-            content: newContent,
+            content: acceptedContent,
             timestamp: Date.now(),
             saved: true,
           };
@@ -5307,22 +5322,78 @@ const App = (props: any) => {
                     {activeTab &&
                     activeTab.startsWith("diff://") &&
                     diffTabs[activeTab] ? (
-                      <GitDiffEditor
-                        key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
-                        filePath={diffTabs[activeTab].filePath}
-                        oldCode={
-                          diffTabs[activeTab].originalContent ??
-                          diffTabs[activeTab].session?.originalContent ??
-                          originalContents[diffTabs[activeTab].filePath]?.content ??
-                          ""
-                        }
-                        newCode={
-                          diffTabs[activeTab].modifiedContent ??
-                          diffTabs[activeTab].session?.modifiedContent ??
-                          diffTabs[activeTab].defaultContent ??
-                          ""
-                        }
-                      />
+                      <>
+                        <div className="diff-editor-hint" role="note" aria-live="polite">
+                          Tip: Use gutter revert arrows to keep or reject individual hunks before accepting.
+                        </div>
+                        <GitDiffEditor
+                          key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                          filePath={diffTabs[activeTab].filePath}
+                          oldCode={
+                            diffTabs[activeTab].originalContent ??
+                            diffTabs[activeTab].session?.originalContent ??
+                            originalContents[diffTabs[activeTab].filePath]?.content ??
+                            ""
+                          }
+                          newCode={
+                            diffTabs[activeTab].modifiedContent ??
+                            diffTabs[activeTab].session?.modifiedContent ??
+                            diffTabs[activeTab].defaultContent ??
+                            ""
+                          }
+                          onModifiedCodeChange={(updatedContent) => {
+                            const activeDiffPath = activeTab;
+                            if (!activeDiffPath || !activeDiffPath.startsWith("diff://")) {
+                              return;
+                            }
+
+                            setDiffTabs((prev) => {
+                              const existing = prev[activeDiffPath];
+                              if (!existing) {
+                                return prev;
+                              }
+
+                              const currentModified =
+                                existing.modifiedContent ??
+                                existing.session?.modifiedContent ??
+                                existing.defaultContent ??
+                                "";
+
+                              if (currentModified === updatedContent) {
+                                return prev;
+                              }
+
+                              const originalForSession =
+                                existing.originalContent ??
+                                existing.session?.originalContent ??
+                                originalContentsRef.current[existing.filePath]?.content ??
+                                "";
+
+                              const nextSession = createDiffSession(
+                                existing.filePath,
+                                originalForSession,
+                                updatedContent,
+                                {
+                                  version: (existing.session?.sessionVersion || 0) + 1,
+                                },
+                              );
+
+                              return {
+                                ...prev,
+                                [activeDiffPath]: {
+                                  ...existing,
+                                  modifiedContent: updatedContent,
+                                  diffContent: nextSession.diffContent,
+                                  linesAdded: nextSession.linesAdded,
+                                  linesRemoved: nextSession.linesRemoved,
+                                  session: nextSession,
+                                  resolved: false,
+                                },
+                              };
+                            });
+                          }}
+                        />
+                      </>
                     ) : currentFile &&
                       currentFile.isImage &&
                       !isSvgFile(currentFile.name || currentFile.path) ? (

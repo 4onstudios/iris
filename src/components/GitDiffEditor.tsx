@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
+import type { MonacoDiffEditor } from "@monaco-editor/react";
 import {
   EDITOR_THEMES,
   type EditorThemeId,
@@ -81,8 +82,11 @@ const defineMonacoThemes = (monaco: Monaco): void => {
     const numberColor = toMonacoColor(theme.syntax.number);
     const diffAddedLine = isLightTheme ? "#DCFCE780" : "#14532D66";
     const diffRemovedLine = isLightTheme ? "#FEE2E280" : "#7F1D1D66";
-    const diffAddedText = "#00000000";
-    const diffRemovedText = "#00000000";
+    // Inline text highlights: stronger than the line background so unchanged
+    // characters within a modified line are distinguishable from actually-changed ones.
+    // Make changed character ranges clearly visible for quick scan/review.
+    const diffAddedText = isLightTheme ? "#16A34A66" : "#22C55E88";
+    const diffRemovedText = isLightTheme ? "#DC262666" : "#F8717188";
     const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
     const overviewRemoved = isLightTheme ? "#DC2626" : "#F87171";
 
@@ -157,6 +161,7 @@ type GitDiffEditorProps = {
   newCode?: string;
   language?: string;
   filePath?: string;
+  onModifiedCodeChange?: (value: string) => void;
 };
 
 export default function GitDiffEditor({
@@ -164,10 +169,12 @@ export default function GitDiffEditor({
   newCode = "",
   language,
   filePath,
+  onModifiedCodeChange,
 }: GitDiffEditorProps) {
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const modifiedChangeListenerRef = useRef<{ dispose: () => void } | null>(null);
 
   const monacoThemeName = useMemo(() => {
     const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
@@ -177,6 +184,37 @@ export default function GitDiffEditor({
   const editorLanguage = useMemo(
     () => language || mapLanguageFromPath(filePath || ""),
     [language, filePath],
+  );
+
+  const originalModelPath = useMemo(
+    () => (filePath ? `${filePath}#original` : "inmemory://diff/original"),
+    [filePath],
+  );
+
+  const modifiedModelPath = useMemo(
+    () => (filePath ? `${filePath}#modified` : "inmemory://diff/modified"),
+    [filePath],
+  );
+
+  const handleDiffEditorMount = useCallback(
+    (editor: MonacoDiffEditor) => {
+      modifiedChangeListenerRef.current?.dispose();
+      modifiedChangeListenerRef.current = null;
+
+      if (!onModifiedCodeChange) {
+        return;
+      }
+
+      const modifiedEditor = editor.getModifiedEditor();
+      const emitLatest = () => {
+        onModifiedCodeChange(modifiedEditor.getValue());
+      };
+
+      // Sync current value on mount so parent state and diff editor are aligned.
+      emitLatest();
+      modifiedChangeListenerRef.current = modifiedEditor.onDidChangeModelContent(emitLatest);
+    },
+    [onModifiedCodeChange],
   );
 
   useEffect(() => {
@@ -203,6 +241,11 @@ export default function GitDiffEditor({
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
 
+  useEffect(() => () => {
+    modifiedChangeListenerRef.current?.dispose();
+    modifiedChangeListenerRef.current = null;
+  }, []);
+
   return (
     <DiffEditor
       height="100%"
@@ -210,12 +253,22 @@ export default function GitDiffEditor({
       theme={monacoThemeName}
       original={oldCode}
       modified={newCode}
+      originalModelPath={originalModelPath}
+      modifiedModelPath={modifiedModelPath}
+      onMount={handleDiffEditorMount}
       options={{
         renderSideBySide: true,
+        renderIndicators: true,
+        renderMarginRevertIcon: true,
+        enableSplitViewResizing: true,
         useInlineViewWhenSpaceIsLimited: false,
         renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
         hideUnchangedRegions: { enabled: false },
-        readOnly: true,
+        ignoreTrimWhitespace: true,
+        diffWordWrap: "on",
+        originalAriaLabel: "Original file content",
+        modifiedAriaLabel: "Modified file content",
+        readOnly: false,
         originalEditable: false,
         wordWrap: "on",
         lineNumbers: "on",

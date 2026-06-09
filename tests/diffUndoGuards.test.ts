@@ -154,5 +154,39 @@ describe("diffUndoGuards", () => {
           "# Title\n\nA lightweight **Redis-backed task scheduler and HTTP worker** written in Rust.\n\nMore docs here.\n",
       });
     });
+
+    it("prefers payloadModified when latestModified is stale and equals baseline", () => {
+      expect(
+        resolveDiffTabContents({
+          payloadModified: "line1\nline2\nnext-pass\n",
+          baselineOriginal: "line1\nline2\npartially-kept\n",
+          latestModified: "line1\nline2\npartially-kept\n",
+        }),
+      ).toEqual({
+        originalContent: "line1\nline2\npartially-kept\n",
+        modifiedContent: "line1\nline2\nnext-pass\n",
+      });
+    });
+
+    it("uses authoritative payload sides when the open file's snapshot is stale (reversed scenario)", () => {
+      const oldContent = "line1\nline2\nold-line\nline4\n";
+      const newContent = "line1\nline2\nnew-line\nline4\n";
+
+      // File is open in focus: defaultContent + latestModified are the editor's
+      // PRE-write snapshot (still the old content) and must NOT override the
+      // authoritative new content carried by the payload.
+      expect(
+        resolveDiffTabContents({
+          payloadOriginal: oldContent,
+          payloadModified: newContent,
+          defaultContent: oldContent,
+          baselineOriginal: oldContent,
+          latestModified: oldContent,
+        }),
+      ).toEqual({
+        originalContent: oldContent,
+        modifiedContent: newContent,
+      });
+    });
   });
 });

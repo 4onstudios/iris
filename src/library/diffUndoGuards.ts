@@ -108,32 +108,71 @@ export const resolveDiffTabContents = ({
   const normalizedPayloadOriginal = hasPayloadOriginal ? payloadOriginal : "";
   const normalizedPayloadModified = hasPayloadModified ? payloadModified : "";
 
-  // Priority order for the "new" side:
-  //   1. defaultContent (explicit full-file override)
-  //   2. latestModified (full in-editor snapshot, used for snippet expansion)
-  //   3. payloadModified (e.g. full file from a direct file-write event)
-  const preferredModifiedContent = hasDefaultModified
+  // The "full file" source is used only for snippet expansion: when the payload
+  // carries a partial snippet, we splice it back into the full file. We must
+  // never let it override an authoritative full-file payload, because when the
+  // edited file is open in focus this snapshot can still be the STALE pre-write
+  // content — which would make the diff appear unchanged ("already there").
+  const fullModifiedSource = hasDefaultModified
     ? defaultContent
     : hasLatestModified
       ? latestModified
-      : hasPayloadModified
-        ? payloadModified
-        : "";
+      : "";
+  const hasFullModifiedSource = typeof fullModifiedSource === "string";
 
-  if (typeof baselineOriginal === "string") {
+  // When the payload provides both sides, treat them as the source of truth.
+  // Only reconstruct from a full-file source when it genuinely contains the
+  // modified snippet (i.e. the payload really is a partial snippet).
+  if (hasPayloadOriginal && hasPayloadModified) {
+    const isSnippetOfFullSource =
+      hasFullModifiedSource &&
+      fullModifiedSource.length > 0 &&
+      normalizedPayloadModified.length > 0 &&
+      fullModifiedSource !== normalizedPayloadModified &&
+      fullModifiedSource.includes(normalizedPayloadModified);
+
+    if (isSnippetOfFullSource) {
+      return {
+        originalContent: fullModifiedSource.replace(
+          normalizedPayloadModified,
+          normalizedPayloadOriginal,
+        ),
+        modifiedContent: fullModifiedSource,
+      };
+    }
+
     return {
-      originalContent: baselineOriginal,
-      modifiedContent:
-        hasDefaultModified || hasLatestModified || hasPayloadModified
-          ? preferredModifiedContent
-          : "",
+      originalContent:
+        typeof baselineOriginal === "string"
+          ? baselineOriginal
+          : normalizedPayloadOriginal,
+      modifiedContent: normalizedPayloadModified,
     };
   }
 
-  const fullModifiedSource = preferredModifiedContent;
-  const hasFullModifiedSource = fullModifiedSource.length > 0;
+  if (typeof baselineOriginal === "string") {
+    const latestMatchesBaseline =
+      hasLatestModified && latestModified === baselineOriginal;
+
+    const baselineAwareModified = hasDefaultModified
+      ? defaultContent
+      : hasPayloadModified && (!hasLatestModified || latestMatchesBaseline)
+        ? payloadModified
+        : hasLatestModified
+          ? latestModified
+          : hasPayloadModified
+            ? payloadModified
+            : "";
+
+    return {
+      originalContent: baselineOriginal,
+      modifiedContent: baselineAwareModified,
+    };
+  }
+
   const canReconstructFromSnippet =
     hasFullModifiedSource &&
+    fullModifiedSource.length > 0 &&
     normalizedPayloadOriginal.length > 0 &&
     normalizedPayloadModified.length > 0 &&
     fullModifiedSource.includes(normalizedPayloadModified);
@@ -150,9 +189,8 @@ export const resolveDiffTabContents = ({
 
   return {
     originalContent: normalizedPayloadOriginal,
-    modifiedContent:
-      hasDefaultModified || hasLatestModified
-        ? preferredModifiedContent
-        : normalizedPayloadModified,
+    modifiedContent: hasFullModifiedSource
+      ? fullModifiedSource
+      : normalizedPayloadModified,
   };
 };
