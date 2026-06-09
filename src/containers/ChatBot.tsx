@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from "react"
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
-import ChatMessage from "./ChatMessage";
+import ChatMessage, { globalOpenedDiffs } from "./ChatMessage";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -368,6 +368,42 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   }
 
   return rawResult;
+};
+
+const hashString = (str: string): string => {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    const char = str.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0;
+  }
+  return Math.abs(hash).toString(36);
+};
+
+const normalizeText = (value: unknown): string => {
+  if (typeof value !== "string") {
+    return "";
+  }
+  return value.replace(/\r\n/g, "\n");
+};
+
+const prefixedDiffLines = (value: string, prefix: string): string => {
+  const lines = value.split("\n");
+  return lines.map((line) => `${prefix}${line}`).join("\n");
+};
+
+const buildSyntheticDiff = (
+  filePath: string,
+  oldContent: string,
+  newContent: string,
+): string => {
+  return [
+    `--- a/${filePath}`,
+    `+++ b/${filePath}`,
+    "@@",
+    prefixedDiffLines(oldContent, "-"),
+    prefixedDiffLines(newContent, "+"),
+  ].join("\n");
 };
 
 const TERMINAL_REF_TIMEOUT = 2000;
@@ -797,52 +833,79 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage?.toolResults
     ) {
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ name, tool, args, result }: AnyRecord) => {
-        const isFileEditTool =
-          name === "editFile" ||
-          name === "writeFile" ||
-          name === "edit_file" ||
-          name === "write_file" ||
-          tool === "editFile" ||
-          tool === "writeFile" ||
-          tool === "edit_file" ||
-          tool === "write_file";
-
+      lastMessage.toolResults.forEach(({ args, result }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
+        const filePath =
+          resolvedResult?.filePath ||
+          resolvedResult?.path ||
+          args?.filePath ||
+          args?.path;
 
-        if (isFileEditTool && resolvedResult?.diff) {
-          const filePath =
-            resolvedResult.filePath ||
-            resolvedResult.path ||
-            args?.filePath;
-          if (filePath) {
-            const existing = fileChangesMap.get(filePath);
-            fileChangesMap.set(filePath, {
-              filePath,
-              diff: resolvedResult.diff,
-              linesAdded:
-                resolvedResult.linesAdded ??
-                (resolvedResult.diff.match(/^\+[^+]/gm) || []).length,
-              linesRemoved:
-                resolvedResult.linesRemoved ??
-                (resolvedResult.diff.match(/^-[^-]/gm) || []).length,
-              oldContent:
-                existing?.oldContent !== undefined
-                  ? existing.oldContent
-                  : resolvedResult.oldContent,
-              newContent:
-                resolvedResult.newContent ?? resolvedResult.content ?? "",
-              fileExisted:
-                existing?.fileExisted === false
-                  ? false
-                  : resolvedResult.fileExisted !== false,
-            });
-          }
+        if (!filePath) {
+          return;
         }
+
+        const hasDirectDiff =
+          typeof resolvedResult?.diff === "string" &&
+          resolvedResult.diff.length > 0;
+
+        const fallbackOld = normalizeText(args?.old_string ?? args?.oldContent);
+        const fallbackNew = normalizeText(args?.new_string ?? args?.newContent);
+        const hasFallbackDiff = fallbackOld.length > 0 || fallbackNew.length > 0;
+
+        if (!hasDirectDiff && !hasFallbackDiff) {
+          return;
+        }
+
+        const diff = hasDirectDiff
+          ? resolvedResult.diff
+          : buildSyntheticDiff(filePath, fallbackOld, fallbackNew);
+
+        const oldContent = hasDirectDiff
+          ? resolvedResult.oldContent
+          : fallbackOld;
+        const newContent = hasDirectDiff
+          ? resolvedResult.newContent ?? resolvedResult.content ?? ""
+          : fallbackNew;
+
+        const existing = fileChangesMap.get(filePath);
+        fileChangesMap.set(filePath, {
+          filePath,
+          diff,
+          linesAdded:
+            resolvedResult.linesAdded ?? (diff.match(/^\+(?!\+)/gm) || []).length,
+          linesRemoved:
+            resolvedResult.linesRemoved ?? (diff.match(/^-(?!-)/gm) || []).length,
+          oldContent:
+            existing?.oldContent !== undefined
+              ? existing.oldContent
+              : oldContent,
+          newContent,
+          fileExisted:
+            existing?.fileExisted === false
+              ? false
+              : resolvedResult.fileExisted !== false,
+        });
       });
 
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
+        changes.forEach((change) => {
+          const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
+          if (!globalOpenedDiffs.has(diffKey)) {
+            eventBus.emit(Events.OPEN_DIFF_TAB, {
+              filePath: change.filePath,
+              diffContent: change.diff,
+              linesAdded: change.linesAdded,
+              linesRemoved: change.linesRemoved,
+              originalContent: change.oldContent || "",
+              modifiedContent: change.newContent || "",
+              fileExisted: change.fileExisted !== false,
+              diffKey,
+            });
+          }
+        });
+
         setCurrentFileChanges(changes);
         setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
         setIsComposerEditListExpanded(true);
@@ -3391,6 +3454,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
+          suppressDiffAutoOpen={true}
         >
           {message}
         </ChatMessage>

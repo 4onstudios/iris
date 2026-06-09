@@ -5,6 +5,7 @@ import React, {
   useLayoutEffect,
   useRef,
   useCallback,
+  useMemo,
   lazy,
   Suspense,
 } from "react";
@@ -591,6 +592,25 @@ const App = (props: any) => {
   >({});
   const [workspaceSummary, setWorkspaceSummary] = useState(() =>
     getWorkspaceSummary(),
+  );
+
+  const pendingDiffChanges = useMemo(
+    () =>
+      Object.values(diffTabs)
+        .filter((entry: any) => entry && entry.resolved !== true)
+        .map((entry: any) => {
+          const session = entry.session;
+          return {
+            filePath: entry.filePath,
+            diff: entry.diffContent || session?.diffContent || "",
+            linesAdded: entry.linesAdded ?? session?.linesAdded ?? 0,
+            linesRemoved: entry.linesRemoved ?? session?.linesRemoved ?? 0,
+            oldContent: entry.originalContent ?? session?.originalContent ?? "",
+            newContent: entry.modifiedContent ?? session?.modifiedContent ?? "",
+            fileExisted: entry.fileExisted !== false,
+          };
+        }),
+    [diffTabs],
   );
 
   // Track original file contents
@@ -2824,17 +2844,17 @@ const App = (props: any) => {
   /* Listen for diff tab open events */
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
-      console.log("📊 Received OPEN_DIFF_TAB event:", diffData);
-
       const {
         filePath,
         originalContent,
         modifiedContent,
+        diffContent,
         diffKey,
       } = (diffData || {}) as {
         filePath?: string;
         originalContent?: string;
         modifiedContent?: string;
+        diffContent?: string;
         diffKey?: string;
       };
 
@@ -2842,15 +2862,24 @@ const App = (props: any) => {
         return;
       }
 
-      if (!shouldOpenDiffTab({ filePath, originalContent, modifiedContent })) {
-        console.log("⏭️ No changes detected - skipping diff tab");
+      if (
+        !shouldOpenDiffTab({
+          filePath,
+          originalContent,
+          modifiedContent,
+          diffContent,
+        })
+      ) {
         return;
       }
 
-      // Only mark as opened if we actually show the diff
-      if (diffKey && !globalOpenedDiffs.has(diffKey)) {
-        globalOpenedDiffs.add(diffKey);
+      // Dedup: if this exact diff was already opened in this session, skip.
+      // tauriTools emits at write-time; ChatMessage may emit again from tool
+      // results – the first one wins, the second is silently dropped.
+      if (diffKey && globalOpenedDiffs.has(diffKey)) {
+        return;
       }
+      if (diffKey) globalOpenedDiffs.add(diffKey);
 
       openDiffTab(diffData);
     });
@@ -3903,6 +3932,34 @@ const App = (props: any) => {
   const switchTab = useCallback(
     async (path: string) => {
       console.log(`🔄 switchTab called with path: "${path}"`);
+
+      if (!path.startsWith("diff://")) {
+        const pendingDiffPath = `diff://${path}`;
+        const pendingDiff = diffTabs[pendingDiffPath];
+
+        if (pendingDiff && pendingDiff.resolved !== true) {
+          const existingDiffTab = openTabs.find((t) => t.path === pendingDiffPath);
+          if (!existingDiffTab) {
+            openDiffTab({
+              filePath: path,
+              originalContent: pendingDiff.originalContent,
+              modifiedContent: pendingDiff.modifiedContent,
+              fileExisted: pendingDiff.fileExisted,
+              session: pendingDiff.session,
+              onAccept: pendingDiff.onAccept,
+              onReject: pendingDiff.onReject,
+            });
+            return;
+          }
+
+          setActiveTab(pendingDiffPath);
+          setCurrentFile(existingDiffTab);
+          activeTabRef.current = pendingDiffPath;
+          currentFileRef.current = existingDiffTab;
+          return;
+        }
+      }
+
       const tab = openTabs.find((t) => t.path === path);
       if (!tab) {
         console.log(
@@ -4312,6 +4369,8 @@ const App = (props: any) => {
       }
     },
     [
+      diffTabs,
+      openDiffTab,
       openTabs,
       setOpenTabs,
       setFileContents,
@@ -5720,7 +5779,14 @@ const App = (props: any) => {
                             waitingForDiffResolution: false,
                           }))
                         }
-                        currentFile={currentFile}
+                        currentFile={
+                          currentFile &&
+                          !currentFile.isDiff &&
+                          diffTabs[`diff://${currentFile.path}`] &&
+                          diffTabs[`diff://${currentFile.path}`].resolved !== true
+                            ? { ...currentFile, readOnly: true }
+                            : currentFile
+                        }
                         onSaveFile={saveCurrentFile}
                         onCursorMove={setCursorInfo}
                         isSidebarVisible={isSidebarVisible}
@@ -5831,7 +5897,14 @@ const App = (props: any) => {
                           waitingForDiffResolution={false}
                           onSuggestChanges={() => {}}
                           onCloseDiffAlert={() => {}}
-                          currentFile={rightPaneCurrentFile}
+                          currentFile={
+                            rightPaneCurrentFile &&
+                            !rightPaneCurrentFile.isDiff &&
+                            diffTabs[`diff://${rightPaneCurrentFile.path}`] &&
+                            diffTabs[`diff://${rightPaneCurrentFile.path}`].resolved !== true
+                              ? { ...rightPaneCurrentFile, readOnly: true }
+                              : rightPaneCurrentFile
+                          }
                           onSaveFile={saveCurrentFile}
                           onCursorMove={() => {}}
                           isSidebarVisible={isSidebarVisible}
@@ -5909,6 +5982,7 @@ const App = (props: any) => {
                   >
                     <ChatBot
                       isExpanded={isChatBotVisible}
+                      pendingDiffChanges={pendingDiffChanges}
                       onHide={() => setIsChatBotVisible(false)}
                       terminalRef={terminalRef}
                       onOpenTerminal={() => {

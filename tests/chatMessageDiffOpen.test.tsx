@@ -138,4 +138,73 @@ describe("ChatMessage diff auto-open", () => {
 
     expect(openDiffCalls.length).toBe(2);
   });
+
+  it("emits OPEN_DIFF_TAB when diff payload omits success flag", async () => {
+    const emitSpy = jest.spyOn(eventBus, "emit");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "Applied patch",
+          toolResults: [
+            {
+              name: "applyDiff",
+              args: { filePath: "src/example.ts" },
+              result: {
+                filePath: "src/example.ts",
+                oldContent: "const a = 1;\n",
+                newContent: "const a = 2;\n",
+                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
+              },
+            },
+          ],
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    expect(emitSpy).toHaveBeenCalledWith(
+      Events.OPEN_DIFF_TAB,
+      expect.objectContaining({
+        filePath: "src/example.ts",
+      }),
+    );
+  });
+
+  it("emits OPEN_DIFF_TAB for string-only edit_file results using args fallback", async () => {
+    const emitSpy = jest.spyOn(eventBus, "emit");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "Edited file",
+          toolResults: [
+            {
+              name: "mastra_workspace_edit_file",
+              args: {
+                path: "README.md",
+                old_string: "old section\n",
+                new_string: "new section\n",
+              },
+              result: "Replaced 1 occurrence in README.md",
+            },
+          ],
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    expect(emitSpy).toHaveBeenCalledWith(
+      Events.OPEN_DIFF_TAB,
+      expect.objectContaining({
+        filePath: "README.md",
+        originalContent: "old section\n",
+        modifiedContent: "new section\n",
+      }),
+    );
+  });
 });

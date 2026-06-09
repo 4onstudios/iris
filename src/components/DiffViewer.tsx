@@ -527,7 +527,7 @@ const DiffViewer = ({
       <div className="diff-float-toolbar">
         {hunks.length > 0 && (
           <span className="diff-float-badge">
-            {hunks.length} pending {hunks.length === 1 ? "change" : "changes"}
+            {hunks.length} {hunks.length === 1 ? "change" : "changes"}
           </span>
         )}
         {hunks.length > 0 && (
@@ -596,38 +596,20 @@ const DiffViewer = ({
                       <CheckMark
                         width={11}
                         height={11}
-                        style={{ verticalAlign: "middle", marginRight: 3 }}
+                        className="diff-float-btn-icon"
                       />
-                      Accept Current Change
+                      <span className="diff-float-btn-label">Keep</span>
                     </button>
                     <button
                       className="diff-float-btn reject"
                       onClick={() => resolveActiveHunk("reject")}
                       title="Discard Current Change (Cmd/Ctrl+N)"
                     >
-                      Discard Current Change
+                      <span className="diff-float-btn-icon" aria-hidden="true">↺</span>
+                      <span className="diff-float-btn-label">Undo</span>
                     </button>
                   </>
                 )}
-                <button
-                  className="diff-float-btn accept"
-                  onClick={onAccept}
-                  title="Accept All Changes"
-                >
-                  <CheckMark
-                    width={11}
-                    height={11}
-                    style={{ verticalAlign: "middle", marginRight: 3 }}
-                  />
-                  Accept All Changes
-                </button>
-                <button
-                  className="diff-float-btn reject"
-                  onClick={onReject}
-                  title="Discard All Changes"
-                >
-                  Discard All Changes
-                </button>
               </>
             )}
           </div>

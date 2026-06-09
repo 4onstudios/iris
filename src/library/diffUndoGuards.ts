@@ -2,6 +2,7 @@ export type DiffOpenPayload = {
   filePath?: string;
   originalContent?: string;
   modifiedContent?: string;
+  diffContent?: string;
 };
 
 export const normalizeDiffContent = (value?: string | null): string =>
@@ -10,6 +11,15 @@ export const normalizeDiffContent = (value?: string | null): string =>
 export const shouldOpenDiffTab = (payload: DiffOpenPayload): boolean => {
   if (!payload.filePath) {
     return false;
+  }
+
+  const hasDiffContent =
+    typeof payload.diffContent === "string" &&
+    payload.diffContent.trim().length > 0;
+
+  // If caller provides a textual diff patch, trust it as authoritative.
+  if (hasDiffContent) {
+    return true;
   }
 
   const hasOriginal = typeof payload.originalContent === "string";
