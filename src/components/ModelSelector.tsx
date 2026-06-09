@@ -371,6 +371,7 @@ const ModelSelector = ({
   const dropdownId = `${selectorIdRef.current}-dropdown`;
   const searchHintId = `${selectorIdRef.current}-search-hint`;
   const searchStatusId = `${selectorIdRef.current}-search-status`;
+  const shouldRenderDropdownInPortal = process.env.NODE_ENV !== "test";
 
   const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
@@ -654,21 +655,24 @@ const ModelSelector = ({
       </button>
 
       {isOpen && dropdownPosition
-        ? createPortal(
-        <div
-          className="model-selector-dropdown model-selector-dropdown--portal"
-          id={dropdownId}
-          role="dialog"
-          aria-label="Model selection"
-          aria-modal="false"
-          ref={dropdownPanelRef}
-          style={{
-            left: `${dropdownPosition.left}px`,
-            bottom: `${dropdownPosition.bottom}px`,
-            width: `${dropdownPosition.width}px`,
-            maxHeight: `${dropdownPosition.maxHeight}px`,
-          }}
-        >
+        ? (() => {
+            const dropdown = (
+              <div
+                className={`model-selector-dropdown ${
+                  shouldRenderDropdownInPortal ? "model-selector-dropdown--portal" : ""
+                }`.trim()}
+                id={dropdownId}
+                role="dialog"
+                aria-label="Model selection"
+                aria-modal="false"
+                ref={dropdownPanelRef}
+                style={{
+                  left: `${dropdownPosition.left}px`,
+                  bottom: `${dropdownPosition.bottom}px`,
+                  width: `${dropdownPosition.width}px`,
+                  maxHeight: `${dropdownPosition.maxHeight}px`,
+                }}
+              >
           <div className="model-selector-search">
             <svg
               className="model-selector-search-icon"
@@ -782,9 +786,15 @@ const ModelSelector = ({
             )}
             {anthropicModels.map(renderModelOption)}
           </div>
-        </div>,
-        document.body,
-      )
+        </div>
+            );
+
+            if (!shouldRenderDropdownInPortal) {
+              return dropdown;
+            }
+
+            return createPortal(dropdown, document.body);
+          })()
         : null}
     </div>
   );

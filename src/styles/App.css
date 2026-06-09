@@ -139,6 +139,19 @@
   position: relative;
 }
 
+.diff-editor-hint {
+  display: flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--color-text-tertiary);
+  background: color-mix(in srgb, var(--color-bg-secondary) 88%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 84%, transparent);
+  user-select: none;
+}
+
 .editor-pane.pane-focused {
   z-index: 1;
 }

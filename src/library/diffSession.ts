@@ -220,7 +220,7 @@ function buildChangedLineSegments(
   const removedSegments: DiffSessionLineSegment[] = [];
   const addedSegments: DiffSessionLineSegment[] = [];
 
-  parts.forEach((part) => {
+  parts.forEach((part: { value: string; added: any; removed: any; }) => {
     const text = part.value || "";
     if (!text) {
       return;
@@ -251,7 +251,7 @@ function buildChangedLineSegments(
 }
 
 function getUnchangedCharacterCount(left: string, right: string): number {
-  return diffWordsWithSpace(left, right).reduce((count, part) => {
+  return diffWordsWithSpace(left, right).reduce((count: any, part: { added: any; removed: any; value: string | any[]; }) => {
     if (part.added || part.removed) {
       return count;
     }

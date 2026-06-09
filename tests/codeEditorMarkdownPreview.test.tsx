@@ -31,6 +31,14 @@ jest.mock("@monaco-editor/react", () => ({
       );
     }
   },
+  DiffEditor: (props: any) => (
+    <div
+      data-testid="monaco-diff-editor"
+      data-original={props?.original || ""}
+      data-modified={props?.modified || ""}
+      data-language={props?.language || ""}
+    />
+  ),
   useMonaco: () => null,
 }));
 jest.mock("monaco-editor", () => ({}));
@@ -104,6 +112,7 @@ const baseProps = {
   onSelectLanguage: jest.fn(),
   isRateLimited: false,
   diffs: [],
+  code: [],
   onChange: jest.fn(),
 };
 
@@ -196,6 +205,44 @@ describe("CodeEditor markdown preview", () => {
     }
 
     expect(new Set(mountIds).size).toBe(1);
+  });
+
+  it("uses DiffEditor for active diff sessions", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          diffs={[
+            {
+              id: "hunk-1",
+              newStart: 1,
+              newLines: 1,
+              oldStart: 1,
+              oldLines: 1,
+            } as any,
+          ]}
+          code={["const updated = true;"]}
+          currentFile={{
+            path: "src/app.ts",
+            name: "app.ts",
+          }}
+          currentDiffData={{
+            filePath: "src/app.ts",
+            originalContent: "const updated = false;",
+            modifiedContent: "const updated = true;",
+          }}
+        />,
+        container,
+      );
+    });
+
+    const diffNode = container.querySelector('[data-testid="monaco-diff-editor"]');
+    const monacoNode = container.querySelector('[data-testid="monaco-editor"]');
+
+    expect(diffNode).not.toBeNull();
+    expect(diffNode?.getAttribute("data-original")).toBe("const updated = false;");
+    expect(diffNode?.getAttribute("data-modified")).toBe("const updated = true;");
+    expect(monacoNode).toBeNull();
   });
 
   it("uses the correct viewer for non-code file types without mounting Monaco", async () => {
@@ -351,6 +398,7 @@ describe("CodeEditor markdown preview", () => {
         <CodeEditor
           {...baseProps}
           diffs={[diff] as any}
+          code={["const value = 1;"]}
           onResolveDiff={onResolveDiff}
           onRejectDiff={onRejectDiff}
           onResolveAllDiffs={jest.fn()}

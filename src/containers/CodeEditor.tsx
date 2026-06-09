@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import MonacoEditor, { useMonaco } from "@monaco-editor/react";
+import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";
@@ -742,7 +742,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -1726,6 +1726,13 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     dismissOverlayMessage();
   };
 
+  const handleDiffEditorMount = (
+    editor: MonacoType.editor.IStandaloneDiffEditor,
+    monacoNs: Monaco,
+  ) => {
+    handleEditorMount(editor.getModifiedEditor(), monacoNs);
+  };
+
   const handleLanguageSelect = (lang: LanguageOption) => {
     onSelectLanguage(lang);
     setShowLanguageDropdown(false);
@@ -1828,6 +1835,60 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.blobUrl;
 
   const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
+  const inlineDiffData = useMemo(() => {
+    if (!currentDiffData || typeof currentDiffData !== "object") {
+      return null;
+    }
+
+    const payload = currentDiffData as {
+      filePath?: unknown;
+      originalContent?: unknown;
+      modifiedContent?: unknown;
+      session?: {
+        originalContent?: unknown;
+        modifiedContent?: unknown;
+      };
+    };
+
+    if (!currentFile?.path || payload.filePath !== currentFile.path) {
+      return null;
+    }
+
+    const sessionOriginal = payload.session?.originalContent;
+    const sessionModified = payload.session?.modifiedContent;
+    const originalContent =
+      typeof sessionOriginal === "string"
+        ? sessionOriginal
+        : payload.originalContent;
+    const modifiedContent =
+      typeof sessionModified === "string"
+        ? sessionModified
+        : payload.modifiedContent;
+
+    if (typeof originalContent !== "string") {
+      return null;
+    }
+
+    const result = {
+      originalContent,
+      modifiedContent:
+        typeof modifiedContent === "string"
+          ? modifiedContent
+          : markdownContent,
+    };
+
+    console.log("[DIFF-SOURCE] CodeEditor inlineDiffData", {
+      filePath: currentFile.path,
+      originalFrom: typeof sessionOriginal === "string" ? "session" : "payload",
+      modifiedFrom: typeof sessionModified === "string" ? "session" : "payload_or_editor",
+      originalLength: result.originalContent.length,
+      modifiedLength: result.modifiedContent.length,
+    });
+
+    return result;
+  }, [currentDiffData, currentFile?.path, markdownContent]);
+  const shouldUseDiffEditor = diffs.length > 0 && !!inlineDiffData;
+
   const svgPreviewDataUri = useMemo(() => {
     if (!isSvgFile || !showSvgPreview) {
       return "";
@@ -1954,18 +2015,40 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               </div>
             ) : (
               <div ref={editorContainerRef} className={["codeEditor", "cm6-editor", "monaco-editor-host", isRateLimited && "blocked"].filter(Boolean).join(" ")} data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)} style={{ height: "100%", width: "100%", position: "relative" }} onMouseDownCapture={handleEditorContainerMouseDownCapture} onWheelCapture={handleEditorContainerWheelCapture}>
-                <MonacoEditor
-                  path={currentFile?.path || "untitled://editor"}
-                  language={mapLanguageToMonaco(language.value)}
-                  theme={activeMonacoTheme}
-                  beforeMount={handleEditorBeforeMount}
-                  value={markdownContent}
-                  onMount={handleEditorMount}
-                  options={editorOptions}
-                  keepCurrentModel={true}
-                  loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
-                />
-                <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+                {shouldUseDiffEditor ? (
+                  <DiffEditor
+                    key={`inline-diff-${currentFile?.path || "untitled"}`}
+                    original={inlineDiffData.originalContent}
+                    modified={inlineDiffData.modifiedContent}
+                    language={mapLanguageToMonaco(language.value)}
+                    theme={activeMonacoTheme}
+                    beforeMount={handleEditorBeforeMount}
+                    onMount={handleDiffEditorMount}
+                    options={{
+                      ...editorOptions,
+                      renderSideBySide: true,
+                      renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
+                      hideUnchangedRegions: { enabled: false },
+                      readOnly: Boolean(isRateLimited || currentFile?.readOnly),
+                      originalEditable: false,
+                    }}
+                  />
+                ) : (
+                  <>
+                    <MonacoEditor
+                      path={currentFile?.path || "untitled://editor"}
+                      language={mapLanguageToMonaco(language.value)}
+                      theme={activeMonacoTheme}
+                      beforeMount={handleEditorBeforeMount}
+                      value={markdownContent}
+                      onMount={handleEditorMount}
+                      options={editorOptions}
+                      keepCurrentModel={true}
+                      loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                    />
+                    <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
+                  </>
+                )}
               </div>
             )}
           </div>
