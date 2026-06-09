@@ -68,6 +68,7 @@ import {
   clearDiffDedupKeysForFile,
   removeDiffTabEntry,
   removeFileDiffStateEntry,
+  resolveDiffTabContents,
   shouldOpenDiffTab,
 } from "../library/diffUndoGuards";
 import { persistUndoToDisk } from "./undoPersistence";
@@ -2804,12 +2805,14 @@ const App = (props: any) => {
       return;
     }
 
-    const normalizedOriginal =
-      originalContentsRef.current[resolvedFilePath]?.content ||
-      (typeof originalContent === "string" ? originalContent : "");
-    const normalizedModified =
-      (typeof defaultContent === "string" && defaultContent) ||
-      (typeof modifiedContent === "string" ? modifiedContent : "");
+    const { originalContent: normalizedOriginal, modifiedContent: normalizedModified } =
+      resolveDiffTabContents({
+        payloadOriginal: originalContent,
+        payloadModified: modifiedContent,
+        defaultContent,
+        baselineOriginal: originalContentsRef.current[resolvedFilePath]?.content,
+        latestModified: fileContentsRef.current[resolvedFilePath],
+      });
 
     console.log("[DIFF-SOURCE] openDiffTab source selection", {
       filePath,
@@ -2850,6 +2853,23 @@ const App = (props: any) => {
           : 0,
       hunkCount: Array.isArray(session.hunks) ? session.hunks.length : 0,
     });
+
+    setOriginalContents((prev) => ({
+      ...prev,
+      [resolvedFilePath]: {
+        content: normalizedOriginal,
+        timestamp: Date.now(),
+        saved: true,
+      },
+    }));
+    originalContentsRef.current = {
+      ...originalContentsRef.current,
+      [resolvedFilePath]: {
+        content: normalizedOriginal,
+        timestamp: Date.now(),
+        saved: true,
+      },
+    };
 
     diffSessionVersionRef.current = {
       ...diffSessionVersionRef.current,
@@ -5764,9 +5784,7 @@ const App = (props: any) => {
                         key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
                         filePath={diffTabs[activeTab].filePath}
                         oldCode={
-                          originalContents[diffTabs[activeTab].filePath]?.content ||
-                          diffTabs[activeTab].originalContent ||
-                          diffTabs[activeTab].session?.originalContent
+                          originalContents[diffTabs[activeTab].filePath]?.content || ""
                         }
                         newCode={
                           diffTabs[activeTab].defaultContent ||
