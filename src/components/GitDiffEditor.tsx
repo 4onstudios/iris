@@ -22,7 +22,7 @@ const LIGHT_MONACO_THEMES: Set<string> = new Set([
 ]);
 
 const getMonacoThemeId = (themeMode: string) =>
-  `iris-${normalizeThemeMode(themeMode)}`;
+  `iris-diff-${normalizeThemeMode(themeMode)}`;
 
 const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
   if (resolvedTheme === EDITOR_THEMES.iris) {
@@ -79,10 +79,12 @@ const defineMonacoThemes = (monaco: Monaco): void => {
     const propertyColor = toMonacoColor(theme.syntax.property);
     const stringColor = toMonacoColor(theme.syntax.string);
     const numberColor = toMonacoColor(theme.syntax.number);
-    const diffAddedLine = "rgba(63, 185, 80, 0.18)";
-    const diffRemovedLine = "rgba(248, 81, 73, 0.18)";
-    const diffAddedText = "rgba(63, 185, 80, 0.28)";
-    const diffRemovedText = "rgba(248, 81, 73, 0.28)";
+    const diffAddedLine = "#00000000";
+    const diffRemovedLine = "#00000000";
+    const diffAddedText = "#00000000";
+    const diffRemovedText = "#00000000";
+    const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
+    const overviewRemoved = isLightTheme ? "#DC2626" : "#F87171";
 
     const monacoTheme: any = {
       base: isLightTheme ? "vs" : "vs-dark",
@@ -126,14 +128,18 @@ const defineMonacoThemes = (monaco: Monaco): void => {
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
         "editorGutter.background": theme.bg.secondary,
-        // Monaco inline diff rendering uses these buckets opposite to expectations
-        // in our current view mode, so we map them to keep additions green and deletions red.
-        "diffEditor.insertedTextBackground": diffRemovedText,
-        "diffEditor.removedTextBackground": diffAddedText,
-        "diffEditor.insertedLineBackground": diffRemovedLine,
-        "diffEditor.removedLineBackground": diffAddedLine,
-        "diffEditorGutter.insertedLineBackground": diffRemovedLine,
-        "diffEditorGutter.removedLineBackground": diffAddedLine,
+        "diffEditor.insertedTextBackground": diffAddedText,
+        "diffEditor.removedTextBackground": diffRemovedText,
+        "diffEditor.insertedLineBackground": diffAddedLine,
+        "diffEditor.removedLineBackground": diffRemovedLine,
+        "diffEditorGutter.insertedLineBackground": "#00000000",
+        "diffEditorGutter.removedLineBackground": "#00000000",
+        "diffEditorOverview.insertedForeground": overviewAdded,
+        "diffEditorOverview.removedForeground": overviewRemoved,
+        "diffEditor.diagonalFill": "#444444",
+        "editorOverviewRuler.addedForeground": overviewAdded,
+        "editorOverviewRuler.deletedForeground": overviewRemoved,
+        "editor.selectionBackground": "#264F78",
         "minimap.background": theme.bg.primary,
         "editorHoverWidget.background": theme.bg.secondary,
         "editorHoverWidget.foreground": theme.text.primary,
@@ -199,7 +205,7 @@ export default function GitDiffEditor({
 
   return (
     <DiffEditor
-      height="90vh"
+      height="100%"
       language={editorLanguage}
       theme={monacoThemeName}
       original={oldCode}

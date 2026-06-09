@@ -41,8 +41,6 @@ import {
 import { withRouter, updateDirtyByPathForContent } from "../library/utilities";
 import {
   createDiffSession,
-  getNextActiveDiffHunkId,
-  resolveDiffHunk,
 } from "../library/diffSession";
 
 import { codeEditOpenAI } from "../api/chatgpt";
@@ -589,10 +587,6 @@ const App = (props: any) => {
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState<Record<string, any>>({});
   const [diffStatus, setDiffStatus] = useState<Record<string, any>>({}); // Track accepted status
-  const [diffRevealState, setDiffRevealState] = useState<Record<string, any>>({});
-  const [activeDiffHunkIds, setActiveDiffHunkIds] = useState<
-    Record<string, string | undefined>
-  >({});
   const [workspaceSummary, setWorkspaceSummary] = useState(() =>
     getWorkspaceSummary(),
   );
@@ -626,9 +620,6 @@ const App = (props: any) => {
     string | null
   >(null);
 
-  // Track current diff data for active file
-  const [currentDiffData, setCurrentDiffData] = useState<any>(null);
-
   // VS Code style: Diffs are session-only, no persistence
   // Clear diff state on app load for clean slate
   useEffect(() => {
@@ -636,7 +627,6 @@ const App = (props: any) => {
       "🧹 App loaded - starting with clean diff state (VS Code style)",
     );
     setDiffTabs({});
-    setCurrentDiffData(null);
     setDiffStatus({});
 
     // CRITICAL: Also clear any diff tabs that might have been persisted
@@ -1071,9 +1061,6 @@ const App = (props: any) => {
         });
         setDiffTabs({});
         setDiffStatus({});
-        setDiffRevealState({});
-        setActiveDiffHunkIds({});
-        setCurrentDiffData(null);
         setPendingFileLoadedPath(null);
         globalOpenedDiffs.clear();
         diffSessionVersionRef.current = {};
@@ -1339,8 +1326,6 @@ const App = (props: any) => {
 
         // Clear acceptance status
         setDiffStatus((prev) => removeFileDiffStateEntry(prev, filePath));
-        setDiffRevealState((prev) => removeFileDiffStateEntry(prev, filePath));
-        setActiveDiffHunkIds((prev) => removeFileDiffStateEntry(prev, filePath));
 
         console.log("✅ Diff tab closed for:", filePath);
         onComplete?.({ success: true, filePath });
@@ -1377,7 +1362,6 @@ const App = (props: any) => {
 
       // Clear all diff data
       setDiffTabs({});
-      setCurrentDiffData(null);
       setDiffStatus({});
 
       // Allow the same diffs to be reopened after a clear
@@ -1416,9 +1400,6 @@ const App = (props: any) => {
 
       setDiffTabs({});
       setDiffStatus({});
-      setDiffRevealState({});
-      setActiveDiffHunkIds({});
-      setCurrentDiffData(null);
       globalOpenedDiffs.clear();
 
       console.log("✅ Cleared all tab state");
@@ -2759,7 +2740,7 @@ const App = (props: any) => {
   };
 
   // Open a diff tab to show file changes (read-only)
-  const openDiffTab = useCallback((diffData) => {
+  const openDiffTab = useCallback(async (diffData) => {
     const {
       filePath,
       originalContent,
@@ -2805,12 +2786,76 @@ const App = (props: any) => {
       return;
     }
 
+    const readOriginalFromPath = async (): Promise<string | undefined> => {
+      const openTab = openTabsRef.current.find((tab) => tab.path === resolvedFilePath);
+      const handle = openTab?.handle;
+
+      if (handle?.isTauri && typeof handle.path === "string") {
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          return await readTextFile(handle.path);
+        } catch (error) {
+          console.warn("[DIFF-SOURCE] failed to read original from tauri handle", {
+            resolvedFilePath,
+            error,
+          });
+        }
+      }
+
+      if (handle && typeof handle.getFile === "function") {
+        try {
+          const file = await handle.getFile();
+          return await file.text();
+        } catch (error) {
+          console.warn("[DIFF-SOURCE] failed to read original from browser handle", {
+            resolvedFilePath,
+            error,
+          });
+        }
+      }
+
+      if (isTauri()) {
+        try {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          return await readTextFile(resolvedFilePath);
+        } catch (error) {
+          console.warn("[DIFF-SOURCE] failed to read original from resolved path", {
+            resolvedFilePath,
+            error,
+          });
+        }
+      }
+
+      try {
+        const savedHandles = await loadAllFileHandles();
+        const savedHandle = savedHandles?.[resolvedFilePath] || savedHandles?.[rawFilePath];
+        if (savedHandle && typeof savedHandle.getFile === "function") {
+          const file = await savedHandle.getFile();
+          return await file.text();
+        }
+      } catch (error) {
+        console.warn("[DIFF-SOURCE] failed to read original from saved handle", {
+          resolvedFilePath,
+          rawFilePath,
+          error,
+        });
+      }
+
+      return undefined;
+    };
+
+    const pathOriginal = await readOriginalFromPath();
+    const baselineOriginal =
+      typeof pathOriginal === "string"
+        ? pathOriginal
+        : originalContentsRef.current[resolvedFilePath]?.content;
+
     const { originalContent: normalizedOriginal, modifiedContent: normalizedModified } =
       resolveDiffTabContents({
         payloadOriginal: originalContent,
         payloadModified: modifiedContent,
         defaultContent,
-        baselineOriginal: originalContentsRef.current[resolvedFilePath]?.content,
+        baselineOriginal,
         latestModified: fileContentsRef.current[resolvedFilePath],
       });
 
@@ -2818,12 +2863,13 @@ const App = (props: any) => {
       filePath,
       resolvedFilePath,
       usedBaselineOriginal:
-        typeof originalContentsRef.current[resolvedFilePath]?.content === "string",
+        typeof baselineOriginal === "string",
+      usedPathOriginal: typeof pathOriginal === "string",
       incomingOriginalLength:
         typeof originalContent === "string" ? originalContent.length : 0,
       baselineOriginalLength:
-        typeof originalContentsRef.current[resolvedFilePath]?.content === "string"
-          ? originalContentsRef.current[resolvedFilePath].content.length
+        typeof baselineOriginal === "string"
+          ? baselineOriginal.length
           : 0,
       incomingModifiedLength:
         typeof modifiedContent === "string" ? modifiedContent.length : 0,
@@ -2857,7 +2903,7 @@ const App = (props: any) => {
     setOriginalContents((prev) => ({
       ...prev,
       [resolvedFilePath]: {
-        content: normalizedOriginal,
+        content: session.originalContent,
         timestamp: Date.now(),
         saved: true,
       },
@@ -2865,7 +2911,7 @@ const App = (props: any) => {
     originalContentsRef.current = {
       ...originalContentsRef.current,
       [resolvedFilePath]: {
-        content: normalizedOriginal,
+        content: session.originalContent,
         timestamp: Date.now(),
         saved: true,
       },
@@ -2880,15 +2926,6 @@ const App = (props: any) => {
     const pathSegments = resolvedFilePath.split(/[\\/]/).filter(Boolean);
     const fileName = pathSegments[pathSegments.length - 1] || resolvedFilePath;
     const diffTabName = `${fileName} (Working Tree)`;
-
-    setDiffRevealState((prev) => ({
-      ...prev,
-      [resolvedFilePath]: {},
-    }));
-    setActiveDiffHunkIds((prev) => ({
-      ...prev,
-      [resolvedFilePath]: session.hunks[0]?.id,
-    }));
 
     // Store diff data (always update, even if tab exists)
     setDiffTabs((prev) => ({
@@ -2986,14 +3023,6 @@ const App = (props: any) => {
     return () => unsubscribe();
   }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
 
-  const handleAcceptChanges = async (filePath: string) => {
-    await finalizeDiffResolution(filePath, "accepted");
-  };
-
-  const handleRejectChanges = async (filePath: string) => {
-    await finalizeDiffResolution(filePath, "rejected");
-  };
-
   const handleCloseDiffTab = (filePath: string) => {
     const diffPath = `diff://${filePath}`;
 
@@ -3007,8 +3036,6 @@ const App = (props: any) => {
 
     // Clear acceptance status
     setDiffStatus((prev) => removeFileDiffStateEntry(prev, filePath));
-    setDiffRevealState((prev) => removeFileDiffStateEntry(prev, filePath));
-    setActiveDiffHunkIds((prev) => removeFileDiffStateEntry(prev, filePath));
 
     // If this was the active tab, switch to the original file
     if (activeTab === diffPath) {
@@ -3016,362 +3043,6 @@ const App = (props: any) => {
     }
 
     console.log("✅ Diff tab closed for:", filePath);
-  };
-
-  const getNextDiffSessionVersion = (filePath: string) => {
-    const nextVersion = (diffSessionVersionRef.current[filePath] || 0) + 1;
-    diffSessionVersionRef.current = {
-      ...diffSessionVersionRef.current,
-      [filePath]: nextVersion,
-    };
-    return nextVersion;
-  };
-
-  const updateDiffSessionState = (
-    filePath: string,
-    session: any,
-    options: {
-      syncBuffer?: boolean;
-      forceCurrent?: boolean;
-      preferredActiveHunkId?: string;
-    } = {},
-  ) => {
-    const {
-      syncBuffer = true,
-      forceCurrent = false,
-      preferredActiveHunkId,
-    } = options;
-    const diffPath = `diff://${filePath}`;
-    const nextActiveHunkId =
-      session.hunks.find((hunk: any) => hunk.id === preferredActiveHunkId)?.id ||
-      session.hunks[0]?.id;
-
-    setDiffTabs((prev) => {
-      const existing = prev[diffPath];
-      if (!existing) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        [diffPath]: {
-          ...existing,
-          session,
-          diffContent: session.diffContent,
-          linesAdded: session.linesAdded,
-          linesRemoved: session.linesRemoved,
-          originalContent: session.originalContent,
-          modifiedContent: session.modifiedContent,
-        },
-      };
-    });
-
-    setDiffRevealState((prev) => ({
-      ...prev,
-      [filePath]: {},
-    }));
-    setActiveDiffHunkIds((prev) => ({
-      ...prev,
-      [filePath]: nextActiveHunkId,
-    }));
-
-    setCurrentDiffData((prev: any) => {
-      if ((!prev || prev.filePath !== filePath) && !forceCurrent) {
-        return prev;
-      }
-
-      return {
-        ...(prev || { filePath }),
-        session,
-        diffContent: session.diffContent,
-        linesAdded: session.linesAdded,
-        linesRemoved: session.linesRemoved,
-        originalContent: session.originalContent,
-        modifiedContent: session.modifiedContent,
-      };
-    });
-
-    if (syncBuffer) {
-      setFileContents((prev) => ({
-        ...prev,
-        [filePath]: session.modifiedContent,
-      }));
-      fileContentsRef.current = {
-        ...fileContentsRef.current,
-        [filePath]: session.modifiedContent,
-      };
-
-      if (activeTabRef.current === filePath) {
-        setState((prevState) => ({
-          ...prevState,
-          code: session.modifiedContent.split("\n"),
-        }));
-      }
-    }
-
-    diffSessionVersionRef.current = {
-      ...diffSessionVersionRef.current,
-      [filePath]: session.sessionVersion,
-    };
-  };
-
-  const handleRevealDiffContext = (
-    filePath: string,
-    blockId: string,
-    direction: "top" | "bottom",
-  ) => {
-    if (!filePath || !blockId || !direction) {
-      return;
-    }
-
-    setDiffRevealState((prev) => {
-      const fileRevealState = prev[filePath] || {};
-      const currentBlockState = fileRevealState[blockId] || {
-        top: 0,
-        bottom: 0,
-      };
-
-      return {
-        ...prev,
-        [filePath]: {
-          ...fileRevealState,
-          [blockId]: {
-            top:
-              direction === "top"
-                ? currentBlockState.top + 1
-                : currentBlockState.top,
-            bottom:
-              direction === "bottom"
-                ? currentBlockState.bottom + 1
-                : currentBlockState.bottom,
-          },
-        },
-      };
-    });
-  };
-
-  const handleSetActiveDiffHunk = (filePath: string, hunkId?: string) => {
-    if (!filePath) {
-      return;
-    }
-
-    setActiveDiffHunkIds((prev) => {
-      if (prev[filePath] === hunkId) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        [filePath]: hunkId,
-      };
-    });
-  };
-
-  const handleSelectDiffHunk = async (filePath: string, hunkId: string) => {
-    if (!filePath || !hunkId) {
-      return;
-    }
-
-    handleSetActiveDiffHunk(filePath, hunkId);
-    await switchTab(filePath);
-  };
-
-  const finalizeDiffResolution = async (
-    filePath: string,
-    outcome: "accepted" | "rejected",
-    sessionOverride: any | null = null,
-  ) => {
-    const diffPath = `diff://${filePath}`;
-    const diffData = diffTabs[diffPath];
-    const session = sessionOverride || diffData?.session;
-
-    if (!session) {
-      console.error("No diff data found for:", filePath);
-      return;
-    }
-
-    const wasExistingFile = diffData?.fileExisted !== false;
-
-    if (outcome === "rejected" && !wasExistingFile) {
-      const deleteResult = await deleteFileViaServer(
-        filePath,
-        getClientWorkspaceRoot(),
-      );
-      if (!deleteResult.success) {
-        console.error(`❌ Failed to delete newly created file: ${deleteResult.message}`);
-        console.warn(
-          `⚠️ Keeping diff/state for ${filePath} because delete did not persist.`,
-        );
-        return;
-      }
-
-      setFileContents((prev) => {
-        const next = { ...prev };
-        delete next[filePath];
-        return next;
-      });
-      const nextRef = { ...fileContentsRef.current };
-      delete nextRef[filePath];
-      fileContentsRef.current = nextRef;
-
-      setOriginalContents((prev) => {
-        const next = { ...prev };
-        delete next[filePath];
-        return next;
-      });
-      const nextOriginalRef = { ...originalContentsRef.current };
-      delete nextOriginalRef[filePath];
-      originalContentsRef.current = nextOriginalRef;
-
-      handleCloseDiffTab(filePath);
-      console.log(`❌ Changes for ${filePath} discarded by deleting new file.`);
-      return;
-    }
-
-    const targetContent =
-      outcome === "accepted" ? session.modifiedContent : session.originalContent;
-
-    setFileContents((prev) => ({
-      ...prev,
-      [filePath]: targetContent,
-    }));
-    fileContentsRef.current = {
-      ...fileContentsRef.current,
-      [filePath]: targetContent,
-    };
-
-    if (activeTabRef.current === filePath) {
-      setState((prevState) => ({
-        ...prevState,
-        code: targetContent.split("\n"),
-      }));
-    }
-
-    // Try the server API first (same path the agent tools use, always available
-    // in desktop), then fall back to the browser file-system handle.
-    const serverResult = await writeFileViaServer(
-      filePath,
-      targetContent,
-      getClientWorkspaceRoot(),
-    );
-    let persistSucceeded = serverResult.success;
-    if (serverResult.success) {
-      console.log(`💾 ${outcome} changes saved to disk via server: ${filePath}`);
-    } else {
-      const fileHandle = fileHandles[filePath];
-      if (fileHandle) {
-        try {
-          const result = await saveFileWithFeedback(fileHandle, targetContent, filePath);
-          if (!result.success) {
-            console.error(`❌ Failed to save ${outcome} changes: ${result.message}`);
-            persistSucceeded = false;
-            if (outcome === "accepted") {
-              showEditorNotification(
-                `Warning: Changes accepted but save failed: ${result.message}. Please save manually with Cmd+S.`,
-              );
-            }
-          } else {
-            persistSucceeded = true;
-            console.log(`💾 ${outcome} changes saved via file handle: ${filePath}`);
-          }
-        } catch (err) {
-          console.error(`❌ Error saving ${outcome} changes:`, err);
-          persistSucceeded = false;
-          if (outcome === "accepted") {
-            showEditorNotification(
-              `Warning: Changes accepted but save failed: ${getErrorMessage(err) || "Unknown error"}. Please save manually with Cmd+S.`,
-            );
-          }
-        }
-      } else {
-        console.error(`❌ Could not save ${outcome} changes for ${filePath} — no server access and no file handle.`);
-        persistSucceeded = false;
-        if (outcome === "accepted") {
-          showEditorNotification(
-            "Warning: Changes accepted in memory only. Please save manually with Cmd+S to persist changes.",
-          );
-        }
-      }
-    }
-
-    if (outcome === "rejected" && !persistSucceeded) {
-      showEditorNotification(
-        "Warning: Failed to persist rejected changes to disk. Keeping diff open so you can retry or resolve manually.",
-      );
-      console.warn(
-        `⚠️ Reject persistence failed for ${filePath}. Keeping diff tab open to avoid silent disk/UI divergence.`,
-      );
-      return;
-    }
-
-    const newOriginal = {
-      content: targetContent,
-      timestamp: Date.now(),
-      saved: true,
-    };
-    setOriginalContents((prev) => ({
-      ...prev,
-      [filePath]: newOriginal,
-    }));
-    originalContentsRef.current = {
-      ...originalContentsRef.current,
-      [filePath]: newOriginal,
-    };
-
-    if (outcome === "accepted") {
-      // Briefly show the "✓ Accepted" state in the DiffViewer before closing
-      setDiffStatus((prev) => ({ ...prev, [filePath]: "accepted" }));
-      setTimeout(() => handleCloseDiffTab(filePath), 800);
-    } else {
-      handleCloseDiffTab(filePath);
-    }
-    console.log(
-      outcome === "accepted"
-        ? `✅ Changes for ${filePath} accepted.`
-        : `❌ Changes for ${filePath} discarded.`,
-    );
-  };
-
-  const handleResolveDiffHunk = (
-    filePath: string,
-    hunkId: string,
-    action: "accept" | "reject",
-    expectedSessionVersion?: number,
-  ) => {
-    const diffPath = `diff://${filePath}`;
-    const diffData = diffTabs[diffPath];
-    const session = diffData?.session;
-
-    if (!session) {
-      return;
-    }
-
-    if (
-      typeof expectedSessionVersion === "number" &&
-      session.sessionVersion !== expectedSessionVersion
-    ) {
-      console.warn(
-        `⏭️ Ignoring stale ${action} action for ${filePath}. Expected session ${expectedSessionVersion}, current session is ${session.sessionVersion}.`,
-      );
-      return;
-    }
-
-    const nextSession = resolveDiffHunk(session, hunkId, action, {
-      version: getNextDiffSessionVersion(filePath),
-    });
-    const nextActiveHunkId = getNextActiveDiffHunkId(session, hunkId, nextSession);
-
-    updateDiffSessionState(filePath, nextSession, {
-      preferredActiveHunkId: nextActiveHunkId,
-    });
-
-    if (nextSession.hunks.length === 0) {
-      finalizeDiffResolution(
-        filePath,
-        action === "accept" ? "accepted" : "rejected",
-        nextSession,
-      );
-    }
   };
 
   const getFileType = (filename?: string) => {
@@ -3589,24 +3260,11 @@ const App = (props: any) => {
         delete newDiffTabs[path];
         return newDiffTabs;
       });
-      setDiffRevealState((prev) => {
-        const next = { ...prev };
-        delete next[actualFilePath];
-        return next;
-      });
-      setActiveDiffHunkIds((prev) => {
-        const next = { ...prev };
-        delete next[actualFilePath];
-        return next;
-      });
       setDiffStatus((prev) => {
         const next = { ...prev };
         delete next[actualFilePath];
         return next;
       });
-      // Clear currentDiffData so closed diff tabs don't leave behind stale diff state
-      // This ensures future diff operations start from a clean state and don't reference this closed tab
-      setCurrentDiffData(null);
     }
 
     // Don't delete diff from database - keep it for later
@@ -3619,11 +3277,6 @@ const App = (props: any) => {
         const newDiffTabs = { ...prev };
         delete newDiffTabs[pairedDiffPath];
         return newDiffTabs;
-      });
-      setDiffRevealState((prev) => {
-        const next = { ...prev };
-        delete next[actualFilePath];
-        return next;
       });
       // Remove the paired diff tab from open tabs if it exists.
       nextOpenTabs = nextOpenTabs.filter((tab) => tab.path !== pairedDiffPath);
@@ -4500,83 +4153,9 @@ const App = (props: any) => {
     );
   };
 
-  const onResolveAllDiffs = (accept = true) => {
-    if (!activeTab) {
-      return;
-    }
-
-    const session =
-      currentDiffData?.filePath === activeTab ? currentDiffData.session : null;
-
-    if (!session) {
-      setState((prevState) => ({
-        ...prevState,
-        diffs: [],
-      }));
-      return;
-    }
-
-    const targetContent = accept
-      ? session.modifiedContent
-      : session.originalContent;
-
-    setState((prevState) => ({
-      ...prevState,
-      code: targetContent.split("\n"),
-      diffs: [],
-      waitingForDiffResolution: false,
-    }));
-
-    setFileContents((prev) => ({
-      ...prev,
-      [activeTab]: targetContent,
-    }));
-    fileContentsRef.current = {
-      ...fileContentsRef.current,
-      [activeTab]: targetContent,
-    };
-
-    if (accept) {
-      const newOriginal = {
-        content: targetContent,
-        timestamp: Date.now(),
-        saved: false,
-      };
-      setOriginalContents((prev) => ({
-        ...prev,
-        [activeTab]: newOriginal,
-      }));
-      originalContentsRef.current = {
-        ...originalContentsRef.current,
-        [activeTab]: newOriginal,
-      };
-    }
-
-    setCurrentDiffData((prev: any) =>
-      prev?.filePath === activeTab ? null : prev,
-    );
-    handleCloseDiffTab(activeTab);
-  };
-
-  const onResolveDiff = (diff: any) => {
-    if (!activeTab || !diff?.id) {
-      return;
-    }
-
-    handleResolveDiffHunk(activeTab, diff.id, "accept", diff.sessionVersion);
-  };
-
   const onSuggestChanges = async (message: string) => {
     const { isAuthenticated, loginWithRedirect } = props.auth;
-    const { code, diffs } = state;
-
-    if (diffs.length != 0) {
-      setState((prevState) => ({
-        ...prevState,
-        waitingForDiffResolution: true,
-      }));
-      return;
-    }
+    const { code } = state;
 
     if (!isAuthenticated) {
       loginWithRedirect({
@@ -4603,43 +4182,34 @@ const App = (props: any) => {
     if (response.status === "success") {
       const originalContent = code.join("\n");
       const modifiedContent = response.data.message;
+      const sessionPath = activeTab || currentFileRef.current?.path || "untitled";
+      const nextSessionVersion = (diffSessionVersionRef.current[sessionPath] || 0) + 1;
+      diffSessionVersionRef.current = {
+        ...diffSessionVersionRef.current,
+        [sessionPath]: nextSessionVersion,
+      };
       const session = createDiffSession(
-        activeTab || currentFileRef.current?.path || "untitled",
+        sessionPath,
         originalContent,
         modifiedContent,
         {
-          version: getNextDiffSessionVersion(
-            activeTab || currentFileRef.current?.path || "untitled",
-          ),
+          version: nextSessionVersion,
         },
       );
 
-      if (session.hunks.length > 0) {
-        updateDiffSessionState(session.filePath, session, {
-          syncBuffer: false,
-          forceCurrent: true,
-        });
-      } else {
-        setCurrentDiffData(null);
-      }
-
-      if (session.filePath) {
-        setFileContents((prev) => ({
-          ...prev,
-          [session.filePath]: session.modifiedContent,
-        }));
-        fileContentsRef.current = {
-          ...fileContentsRef.current,
-          [session.filePath]: session.modifiedContent,
-        };
-      }
+      openDiffTab({
+        filePath: session.filePath,
+        originalContent: session.originalContent,
+        modifiedContent: session.modifiedContent,
+        defaultContent: session.modifiedContent,
+        session,
+      });
 
       setState((prevState) => ({
         ...prevState,
         waitingForSuggestedChanges: false,
-        waitingForDiffResolution: session.hunks.length > 0,
-        code: session.modifiedContent.split("\n"),
-        diffs: session.hunks,
+        waitingForDiffResolution: false,
+        diffs: [],
       }));
     } else {
       setState((prevState) => ({
@@ -4651,7 +4221,6 @@ const App = (props: any) => {
   };
 
   const onCodeChange = (_editor: any, data: any, newCode: any) => {
-    const { diffs } = state;
     newCode = newCode.split("\n");
 
     // Check if this is a user edit or programmatic change
@@ -4691,7 +4260,7 @@ const App = (props: any) => {
       setState((prevState) => ({
         ...prevState,
         code: newCode,
-        diffs,
+        diffs: [],
       }));
       return;
     }
@@ -4709,7 +4278,7 @@ const App = (props: any) => {
       setState((prevState) => ({
         ...prevState,
         code: newCode,
-        diffs,
+        diffs: [],
       }));
       return;
     }
@@ -4731,14 +4300,12 @@ const App = (props: any) => {
       setState((prevState) => ({
         ...prevState,
         code: newCode,
-        diffs,
+        diffs: [],
       }));
       return;
     }
 
     const newContent = newCode.join("\n");
-    const activeSession =
-      currentDiffData?.filePath === currentPath ? currentDiffData.session : null;
 
     // CRITICAL SAFEGUARD: Verify we're not accidentally updating the wrong file
     // If the user switched tabs, activeTabRef should match currentFileRef
@@ -4757,7 +4324,7 @@ const App = (props: any) => {
       setState((prevState) => ({
         ...prevState,
         code: newCode,
-        diffs,
+        diffs: [],
       }));
       return;
     }
@@ -4800,35 +4367,6 @@ const App = (props: any) => {
       [currentPath]: newContent,
     };
 
-    let nextDiffs = diffs;
-    if (activeSession) {
-      const nextSession = createDiffSession(
-        currentPath,
-        activeSession.originalContent,
-        newContent,
-        {
-          version: getNextDiffSessionVersion(currentPath),
-        },
-      );
-
-      nextDiffs = nextSession.hunks;
-      if (nextSession.hunks.length === 0) {
-        setCurrentDiffData((prev: any) =>
-          prev?.filePath === currentPath ? null : prev,
-        );
-        handleCloseDiffTab(currentPath);
-        setState((prevState) => ({
-          ...prevState,
-          waitingForDiffResolution: false,
-        }));
-      } else {
-        updateDiffSessionState(currentPath, nextSession, {
-          syncBuffer: false,
-          forceCurrent: true,
-        });
-      }
-    }
-
     trackCodeChange(currentPath, newContent);
     setDirtyByPath((prev) =>
       updateDirtyByPathForContent(
@@ -4847,10 +4385,8 @@ const App = (props: any) => {
       setState((prevState) => ({
         ...prevState,
         code: newCode,
-        diffs: nextDiffs,
-        waitingForDiffResolution: activeSession
-          ? nextDiffs.length > 0
-          : prevState.waitingForDiffResolution,
+        diffs: [],
+        waitingForDiffResolution: false,
       }));
       return;
     }
@@ -4859,10 +4395,8 @@ const App = (props: any) => {
     setState((prevState) => ({
       ...prevState,
       code: newCode,
-      diffs: nextDiffs,
-      waitingForDiffResolution: activeSession
-        ? nextDiffs.length > 0
-        : prevState.waitingForDiffResolution,
+      diffs: [],
+      waitingForDiffResolution: false,
     }));
   };
 
@@ -4974,7 +4508,6 @@ const App = (props: any) => {
           return next;
         });
         console.log("💾 Updated original content for:", currentFile.path);
-        setCurrentDiffData(null); // Clear diff data
 
         // Return success to CodeEditor so it can reset its state
         return true;
@@ -5030,8 +4563,14 @@ const App = (props: any) => {
       return;
     }
 
+    const nextSessionVersion = (diffSessionVersionRef.current[activeTab] || 0) + 1;
+    diffSessionVersionRef.current = {
+      ...diffSessionVersionRef.current,
+      [activeTab]: nextSessionVersion,
+    };
+
     const session = createDiffSession(activeTab, originalContent, currentContent, {
-      version: getNextDiffSessionVersion(activeTab),
+      version: nextSessionVersion,
     });
     const diffData = {
       filePath: activeTab,
@@ -5055,7 +4594,6 @@ const App = (props: any) => {
           ...originalContentsRef.current,
           [activeTab]: newOriginal,
         };
-        setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
 
@@ -5073,7 +4611,6 @@ const App = (props: any) => {
       onReject: () => {
         setState((prev) => ({ ...prev, code: originalContent.split("\n") }));
         setFileContents((prev) => ({ ...prev, [activeTab]: originalContent }));
-        setCurrentDiffData(null);
         // Close diff tab and clear state
         const diffPath = `diff://${activeTab}`;
 
@@ -5115,34 +4652,17 @@ const App = (props: any) => {
   // Quick diff viewer function
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewCurrentDiff = () => {
-    if (currentDiffData) {
-      openDiffTab(currentDiffData);
-    } else {
-      testDiffViewer();
-    }
+    testDiffViewer();
   };
 
   const {
     language,
     code,
-    diffs,
-    waitingForDiffResolution,
     isRateLimited,
   } = state;
 
-  const pendingLeftDiff =
-    currentFile && !currentFile.isDiff
-      ? diffTabs[`diff://${currentFile.path}`]
-      : undefined;
-  const hasPendingLeftDiff = Boolean(
-    pendingLeftDiff && pendingLeftDiff.resolved !== true,
-  );
-  const leftEditorCode = hasPendingLeftDiff
-    ? (pendingLeftDiff?.modifiedContent ?? code)
-    : code;
-  const leftEditorDiffs = hasPendingLeftDiff
-    ? (pendingLeftDiff?.session?.hunks || [])
-    : diffs;
+  const leftEditorCode = code;
+  const leftEditorDiffs: any[] = [];
 
   const pendingRightDiff =
     rightPaneCurrentFile && !rightPaneCurrentFile.isDiff
@@ -5784,12 +5304,16 @@ const App = (props: any) => {
                         key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
                         filePath={diffTabs[activeTab].filePath}
                         oldCode={
-                          originalContents[diffTabs[activeTab].filePath]?.content || ""
+                          diffTabs[activeTab].originalContent ??
+                          diffTabs[activeTab].session?.originalContent ??
+                          originalContents[diffTabs[activeTab].filePath]?.content ??
+                          ""
                         }
                         newCode={
-                          diffTabs[activeTab].defaultContent ||
-                          diffTabs[activeTab].modifiedContent ||
-                          diffTabs[activeTab].session?.modifiedContent
+                          diffTabs[activeTab].modifiedContent ??
+                          diffTabs[activeTab].session?.modifiedContent ??
+                          diffTabs[activeTab].defaultContent ??
+                          ""
                         }
                       />
                     ) : currentFile &&
@@ -5833,57 +5357,27 @@ const App = (props: any) => {
                       <CodeEditor
                         code={leftEditorCode}
                         diffs={leftEditorDiffs}
-                        onResolveDiff={onResolveDiff}
-                        onRejectDiff={(diff) => {
-                          if (!activeTab || !diff?.id) {
-                            return;
-                          }
-
-                          handleResolveDiffHunk(
-                            activeTab,
-                            diff.id,
-                            "reject",
-                            diff.sessionVersion,
-                          );
-                        }}
-                        onResolveAllDiffs={onResolveAllDiffs}
+                        onResolveDiff={() => {}}
+                        onRejectDiff={() => {}}
+                        onResolveAllDiffs={() => {}}
                         onChange={onCodeChange}
                         language={language}
                         onSelectLanguage={onSelectLanguage}
                         isRateLimited={isRateLimited}
-                        waitingForDiffResolution={waitingForDiffResolution}
+                        waitingForDiffResolution={false}
                         onSuggestChanges={onSuggestChanges}
-                        onCloseDiffAlert={() =>
-                          setState((prevState) => ({
-                            ...prevState,
-                            waitingForDiffResolution: false,
-                          }))
-                        }
-                        currentFile={
-                          hasPendingLeftDiff
-                            ? { ...currentFile, readOnly: true }
-                            : currentFile
-                        }
+                        onCloseDiffAlert={() => {}}
+                        currentFile={currentFile}
                         onSaveFile={saveCurrentFile}
                         onCursorMove={setCursorInfo}
                         isSidebarVisible={isSidebarVisible}
-                        currentDiffData={currentDiffData}
+                        currentDiffData={null}
                         onViewDiff={viewCurrentDiff}
-                        activeHunkId={activeDiffHunkIds[currentFile?.path]}
+                        activeHunkId={undefined}
                         editorZoom={editorZoom}
-                        onActiveDiffChange={(hunkId) =>
-                          handleSetActiveDiffHunk(currentFile?.path, hunkId)
-                        }
-                        previewRevealState={
-                          diffRevealState[currentFile?.path] || {}
-                        }
-                        onRevealPreviewContext={(blockId, direction) =>
-                          handleRevealDiffContext(
-                            currentFile?.path,
-                            blockId,
-                            direction === "up" ? "top" : "bottom",
-                          )
-                        }
+                        onActiveDiffChange={() => {}}
+                        previewRevealState={{}}
+                        onRevealPreviewContext={() => {}}
                       />
                     )}
                   </div>

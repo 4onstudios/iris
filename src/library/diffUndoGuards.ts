@@ -100,31 +100,37 @@ export const resolveDiffTabContents = ({
   baselineOriginal?: string;
   latestModified?: string;
 }): { originalContent: string; modifiedContent: string } => {
-  const normalizedPayloadOriginal =
-    typeof payloadOriginal === "string" ? payloadOriginal : "";
-  const normalizedPayloadModified =
-    typeof payloadModified === "string" ? payloadModified : "";
-  const normalizedDefaultContent =
-    typeof defaultContent === "string" ? defaultContent : "";
+  const hasPayloadOriginal = typeof payloadOriginal === "string";
+  const hasPayloadModified = typeof payloadModified === "string";
+  const hasDefaultModified = typeof defaultContent === "string";
+  const hasLatestModified = typeof latestModified === "string";
 
-  const preferredModifiedContent =
-    normalizedDefaultContent ||
-    (typeof latestModified === "string" ? latestModified : "");
+  const normalizedPayloadOriginal = hasPayloadOriginal ? payloadOriginal : "";
+  const normalizedPayloadModified = hasPayloadModified ? payloadModified : "";
 
-  const hasFullFileContext =
-    typeof baselineOriginal === "string" && typeof latestModified === "string";
+  const preferredModifiedContent = hasDefaultModified
+    ? defaultContent
+    : hasLatestModified
+      ? latestModified
+      : "";
 
-  if (hasFullFileContext) {
+  if (typeof baselineOriginal === "string") {
     return {
       originalContent: baselineOriginal,
-      modifiedContent: latestModified,
+      // Always prefer explicit payload/default as the "new" side.
+      modifiedContent:
+        hasDefaultModified || hasPayloadModified
+          ? preferredModifiedContent
+          : hasLatestModified
+            ? latestModified
+            : "",
     };
   }
 
-  const fullModifiedSource = preferredModifiedContent || "";
-  const hasLatestModified = fullModifiedSource.length > 0;
+  const fullModifiedSource = preferredModifiedContent;
+  const hasFullModifiedSource = fullModifiedSource.length > 0;
   const canReconstructFromSnippet =
-    hasLatestModified &&
+    hasFullModifiedSource &&
     normalizedPayloadOriginal.length > 0 &&
     normalizedPayloadModified.length > 0 &&
     fullModifiedSource.includes(normalizedPayloadModified);
@@ -141,6 +147,9 @@ export const resolveDiffTabContents = ({
 
   return {
     originalContent: normalizedPayloadOriginal,
-    modifiedContent: preferredModifiedContent || normalizedPayloadModified,
+    modifiedContent:
+      hasDefaultModified || hasLatestModified
+        ? preferredModifiedContent
+        : normalizedPayloadModified,
   };
 };
