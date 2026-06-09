@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { DiffEditor, useMonaco } from "@monaco-editor/react";
+import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
-import type { editor as MonacoEditor, IDisposable } from "monaco-editor";
+import type * as MonacoType from "monaco-editor";
 import { Edit, CheckMark } from "./icons";
 import { ICON_SIZE } from "../library/iconSizes";
 import {
@@ -31,12 +31,13 @@ const getMonacoThemeId = (themeMode: string) =>
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
-type ViewMode = "inline" | "split";
+type ViewMode = "inline" | "split" | "file";
 
 type DiffViewerProps = {
   filePath: string;
   originalContent?: string;
   modifiedContent?: string;
+  defaultContent?: string;
   hunks?: DiffSessionHunk[];
   activeHunkId?: string;
   // eslint-disable-next-line no-unused-vars
@@ -169,6 +170,7 @@ const DiffViewer = ({
   filePath,
   originalContent = "",
   modifiedContent = "",
+  defaultContent = "",
   hunks = [],
   activeHunkId,
   onSelectHunk,
@@ -181,17 +183,20 @@ const DiffViewer = ({
 }: DiffViewerProps) => {
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
+  const displayedModifiedContent = defaultContent || modifiedContent || "";
 
-  const [viewMode, setViewMode] = useState<ViewMode>("inline");
+  const [viewMode, setViewMode] = useState<ViewMode>("split");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
 
-  const diffEditorRef = useRef<MonacoEditor.IStandaloneDiffEditor | null>(
+  const diffEditorRef = useRef<MonacoType.editor.IStandaloneDiffEditor | null>(
     null,
   );
+  const fileEditorRef = useRef<MonacoType.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Monaco | null>(null);
   const modifiedDecorationsRef = useRef<string[]>([]);
   const originalDecorationsRef = useRef<string[]>([]);
-  const editorSubscriptionsRef = useRef<IDisposable[]>([]);
+  const fileDecorationsRef = useRef<string[]>([]);
+  const editorSubscriptionsRef = useRef<MonacoType.IDisposable[]>([]);
 
   const activeHunkIndex = useMemo(
     () => hunks.findIndex((hunk) => hunk.id === activeHunkId),
@@ -223,6 +228,8 @@ const DiffViewer = ({
   const diffEditorOptions: any = {
     readOnly: true,
     renderSideBySide: viewMode === "split",
+    useInlineViewWhenSpaceIsLimited: false,
+    renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
     originalEditable: false,
     wordWrap: "on",
     minimap: {
@@ -263,7 +270,7 @@ const DiffViewer = ({
 
   const getModifiedRangeForHunk = (
     hunk: DiffSessionHunk,
-    model: MonacoEditor.ITextModel,
+    model: MonacoType.editor.ITextModel,
   ) => {
     const start = Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
     const lineCount = Math.max(1, hunk.modifiedRangeLines || hunk.newLines || 1);
@@ -274,7 +281,7 @@ const DiffViewer = ({
 
   const getOriginalRangeForHunk = (
     hunk: DiffSessionHunk,
-    model: MonacoEditor.ITextModel,
+    model: MonacoType.editor.ITextModel,
   ) => {
     const start = Math.max(1, hunk.originalRangeStart || hunk.oldStart || 1);
     const lineCount = Math.max(1, hunk.originalRangeLines || hunk.oldLines || 1);
@@ -318,8 +325,39 @@ const DiffViewer = ({
 
   const applyHunkDecorations = React.useCallback(() => {
     const diffEditor = diffEditorRef.current;
+    const fileEditor = fileEditorRef.current;
     const monacoNs = monacoRef.current;
-    if (!diffEditor || !monacoNs) return;
+    if (!monacoNs) return;
+
+    if (fileEditor) {
+      const fileModel = fileEditor.getModel();
+      if (!fileModel) return;
+
+      const fileDecorations = hunks.flatMap((hunk) => {
+        const { start, end } = getModifiedRangeForHunk(hunk, fileModel);
+        const isActive = hunk.id === activeHunkId;
+
+        return [
+          {
+            range: new monacoNs.Range(start, 1, end, 1),
+            options: {
+              isWholeLine: true,
+              className: isActive
+                ? "monaco-diff-hunk-active"
+                : "monaco-diff-hunk-range",
+            },
+          },
+        ];
+      });
+
+      fileDecorationsRef.current = fileEditor.deltaDecorations(
+        fileDecorationsRef.current,
+        fileDecorations,
+      );
+      return;
+    }
+
+    if (!diffEditor) return;
 
     const modifiedEditor = diffEditor.getModifiedEditor();
     const originalEditor = diffEditor.getOriginalEditor();
@@ -414,7 +452,27 @@ const DiffViewer = ({
   useEffect(() => {
     if (!hunks.length) return;
     const targetHunk = activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
-    if (!targetHunk || !diffEditorRef.current) return;
+    if (!targetHunk) return;
+
+    if (viewMode === "file") {
+      const fileEditor = fileEditorRef.current;
+      const fileModel = fileEditor?.getModel();
+      if (!fileEditor || !fileModel) return;
+
+      const modifiedRange = getModifiedRangeForHunk(targetHunk, fileModel);
+      const selection = {
+        startLineNumber: modifiedRange.start,
+        startColumn: 1,
+        endLineNumber: modifiedRange.end,
+        endColumn: modifiedRange.endColumn,
+      };
+
+      fileEditor.setSelection(selection);
+      fileEditor.revealRangeInCenter(selection);
+      return;
+    }
+
+    if (!diffEditorRef.current) return;
 
     const modifiedEditor = diffEditorRef.current.getModifiedEditor();
     const originalEditor = diffEditorRef.current.getOriginalEditor();
@@ -442,7 +500,7 @@ const DiffViewer = ({
     originalEditor.setSelection(originalSelection);
     modifiedEditor.revealRangeInCenter(modifiedSelection);
     originalEditor.revealRangeInCenter(originalSelection);
-  }, [activeHunkIndex, hunks]);
+  }, [activeHunkIndex, hunks, viewMode]);
 
   useEffect(() => {
     return () => {
@@ -450,6 +508,7 @@ const DiffViewer = ({
       // "TextModel got disposed before DiffEditorWidget model got reset".
       try {
         diffEditorRef.current?.setModel(null);
+        fileEditorRef.current?.setModel(null);
       } catch (error) {
         // Best-effort cleanup; ignore if editor is already disposed.
         console.warn("DiffViewer cleanup setModel(null) failed", error);
@@ -459,7 +518,9 @@ const DiffViewer = ({
       editorSubscriptionsRef.current = [];
       modifiedDecorationsRef.current = [];
       originalDecorationsRef.current = [];
+      fileDecorationsRef.current = [];
       diffEditorRef.current = null;
+      fileEditorRef.current = null;
       monacoRef.current = null;
     };
   }, []);
@@ -486,7 +547,7 @@ const DiffViewer = ({
   };
 
   const handleMount = (
-    editor: MonacoEditor.IStandaloneDiffEditor,
+    editor: MonacoType.editor.IStandaloneDiffEditor,
     monacoNs: Monaco,
   ) => {
     diffEditorRef.current = editor;
@@ -498,14 +559,34 @@ const DiffViewer = ({
     const modifiedEditor = editor.getModifiedEditor();
     const originalEditor = editor.getOriginalEditor();
 
-    const modifiedCursorSub = modifiedEditor.onDidChangeCursorPosition((event: MonacoEditor.ICursorPositionChangedEvent) => {
+    const modifiedCursorSub = modifiedEditor.onDidChangeCursorPosition((event: MonacoType.editor.ICursorPositionChangedEvent) => {
       selectHunkByLine(event.position.lineNumber, "modified");
     });
-    const originalCursorSub = originalEditor.onDidChangeCursorPosition((event: MonacoEditor.ICursorPositionChangedEvent) => {
+    const originalCursorSub = originalEditor.onDidChangeCursorPosition((event: MonacoType.editor.ICursorPositionChangedEvent) => {
       selectHunkByLine(event.position.lineNumber, "original");
     });
 
     editorSubscriptionsRef.current.push(modifiedCursorSub, originalCursorSub);
+    applyHunkDecorations();
+  };
+
+  const handleFileMount = (
+    editor: MonacoType.editor.IStandaloneCodeEditor,
+    monacoNs: Monaco,
+  ) => {
+    fileEditorRef.current = editor;
+    monacoRef.current = monacoNs;
+
+    editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
+    editorSubscriptionsRef.current = [];
+
+    const cursorSub = editor.onDidChangeCursorPosition(
+      (event: MonacoType.editor.ICursorPositionChangedEvent) => {
+        selectHunkByLine(event.position.lineNumber, "modified");
+      },
+    );
+
+    editorSubscriptionsRef.current.push(cursorSub);
     applyHunkDecorations();
   };
 
@@ -552,6 +633,15 @@ const DiffViewer = ({
           </div>
         )}
         <div className="diff-float-view-toggle">
+          <button
+            className={`diff-float-mode-btn ${
+              viewMode === "file" ? "active" : ""
+            }`}
+            onClick={() => setViewMode("file")}
+            title="File View"
+          >
+            ◫
+          </button>
           <button
             className={`diff-float-mode-btn ${
               viewMode === "inline" ? "active" : ""
@@ -617,14 +707,35 @@ const DiffViewer = ({
       </div>
 
       <div className="diff-viewer-content monaco-diff-content">
-        <DiffEditor
-          original={originalContent || ""}
-          modified={modifiedContent || ""}
-          language={mapLanguageFromPath(filePath)}
-          theme={monacoThemeName}
-          onMount={handleMount}
-          options={diffEditorOptions}
-        />
+        {viewMode === "file" ? (
+          <MonacoEditor
+            path={`diff-file://${filePath}`}
+            language={mapLanguageFromPath(filePath)}
+            theme={monacoThemeName}
+            value={displayedModifiedContent}
+            onMount={handleFileMount}
+            options={{
+              ...diffEditorOptions,
+              renderSideBySide: false,
+              minimap: {
+                enabled: true,
+                renderCharacters: false,
+                showSlider: "mouseover",
+                size: "proportional",
+              },
+            }}
+          />
+        ) : (
+          <DiffEditor
+            key={`diff-editor-${filePath}-${viewMode}`}
+            original={originalContent || ""}
+            modified={displayedModifiedContent}
+            language={mapLanguageFromPath(filePath)}
+            theme={monacoThemeName}
+            onMount={handleMount}
+            options={diffEditorOptions}
+          />
+        )}
       </div>
     </div>
   );

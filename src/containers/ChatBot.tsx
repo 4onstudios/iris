@@ -900,6 +900,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               linesRemoved: change.linesRemoved,
               originalContent: change.oldContent || "",
               modifiedContent: change.newContent || "",
+              defaultContent:
+                typeof currentFile?.content === "string" &&
+                currentFile.path === change.filePath
+                  ? currentFile.content
+                  : undefined,
               fileExisted: change.fileExisted !== false,
               diffKey,
             });
@@ -3726,6 +3731,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       linesRemoved: file.linesRemoved,
       originalContent: file.oldContent || "",
       modifiedContent: file.newContent || "",
+      defaultContent:
+        typeof currentFile?.content === "string" &&
+        currentFile.path === file.filePath
+          ? currentFile.content
+          : undefined,
       fileExisted: file.fileExisted !== false,
     });
   }, []);

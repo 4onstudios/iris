@@ -30,7 +30,7 @@ class EventBus {
       this.listeners.set(event, new Set());
     }
 
-    this.listeners.get(event).add(listener);
+    this.listeners.get(event)!.add(listener);
 
     // Deliver buffered event if exists
     if (this.buffer.has(event)) {

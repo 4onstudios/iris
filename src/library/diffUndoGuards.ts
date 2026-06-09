@@ -2,6 +2,7 @@ export type DiffOpenPayload = {
   filePath?: string;
   originalContent?: string;
   modifiedContent?: string;
+  defaultContent?: string;
   diffContent?: string;
 };
 
@@ -58,3 +59,88 @@ export const removePendingFileChange = <T extends { filePath: string }>(
   changes: T[],
   filePath: string,
 ): T[] => changes.filter((change) => change.filePath !== filePath);
+
+export const removeDiffTabEntry = <T extends Record<string, unknown>>(
+  diffTabs: T,
+  filePath: string,
+): T => {
+  const diffPath = `diff://${filePath}`;
+  if (!(diffPath in diffTabs)) {
+    return diffTabs;
+  }
+
+  const next = { ...diffTabs };
+  delete next[diffPath];
+  return next as T;
+};
+
+export const removeFileDiffStateEntry = <T extends Record<string, unknown>>(
+  stateMap: T,
+  filePath: string,
+): T => {
+  if (!(filePath in stateMap)) {
+    return stateMap;
+  }
+
+  const next = { ...stateMap };
+  delete next[filePath];
+  return next as T;
+};
+
+export const resolveDiffTabContents = ({
+  payloadOriginal,
+  payloadModified,
+  defaultContent,
+  baselineOriginal,
+  latestModified,
+}: {
+  payloadOriginal?: string;
+  payloadModified?: string;
+  defaultContent?: string;
+  baselineOriginal?: string;
+  latestModified?: string;
+}): { originalContent: string; modifiedContent: string } => {
+  const normalizedPayloadOriginal =
+    typeof payloadOriginal === "string" ? payloadOriginal : "";
+  const normalizedPayloadModified =
+    typeof payloadModified === "string" ? payloadModified : "";
+  const normalizedDefaultContent =
+    typeof defaultContent === "string" ? defaultContent : "";
+
+  const preferredModifiedContent =
+    normalizedDefaultContent ||
+    (typeof latestModified === "string" ? latestModified : "");
+
+  const hasFullFileContext =
+    typeof baselineOriginal === "string" && typeof latestModified === "string";
+
+  if (hasFullFileContext) {
+    return {
+      originalContent: baselineOriginal,
+      modifiedContent: latestModified,
+    };
+  }
+
+  const fullModifiedSource = preferredModifiedContent || "";
+  const hasLatestModified = fullModifiedSource.length > 0;
+  const canReconstructFromSnippet =
+    hasLatestModified &&
+    normalizedPayloadOriginal.length > 0 &&
+    normalizedPayloadModified.length > 0 &&
+    fullModifiedSource.includes(normalizedPayloadModified);
+
+  if (canReconstructFromSnippet) {
+    return {
+      originalContent: fullModifiedSource.replace(
+        normalizedPayloadModified,
+        normalizedPayloadOriginal,
+      ),
+      modifiedContent: fullModifiedSource,
+    };
+  }
+
+  return {
+    originalContent: normalizedPayloadOriginal,
+    modifiedContent: preferredModifiedContent || normalizedPayloadModified,
+  };
+};
