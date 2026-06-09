@@ -79,8 +79,8 @@ const defineMonacoThemes = (monaco: Monaco): void => {
     const propertyColor = toMonacoColor(theme.syntax.property);
     const stringColor = toMonacoColor(theme.syntax.string);
     const numberColor = toMonacoColor(theme.syntax.number);
-    const diffAddedLine = "#00000000";
-    const diffRemovedLine = "#00000000";
+    const diffAddedLine = isLightTheme ? "#DCFCE780" : "#14532D66";
+    const diffRemovedLine = isLightTheme ? "#FEE2E280" : "#7F1D1D66";
     const diffAddedText = "#00000000";
     const diffRemovedText = "#00000000";
     const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
@@ -132,8 +132,8 @@ const defineMonacoThemes = (monaco: Monaco): void => {
         "diffEditor.removedTextBackground": diffRemovedText,
         "diffEditor.insertedLineBackground": diffAddedLine,
         "diffEditor.removedLineBackground": diffRemovedLine,
-        "diffEditorGutter.insertedLineBackground": "#00000000",
-        "diffEditorGutter.removedLineBackground": "#00000000",
+        "diffEditorGutter.insertedLineBackground": diffAddedLine,
+        "diffEditorGutter.removedLineBackground": diffRemovedLine,
         "diffEditorOverview.insertedForeground": overviewAdded,
         "diffEditorOverview.removedForeground": overviewRemoved,
         "diffEditor.diagonalFill": "#444444",

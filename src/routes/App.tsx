@@ -2844,11 +2844,18 @@ const App = (props: any) => {
       return undefined;
     };
 
-    const pathOriginal = await readOriginalFromPath();
+    // When the event payload already carries the pre-write original content
+    // (e.g. from tauriTools emitFileWritten which captures it before the write),
+    // use it directly. Reading from disk here would return the NEW content
+    // because the file has already been overwritten by the time we get here.
+    const pathOriginal =
+      typeof originalContent === "string" ? undefined : await readOriginalFromPath();
     const baselineOriginal =
-      typeof pathOriginal === "string"
-        ? pathOriginal
-        : originalContentsRef.current[resolvedFilePath]?.content;
+      typeof originalContent === "string"
+        ? originalContent
+        : typeof pathOriginal === "string"
+          ? pathOriginal
+          : originalContentsRef.current[resolvedFilePath]?.content;
 
     const { originalContent: normalizedOriginal, modifiedContent: normalizedModified } =
       resolveDiffTabContents({

@@ -108,22 +108,25 @@ export const resolveDiffTabContents = ({
   const normalizedPayloadOriginal = hasPayloadOriginal ? payloadOriginal : "";
   const normalizedPayloadModified = hasPayloadModified ? payloadModified : "";
 
+  // Priority order for the "new" side:
+  //   1. defaultContent (explicit full-file override)
+  //   2. latestModified (full in-editor snapshot, used for snippet expansion)
+  //   3. payloadModified (e.g. full file from a direct file-write event)
   const preferredModifiedContent = hasDefaultModified
     ? defaultContent
     : hasLatestModified
       ? latestModified
-      : "";
+      : hasPayloadModified
+        ? payloadModified
+        : "";
 
   if (typeof baselineOriginal === "string") {
     return {
       originalContent: baselineOriginal,
-      // Always prefer explicit payload/default as the "new" side.
       modifiedContent:
-        hasDefaultModified || hasPayloadModified
+        hasDefaultModified || hasLatestModified || hasPayloadModified
           ? preferredModifiedContent
-          : hasLatestModified
-            ? latestModified
-            : "",
+          : "",
     };
   }
 
