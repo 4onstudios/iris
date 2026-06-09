@@ -2863,8 +2863,18 @@ const App = (props: any) => {
     // (e.g. from tauriTools emitFileWritten which captures it before the write),
     // use it directly. Reading from disk here would return the NEW content
     // because the file has already been overwritten by the time we get here.
-    const pathOriginal =
-      typeof originalContent === "string" ? undefined : await readOriginalFromPath();
+    //
+    // Read from disk in two cases:
+    //   1. originalContent absent — the result is the pre-write baseline (existing behaviour).
+    //   2. File was never opened as a tab — at this point disk has the post-write full file,
+    //      which we use as latestModified so snippet payloads can be expanded to the full
+    //      file content (mirroring the behaviour seen when the file IS open in the editor).
+    const diskContent =
+      !fileContentsRef.current[resolvedFilePath] || typeof originalContent !== "string"
+        ? await readOriginalFromPath()
+        : undefined;
+
+    const pathOriginal = typeof originalContent === "string" ? undefined : diskContent;
     const baselineOriginal =
       typeof originalContent === "string"
         ? originalContent
@@ -2872,13 +2882,21 @@ const App = (props: any) => {
           ? pathOriginal
           : originalContentsRef.current[resolvedFilePath]?.content;
 
+    // When the file has never been opened as a tab and no defaultContent was supplied,
+    // use the disk read (post-write = full modified file) as the latestModified fallback
+    // so resolveDiffTabContents can expand snippet payloads to the full file.
+    const latestModifiedFallback =
+      !fileContentsRef.current[resolvedFilePath] && typeof defaultContent !== "string"
+        ? diskContent
+        : undefined;
+
     const { originalContent: normalizedOriginal, modifiedContent: normalizedModified } =
       resolveDiffTabContents({
         payloadOriginal: originalContent,
         payloadModified: modifiedContent,
         defaultContent,
         baselineOriginal,
-        latestModified: fileContentsRef.current[resolvedFilePath],
+        latestModified: fileContentsRef.current[resolvedFilePath] ?? latestModifiedFallback,
       });
 
     console.log("[DIFF-SOURCE] openDiffTab source selection", {

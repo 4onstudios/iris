@@ -499,4 +499,72 @@ describe("App diff accept flow", () => {
     expect(props.newCode).toBe(AFTER_SECOND_WRITE);
     expect(props.oldCode).not.toBe(props.newCode);
   });
+
+  it("expands snippet diff to full file when file tab was never opened", async () => {
+    // ─── Scenario ────────────────────────────────────────────────────────────
+    // The agent writes a new version of a file that was never opened as a tab
+    // in the editor (no entry in fileContentsRef, no defaultContent in the
+    // OPEN_DIFF_TAB payload).  The event carries only the changed snippet, but
+    // the full post-write file is available on disk (saved file handle).
+    //
+    // Expected: resolveDiffTabContents expands the snippet into the full file —
+    // the same behaviour as when the file IS open in the editor.
+    // ─────────────────────────────────────────────────────────────────────────
+
+    const NEVER_OPENED_FILE = `${WORKSPACE_ROOT}/src/helpers.ts`;
+
+    // Full file as it exists on disk after the agent write.
+    const FULL_FILE_CONTENT =
+      "// helpers\n" +
+      "export const add = (a: number, b: number) => a + b;\n" +
+      "export const sub = (a: number, b: number) => a - b;\n";
+
+    // The agent's OPEN_DIFF_TAB payload carries only the two changed lines (a
+    // snippet) — the first comment line is NOT included.
+    const SNIPPET_ORIGINAL = "export const add = (a: number, b: number) => a + b;\n";
+    const SNIPPET_MODIFIED =
+      "export const add = (a: number, b: number) => a + b;\n" +
+      "export const sub = (a: number, b: number) => a - b;\n";
+
+    // Wire the saved-handle path so readOriginalFromPath returns the full file.
+    // This simulates a browser-mode project where the file handle was saved to
+    // IndexedDB even though the tab was never opened during this session.
+    const { loadAllFileHandles } = jest.requireMock("../src/library/fileSystemDB");
+    (loadAllFileHandles as jest.Mock).mockImplementationOnce(async () => ({
+      [NEVER_OPENED_FILE]: {
+        getFile: async () => ({ text: async () => FULL_FILE_CONTENT }),
+      },
+    }));
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: { isAuthenticated: false, loginWithRedirect: jest.fn() },
+        }),
+        container,
+      );
+    });
+
+    // Open diff: snippet payload, no defaultContent, file tab never opened.
+    await act(async () => {
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath: NEVER_OPENED_FILE,
+        originalContent: SNIPPET_ORIGINAL,
+        modifiedContent: SNIPPET_MODIFIED,
+        diffContent: "@@ -1 +1,2 @@\n export const add = (a: number, b: number) => a + b;\n+export const sub = (a: number, b: number) => a - b;\n",
+      });
+    });
+
+    const latestProps = mockGitDiffEditorSpy.mock.calls[mockGitDiffEditorSpy.mock.calls.length - 1][0] as Record<string, unknown>;
+
+    // Right (new) side should be the full file — snippet expanded via disk read.
+    expect(latestProps.newCode).toBe(FULL_FILE_CONTENT);
+
+    // The header comment not in the snippet must appear (proves expansion happened).
+    expect(latestProps.newCode as string).toContain("// helpers");
+
+    // Left (old) side should show the full original file (comment + original add line).
+    expect(latestProps.oldCode as string).toContain("// helpers");
+    expect(latestProps.oldCode as string).not.toContain("export const sub");
+  });
 });
