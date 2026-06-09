@@ -648,7 +648,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, onViewDiff, activeHunkId, onActiveDiffChange = () => { }, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -1235,8 +1235,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
       const message =
         payload &&
-        typeof payload === "object" &&
-        "message" in (payload as { message?: unknown })
+          typeof payload === "object" &&
+          "message" in (payload as { message?: unknown })
           ? (payload as { message?: unknown }).message
           : undefined;
 
@@ -1552,7 +1552,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const editorOptions: any = {
     automaticLayout: true,
-    fontFamily: "Menlo, Monaco, Courier New, monospace",
+    fontFamily: "monospace",
     fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
     lineNumbers: "on",
     lineDecorationsWidth: 5,
