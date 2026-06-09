@@ -297,4 +297,206 @@ describe("App diff accept flow", () => {
     // not the stale newContent payload from CLOSE_DIFF_TAB.
     expect(latestProps.oldCode).toBe(PARTIAL_ACCEPTED);
   });
+
+  it("complete deletion+addition flow: multi-hunk diff → partial accept → second pass → reversed (stale open file)", async () => {
+    // ─── File evolution ──────────────────────────────────────────────────────
+    //
+    // ROUND 1 — agent removes 3 lines, adds 3 new lines (mixed deletion+addition)
+    //
+    // ORIGINAL (8 lines):
+    //   import React from 'react';
+    //   import { useState } from 'react';
+    //                                          ← blank line (DELETED)
+    //   const OLD_HELPER = () => {};           ← DELETED
+    //                                          ← blank line (DELETED)
+    //   export function App() {
+    //     return <div>hello</div>;
+    //   }
+    //
+    // AFTER_FIRST_WRITE (7 lines — 3 deletions, 3 additions):
+    //   import React from 'react';
+    //   import { useState, useEffect } from 'react';  ← ADDED (changed import)
+    //   import { logger } from './logger';             ← ADDED (new import)
+    //   export function App() {
+    //     useEffect(() => { logger.log('mounted'); }, []);  ← ADDED (new body)
+    //     return <div>hello</div>;
+    //   }
+    //
+    // PARTIAL_ACCEPT (8 lines — user reverts the blank-line deletion via hunk reject):
+    //   import React from 'react';
+    //   import { useState, useEffect } from 'react';
+    //   import { logger } from './logger';
+    //                                          ← user kept this blank line
+    //   export function App() {
+    //     useEffect(() => { logger.log('mounted'); }, []);
+    //     return <div>hello</div>;
+    //   }
+    //
+    // ROUND 2 — agent edits two lines inside App body:
+    //   import React from 'react';
+    //   import { useState, useEffect } from 'react';
+    //   import { logger } from './logger';
+    //                                          ← blank line
+    //   export function App() {
+    //     useEffect(() => { logger.log('v2'); }, []);   ← changed log message
+    //     return <div>hello world</div>;               ← changed JSX
+    //   }
+    // ─────────────────────────────────────────────────────────────────────────
+
+    const ORIGINAL =
+      "import React from 'react';\n" +
+      "import { useState } from 'react';\n" +
+      "\n" +
+      "const OLD_HELPER = () => {};\n" +
+      "\n" +
+      "export function App() {\n" +
+      "  return <div>hello</div>;\n" +
+      "}\n";
+
+    const AFTER_FIRST_WRITE =
+      "import React from 'react';\n" +
+      "import { useState, useEffect } from 'react';\n" +
+      "import { logger } from './logger';\n" +
+      "export function App() {\n" +
+      "  useEffect(() => { logger.log('mounted'); }, []);\n" +
+      "  return <div>hello</div>;\n" +
+      "}\n";
+
+    // User inspects the diff and decides to revert the blank-line deletion hunk
+    // by editing in the Monaco DiffEditor — the editor's onModifiedCodeChange fires
+    // with this adjusted content.
+    const PARTIAL_ACCEPT =
+      "import React from 'react';\n" +
+      "import { useState, useEffect } from 'react';\n" +
+      "import { logger } from './logger';\n" +
+      "\n" +
+      "export function App() {\n" +
+      "  useEffect(() => { logger.log('mounted'); }, []);\n" +
+      "  return <div>hello</div>;\n" +
+      "}\n";
+
+    const AFTER_SECOND_WRITE =
+      "import React from 'react';\n" +
+      "import { useState, useEffect } from 'react';\n" +
+      "import { logger } from './logger';\n" +
+      "\n" +
+      "export function App() {\n" +
+      "  useEffect(() => { logger.log('v2'); }, []);\n" +
+      "  return <div>hello world</div>;\n" +
+      "}\n";
+
+    const SRC_FILE = `${WORKSPACE_ROOT}/src/App.tsx`;
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: { isAuthenticated: false, loginWithRedirect: jest.fn() },
+        }),
+        container,
+      );
+    });
+
+    // ── Round 1: open diff with 3 deletions + 3 additions ────────────────────
+    await act(async () => {
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath: SRC_FILE,
+        originalContent: ORIGINAL,
+        modifiedContent: AFTER_FIRST_WRITE,
+        diffContent:
+          "@@ -2,5 +2,3 @@\n" +
+          "-import { useState } from 'react';\n" +
+          "-\n" +
+          "-const OLD_HELPER = () => {};\n" +
+          "-\n" +
+          "+import { useState, useEffect } from 'react';\n" +
+          "+import { logger } from './logger';\n" +
+          "@@ -6,2 +5,3 @@\n" +
+          "+  useEffect(() => { logger.log('mounted'); }, []);\n",
+        linesAdded: 3,
+        linesRemoved: 4,
+      });
+    });
+
+    let props = mockGitDiffEditorSpy.mock.calls[mockGitDiffEditorSpy.mock.calls.length - 1][0] as Record<string, unknown>;
+
+    // Left (original/red) = pre-write, Right (modified/green) = post-write.
+    expect(props.oldCode).toBe(ORIGINAL);
+    expect(props.newCode).toBe(AFTER_FIRST_WRITE);
+
+    // ── Simulate user reverting the blank-line deletion hunk ─────────────────
+    await act(async () => {
+      (props.onModifiedCodeChange as (v: string) => void)?.(PARTIAL_ACCEPT);
+    });
+
+    // ── Accept diff (stale tool payload carries AFTER_FIRST_WRITE) ───────────
+    await act(async () => {
+      eventBus.emit(Events.CLOSE_DIFF_TAB, {
+        filePath: SRC_FILE,
+        accept: true,
+        newContent: AFTER_FIRST_WRITE, // stale — user edited it in the diff editor
+      });
+    });
+
+    const callCountAfterRound1 = mockGitDiffEditorSpy.mock.calls.length;
+
+    // ── Round 2: second agent write on top of the accepted state ─────────────
+    await act(async () => {
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath: SRC_FILE,
+        originalContent: PARTIAL_ACCEPT,   // agent captured the true pre-write state
+        modifiedContent: AFTER_SECOND_WRITE,
+        diffContent:
+          "@@ -6,2 +6,2 @@\n" +
+          "-  useEffect(() => { logger.log('mounted'); }, []);\n" +
+          "+  useEffect(() => { logger.log('v2'); }, []);\n" +
+          "-  return <div>hello</div>;\n" +
+          "+  return <div>hello world</div>;\n",
+        linesAdded: 2,
+        linesRemoved: 2,
+      });
+    });
+
+    expect(mockGitDiffEditorSpy.mock.calls.length).toBeGreaterThan(callCountAfterRound1);
+
+    props = mockGitDiffEditorSpy.mock.calls[mockGitDiffEditorSpy.mock.calls.length - 1][0] as Record<string, unknown>;
+
+    // Original side must be the partially-accepted state (not stale AFTER_FIRST_WRITE)
+    expect(props.oldCode).toBe(PARTIAL_ACCEPT);
+    expect(props.newCode).toBe(AFTER_SECOND_WRITE);
+
+    // oldCode must contain the blank line the user kept (the reverted hunk)
+    expect(props.oldCode as string).toContain("\n\n");
+
+    // oldCode must NOT contain the deleted helper that was removed in round 1
+    expect(props.oldCode as string).not.toContain("OLD_HELPER");
+
+    // newCode must show both the updated log message and updated JSX
+    expect(props.newCode as string).toContain("logger.log('v2')");
+    expect(props.newCode as string).toContain("hello world");
+
+    // ── Reversed scenario: file open in focus → defaultContent is stale ──────
+    // Simulate the file being open in an editor tab: the ChatBot passes
+    // defaultContent = PARTIAL_ACCEPT (the open editor's snapshot) while the
+    // agent has already written AFTER_SECOND_WRITE to disk.  The diff must
+    // still show PARTIAL_ACCEPT on the left and AFTER_SECOND_WRITE on the right.
+    await act(async () => {
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath: SRC_FILE,
+        originalContent: PARTIAL_ACCEPT,
+        modifiedContent: AFTER_SECOND_WRITE,
+        defaultContent: PARTIAL_ACCEPT,   // stale open-file snapshot
+        diffContent: "@@ -6,2 +6,2 @@",
+        linesAdded: 2,
+        linesRemoved: 2,
+      });
+    });
+
+    props = mockGitDiffEditorSpy.mock.calls[mockGitDiffEditorSpy.mock.calls.length - 1][0] as Record<string, unknown>;
+
+    // Despite the stale defaultContent matching originalContent, the payload
+    // sides must win — the diff must not appear as "no change".
+    expect(props.oldCode).toBe(PARTIAL_ACCEPT);
+    expect(props.newCode).toBe(AFTER_SECOND_WRITE);
+    expect(props.oldCode).not.toBe(props.newCode);
+  });
 });
