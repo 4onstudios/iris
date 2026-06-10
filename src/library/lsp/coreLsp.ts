@@ -1,62 +1,29 @@
 /**
- * Language Server Protocol (LSP) Manager
- * Spawns and manages language servers for code intelligence
- *
- * Supported Language Servers:
- * - TypeScript/JavaScript: typescript-language-server
- * - Python: pyright
- * - More can be added as needed
+ * Core LSP manager for language intelligence.
+ * Connects to language servers via JSON-RPC 2.0 and delegates server startup
+ * to the shared server manager.
  */
 
-import {
-  spawn,
-  type ChildProcessWithoutNullStreams,
-} from "child_process";
-import { existsSync } from "fs";
-import path from "path";
+import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { EventEmitter } from "events";
+import path from "path";
+import { pathToFileURL } from "url";
+import { serverManager } from "./serverManager";
+import type {
+  JsonRpcId,
+  LspMessage,
+  LspPosition,
+  LspSemanticLegend,
+  LspSemanticTokensResult,
+  PendingRequestHandlers,
+} from "./protocol";
 
-type JsonRpcId = number;
-
-type PendingRequestHandlers = {
-  // eslint-disable-next-line no-unused-vars
-  resolve: (value: unknown) => void;
-  // eslint-disable-next-line no-unused-vars
-  reject: (reason?: unknown) => void;
-};
-
-type LspMessage = {
-  id?: JsonRpcId;
-  method?: string;
-  result?: unknown;
-  error?: {
-    message?: string;
-  };
-};
-
-type LspPosition = {
-  line: number;
-  character: number;
-};
-
-type LspSemanticLegend = {
-  tokenTypes: string[];
-  tokenModifiers: string[];
-};
-
-type LspSemanticTokensResult = {
-  data?: number[];
-};
-
-/**
- * LSP client for communicating with language servers via JSON-RPC 2.0
- */
 class LSPClient extends EventEmitter {
   process: ChildProcessWithoutNullStreams;
   languageId: string;
   messageId: number;
   pendingRequests: Map<JsonRpcId, PendingRequestHandlers>;
-  buffer: string;
+  buffer: Buffer;
   initialized: boolean;
   semanticLegend: LspSemanticLegend | null;
 
@@ -66,7 +33,7 @@ class LSPClient extends EventEmitter {
     this.languageId = languageId;
     this.messageId = 0;
     this.pendingRequests = new Map();
-    this.buffer = "";
+    this.buffer = Buffer.alloc(0);
     this.initialized = false;
     this.semanticLegend = null;
 
@@ -75,7 +42,7 @@ class LSPClient extends EventEmitter {
 
   setupProcessHandlers() {
     this.process.stdout.on("data", (data) => {
-      this.buffer += data.toString();
+      this.buffer = Buffer.concat([this.buffer, data as Buffer]);
       this.processBuffer();
     });
 
@@ -104,31 +71,31 @@ class LSPClient extends EventEmitter {
   }
 
   processBuffer() {
+    const headerDelimiter = Buffer.from("\r\n\r\n");
+
     for (;;) {
-      const headerEnd = this.buffer.indexOf("\r\n\r\n");
+      const headerEnd = this.buffer.indexOf(headerDelimiter);
       if (headerEnd === -1) break;
 
-      const headers = this.buffer.substring(0, headerEnd);
-      const contentLengthMatch = headers.match(/Content-Length: (\d+)/);
+      const headers = this.buffer.subarray(0, headerEnd).toString("utf8");
+      const contentLengthMatch = headers.match(/Content-Length:\s*(\d+)/i);
 
       if (!contentLengthMatch) {
         console.error("No Content-Length header found");
-        this.buffer = this.buffer.substring(headerEnd + 4);
+        this.buffer = this.buffer.subarray(headerEnd + headerDelimiter.length);
         continue;
       }
 
-      const contentLength = parseInt(contentLengthMatch[1]);
-      const messageStart = headerEnd + 4;
+      const contentLength = Number.parseInt(contentLengthMatch[1] || "0", 10);
+      const messageStart = headerEnd + headerDelimiter.length;
 
       if (this.buffer.length < messageStart + contentLength) {
-        break; // Not enough data yet
+        break;
       }
 
-      const messageStr = this.buffer.substring(
-        messageStart,
-        messageStart + contentLength
-      );
-      this.buffer = this.buffer.substring(messageStart + contentLength);
+      const messageBytes = this.buffer.subarray(messageStart, messageStart + contentLength);
+      const messageStr = messageBytes.toString("utf8");
+      this.buffer = this.buffer.subarray(messageStart + contentLength);
 
       try {
         const message = JSON.parse(messageStr);
@@ -155,7 +122,6 @@ class LSPClient extends EventEmitter {
         resolve(message.result);
       }
     } else if (message.method) {
-      // Handle notifications and requests from server
       this.emit("notification", message);
     }
   }
@@ -171,13 +137,16 @@ class LSPClient extends EventEmitter {
       };
 
       const messageStr = JSON.stringify(message);
-      const headers = `Content-Length: ${messageStr.length}\r\n\r\n`;
+      const messageBuffer = Buffer.from(messageStr, "utf8");
+      const headers = Buffer.from(
+        `Content-Length: ${messageBuffer.byteLength}\r\n\r\n`,
+        "utf8",
+      );
 
-      this.process.stdin.write(headers + messageStr);
+      this.process.stdin.write(Buffer.concat([headers, messageBuffer]));
 
       this.pendingRequests.set(id, { resolve, reject });
 
-      // Timeout after 30 seconds
       setTimeout(() => {
         if (this.pendingRequests.has(id)) {
           this.pendingRequests.delete(id);
@@ -195,9 +164,13 @@ class LSPClient extends EventEmitter {
     };
 
     const messageStr = JSON.stringify(message);
-    const headers = `Content-Length: ${messageStr.length}\r\n\r\n`;
+    const messageBuffer = Buffer.from(messageStr, "utf8");
+    const headers = Buffer.from(
+      `Content-Length: ${messageBuffer.byteLength}\r\n\r\n`,
+      "utf8",
+    );
 
-    this.process.stdin.write(headers + messageStr);
+    this.process.stdin.write(Buffer.concat([headers, messageBuffer]));
   }
 
   async initialize(rootUri: string, capabilities: Record<string, unknown> = {}) {
@@ -213,10 +186,7 @@ class LSPClient extends EventEmitter {
           documentSymbol: {},
           semanticTokens: {
             dynamicRegistration: false,
-            requests: {
-              full: true,
-              range: false,
-            },
+            requests: { full: true, range: false },
             tokenTypes: [
               "namespace",
               "type",
@@ -268,10 +238,7 @@ class LSPClient extends EventEmitter {
       capabilities?: { semanticTokensProvider?: { legend?: LspSemanticLegend } };
     })?.capabilities?.semanticTokensProvider;
 
-    if (
-      semanticProvider?.legend?.tokenTypes &&
-      semanticProvider?.legend?.tokenModifiers
-    ) {
+    if (semanticProvider?.legend?.tokenTypes && semanticProvider?.legend?.tokenModifiers) {
       this.semanticLegend = {
         tokenTypes: semanticProvider.legend.tokenTypes,
         tokenModifiers: semanticProvider.legend.tokenModifiers,
@@ -286,12 +253,7 @@ class LSPClient extends EventEmitter {
 
   async openDocument(uri: string, languageId: string, version: number, text: string) {
     this.sendNotification("textDocument/didOpen", {
-      textDocument: {
-        uri,
-        languageId,
-        version,
-        text,
-      },
+      textDocument: { uri, languageId, version, text },
     });
   }
 
@@ -315,11 +277,7 @@ class LSPClient extends EventEmitter {
     });
   }
 
-  async getReferences(
-    uri: string,
-    position: LspPosition,
-    includeDeclaration = true
-  ) {
+  async getReferences(uri: string, position: LspPosition, includeDeclaration = true) {
     return this.sendRequest("textDocument/references", {
       textDocument: { uri },
       position,
@@ -356,49 +314,24 @@ class LSPClient extends EventEmitter {
   }
 }
 
-/**
- * LSP Manager - manages multiple language server instances
- */
-class LSPManager {
-  servers: Map<string, LSPClient>;
-  fileToServer: Map<string, string>;
-  rootPath: string | null;
+class CoreLsp {
+  private servers: Map<string, LSPClient>;
+  private rootPath: string | null;
 
   constructor() {
     this.servers = new Map();
-    this.fileToServer = new Map();
     this.rootPath = null;
   }
 
-  /**
-   * Initialize LSP manager with workspace root
-   */
-  setRootPath(rootPath: string | null) {
+  connect(rootPath: string | null) {
     this.rootPath = rootPath;
+    serverManager.setWorkspaceRoot(rootPath);
   }
 
-  getLocalBinaryPath(binaryName: string): string {
-    const binDir = path.join(this.rootPath || process.cwd(), "node_modules", ".bin");
-
-    if (process.platform === "win32") {
-      // Probe candidates in priority order: .cmd shim, .exe, bare name.
-      // Different package managers (npm, pnpm, yarn) produce different shim types.
-      for (const ext of [".cmd", ".exe", ""]) {
-        const candidate = path.join(binDir, `${binaryName}${ext}`);
-        if (existsSync(candidate)) {
-          return candidate;
-        }
-      }
-      // No candidate found — return the .cmd path so the caller's existsSync check fails cleanly.
-      return path.join(binDir, `${binaryName}.cmd`);
-    }
-
-    return path.join(binDir, binaryName);
+  setRootPath(rootPath: string | null) {
+    this.connect(rootPath);
   }
 
-  /**
-   * Get language ID from file extension
-   */
   getLanguageId(filePath: string): string | null {
     const ext = path.extname(filePath).toLowerCase();
     const languageMap: Record<string, string> = {
@@ -418,85 +351,37 @@ class LSPManager {
     return languageMap[ext] || null;
   }
 
-  /**
-   * Spawn appropriate language server for the given language
-   */
   async spawnServer(languageId: string): Promise<LSPClient | null> {
     if (this.servers.has(languageId)) {
       return this.servers.get(languageId) ?? null;
     }
 
-    let serverProcess: ChildProcessWithoutNullStreams;
-
     try {
-      switch (languageId) {
-        case "typescript":
-        case "typescriptreact":
-        case "javascript":
-        case "javascriptreact":
-          // Try to use typescript-language-server
-          serverProcess = spawn(
-            "npx",
-            ["typescript-language-server", "--stdio"],
-            {
-              cwd: this.rootPath || process.cwd(),
-              stdio: ["pipe", "pipe", "pipe"],
-            }
-          );
-          break;
+      const launchSpec = await serverManager.resolveLaunchSpec(languageId);
 
-        case "python":
-          // Prefer the local pyright binary to avoid npm registry lookup failures.
-          {
-            const pyrightLangserverPath = this.getLocalBinaryPath("pyright-langserver");
-            if (existsSync(pyrightLangserverPath)) {
-              serverProcess = spawn(pyrightLangserverPath, ["--stdio"], {
-                cwd: this.rootPath || process.cwd(),
-                stdio: ["pipe", "pipe", "pipe"],
-              });
-            } else {
-              serverProcess = spawn(
-                "npx",
-                ["-y", "-p", "pyright", "pyright-langserver", "--stdio"],
-                {
-                  cwd: this.rootPath || process.cwd(),
-                  stdio: ["pipe", "pipe", "pipe"],
-                },
-              );
-            }
-          }
-          break;
-
-        default:
-          console.warn(`No LSP server configured for language: ${languageId}`);
-          return null;
+      if (!launchSpec) {
+        console.warn(`No LSP server configured for language: ${languageId}`);
+        return null;
       }
 
-      const client = new LSPClient(serverProcess, languageId);
+      const serverProcess = spawn(launchSpec.command, launchSpec.args, {
+        cwd: launchSpec.cwd || this.rootPath || process.cwd(),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
 
-      // Initialize the server
-      const rootUri = this.rootPath
-        ? `file://${this.rootPath}`
-        : `file://${process.cwd()}`;
+      const client = new LSPClient(serverProcess, languageId);
+      const rootUri = pathToFileURL(this.rootPath || process.cwd()).toString();
       await client.initialize(rootUri);
 
       this.servers.set(languageId, client);
-      console.log(`✓ LSP server started for ${languageId}`);
-
       return client;
     } catch (error) {
       const err = error as Error;
-      console.error(
-        `Failed to start LSP server for ${languageId}:`,
-        err.message
-      );
+      console.error(`Failed to start LSP server for ${languageId}:`, err.message);
       return null;
     }
   }
 
-  /**
-   * Get or create LSP client for a file
-   */
   async getClientForFile(filePath: string): Promise<LSPClient | null> {
     const languageId = this.getLanguageId(filePath);
     if (!languageId) {
@@ -520,160 +405,99 @@ class LSPManager {
     return client;
   }
 
-  /**
-   * Convert file position (line, character) to LSP position
-   */
   toPosition(line: number, character: number): LspPosition {
     return {
-      line: line - 1, // LSP uses 0-based lines
-      character: character - 1, // LSP uses 0-based characters
+      line: line - 1,
+      character: character - 1,
     };
   }
 
-  /**
-   * Get hover information at position
-   */
   async getHover(filePath: string, line: number, character: number) {
     const client = await this.getClientForFile(filePath);
     if (!client || !client.initialized) {
       return null;
     }
 
-    const uri = `file://${path.resolve(filePath)}`;
-    const position = this.toPosition(line, character);
-
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      const result = await client.getHover(uri, position);
-      return result;
+      return await client.getHover(uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP hover failed:", (error as Error).message);
       return null;
     }
   }
 
-  /**
-   * Get definition location(s)
-   */
   async getDefinition(filePath: string, line: number, character: number) {
     const client = await this.getClientForFile(filePath);
     if (!client || !client.initialized) {
       return null;
     }
 
-    const uri = `file://${path.resolve(filePath)}`;
-    const position = this.toPosition(line, character);
-
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      const result = await client.getDefinition(uri, position);
-      return result;
+      return await client.getDefinition(uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP definition failed:", (error as Error).message);
       return null;
     }
   }
 
-  /**
-   * Find all references to symbol at position
-   */
-  async getReferences(
-    filePath: string,
-    line: number,
-    character: number,
-    includeDeclaration = true
-  ) {
+  async getReferences(filePath: string, line: number, character: number, includeDeclaration = true) {
     const client = await this.getClientForFile(filePath);
     if (!client || !client.initialized) {
       return null;
     }
 
-    const uri = `file://${path.resolve(filePath)}`;
-    const position = this.toPosition(line, character);
-
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      const result = await client.getReferences(
-        uri,
-        position,
-        includeDeclaration
-      );
-      return result;
+      return await client.getReferences(uri, this.toPosition(line, character), includeDeclaration);
     } catch (error) {
       console.error("LSP references failed:", (error as Error).message);
       return null;
     }
   }
 
-  /**
-   * Get document symbols (outline)
-   */
   async getDocumentSymbols(filePath: string) {
     const client = await this.getClientForFile(filePath);
     if (!client || !client.initialized) {
       return null;
     }
 
-    const uri = `file://${path.resolve(filePath)}`;
-
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      const result = await client.getDocumentSymbols(uri);
-      return result;
+      return await client.getDocumentSymbols(uri);
     } catch (error) {
       console.error("LSP document symbols failed:", (error as Error).message);
       return null;
     }
   }
 
-  /**
-   * Get code completion suggestions
-   */
   async getCompletion(filePath: string, line: number, character: number) {
     const client = await this.getClientForFile(filePath);
     if (!client || !client.initialized) {
       return null;
     }
 
-    const uri = `file://${path.resolve(filePath)}`;
-    const position = this.toPosition(line, character);
-
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      const result = await client.getCompletion(uri, position);
-      return result;
+      return await client.getCompletion(uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP completion failed:", (error as Error).message);
       return null;
     }
   }
 
-  async getSemanticTokensForCode(
-    filePath: string,
-    languageId: string,
-    code: string,
-  ): Promise<
-    | {
-        data: number[];
-        legend: LspSemanticLegend | null;
-        languageId: string;
-      }
-    | null
-  > {
+  async getSemanticTokensForCode(filePath: string, languageId: string, code: string) {
     const client = await this.getClientForLanguage(languageId);
-    if (!client || !client.initialized) {
+    if (!client || !client.initialized || !client.semanticLegend) {
       return null;
     }
 
-    // Skip the request if the server didn't advertise semantic token support
-    // during initialization — sending the request would result in a
-    // "Unhandled method textDocument/semanticTokens/full" error from the server.
-    if (!client.semanticLegend) {
-      return null;
-    }
-
-    const uri = `file://${path.resolve(filePath)}`;
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
 
     try {
       await client.openDocument(uri, languageId, 1, code);
-      const result = (await client.getSemanticTokens(uri)) as
-        | LspSemanticTokensResult
-        | null;
+      const result = (await client.getSemanticTokens(uri)) as LspSemanticTokensResult | null;
 
       return {
         data: Array.isArray(result?.data) ? result.data : [],
@@ -686,37 +510,31 @@ class LSPManager {
     } finally {
       try {
         await client.closeDocument(uri);
-      } catch (_closeError) {
+      } catch {
         // Ignore close errors for transient semantic-token requests.
       }
     }
   }
 
-  /**
-   * Shutdown all language servers
-   */
   async shutdown() {
     const shutdownPromises = Array.from(this.servers.values()).map((client) =>
-      client.shutdown().catch((err) => console.error("Shutdown error:", err))
+      client.shutdown().catch((err) => console.error("Shutdown error:", err)),
     );
 
     await Promise.all(shutdownPromises);
 
-    // Kill any remaining processes
     this.servers.forEach((client) => {
       try {
         client.kill();
-      } catch (err) {
+      } catch {
         // Ignore
       }
     });
 
     this.servers.clear();
-    this.fileToServer.clear();
   }
 }
 
-// Singleton instance
-export const lspManager = new LSPManager();
+export const coreLsp = new CoreLsp();
 
-export default LSPManager;
+export default CoreLsp;

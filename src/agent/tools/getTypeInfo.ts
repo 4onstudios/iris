@@ -3,7 +3,7 @@
  * Uses LSP to retrieve type information for a symbol at a specific position
  */
 
-import { lspManager } from "../../library/lspManager";
+import { coreLsp } from "../../library/lsp/coreLsp";
 import fs from "fs/promises";
 
 type HoverRange = {
