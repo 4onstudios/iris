@@ -6,6 +6,7 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from "child_process";
 import { EventEmitter } from "events";
+import fs from "fs/promises";
 import path from "path";
 import { pathToFileURL } from "url";
 import { serverManager } from "./serverManager";
@@ -26,6 +27,7 @@ class LSPClient extends EventEmitter {
   buffer: Buffer;
   initialized: boolean;
   semanticLegend: LspSemanticLegend | null;
+  textDocumentSyncKind: 0 | 1 | 2;
 
   constructor(serverProcess: ChildProcessWithoutNullStreams, languageId: string) {
     super();
@@ -36,6 +38,7 @@ class LSPClient extends EventEmitter {
     this.buffer = Buffer.alloc(0);
     this.initialized = false;
     this.semanticLegend = null;
+    this.textDocumentSyncKind = 1;
 
     this.setupProcessHandlers();
   }
@@ -184,6 +187,20 @@ class LSPClient extends EventEmitter {
           definition: { linkSupport: true },
           references: {},
           documentSymbol: {},
+          codeAction: {
+            codeActionLiteralSupport: {
+              codeActionKind: {
+                valueSet: ["quickfix", "refactor", "source"],
+              },
+            },
+          },
+          rename: { prepareSupport: true },
+          formatting: {},
+          signatureHelp: {
+            signatureInformation: {
+              documentationFormat: ["plaintext", "markdown"],
+            },
+          },
           semanticTokens: {
             dynamicRegistration: false,
             requests: { full: true, range: false },
@@ -231,18 +248,39 @@ class LSPClient extends EventEmitter {
           },
           ...capabilities,
         },
+        workspace: {
+          symbol: {},
+          didChangeConfiguration: { dynamicRegistration: true },
+          didChangeWatchedFiles: { dynamicRegistration: true },
+        },
       },
     });
 
-    const semanticProvider = (result as {
-      capabilities?: { semanticTokensProvider?: { legend?: LspSemanticLegend } };
-    })?.capabilities?.semanticTokensProvider;
+    const capabilitiesResult = result as {
+      capabilities?: {
+        semanticTokensProvider?: { legend?: LspSemanticLegend };
+        textDocumentSync?:
+          | number
+          | {
+              change?: number;
+            };
+      };
+    };
+
+    const semanticProvider = capabilitiesResult?.capabilities?.semanticTokensProvider;
 
     if (semanticProvider?.legend?.tokenTypes && semanticProvider?.legend?.tokenModifiers) {
       this.semanticLegend = {
         tokenTypes: semanticProvider.legend.tokenTypes,
         tokenModifiers: semanticProvider.legend.tokenModifiers,
       };
+    }
+
+    const textDocumentSync = capabilitiesResult?.capabilities?.textDocumentSync;
+    if (typeof textDocumentSync === "number") {
+      this.textDocumentSyncKind = textDocumentSync === 2 ? 2 : 1;
+    } else if (typeof textDocumentSync?.change === "number") {
+      this.textDocumentSyncKind = textDocumentSync.change === 2 ? 2 : 1;
     }
 
     this.sendNotification("initialized", {});
@@ -260,6 +298,45 @@ class LSPClient extends EventEmitter {
   async closeDocument(uri: string) {
     this.sendNotification("textDocument/didClose", {
       textDocument: { uri },
+    });
+  }
+
+  async changeDocument(
+    uri: string,
+    version: number,
+    text: string,
+    range?: {
+      start: LspPosition;
+      end: LspPosition;
+    },
+  ) {
+    const contentChanges =
+      this.textDocumentSyncKind === 2 && range
+        ? [{ range, text }]
+        : [{ text }];
+
+    this.sendNotification("textDocument/didChange", {
+      textDocument: { uri, version },
+      contentChanges,
+    });
+  }
+
+  async saveDocument(uri: string, text?: string) {
+    this.sendNotification("textDocument/didSave", {
+      textDocument: { uri },
+      ...(typeof text === "string" ? { text } : {}),
+    });
+  }
+
+  async didChangeConfiguration(settings: Record<string, unknown>) {
+    this.sendNotification("workspace/didChangeConfiguration", {
+      settings,
+    });
+  }
+
+  async didChangeWatchedFiles(changes: Array<{ uri: string; type: 1 | 2 | 3 }>) {
+    this.sendNotification("workspace/didChangeWatchedFiles", {
+      changes,
     });
   }
 
@@ -304,6 +381,55 @@ class LSPClient extends EventEmitter {
     });
   }
 
+  async getCodeActions(
+    uri: string,
+    range: { start: LspPosition; end: LspPosition },
+    context: { diagnostics?: unknown[]; only?: string[]; triggerKind?: number } = {},
+  ) {
+    return this.sendRequest("textDocument/codeAction", {
+      textDocument: { uri },
+      range,
+      context,
+    });
+  }
+
+  async rename(uri: string, position: LspPosition, newName: string) {
+    return this.sendRequest("textDocument/rename", {
+      textDocument: { uri },
+      position,
+      newName,
+    });
+  }
+
+  async formatting(
+    uri: string,
+    options: {
+      tabSize: number;
+      insertSpaces: boolean;
+      trimTrailingWhitespace?: boolean;
+      insertFinalNewline?: boolean;
+      trimFinalNewlines?: boolean;
+    },
+  ) {
+    return this.sendRequest("textDocument/formatting", {
+      textDocument: { uri },
+      options,
+    });
+  }
+
+  async workspaceSymbol(query: string) {
+    return this.sendRequest("workspace/symbol", {
+      query,
+    });
+  }
+
+  async signatureHelp(uri: string, position: LspPosition) {
+    return this.sendRequest("textDocument/signatureHelp", {
+      textDocument: { uri },
+      position,
+    });
+  }
+
   async shutdown() {
     await this.sendRequest("shutdown", {});
     this.sendNotification("exit", {});
@@ -314,13 +440,38 @@ class LSPClient extends EventEmitter {
   }
 }
 
-class CoreLsp {
+type LspDiagnostic = {
+  range?: {
+    start?: LspPosition;
+    end?: LspPosition;
+  };
+  severity?: number;
+  code?: string | number;
+  source?: string;
+  message?: string;
+};
+
+type LspDiagnosticsPayload = {
+  uri?: string;
+  diagnostics?: LspDiagnostic[];
+};
+
+class CoreLsp extends EventEmitter {
   private servers: Map<string, LSPClient>;
   private rootPath: string | null;
+  private documentVersions: Map<string, number>;
+  private openDocumentLanguages: Map<string, string>;
+  private lastDocumentText: Map<string, string>;
+  private diagnosticsByUri: Map<string, LspDiagnostic[]>;
 
   constructor() {
+    super();
     this.servers = new Map();
     this.rootPath = null;
+    this.documentVersions = new Map();
+    this.openDocumentLanguages = new Map();
+    this.lastDocumentText = new Map();
+    this.diagnosticsByUri = new Map();
   }
 
   connect(rootPath: string | null) {
@@ -373,6 +524,25 @@ class CoreLsp {
       const rootUri = pathToFileURL(this.rootPath || process.cwd()).toString();
       await client.initialize(rootUri);
 
+      client.on("notification", (message: LspMessage & { params?: unknown }) => {
+        if (message.method !== "textDocument/publishDiagnostics") {
+          return;
+        }
+
+        const payload = message.params as LspDiagnosticsPayload | undefined;
+        if (!payload?.uri) {
+          return;
+        }
+
+        const diagnostics = Array.isArray(payload.diagnostics) ? payload.diagnostics : [];
+        this.diagnosticsByUri.set(payload.uri, diagnostics);
+        this.emit("diagnostics", {
+          languageId,
+          uri: payload.uri,
+          diagnostics,
+        });
+      });
+
       this.servers.set(languageId, client);
       return client;
     } catch (error) {
@@ -405,6 +575,171 @@ class CoreLsp {
     return client;
   }
 
+  private async ensureDocumentSynced(filePath: string): Promise<{
+    client: LSPClient;
+    uri: string;
+    languageId: string;
+  } | null> {
+    const languageId = this.getLanguageId(filePath);
+    if (!languageId) {
+      return null;
+    }
+
+    const client = await this.getClientForLanguage(languageId);
+    if (!client || !client.initialized) {
+      return null;
+    }
+
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
+
+    let text: string;
+    try {
+      text = await fs.readFile(filePath, "utf8");
+    } catch {
+      return null;
+    }
+
+    const currentVersion = this.documentVersions.get(uri) ?? 0;
+    const previousText = this.lastDocumentText.get(uri);
+
+    if (currentVersion === 0) {
+      await client.openDocument(uri, languageId, 1, text);
+      this.documentVersions.set(uri, 1);
+      this.openDocumentLanguages.set(uri, languageId);
+      this.lastDocumentText.set(uri, text);
+      return { client, uri, languageId };
+    }
+
+    if (previousText !== text) {
+      const nextVersion = currentVersion + 1;
+      await client.changeDocument(uri, nextVersion, text);
+      this.documentVersions.set(uri, nextVersion);
+      this.lastDocumentText.set(uri, text);
+    }
+
+    return { client, uri, languageId };
+  }
+
+  async openDocument(filePath: string, text?: string) {
+    const languageId = this.getLanguageId(filePath);
+    if (!languageId) {
+      return false;
+    }
+
+    const client = await this.getClientForLanguage(languageId);
+    if (!client || !client.initialized) {
+      return false;
+    }
+
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
+    let docText = text;
+    if (typeof docText !== "string") {
+      docText = await fs.readFile(filePath, "utf8");
+    }
+
+    await client.openDocument(uri, languageId, 1, docText);
+    this.documentVersions.set(uri, 1);
+    this.openDocumentLanguages.set(uri, languageId);
+    this.lastDocumentText.set(uri, docText);
+    return true;
+  }
+
+  async changeDocument(filePath: string, text: string) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return false;
+    }
+
+    const currentVersion = this.documentVersions.get(synced.uri) ?? 1;
+    const nextVersion = currentVersion + 1;
+    await synced.client.changeDocument(synced.uri, nextVersion, text);
+    this.documentVersions.set(synced.uri, nextVersion);
+    this.lastDocumentText.set(synced.uri, text);
+    return true;
+  }
+
+  async saveDocument(filePath: string) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return false;
+    }
+
+    const text = this.lastDocumentText.get(synced.uri);
+    await synced.client.saveDocument(synced.uri, text);
+    return true;
+  }
+
+  async closeDocument(filePath: string) {
+    const languageId = this.getLanguageId(filePath);
+    if (!languageId) {
+      return false;
+    }
+
+    const client = await this.getClientForLanguage(languageId);
+    if (!client || !client.initialized) {
+      return false;
+    }
+
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
+    await client.closeDocument(uri);
+    this.documentVersions.delete(uri);
+    this.openDocumentLanguages.delete(uri);
+    this.lastDocumentText.delete(uri);
+    this.diagnosticsByUri.delete(uri);
+    return true;
+  }
+
+  async didChangeConfiguration(settings: Record<string, unknown>) {
+    const calls = Array.from(this.servers.values()).map((client) =>
+      client.didChangeConfiguration(settings),
+    );
+    await Promise.all(calls);
+  }
+
+  async didChangeWatchedFiles(changes: Array<{ filePath: string; type: 1 | 2 | 3 }>) {
+    const byLanguage = new Map<string, Array<{ uri: string; type: 1 | 2 | 3 }>>();
+
+    for (const change of changes) {
+      const languageId = this.getLanguageId(change.filePath);
+      if (!languageId) {
+        continue;
+      }
+
+      if (!byLanguage.has(languageId)) {
+        byLanguage.set(languageId, []);
+      }
+
+      byLanguage.get(languageId)?.push({
+        uri: pathToFileURL(path.resolve(change.filePath)).toString(),
+        type: change.type,
+      });
+    }
+
+    const calls: Promise<void>[] = [];
+    for (const [languageId, languageChanges] of byLanguage.entries()) {
+      const client = await this.getClientForLanguage(languageId);
+      if (!client || !client.initialized || languageChanges.length === 0) {
+        continue;
+      }
+
+      calls.push(client.didChangeWatchedFiles(languageChanges));
+    }
+
+    await Promise.all(calls);
+  }
+
+  onDiagnostics(listener: (event: { languageId: string; uri: string; diagnostics: LspDiagnostic[] }) => void): () => void {
+    this.on("diagnostics", listener);
+    return () => {
+      this.off("diagnostics", listener);
+    };
+  }
+
+  getDiagnosticsForFile(filePath: string): LspDiagnostic[] {
+    const uri = pathToFileURL(path.resolve(filePath)).toString();
+    return this.diagnosticsByUri.get(uri) ?? [];
+  }
+
   toPosition(line: number, character: number): LspPosition {
     return {
       line: line - 1,
@@ -413,14 +748,13 @@ class CoreLsp {
   }
 
   async getHover(filePath: string, line: number, character: number) {
-    const client = await this.getClientForFile(filePath);
-    if (!client || !client.initialized) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
       return null;
     }
 
-    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      return await client.getHover(uri, this.toPosition(line, character));
+      return await synced.client.getHover(synced.uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP hover failed:", (error as Error).message);
       return null;
@@ -428,14 +762,13 @@ class CoreLsp {
   }
 
   async getDefinition(filePath: string, line: number, character: number) {
-    const client = await this.getClientForFile(filePath);
-    if (!client || !client.initialized) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
       return null;
     }
 
-    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      return await client.getDefinition(uri, this.toPosition(line, character));
+      return await synced.client.getDefinition(synced.uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP definition failed:", (error as Error).message);
       return null;
@@ -443,14 +776,17 @@ class CoreLsp {
   }
 
   async getReferences(filePath: string, line: number, character: number, includeDeclaration = true) {
-    const client = await this.getClientForFile(filePath);
-    if (!client || !client.initialized) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
       return null;
     }
 
-    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      return await client.getReferences(uri, this.toPosition(line, character), includeDeclaration);
+      return await synced.client.getReferences(
+        synced.uri,
+        this.toPosition(line, character),
+        includeDeclaration,
+      );
     } catch (error) {
       console.error("LSP references failed:", (error as Error).message);
       return null;
@@ -458,14 +794,13 @@ class CoreLsp {
   }
 
   async getDocumentSymbols(filePath: string) {
-    const client = await this.getClientForFile(filePath);
-    if (!client || !client.initialized) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
       return null;
     }
 
-    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      return await client.getDocumentSymbols(uri);
+      return await synced.client.getDocumentSymbols(synced.uri);
     } catch (error) {
       console.error("LSP document symbols failed:", (error as Error).message);
       return null;
@@ -473,14 +808,13 @@ class CoreLsp {
   }
 
   async getCompletion(filePath: string, line: number, character: number) {
-    const client = await this.getClientForFile(filePath);
-    if (!client || !client.initialized) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
       return null;
     }
 
-    const uri = pathToFileURL(path.resolve(filePath)).toString();
     try {
-      return await client.getCompletion(uri, this.toPosition(line, character));
+      return await synced.client.getCompletion(synced.uri, this.toPosition(line, character));
     } catch (error) {
       console.error("LSP completion failed:", (error as Error).message);
       return null;
@@ -516,7 +850,101 @@ class CoreLsp {
     }
   }
 
+  async getCodeActions(
+    filePath: string,
+    startLine: number,
+    startCharacter: number,
+    endLine: number,
+    endCharacter: number,
+    context: { diagnostics?: unknown[]; only?: string[]; triggerKind?: number } = {},
+  ) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return null;
+    }
+
+    return synced.client.getCodeActions(
+      synced.uri,
+      {
+        start: this.toPosition(startLine, startCharacter),
+        end: this.toPosition(endLine, endCharacter),
+      },
+      context,
+    );
+  }
+
+  async renameSymbol(filePath: string, line: number, character: number, newName: string) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return null;
+    }
+
+    return synced.client.rename(synced.uri, this.toPosition(line, character), newName);
+  }
+
+  async formatDocument(
+    filePath: string,
+    options: {
+      tabSize: number;
+      insertSpaces: boolean;
+      trimTrailingWhitespace?: boolean;
+      insertFinalNewline?: boolean;
+      trimFinalNewlines?: boolean;
+    },
+  ) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return null;
+    }
+
+    return synced.client.formatting(synced.uri, options);
+  }
+
+  async getWorkspaceSymbols(query: string, languageId?: string) {
+    if (languageId) {
+      const client = await this.getClientForLanguage(languageId);
+      if (!client || !client.initialized) {
+        return null;
+      }
+
+      return client.workspaceSymbol(query);
+    }
+
+    const clients = Array.from(this.servers.values());
+    const results = await Promise.all(clients.map((client) => client.workspaceSymbol(query)));
+    return results.flatMap((result) => (Array.isArray(result) ? result : [result]));
+  }
+
+  async getSignatureHelp(filePath: string, line: number, character: number) {
+    const synced = await this.ensureDocumentSynced(filePath);
+    if (!synced) {
+      return null;
+    }
+
+    return synced.client.signatureHelp(synced.uri, this.toPosition(line, character));
+  }
+
   async shutdown() {
+    const openDocs = Array.from(this.openDocumentLanguages.keys());
+    const closePromises = openDocs.map(async (uri) => {
+      const languageId = this.openDocumentLanguages.get(uri);
+      if (!languageId) {
+        return;
+      }
+
+      const client = this.servers.get(languageId);
+      if (!client) {
+        return;
+      }
+
+      try {
+        await client.closeDocument(uri);
+      } catch {
+        // Ignore close errors during shutdown.
+      }
+    });
+    await Promise.all(closePromises);
+
     const shutdownPromises = Array.from(this.servers.values()).map((client) =>
       client.shutdown().catch((err) => console.error("Shutdown error:", err)),
     );
@@ -532,6 +960,10 @@ class CoreLsp {
     });
 
     this.servers.clear();
+    this.documentVersions.clear();
+    this.openDocumentLanguages.clear();
+    this.lastDocumentText.clear();
+    this.diagnosticsByUri.clear();
   }
 }
 

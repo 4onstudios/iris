@@ -132,7 +132,7 @@ Use this when you need to:
       await fs.access(filePath);
 
       // Get completion from LSP
-      const completionResult = (await lspManager.getCompletion(
+      const completionResult = (await coreLsp.getCompletion(
         filePath,
         line,
         character

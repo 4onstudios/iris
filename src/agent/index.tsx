@@ -55,6 +55,11 @@ import findDefinitionTool from "./tools/findDefinition";
 import findReferencesTool from "./tools/findReferences";
 import getSymbolsLSPTool from "./tools/getSymbolsLSP";
 import getCodeCompletionTool from "./tools/getCodeCompletion";
+import getSignatureHelpTool from "./tools/getSignatureHelp";
+import getCodeActionsTool from "./tools/getCodeActions";
+import renameSymbolTool from "./tools/renameSymbol";
+import formatDocumentTool from "./tools/formatDocument";
+import getWorkspaceSymbolsTool from "./tools/getWorkspaceSymbols";
 import todoManagerTool from "./tools/todoManager";
 import {
   taskListTool,
@@ -719,6 +724,26 @@ export const createCodingAgent = async (
 
   const wrappedGetCodeCompletion = wrapTool(getCodeCompletionTool, async (p: Parameters<typeof getCodeCompletionTool.execute>[0]) =>
     getCodeCompletionTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+
+  const wrappedGetSignatureHelp = wrapTool(getSignatureHelpTool, async (p: Parameters<typeof getSignatureHelpTool.execute>[0]) =>
+    getSignatureHelpTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+
+  const wrappedGetCodeActions = wrapTool(getCodeActionsTool, async (p: Parameters<typeof getCodeActionsTool.execute>[0]) =>
+    getCodeActionsTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+
+  const wrappedRenameSymbol = wrapTool(renameSymbolTool, async (p: Parameters<typeof renameSymbolTool.execute>[0]) =>
+    renameSymbolTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+
+  const wrappedFormatDocument = wrapTool(formatDocumentTool, async (p: Parameters<typeof formatDocumentTool.execute>[0]) =>
+    formatDocumentTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+  );
+
+  const wrappedGetWorkspaceSymbols = wrapTool(getWorkspaceSymbolsTool, async (p: Parameters<typeof getWorkspaceSymbolsTool.execute>[0]) =>
+    getWorkspaceSymbolsTool.execute(p),
   );
 
   // todoManager already carries its own context-aware execution contract.
@@ -1708,6 +1733,11 @@ User: "Fix the error in server.js"
       findReferences: wrappedFindReferences,
       getSymbolsLSP: wrappedGetSymbolsLSP,
       getCodeCompletion: wrappedGetCodeCompletion,
+      getSignatureHelp: wrappedGetSignatureHelp,
+      getCodeActions: wrappedGetCodeActions,
+      renameSymbol: wrappedRenameSymbol,
+      formatDocument: wrappedFormatDocument,
+      getWorkspaceSymbols: wrappedGetWorkspaceSymbols,
       // Code context tool for answering questions about code
       getCodeContext: wrappedGetCodeContext,
       // Task management

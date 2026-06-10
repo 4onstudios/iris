@@ -92,7 +92,7 @@ Use this when you need to:
       await fs.access(filePath);
 
       // Get definition from LSP
-      const definitions = await lspManager.getDefinition(
+      const definitions = await coreLsp.getDefinition(
         filePath,
         line,
         character,
