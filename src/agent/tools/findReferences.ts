@@ -107,7 +107,7 @@ Use this when you need to:
       await fs.access(filePath);
 
       // Get references from LSP
-      const referencesResult = await lspManager.getReferences(
+      const referencesResult = await coreLsp.getReferences(
         filePath,
         line,
         character,

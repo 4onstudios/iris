@@ -47,6 +47,17 @@ type GdScriptLintDiagnostic = {
   ruleId: string | null;
 };
 
+type LspDiagnostic = {
+  range?: {
+    start?: { line?: number; character?: number };
+    end?: { line?: number; character?: number };
+  };
+  severity?: number;
+  code?: string | number;
+  source?: string;
+  message?: string;
+};
+
 export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
   const filePath = file?.path;
   if (!filePath || typeof filePath !== "string") {
@@ -139,6 +150,79 @@ export const fetchGdScriptDiagnostics = async (
   }
 
   return Array.isArray(payload?.diagnostics) ? payload.diagnostics : [];
+};
+
+const LSP_SUPPORTED_FILE_EXTENSIONS = new Set([
+  ".js",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".py",
+  ".java",
+  ".cpp",
+  ".c",
+  ".go",
+  ".rs",
+  ".rb",
+  ".php",
+]);
+
+const isLspTrackablePath = (filePath?: string | null): boolean => {
+  if (!filePath || typeof filePath !== "string") {
+    return false;
+  }
+
+  const normalizedPath = filePath.toLowerCase();
+  for (const extension of LSP_SUPPORTED_FILE_EXTENSIONS) {
+    if (normalizedPath.endsWith(extension)) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+const postLspRequest = async (
+  endpoint: string,
+  payload: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> => {
+  await initDesktopConnection().catch(() => undefined);
+  const desktopHeaders = agentHeaders();
+  if (!desktopHeaders["X-Desktop-Token"]) {
+    return null;
+  }
+
+  const response = await fetch(resolveApiUrl(endpoint), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...desktopHeaders,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    throw new Error(
+      typeof result.error === "string"
+        ? result.error
+        : `LSP request failed: ${response.status}`,
+    );
+  }
+
+  return result;
+};
+
+const fetchLspDiagnostics = async (filePath: string): Promise<LspDiagnostic[]> => {
+  const result = await postLspRequest("/api/agent/lsp/diagnostics", {
+    filePath,
+  });
+
+  if (!result || !Array.isArray(result.diagnostics)) {
+    return [];
+  }
+
+  return result.diagnostics as LspDiagnostic[];
 };
 
 const GIT_DIFF_POLL_BASE_INTERVAL_MS = 2000;
@@ -489,6 +573,7 @@ const DECLARATION_DECORATION_LANGUAGES = new Set<string>([
 const MAX_DECORATION_LINE_COUNT = 2000;
 const MAX_DECORATION_TEXT_LENGTH = 200000;
 const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
+const LSP_MARKER_OWNER = "lsp-diagnostics";
 const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
 
@@ -817,9 +902,128 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const tabSizeDropdownRef = useRef<HTMLDivElement | null>(null);
   const gitDiffsRef = useRef<DiffSessionHunk[]>([]);
   const gitDiffPathRef = useRef<string | null>(null);
+  const lspDiagnosticsTimerRef = useRef<number | null>(null);
+  const lspChangeTimerRef = useRef<number | null>(null);
+  const lspOpenPathRef = useRef<string | null>(null);
 
   const refreshGitTerminalDiffs = useCallback(() => {
     setGitDiffRefreshVersion((version) => version + 1);
+  }, []);
+
+  const clearLspMarkers = useCallback(() => {
+    const editor = editorRef.current;
+    const monacoNs = monacoRef.current;
+    const model = editor?.getModel();
+    if (!editor || !monacoNs || !model) {
+      return;
+    }
+
+    monacoNs.editor.setModelMarkers(model, LSP_MARKER_OWNER, []);
+  }, []);
+
+  const refreshLspDiagnostics = useCallback(async (filePath: string) => {
+    const editor = editorRef.current;
+    const monacoNs = monacoRef.current;
+    const model = editor?.getModel();
+    if (!editor || !monacoNs || !model) {
+      return;
+    }
+
+    try {
+      const diagnostics = await fetchLspDiagnostics(filePath);
+      if (
+        currentFileRef.current?.path !== filePath ||
+        editorRef.current?.getModel() !== model
+      ) {
+        return;
+      }
+
+      const markers = diagnostics.map((diagnostic) => {
+        const startLine = (diagnostic.range?.start?.line ?? 0) + 1;
+        const startCharacter = (diagnostic.range?.start?.character ?? 0) + 1;
+        const endLine = (diagnostic.range?.end?.line ?? diagnostic.range?.start?.line ?? 0) + 1;
+        const endCharacter = (diagnostic.range?.end?.character ?? diagnostic.range?.start?.character ?? 0) + 1;
+
+        return {
+          startLineNumber: Math.max(1, startLine),
+          startColumn: Math.max(1, startCharacter),
+          endLineNumber: Math.max(1, endLine),
+          endColumn: Math.max(1, endCharacter),
+          message:
+            typeof diagnostic.message === "string" && diagnostic.message.length > 0
+              ? diagnostic.message
+              : "LSP diagnostic",
+          severity:
+            diagnostic.severity === 1
+              ? monacoNs.MarkerSeverity.Error
+              : diagnostic.severity === 2
+                ? monacoNs.MarkerSeverity.Warning
+                : diagnostic.severity === 3
+                  ? monacoNs.MarkerSeverity.Info
+                  : monacoNs.MarkerSeverity.Hint,
+          source: diagnostic.source,
+          code: diagnostic.code,
+        };
+      });
+
+      monacoNs.editor.setModelMarkers(model, LSP_MARKER_OWNER, markers);
+    } catch (error) {
+      console.warn("LSP diagnostics refresh failed:", (error as Error).message);
+    }
+  }, []);
+
+  const scheduleLspDiagnosticsRefresh = useCallback((filePath: string) => {
+    if (lspDiagnosticsTimerRef.current !== null) {
+      window.clearTimeout(lspDiagnosticsTimerRef.current);
+    }
+
+    lspDiagnosticsTimerRef.current = window.setTimeout(() => {
+      lspDiagnosticsTimerRef.current = null;
+      void refreshLspDiagnostics(filePath);
+    }, 200);
+  }, [refreshLspDiagnostics]);
+
+  const openLspDocument = useCallback(async (filePath: string, text: string) => {
+    try {
+      await postLspRequest("/api/agent/lsp/document/open", {
+        filePath,
+        text,
+      });
+      lspOpenPathRef.current = filePath;
+    } catch (error) {
+      console.warn("LSP document open failed:", (error as Error).message);
+    }
+  }, []);
+
+  const closeLspDocument = useCallback(async (filePath: string) => {
+    try {
+      await postLspRequest("/api/agent/lsp/document/close", {
+        filePath,
+      });
+    } catch (error) {
+      console.warn("LSP document close failed:", (error as Error).message);
+    }
+  }, []);
+
+  const changeLspDocument = useCallback(async (filePath: string, text: string) => {
+    try {
+      await postLspRequest("/api/agent/lsp/document/change", {
+        filePath,
+        text,
+      });
+    } catch (error) {
+      console.warn("LSP document change failed:", (error as Error).message);
+    }
+  }, []);
+
+  const saveLspDocument = useCallback(async (filePath: string) => {
+    try {
+      await postLspRequest("/api/agent/lsp/document/save", {
+        filePath,
+      });
+    } catch (error) {
+      console.warn("LSP document save failed:", (error as Error).message);
+    }
   }, []);
 
   useEffect(() => {
@@ -1459,6 +1663,38 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     const editor = editorRef.current;
+    const filePath = currentFile?.path;
+    if (!editor || !filePath || !isLspTrackablePath(filePath)) {
+      clearLspMarkers();
+      return;
+    }
+
+    const text = editor.getValue();
+    const previousPath = lspOpenPathRef.current;
+
+    if (previousPath && previousPath !== filePath) {
+      void closeLspDocument(previousPath);
+    }
+
+    void openLspDocument(filePath, text);
+    scheduleLspDiagnosticsRefresh(filePath);
+
+    return () => {
+      if (lspOpenPathRef.current === filePath) {
+        void closeLspDocument(filePath);
+        lspOpenPathRef.current = null;
+      }
+    };
+  }, [
+    clearLspMarkers,
+    closeLspDocument,
+    currentFile?.path,
+    openLspDocument,
+    scheduleLspDiagnosticsRefresh,
+  ]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
     const model = editor?.getModel();
     const monacoNs = monacoRef.current;
     if (!editor || !model || !monacoNs) {
@@ -1472,6 +1708,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       monacoNs.editor.setModelMarkers(model, GDSCRIPT_MARKER_OWNER, []);
       return;
     }
+
+    monacoNs.editor.setModelMarkers(model, LSP_MARKER_OWNER, []);
 
     // GDScript files use custom server-side linting. Ensure JS/TS diagnostics
     // don't leak into this model when language mappings change.
@@ -1551,8 +1789,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (scrollIndicatorAnimationFrameRef.current !== null) {
         win.cancelAnimationFrame(scrollIndicatorAnimationFrameRef.current);
       }
+      if (lspDiagnosticsTimerRef.current !== null) {
+        win.clearTimeout(lspDiagnosticsTimerRef.current);
+      }
+      if (lspChangeTimerRef.current !== null) {
+        win.clearTimeout(lspChangeTimerRef.current);
+      }
+
+      const openPath = lspOpenPathRef.current;
+      if (openPath) {
+        void closeLspDocument(openPath);
+        lspOpenPathRef.current = null;
+      }
     };
-  }, []);
+  }, [closeLspDocument]);
 
   useEffect(() => {
     updateDiffUI();
@@ -1632,6 +1882,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         initialContentRef.current = editor.getValue();
         setIsModified(false);
         refreshGitTerminalDiffs();
+        if (currentFileRef.current?.path && isLspTrackablePath(currentFileRef.current.path)) {
+          await saveLspDocument(currentFileRef.current.path);
+          scheduleLspDiagnosticsRefresh(currentFileRef.current.path);
+        }
       } catch (_error) {
         setAlertMessage("Failed to save file.");
       } finally {
@@ -1679,6 +1933,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (initialContentRef.current !== null) setIsModified(newCode !== initialContentRef.current);
       updateDiffUI();
       scheduleDeclarationNameDecorations();
+      const filePath = currentFileRef.current?.path;
+      if (!suppressChangeRef.current && filePath && isLspTrackablePath(filePath)) {
+        if (lspChangeTimerRef.current !== null) {
+          window.clearTimeout(lspChangeTimerRef.current);
+        }
+
+        lspChangeTimerRef.current = window.setTimeout(() => {
+          lspChangeTimerRef.current = null;
+          void changeLspDocument(filePath, newCode);
+          scheduleLspDiagnosticsRefresh(filePath);
+        }, 250);
+      }
       // Auto-save with 1s debounce
       if (autoSaveRef.current && !suppressChangeRef.current) {
         if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
@@ -1693,6 +1959,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               initialContentRef.current = editorRef.current?.getValue() ?? null;
               setIsModified(false);
               refreshGitTerminalDiffs();
+              if (currentFileRef.current?.path && isLspTrackablePath(currentFileRef.current.path)) {
+                await saveLspDocument(currentFileRef.current.path);
+                scheduleLspDiagnosticsRefresh(currentFileRef.current.path);
+              }
             } catch (_e) { /* silent fail for auto-save */ } finally {
               setIsSaving(false);
             }

@@ -98,6 +98,77 @@ type SemanticTokensRequestBody = {
   workspaceRoot?: string;
 };
 
+type LspDocumentRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  text?: string;
+};
+
+type LspDiagnosticsRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+};
+
+type LspCodeActionsRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  startLine?: number;
+  startCharacter?: number;
+  endLine?: number;
+  endCharacter?: number;
+  context?: {
+    diagnostics?: unknown[];
+    only?: string[];
+    triggerKind?: number;
+  };
+};
+
+type LspRenameRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  line?: number;
+  character?: number;
+  newName?: string;
+};
+
+type LspFormatRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  options?: {
+    tabSize?: number;
+    insertSpaces?: boolean;
+    trimTrailingWhitespace?: boolean;
+    insertFinalNewline?: boolean;
+    trimFinalNewlines?: boolean;
+  };
+};
+
+type LspWorkspaceSymbolsRequestBody = {
+  workspaceRoot?: string;
+  query?: string;
+  languageId?: string;
+};
+
+type LspSignatureHelpRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  line?: number;
+  character?: number;
+};
+
+type LspConfigRequestBody = {
+  workspaceRoot?: string;
+  settings?: Record<string, unknown>;
+};
+
+type LspWatchedFilesRequestBody = {
+  workspaceRoot?: string;
+  changes?: Array<{
+    filePath?: string;
+    type?: 1 | 2 | 3;
+  }>;
+};
+
 type AgentStepContentItem = {
   type?: string;
   toolName?: string;
@@ -2339,8 +2410,8 @@ router.post(
             }`,
           );
 
-      lspManager.setRootPath(workspacePath);
-      const semanticTokens = await lspManager.getSemanticTokensForCode(
+      coreLsp.setRootPath(workspacePath);
+      const semanticTokens = await coreLsp.getSemanticTokensForCode(
         semanticFilePath,
         languageId,
         code,
@@ -2366,6 +2437,353 @@ router.post(
         success: false,
         error: err.message || "Failed to fetch semantic tokens",
       });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document/open",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDocumentRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, text } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const opened = await coreLsp.openDocument(
+        absolutePath,
+        typeof text === "string" ? text : undefined,
+      );
+
+      return res.json({ success: opened });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to open LSP document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document/change",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDocumentRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, text } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (typeof text !== "string") {
+        return res.status(400).json({ success: false, error: "text is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const changed = await coreLsp.changeDocument(absolutePath, text);
+
+      return res.json({ success: changed });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to change LSP document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document/save",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDocumentRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const saved = await coreLsp.saveDocument(absolutePath);
+
+      return res.json({ success: saved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to save LSP document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document/close",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDocumentRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const closed = await coreLsp.closeDocument(absolutePath);
+
+      return res.json({ success: closed });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to close LSP document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/diagnostics",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const diagnostics = coreLsp.getDiagnosticsForFile(absolutePath);
+
+      return res.json({ success: true, diagnostics });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get diagnostics" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/code-actions",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspCodeActionsRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+        context,
+      } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const actions = await coreLsp.getCodeActions(
+        absolutePath,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+        context,
+      );
+
+      return res.json({ success: true, actions });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get code actions" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/rename",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspRenameRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character, newName } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (typeof line !== "number" || typeof character !== "number" || typeof newName !== "string") {
+        return res.status(400).json({ success: false, error: "line, character, and newName are required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const result = await coreLsp.renameSymbol(absolutePath, line, character, newName);
+
+      return res.json({ success: true, edit: result });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to rename symbol" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/format",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFormatRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, options } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      const formatOptions = {
+        tabSize: typeof options?.tabSize === "number" ? options.tabSize : 2,
+        insertSpaces: typeof options?.insertSpaces === "boolean" ? options.insertSpaces : true,
+        trimTrailingWhitespace:
+          typeof options?.trimTrailingWhitespace === "boolean" ? options.trimTrailingWhitespace : true,
+        insertFinalNewline:
+          typeof options?.insertFinalNewline === "boolean" ? options.insertFinalNewline : true,
+        trimFinalNewlines:
+          typeof options?.trimFinalNewlines === "boolean" ? options.trimFinalNewlines : true,
+      };
+
+      coreLsp.setRootPath(workspacePath);
+      const edits = await coreLsp.formatDocument(absolutePath, formatOptions);
+
+      return res.json({ success: true, edits });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to format document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/workspace-symbols",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspWorkspaceSymbolsRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, query, languageId } = req.body;
+
+      if (typeof query !== "string") {
+        return res.status(400).json({ success: false, error: "query is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      const symbols = await coreLsp.getWorkspaceSymbols(query, languageId);
+      return res.json({ success: true, symbols });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get workspace symbols" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/signature-help",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspSignatureHelpRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const signatureHelp = await coreLsp.getSignatureHelp(absolutePath, line, character);
+      return res.json({ success: true, signatureHelp });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get signature help" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/configuration",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspConfigRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, settings } = req.body;
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      await coreLsp.didChangeConfiguration(settings ?? {});
+      return res.json({ success: true });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to update LSP configuration" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/watched-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspWatchedFilesRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, changes } = req.body;
+
+      if (!Array.isArray(changes)) {
+        return res.status(400).json({ success: false, error: "changes array is required" });
+      }
+
+      const normalizedChanges = changes
+        .filter((change) => typeof change.filePath === "string" && typeof change.type === "number")
+        .map((change) => ({
+          filePath: String(change.filePath),
+          type: change.type as 1 | 2 | 3,
+        }));
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      await coreLsp.didChangeWatchedFiles(normalizedChanges);
+      return res.json({ success: true, count: normalizedChanges.length });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify watched files" });
     }
   },
 );
