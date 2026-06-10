@@ -97,7 +97,7 @@ Use this for:
       await fs.access(filePath);
 
       // Get document symbols from LSP
-      const symbolsResult = await lspManager.getDocumentSymbols(filePath);
+      const symbolsResult = await coreLsp.getDocumentSymbols(filePath);
       const symbols = symbolsResult as LspDocumentSymbol[] | null;
 
       if (!symbols || symbols.length === 0) {

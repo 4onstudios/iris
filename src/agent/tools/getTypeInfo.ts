@@ -84,7 +84,7 @@ Use this when you need to:
       await fs.access(filePath);
 
       // Get hover information from LSP
-      const hoverInfo = (await lspManager.getHover(
+      const hoverInfo = (await coreLsp.getHover(
         filePath,
         line,
         character
