@@ -9,7 +9,7 @@ import {
   getEnvironmentSnapshot,
   formatSnapshotAsMarkdown,
 } from "../src/agent/utils/environmentSnapshot";
-import { lspManager } from "../src/library/lspManager";
+import { coreLsp } from "../src/library/lsp/coreLsp";
 import {
   sanitizeMcpServers,
   toStableMcpFingerprint,

@@ -64,7 +64,7 @@ import {
 // Code context tool for VS Code Copilot-style responses
 import getCodeContextTool from "./tools/getCodeContext";
 import { TokenLimiterProcessor } from "@mastra/core/processors";
-import { lspManager } from "../library/lspManager";
+import { coreLsp } from "../library/lsp/coreLsp";
 import { executeToolWithRecovery } from "./utils/errorRecovery";
 import {
   loadSkillsFromDirectories,
@@ -747,7 +747,7 @@ export const createCodingAgent = async (
 
   // Initialize LSP manager with workspace path
   if (workspacePath) {
-    lspManager.setRootPath(workspacePath);
+    coreLsp.connect(workspacePath);
   }
 
   // Discover MCP tools once for this agent instance.

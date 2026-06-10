@@ -3,7 +3,7 @@
  * Uses LSP to find where a symbol is defined (go to definition)
  */
 
-import { lspManager } from "../../library/lspManager";
+import { coreLsp } from "../../library/lsp/coreLsp";
 import fs from "fs/promises";
 
 type LocationRange = {
