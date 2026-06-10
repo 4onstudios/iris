@@ -4,7 +4,7 @@
  * More accurate than regex-based parsing
  */
 
-import { lspManager } from "../../library/lspManager";
+import { coreLsp } from "../../library/lsp/coreLsp";
 import fs from "fs/promises";
 
 type SymbolRange = {

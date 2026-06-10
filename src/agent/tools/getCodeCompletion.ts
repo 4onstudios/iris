@@ -3,7 +3,7 @@
  * Uses LSP to provide intelligent code completion suggestions
  */
 
-import { lspManager } from "../../library/lspManager";
+import { coreLsp } from "../../library/lsp/coreLsp";
 import fs from "fs/promises";
 
 type CompletionRange = {

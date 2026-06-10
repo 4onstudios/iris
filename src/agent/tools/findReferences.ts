@@ -3,7 +3,7 @@
  * Uses LSP to find all references to a symbol in the workspace
  */
 
-import { lspManager } from "../../library/lspManager";
+import { coreLsp } from "../../library/lsp/coreLsp";
 import fs from "fs/promises";
 
 type LocationRange = {
