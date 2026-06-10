@@ -27,6 +27,7 @@ const mockEditor = {
   getModel: jest.fn(() => mockModel),
   getValue: jest.fn(() => modelValue),
   addCommand: jest.fn(),
+  addAction: jest.fn(),
   getAction: jest.fn(() => ({ run: jest.fn(async () => undefined) })),
   onDidChangeCursorPosition: jest.fn(() => ({ dispose: jest.fn() })),
   onDidFocusEditorText: jest.fn(() => ({ dispose: jest.fn() })),
