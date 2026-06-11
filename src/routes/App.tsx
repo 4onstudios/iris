@@ -551,6 +551,27 @@ const App = (props: any) => {
   const [editorZoom, setEditorZoom] = useState(() =>
     getStoredEditorZoomLevel(),
   );
+  const [lspStatus, setLspStatus] = useState<"off" | "loading" | "ready" | "error">("off");
+  const [lspStatusMessage, setLspStatusMessage] = useState("");
+  const [lspLanguage, setLspLanguage] = useState("");
+  
+  // Editor footer state
+  const [editorCursorPosition, setEditorCursorPosition] = useState({ line: 1, col: 1 });
+  const [editorSelectionInfo, setEditorSelectionInfo] = useState({ chars: 0, lines: 0 });
+  const [editorTotalLines, setEditorTotalLines] = useState(0);
+  const [editorOvertypeMode, setEditorOvertypeMode] = useState(false);
+  const [editorWordWrap, setEditorWordWrap] = useState<"on" | "off">("off");
+  const [editorRenderWhitespace, setEditorRenderWhitespace] = useState<"none" | "selection" | "all">("none");
+  const [editorTabSize, setEditorTabSize] = useState(2);
+  const [editorInsertSpaces, setEditorInsertSpaces] = useState(true);
+  const [editorFormatOnSave, setEditorFormatOnSave] = useState(false);
+  const [editorAutoSave, setEditorAutoSave] = useState(false);
+  const [editorShowRuler, setEditorShowRuler] = useState(false);
+  const [editorShowLanguageDropdown, setEditorShowLanguageDropdown] = useState(false);
+  const [editorShowTabSizeDropdown, setEditorShowTabSizeDropdown] = useState(false);
+  const [editorShowMarkdownPreview, setEditorShowMarkdownPreview] = useState(false);
+  const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
+  
   const terminalRef = useRef<any>(null);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
@@ -5474,6 +5495,24 @@ const App = (props: any) => {
                         onActiveDiffChange={() => {}}
                         previewRevealState={{}}
                         onRevealPreviewContext={() => {}}
+                        onLspStatusChange={setLspStatus}
+                        onLspStatusMessageChange={setLspStatusMessage}
+                        onLspLanguageChange={setLspLanguage}
+                        onCursorPositionChange={setEditorCursorPosition}
+                        onSelectionInfoChange={setEditorSelectionInfo}
+                        onTotalLinesChange={setEditorTotalLines}
+                        onOvertypeModeChange={setEditorOvertypeMode}
+                        onWordWrapChange={setEditorWordWrap}
+                        onRenderWhitespaceChange={setEditorRenderWhitespace}
+                        onTabSizeChange={setEditorTabSize}
+                        onInsertSpacesChange={setEditorInsertSpaces}
+                        onFormatOnSaveChange={setEditorFormatOnSave}
+                        onAutoSaveChange={setEditorAutoSave}
+                        onShowRulerChange={setEditorShowRuler}
+                        onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
+                        onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
+                        onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
+                        onShowSvgPreviewChange={setEditorShowSvgPreview}
                       />
                     )}
                   </div>
@@ -5579,6 +5618,24 @@ const App = (props: any) => {
                           onActiveDiffChange={() => {}}
                           previewRevealState={{}}
                           onRevealPreviewContext={() => {}}
+                          onLspStatusChange={setLspStatus}
+                          onLspStatusMessageChange={setLspStatusMessage}
+                          onLspLanguageChange={setLspLanguage}
+                          onCursorPositionChange={setEditorCursorPosition}
+                          onSelectionInfoChange={setEditorSelectionInfo}
+                          onTotalLinesChange={setEditorTotalLines}
+                          onOvertypeModeChange={setEditorOvertypeMode}
+                          onWordWrapChange={setEditorWordWrap}
+                          onRenderWhitespaceChange={setEditorRenderWhitespace}
+                          onTabSizeChange={setEditorTabSize}
+                          onInsertSpacesChange={setEditorInsertSpaces}
+                          onFormatOnSaveChange={setEditorFormatOnSave}
+                          onAutoSaveChange={setEditorAutoSave}
+                          onShowRulerChange={setEditorShowRuler}
+                          onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
+                          onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
+                          onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
+                          onShowSvgPreviewChange={setEditorShowSvgPreview}
                         />
                       ) : (
                         <div className="editor-pane-empty">
@@ -5661,6 +5718,37 @@ const App = (props: any) => {
                 )}
               </div>
 
+            {/* Global Status Footer */}
+            <div className="app-footer-bar">
+              <div className="footer-section footer-section-left">
+                <span className="footer-item">Ln {editorCursorPosition.line}, Col {editorCursorPosition.col}</span>
+                {editorSelectionInfo.chars > 0 && <span className="footer-item">({editorSelectionInfo.chars} {editorSelectionInfo.chars === 1 ? "char" : "chars"}, {editorSelectionInfo.lines} {editorSelectionInfo.lines === 1 ? "line" : "lines"} selected)</span>}
+              </div>
+              <div className="footer-section footer-section-right">
+                <span className={["footer-item", "lsp-footer-item", `lsp-footer-status-${lspStatus}`].join(" ")} title={lspStatusMessage || "LSP status"}>
+                  {lspLanguage ? `LSP ${lspLanguage}` : "LSP"}: {lspStatus === "loading" ? "Starting" : lspStatus === "ready" ? "Ready" : lspStatus === "error" ? "Error" : "Off"}
+                </span>
+                <span className="footer-item">{editorTotalLines} {editorTotalLines === 1 ? "line" : "lines"}</span>
+
+                <span className="footer-divider" aria-hidden="true" />
+
+                <span className={["footer-item", "footer-item-interactive", editorOvertypeMode && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorOvertypeMode(v => !v)} title={editorOvertypeMode ? "Overtype Mode — click for Insert" : "Insert Mode — click for Overtype"}>{editorOvertypeMode ? "OVR" : "INS"}</span>
+                <span className={["footer-item", "footer-item-interactive", editorWordWrap === "off" && "footer-item-dimmed"].filter(Boolean).join(" ")} onClick={() => setEditorWordWrap(v => v === "on" ? "off" : "on")} title={editorWordWrap === "on" ? "Word Wrap On (Alt+Z) — click to disable" : "Word Wrap Off (Alt+Z) — click to enable"}>Wrap</span>
+                <span className={["footer-item", "footer-item-interactive", editorRenderWhitespace !== "none" && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorRenderWhitespace(v => v === "none" ? "selection" : v === "selection" ? "all" : "none")} title={`Render Whitespace: ${editorRenderWhitespace} — click to cycle`}>{editorRenderWhitespace === "none" ? "WS Off" : editorRenderWhitespace === "selection" ? "WS Sel" : "WS All"}</span>
+
+                <span className="footer-divider" aria-hidden="true" />
+
+                <span className={["footer-item", "footer-item-interactive", editorFormatOnSave && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorFormatOnSave(v => !v)} title={editorFormatOnSave ? "Format on Save: On — click to disable" : "Format on Save: Off — click to enable"}>Format</span>
+                <span className={["footer-item", "footer-item-interactive", editorAutoSave && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorAutoSave(v => !v)} title={editorAutoSave ? "Auto Save: On — click to disable" : "Auto Save: Off — click to enable"}>Auto Save</span>
+
+                <span className="footer-divider" aria-hidden="true" />
+
+                <span className="footer-item footer-item-interactive language-selector" onClick={() => setEditorShowLanguageDropdown(!editorShowLanguageDropdown)}>{language.label}</span>
+                <span className="footer-item footer-item-interactive ruler-toggle" onClick={() => setEditorShowRuler(!editorShowRuler)} title={editorShowRuler ? "Hide Ruler" : "Show Ruler at Column 80"}>{editorShowRuler ? "Ruler: 80" : "Ruler: Off"}</span>
+                <span className="footer-item footer-item-interactive footer-item-indent" onClick={() => setEditorShowTabSizeDropdown(v => !v)} title="Click to change indentation">{editorInsertSpaces ? "Spaces" : "Tab"}: {editorTabSize}</span>
+                <span className="footer-item footer-item-encoding">UTF-8</span>
+              </div>
+            </div>
 
             </div>
 

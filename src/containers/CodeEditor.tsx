@@ -331,6 +331,44 @@ type CodeEditorProps = {
   onRevealPreviewContext?: (blockId: string, direction: RevealDirection) => void;
   editorZoom?: number;
   onDirtyStateChange?: (filePath: string, isDirty: boolean) => void;
+  // LSP status callbacks
+  // eslint-disable-next-line no-unused-vars
+  onLspStatusChange?: (status: "off" | "loading" | "ready" | "error") => void;
+  // eslint-disable-next-line no-unused-vars
+  onLspStatusMessageChange?: (message: string) => void;
+  // eslint-disable-next-line no-unused-vars
+  onLspLanguageChange?: (language: string) => void;
+  // Footer state callbacks
+  // eslint-disable-next-line no-unused-vars
+  onCursorPositionChange?: (pos: { line: number; col: number }) => void;
+  // eslint-disable-next-line no-unused-vars
+  onSelectionInfoChange?: (info: { chars: number; lines: number }) => void;
+  // eslint-disable-next-line no-unused-vars
+  onTotalLinesChange?: (lines: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onOvertypeModeChange?: (mode: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onWordWrapChange?: (mode: "on" | "off") => void;
+  // eslint-disable-next-line no-unused-vars
+  onRenderWhitespaceChange?: (mode: "none" | "selection" | "all") => void;
+  // eslint-disable-next-line no-unused-vars
+  onTabSizeChange?: (size: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onInsertSpacesChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onFormatOnSaveChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onAutoSaveChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onShowRulerChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onShowLanguageDropdownChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onShowTabSizeDropdownChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onShowMarkdownPreviewChange?: (value: boolean) => void;
+  // eslint-disable-next-line no-unused-vars
+  onShowSvgPreviewChange?: (value: boolean) => void;
 };
 
 const SEARCH_HIGHLIGHT_DURATION =
@@ -827,7 +865,7 @@ const createInlineWidget = (
   return container;
 };
 
-const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange }: CodeEditorProps) => {
+const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited, diffs, onResolveAllDiffs, waitingForDiffResolution, onCloseDiffAlert, onResolveDiff, onRejectDiff, currentFile, onSaveFile, onCursorMove, isSidebarVisible, currentDiffData, onViewDiff, activeHunkId, onActiveDiffChange = () => {}, editorZoom, onDirtyStateChange, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange, onCursorPositionChange, onSelectionInfoChange, onTotalLinesChange, onOvertypeModeChange, onWordWrapChange, onRenderWhitespaceChange, onTabSizeChange, onInsertSpacesChange, onFormatOnSaveChange, onAutoSaveChange, onShowRulerChange, onShowLanguageDropdownChange, onShowTabSizeDropdownChange, onShowMarkdownPreviewChange, onShowSvgPreviewChange }: CodeEditorProps) => {
 
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
@@ -841,7 +879,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [isModified, setIsModified] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [currentDiffIndex, setCurrentDiffIndex] = useState(-1);
-  const [wordWrap, setWordWrap] = useState<"on" | "off">("on");
+  const [wordWrap, setWordWrap] = useState<"on" | "off">("off");
   const [renderWhitespace, setRenderWhitespace] = useState<"none" | "selection" | "all">("none");
   const [tabSize, setTabSize] = useState(2);
   const [insertSpaces, setInsertSpaces] = useState(true);
@@ -984,47 +1022,90 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [refreshLspDiagnostics]);
 
   const openLspDocument = useCallback(async (filePath: string, text: string) => {
+    onLspStatusChange?.("loading");
+    onLspStatusMessageChange?.(`Starting ${language.label} server...`);
+    onLspLanguageChange?.(language.label);
     try {
-      await postLspRequest("/api/agent/lsp/document/open", {
+      const result = await postLspRequest("/api/agent/lsp/document/open", {
         filePath,
         text,
       });
+      if (!result) {
+        onLspStatusChange?.("off");
+        onLspStatusMessageChange?.("Desktop token unavailable");
+        return;
+      }
+
+      if (result.success === false) {
+        onLspStatusChange?.("error");
+        onLspStatusMessageChange?.("Language server unavailable for this file");
+        return;
+      }
+
       lspOpenPathRef.current = filePath;
+      onLspStatusChange?.("ready");
+      onLspStatusMessageChange?.(`${language.label} language server ready`);
     } catch (error) {
+      onLspStatusChange?.("error");
+      onLspStatusMessageChange?.((error as Error).message || "Failed to start language server");
       console.warn("LSP document open failed:", (error as Error).message);
     }
-  }, []);
+  }, [language.label, onLspStatusChange, onLspStatusMessageChange, onLspLanguageChange]);
 
   const closeLspDocument = useCallback(async (filePath: string) => {
     try {
       await postLspRequest("/api/agent/lsp/document/close", {
         filePath,
       });
+      onLspStatusChange?.("off");
+      onLspStatusMessageChange?.("");
     } catch (error) {
       console.warn("LSP document close failed:", (error as Error).message);
     }
-  }, []);
+  }, [onLspStatusChange, onLspStatusMessageChange]);
 
   const changeLspDocument = useCallback(async (filePath: string, text: string) => {
     try {
-      await postLspRequest("/api/agent/lsp/document/change", {
+      const result = await postLspRequest("/api/agent/lsp/document/change", {
         filePath,
         text,
       });
+      if (!result) {
+        onLspStatusChange?.("off");
+        onLspStatusMessageChange?.("Desktop token unavailable");
+        return;
+      }
+      if (result.success === false) {
+        onLspStatusChange?.("error");
+        onLspStatusMessageChange?.("LSP sync failed");
+      }
     } catch (error) {
+      onLspStatusChange?.("error");
+      onLspStatusMessageChange?.((error as Error).message || "LSP sync failed");
       console.warn("LSP document change failed:", (error as Error).message);
     }
-  }, []);
+  }, [onLspStatusChange, onLspStatusMessageChange]);
 
   const saveLspDocument = useCallback(async (filePath: string) => {
     try {
-      await postLspRequest("/api/agent/lsp/document/save", {
+      const result = await postLspRequest("/api/agent/lsp/document/save", {
         filePath,
       });
+      if (!result) {
+        onLspStatusChange?.("off");
+        onLspStatusMessageChange?.("Desktop token unavailable");
+        return;
+      }
+      if (result.success === false) {
+        onLspStatusChange?.("error");
+        onLspStatusMessageChange?.("LSP save notification failed");
+      }
     } catch (error) {
+      onLspStatusChange?.("error");
+      onLspStatusMessageChange?.((error as Error).message || "LSP save notification failed");
       console.warn("LSP document save failed:", (error as Error).message);
     }
-  }, []);
+  }, [onLspStatusChange, onLspStatusMessageChange]);
 
   useEffect(() => {
     if (!isGitDiffTrackableFile(currentFile) || diffs.length > 0) {
@@ -1567,6 +1648,23 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, [appThemeMode]);
 
+  // Sync footer state to parent (App)
+  useEffect(() => { onCursorPositionChange?.(cursorPosition); }, [cursorPosition, onCursorPositionChange]);
+  useEffect(() => { onSelectionInfoChange?.(selectionInfo); }, [selectionInfo, onSelectionInfoChange]);
+  useEffect(() => { onTotalLinesChange?.(totalLines); }, [totalLines, onTotalLinesChange]);
+  useEffect(() => { onOvertypeModeChange?.(overtypeMode); }, [overtypeMode, onOvertypeModeChange]);
+  useEffect(() => { onWordWrapChange?.(wordWrap); }, [wordWrap, onWordWrapChange]);
+  useEffect(() => { onRenderWhitespaceChange?.(renderWhitespace); }, [renderWhitespace, onRenderWhitespaceChange]);
+  useEffect(() => { onTabSizeChange?.(tabSize); }, [tabSize, onTabSizeChange]);
+  useEffect(() => { onInsertSpacesChange?.(insertSpaces); }, [insertSpaces, onInsertSpacesChange]);
+  useEffect(() => { onFormatOnSaveChange?.(formatOnSave); }, [formatOnSave, onFormatOnSaveChange]);
+  useEffect(() => { onAutoSaveChange?.(autoSave); }, [autoSave, onAutoSaveChange]);
+  useEffect(() => { onShowRulerChange?.(showRuler); }, [showRuler, onShowRulerChange]);
+  useEffect(() => { onShowLanguageDropdownChange?.(showLanguageDropdown); }, [showLanguageDropdown, onShowLanguageDropdownChange]);
+  useEffect(() => { onShowTabSizeDropdownChange?.(showTabSizeDropdown); }, [showTabSizeDropdown, onShowTabSizeDropdownChange]);
+  useEffect(() => { onShowMarkdownPreviewChange?.(showMarkdownPreview); }, [showMarkdownPreview, onShowMarkdownPreviewChange]);
+  useEffect(() => { onShowSvgPreviewChange?.(showSvgPreview); }, [showSvgPreview, onShowSvgPreviewChange]);
+
   useEffect(() => {
     monacoRef.current?.editor.setTheme(activeMonacoTheme);
   }, [activeMonacoTheme]);
@@ -1666,6 +1764,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const filePath = currentFile?.path;
     if (!editor || !filePath || !isLspTrackablePath(filePath)) {
       clearLspMarkers();
+      onLspStatusChange?.("off");
+      onLspStatusMessageChange?.(filePath ? "No LSP for this file type" : "No file open");
       return;
     }
 
@@ -2541,60 +2641,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         {waitingForDiffResolution ? <Alert onClose={onCloseDiffAlert}>Please resolve all changes before debugging.</Alert> : null}
       </div>
 
-      <div className="editor-status-bar">
-        <div className="status-bar-left">
-          <span className="status-item">Ln {cursorPosition.line}, Col {cursorPosition.col}</span>
-          {selectionInfo.chars > 0 && <span className="status-item">({selectionInfo.chars} {selectionInfo.chars === 1 ? "char" : "chars"}, {selectionInfo.lines} {selectionInfo.lines === 1 ? "line" : "lines"} selected)</span>}
-          {columnSelection && <span className="status-item status-item-active" onClick={() => setColumnSelection(false)} title="Column Selection Mode — click to disable">COL</span>}
-        </div>
-        <div className="status-bar-right">
-          <span className="status-item">{totalLines} lines</span>
-          <span className={["status-item", overtypeMode && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setOvertypeMode(v => !v)} title={overtypeMode ? "Overtype Mode — click for Insert" : "Insert Mode — click for Overtype"}>{overtypeMode ? "OVR" : "INS"}</span>
-          <span className={["status-item", wordWrap === "off" && "status-item-dimmed"].filter(Boolean).join(" ")} onClick={() => setWordWrap(v => v === "on" ? "off" : "on")} title={wordWrap === "on" ? "Word Wrap On (Alt+Z) — click to disable" : "Word Wrap Off (Alt+Z) — click to enable"}>WW</span>
-          <span className={["status-item", renderWhitespace !== "none" && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setRenderWhitespace(v => v === "none" ? "selection" : v === "selection" ? "all" : "none")} title={`Render Whitespace: ${renderWhitespace} — click to cycle`}>{renderWhitespace === "none" ? "·" : renderWhitespace === "selection" ? "·sel" : "·all"}</span>
-          <span className={["status-item", formatOnSave && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setFormatOnSave(v => !v)} title={formatOnSave ? "Format on Save: On — click to disable" : "Format on Save: Off — click to enable"}>fS</span>
-          <span className={["status-item", autoSave && "status-item-active"].filter(Boolean).join(" ")} onClick={() => setAutoSave(v => !v)} title={autoSave ? "Auto Save: On — click to disable" : "Auto Save: Off — click to enable"}>AS</span>
-          {isMarkdownFile && (
-            <span
-              className={["status-item", showMarkdownPreview && "status-item-active"].filter(Boolean).join(" ")}
-              onClick={() =>
-                setShowMarkdownPreview((value) => {
-                  const nextValue = !value;
-                  const filePath = currentFile?.path;
-
-                  if (filePath) {
-                    markdownPreviewByPathRef.current[filePath] = nextValue;
-                  }
-
-                  return nextValue;
-                })
-              }
-              title={showMarkdownPreview ? "Markdown Preview: On — click to edit" : "Markdown Preview: Off — click to preview"}
-            >
-              MD Preview
-            </span>
-          )}
-          {isSvgFile && (
-            <span
-              className={["status-item", showSvgPreview && "status-item-active"].filter(Boolean).join(" ")}
-              role="button"
-              tabIndex={0}
-              aria-pressed={showSvgPreview}
-              onClick={toggleSvgPreview}
-              onKeyDown={handleSvgPreviewToggleKeyDown}
-              title={showSvgPreview ? "SVG Preview: On — click to edit" : "SVG Preview: Off — click to preview"}
-            >
-              SVG Preview
-            </span>
-          )}
-          <span className="status-item language-selector" onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}>{language.label}</span>
-          <span className="status-item ruler-toggle" onClick={() => setShowRuler(!showRuler)} title={showRuler ? "Hide Ruler" : "Show Ruler at Column 80"}>{showRuler ? "r80" : "80col"}</span>
-          {showLanguageDropdown && <div className="language-dropdown-menu" ref={languageDropdownRef}><div className="language-dropdown-header">Select Language Mode</div><div className="language-dropdown-list">{LANGUAGES.map((lang) => <div key={lang.value} className={["language-dropdown-item", language.value === lang.value && "active"].filter(Boolean).join(" ")} onClick={() => handleLanguageSelect(lang)}><span className="language-name">{lang.label}</span>{language.value === lang.value && <CheckMark className="language-checkmark" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />}</div>)}</div></div>}
-          {showTabSizeDropdown && <div className="language-dropdown-menu" ref={tabSizeDropdownRef}><div className="language-dropdown-header">Indentation</div><div className="language-dropdown-list"><div className="language-dropdown-item" onClick={() => { setInsertSpaces(true); setShowTabSizeDropdown(false); }}><span className="language-name">Indent Using Spaces</span>{insertSpaces && <CheckMark className="language-checkmark" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />}</div><div className="language-dropdown-item" onClick={() => { setInsertSpaces(false); setShowTabSizeDropdown(false); }}><span className="language-name">Indent Using Tabs</span>{!insertSpaces && <CheckMark className="language-checkmark" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />}</div>{[2, 4, 8].map(n => <div key={n} className={["language-dropdown-item", tabSize === n && "active"].filter(Boolean).join(" ")} onClick={() => { setTabSize(n); setShowTabSizeDropdown(false); }}><span className="language-name">Tab Size: {n}</span>{tabSize === n && <CheckMark className="language-checkmark" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />}</div>)}</div></div>}
-          <span className="status-item" onClick={() => setShowTabSizeDropdown(v => !v)} title="Click to change indentation">{insertSpaces ? "Spaces" : "Tab"}: {tabSize}</span>
-          <span className="status-item">UTF-8</span>
-        </div>
-      </div>
     </div>
   );
 };
