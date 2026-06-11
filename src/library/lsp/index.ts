@@ -6,3 +6,6 @@ export type {
 	LspSemanticTokensResult,
 	PendingRequestHandlers,
 } from "./protocol";
+
+export { coreLsp } from "./coreLsp";
+export { serverManager } from "./serverManager.js";
