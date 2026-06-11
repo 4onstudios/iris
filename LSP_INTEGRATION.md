@@ -1,444 +1,243 @@
-# LSP Integration for Code Intelligence
+# Language Server Integration Spec
 
-## Overview
+## Scope
 
-We've integrated **Language Server Protocol (LSP)** support to provide IDE-quality code intelligence directly in our agent. This closes the code intelligence gap with OpenCode and provides **accurate, language-aware code analysis**.
+This document defines the integration of existing Language Server Protocol servers into the Iris editor. It is focused on editor-to-LSP connectivity, lifecycle, security controls, and auditability.
 
-## What is LSP?
+This spec uses Microsoft's implementors registry as the source for known language servers.
 
-LSP enables:
+## Target Architecture
 
-- **Type information** - See exact TypeScript types, function signatures
-- **Go to definition** - Navigate to where symbols are defined
-- **Find references** - See all usages of a function/class/variable
-- **Symbol outline** - Get hierarchical file structure
-- **Accurate parsing** - Language-aware vs regex-based
-
-## Supported Languages
-
-### Currently Integrated:
-
-- ✅ **TypeScript** (`typescript-language-server`)
-- ✅ **JavaScript** (`typescript-language-server`)
-- ✅ **Python** (`pyright`)
-
-### Can Be Added:
-
-- Java (jdtls)
-- Go (gopls)
-- Rust (rust-analyzer)
-- C/C++ (clangd)
-
-## New Tools
-
-### 1. `getTypeInfo`
-
-Get type information at a specific position in a file.
-
-**Use Case:** Understanding variable types, function signatures, API contracts
-
-**Example:**
-
-```javascript
-{
-  filePath: "/Users/user/project/src/app.ts",
-  line: 42,
-  character: 15
-}
+```text
+Custom IDE
+|- Editor Core
+|- LSP Client
+|- Language Server Manager
+|- Component Installer
+|- Diagnostics UI
+|- Completion UI
+|- Hover / Definition UI
+`- Audit + Inventory Layer
 ```
 
-**Returns:**
+## 1. Supported Servers
 
-```javascript
+Initial allowlist:
+
+```json
 {
-  success: true,
-  typeInfo: "const myFunction: (param: string) => Promise<User>",
-  filePath: "...",
-  position: { line: 42, character: 15 }
-}
-```
-
-### 2. `findDefinition`
-
-Find where a symbol is defined (go to definition).
-
-**Use Case:** Tracing code origins, understanding dependencies
-
-**Example:**
-
-```javascript
-{
-  filePath: "/Users/user/project/src/index.ts",
-  line: 10,
-  character: 8
-}
-```
-
-**Returns:**
-
-```javascript
-{
-  success: true,
-  definitions: [{
-    filePath: "/Users/user/project/src/utils.ts",
-    line: 5,
-    character: 16,
-    endLine: 5,
-    endCharacter: 28
-  }],
-  context: "export function myFunction(param: string) {..."
-}
-```
-
-### 3. `findReferences`
-
-Find all references to a symbol in the workspace.
-
-**Use Case:** Impact analysis before refactoring, understanding how code is used
-
-**Example:**
-
-```javascript
-{
-  filePath: "/Users/user/project/src/utils.ts",
-  line: 5,
-  character: 16,
-  includeDeclaration: true
-}
-```
-
-**Returns:**
-
-```javascript
-{
-  success: true,
-  totalReferences: 15,
-  totalFiles: 5,
-  files: [
-    {
-      filePath: "/Users/user/project/src/app.ts",
-      references: [
-        {
-          line: 42,
-          character: 10,
-          context: "const result = myFunction('test');"
-        }
-      ],
-      count: 3
-    }
-  ]
-}
-```
-
-### 4. `getSymbolsLSP`
-
-Get accurate symbol outline using LSP (replaces regex-based `getSymbols`).
-
-**Use Case:** Understanding file structure with language-aware parsing
-
-**Example:**
-
-```javascript
-{
-  filePath: "/Users/user/project/src/UserService.ts";
-}
-```
-
-**Returns:**
-
-```javascript
-{
-  success: true,
-  totalSymbols: 8,
-  hierarchical: [
-    {
-      name: "UserService",
-      kind: "Class",
-      line: 5,
-      children: [
-        {
-          name: "constructor",
-          kind: "Constructor",
-          line: 7
-        },
-        {
-          name: "getUser",
-          kind: "Method",
-          line: 12
-        }
-      ]
-    }
-  ],
-  byKind: {
-    "Class": [{ name: "UserService", line: 5 }],
-    "Method": [{ name: "getUser", line: 12 }, ...]
-  }
-}
-```
-
-### 5. `getCodeCompletion` 🆕
-
-Get intelligent code completion suggestions at a specific position.
-
-**Use Case:** Discovering available APIs, auto-completing code, suggesting next tokens
-
-**Example:**
-
-```javascript
-{
-  filePath: "/Users/user/project/src/app.ts",
-  line: 42,
-  character: 15
-}
-```
-
-**Returns:**
-
-```javascript
-{
-  success: true,
-  topSuggestions: [
-    {
-      label: "map",
-      kind: "Method",
-      insertText: "map",
-      detail: "(method) Array<T>.map<U>(callbackfn: ...): U[]",
-      documentation: "Calls a defined callback function on each element..."
-    },
-    // ... up to 10 top suggestions
-  ],
-  allSuggestions: [...], // up to 50 completions
-  byKind: {
-    "Method": [...],
-    "Function": [...],
-    "Variable": [...]
+  "python": {
+    "server": "pyright",
+    "command": "pyright-langserver",
+    "args": ["--stdio"],
+    "languageId": "python"
   },
-  summary: {
-    totalSuggestions: 47,
-    kinds: ["Method", "Function", "Property"]
+  "typescript": {
+    "server": "typescript-language-server",
+    "command": "typescript-language-server",
+    "args": ["--stdio"],
+    "languageId": "typescript"
+  },
+  "javascript": {
+    "server": "typescript-language-server",
+    "command": "typescript-language-server",
+    "args": ["--stdio"],
+    "languageId": "javascript"
+  },
+  "go": {
+    "server": "gopls",
+    "command": "gopls",
+    "args": [],
+    "languageId": "go"
+  },
+  "rust": {
+    "server": "rust-analyzer",
+    "command": "rust-analyzer",
+    "args": [],
+    "languageId": "rust"
+  },
+  "gdscript": {
+    "server": "godot",
+    "command": "godot",
+    "args": ["--headless", "--lsp"],
+    "languageId": "gdscript"
+  },
+  "cpp": {
+    "server": "clangd",
+    "command": "clangd",
+    "args": ["--background-index"],
+    "languageId": "cpp"
   }
 }
 ```
 
-## Architecture
+Notes:
 
-### LSP Manager (`src/library/lspManager.js`)
+- Only allowlisted servers are installable or runnable.
+- Server versions are pinned.
+- Any server outside allowlist is blocked by policy.
 
-The LSP manager:
+## 2. Server Lifecycle
 
-- Spawns language servers on demand
-- Manages multiple language server instances
-- Handles JSON-RPC 2.0 communication
-- Provides unified API for all LSP operations
-
-**Key Components:**
-
-1. **LSPClient** - JSON-RPC communication with language server
-
-   - Parses LSP protocol messages
-   - Handles requests/responses/notifications
-   - Manages pending requests
-
-2. **LSPManager** - Orchestrates multiple language servers
-   - Spawns servers based on file extension
-   - Routes requests to appropriate server
-   - Manages server lifecycle
-
-### How It Works
-
-```
-Agent Tool Call
-    ↓
-LSP Manager (determines language)
-    ↓
-Spawn/Reuse Language Server
-    ↓
-Send JSON-RPC Request (initialize, hover, definition, references)
-    ↓
-Parse Response
-    ↓
-Return Results
+```text
+Open file
+-> Detect language
+-> Check if server is installed
+-> Install if missing
+-> Verify checksum/signature
+-> Start server process
+-> Send initialize
+-> Sync document
+-> Render diagnostics/completions
+-> Stop server when project closes
 ```
 
-## Installation
+Lifecycle requirements:
 
-The required language servers are installed automatically via npm:
+- One server process per language per workspace.
+- Reuse running process for subsequent files of the same language.
+- Shutdown via shutdown and exit messages before hard kill fallback.
 
-```bash
-npm install
-# This installs:
-# - typescript-language-server (for JS/TS)
-# - pyright (for Python)
+## 3. Required LSP Client Methods
+
+The client must support at least the following requests and notifications:
+
+```text
+initialize
+initialized
+shutdown
+exit
+textDocument/didOpen
+textDocument/didChange
+textDocument/didSave
+textDocument/didClose
+textDocument/completion
+textDocument/hover
+textDocument/definition
+textDocument/references
+textDocument/rename
+textDocument/formatting
+textDocument/publishDiagnostics
+workspace/didChangeConfiguration
+workspace/didChangeWatchedFiles
 ```
 
-Language servers are spawned using `npx` which ensures they're available without global installation.
+## 4. Component Storage
 
-## Usage in Agent
+Default machine-level storage locations:
 
-### Workflow Example:
+```text
+Windows:
+%ProgramData%\YourIDE\language-servers\
 
-```javascript
-// 1. Find a file
-searchFiles({ pattern: "**/UserService.ts" });
+macOS:
+/Library/Application Support/YourIDE/language-servers/
 
-// 2. Read it for context
-readFile({ filePath: "/path/to/UserService.ts" });
-
-// 3. Get accurate symbol structure via LSP
-getSymbolsLSP({ filePath: "/path/to/UserService.ts" });
-// Returns: Class UserService with methods getUser, createUser, etc.
-
-// 4. Get type info for specific symbol
-getTypeInfo({
-  filePath: "/path/to/UserService.ts",
-  line: 12,
-  character: 10,
-});
-// Returns: "getUser(id: string): Promise<User>"
-
-// 5. Find where getUser is defined
-findDefinition({
-  filePath: "/path/to/app.ts",
-  line: 42,
-  character: 20,
-});
-// Returns: Definition in UserService.ts:12
-
-// 6. Before refactoring, check all usages
-findReferences({
-  filePath: "/path/to/UserService.ts",
-  line: 12,
-  character: 10,
-});
-// Returns: All 15 places where getUser is called
-
-// 7. Get intelligent code completion
-getCodeCompletion({
-  filePath: "/path/to/app.ts",
-  line: 45,
-  character: 8,
-});
-// Returns: { topSuggestions: [{ label: "map", kind: "Method" }, ...] }
+Linux:
+/var/lib/youride/language-servers/
 ```
 
-## Benefits Over OpenCode
+Each installed server must have a manifest:
 
-While OpenCode has LSP support, our implementation provides:
-
-1. ✅ **Seamless Integration** with existing tools
-2. ✅ **Knowledge Graph + LSP** combo (unique advantage)
-3. ✅ **Type-aware refactoring** via findReferences
-4. ✅ **Accurate symbol detection** via getSymbolsLSP
-5. ✅ **Easy extensibility** to add more languages
-
-## Performance
-
-- Language servers start on-demand (lazy loading)
-- Reused across multiple requests (singleton pattern)
-- Shutdown gracefully when agent terminates
-- Typical response time: 50-200ms per LSP query
-
-## Limitations
-
-1. **Requires language servers** - Must have `typescript-language-server` or `pyright` available
-2. **File must exist** - LSP needs actual files on disk (not in-memory)
-3. **Position-based** - Requires line/character positions (1-based indexing)
-4. **Startup time** - First LSP call spawns server (~1-2 seconds)
-
-## Future Enhancements
-
-### Additional Languages:
-
-- Java: `jdtls` (Eclipse JDT Language Server)
-- Go: `gopls`
-- Rust: `rust-analyzer`
-- C/C++: `clangd`
-
-### Advanced Features:
-
-- ✅ **Code completion** - Intelligent autocomplete (IMPLEMENTED)
-- **Diagnostics** - Real-time error detection
-- **Code actions** - Quick fixes, refactorings
-- **Semantic tokens** - Syntax highlighting info
-- **Workspace symbols** - Search across entire workspace
-
-### Performance Optimizations:
-
-- **Persistent servers** - Keep servers running between requests
-- **Caching** - Cache type info for frequently accessed symbols
-- **Batch requests** - Send multiple LSP requests at once
-
-## Comparison: Regex vs LSP
-
-### Old Way (Regex-based `getSymbols`):
-
-```javascript
-// Regex pattern matching - brittle, language-agnostic
-const functionPattern = /function\s+(\w+)/g;
-// ❌ Misses arrow functions
-// ❌ Doesn't understand scope
-// ❌ No type information
+```json
+{
+  "id": "pyright",
+  "language": "python",
+  "version": "1.1.405",
+  "command": "pyright-langserver",
+  "sha256": "abc123",
+  "source": "approved-registry",
+  "installed_at": "2026-06-11T12:00:00Z",
+  "signature_verified": true
+}
 ```
 
-### New Way (LSP-based `getSymbolsLSP`):
+## 5. SOC 2-Friendly Controls
 
-```javascript
-// Language server - accurate, context-aware
-getSymbolsLSP({ filePath: "app.ts" });
-// ✅ Knows all function types (regular, arrow, async)
-// ✅ Understands class hierarchies
-// ✅ Provides exact locations
-// ✅ Includes type information
+For each language server:
+
+- Use allowlisted servers only.
+- Pin versions.
+- Verify checksum and signature before execution.
+- Run as non-admin child process.
+- Log install, update, and remove events.
+- Maintain component inventory.
+- Remove server artifacts on full uninstall.
+- Never auto-run unknown workspace binaries.
+
+## 6. Audit Events
+
+Required audit event names:
+
+```text
+language_server_install_requested
+language_server_installed
+language_server_install_failed
+language_server_signature_verified
+language_server_signature_failed
+language_server_started
+language_server_stopped
+language_server_updated
+language_server_removed
 ```
 
-## Code Intelligence Level: 95% OpenCode Parity
+Minimum event fields:
 
-With LSP integration, we now match OpenCode's code intelligence:
+- event_name
+- occurred_at
+- actor_type
+- language
+- server_id
+- server_version
+- sha256
+- workspace_id
+- outcome
 
-| Feature          | OpenCode | Iris (Before) | Iris (Now)  |
-| ---------------- | -------- | ------------- | ----------- |
-| Type Info        | ✅ LSP   | ❌ Regex      | ✅ LSP      |
-| Go to Definition | ✅ LSP   | ❌ Manual     | ✅ LSP      |
-| Find References  | ✅ LSP   | ❌ Grep       | ✅ LSP      |
-| Symbol Outline   | ✅ LSP   | 🟡 Regex      | ✅ LSP      |
-| Code Completion  | ✅ LSP   | ❌ None       | 🚧 Ready    |
-| Feature          | Iris     | OpenCode      | Status      |
-| ---------        | ------   | ----------    | --------    |
-| Type Information | ✅ LSP   | ✅ LSP        | ✅ Complete |
-| Go to Definition | ✅ LSP   | ✅ LSP        | ✅ Complete |
-| Find References  | ✅ LSP   | ✅ LSP        | ✅ Complete |
-| Symbol Outline   | ✅ LSP   | ✅ LSP        | ✅ Complete |
-| Code Completion  | ✅ LSP   | ✅ LSP        | ✅ Complete |
-| Diagnostics      | ✅ LSP   | ❌ None       | 🚧 Ready    |
+## 7. Database Tables
 
-## Contributing
+```sql
+create table language_servers (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  language text not null,
+  version text not null,
+  source_url text not null,
+  sha256 text not null,
+  signature_required boolean not null default true,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now()
+);
 
-To add support for a new language:
-
-1. Install the language server npm package
-2. Update `spawnServer()` in `lspManager.js`
-3. Add file extensions to `getLanguageId()`
-4. Test with the new language
-
-Example for Java:
-
-```javascript
-case 'java':
-  serverProcess = spawn('npx', ['jdtls', '--stdio'], {
-    cwd: this.rootPath || process.cwd(),
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  break;
+create table device_language_servers (
+  id uuid primary key default gen_random_uuid(),
+  device_id uuid not null,
+  language_server_name text not null,
+  version text not null,
+  sha256 text not null,
+  installed_at timestamptz not null default now(),
+  last_started_at timestamptz,
+  status text not null
+);
 ```
 
-## Summary
+Recommended indexes:
 
-LSP integration brings **IDE-quality code intelligence** to our agent system. Combined with our unique Knowledge Graph, we now have:
+```sql
+create index idx_language_servers_language_enabled
+  on language_servers(language, enabled);
 
-- 🧠 **Semantic understanding** (Knowledge Graph)
-- 🔍 **Precise navigation** (LSP)
-- 📊 **Type awareness** (LSP)
-- 🎯 **Impact analysis** (LSP + findReferences)
-- 🚀 **Production-ready** code intelligence
+create index idx_device_language_servers_device_status
+  on device_language_servers(device_id, status);
+```
 
-This closes the gap with OpenCode and positions us to **exceed** their capabilities when combined with our existing strengths (web UI, vector memory, knowledge graph).
+## 8. Non-Goals
+
+This spec explicitly excludes:
+
+- Copilot.
+- AI chat.
+- Extension marketplace.
+- Prompt context engine.
+- Model providers.
+
+This specification only covers connecting the editor to existing LSP language servers.

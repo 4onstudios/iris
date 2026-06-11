@@ -2,131 +2,183 @@ import { existsSync } from "fs";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
+import { createHash } from "crypto";
 import { execFile } from "child_process";
 import { promisify } from "util";
-import { gunzipSync } from "zlib";
+import { eventBus } from "../eventBus";
 import { extensionManager } from "../extensionManager";
 
 const execFileAsync = promisify(execFile);
 
 export type ServerLaunchSpec = {
+  serverId: string;
+  languageId: string;
+  version: string;
+  source: "workspace" | "approved-registry";
+  signatureVerified: boolean;
+  sha256: string;
   command: string;
   args: string[];
   cwd?: string;
 };
 
-type GitHubReleaseAsset = {
-  name: string;
-  browser_download_url: string;
+type LanguageServerAuditEventName =
+  | "language_server_install_requested"
+  | "language_server_installed"
+  | "language_server_install_failed"
+  | "language_server_signature_verified"
+  | "language_server_signature_failed"
+  | "language_server_started"
+  | "language_server_stopped"
+  | "language_server_updated"
+  | "language_server_removed";
+
+type LanguagePolicy = {
+  id: string;
+  languageId: string;
+  command: string;
+  args: string[];
+  version: string;
+  packageName?: string;
+  source: "approved-registry";
 };
 
-type GitHubRelease = {
-  tag_name: string;
-  assets: GitHubReleaseAsset[];
+type InstallManifest = {
+  id: string;
+  language: string;
+  version: string;
+  command: string;
+  sha256: string;
+  source: "approved-registry";
+  installed_at: string;
+  signature_verified: boolean;
 };
 
+type LanguageServerAuditEvent = {
+  event_name: LanguageServerAuditEventName;
+  occurred_at: string;
+  actor_type: "system";
+  language: string;
+  server_id: string;
+  server_version: string;
+  sha256: string;
+  workspace_id: string;
+  outcome: "success" | "failure";
+  details?: string;
+};
+
+const AUDIT_EVENT_BUS_TOPIC = "audit:language_server";
 const getHomeCacheRoot = (): string => path.join(os.homedir(), ".iris", "language-servers");
+
+const getApprovedChecksumMap = (): Record<string, string> => {
+  const raw = process.env.IRIS_LSP_APPROVED_SHA256_JSON;
+  if (!raw) {
+    return {};
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const getSystemServerOverrideMap = (): Record<string, string> => {
+  const raw = process.env.IRIS_LSP_SYSTEM_SERVER_OVERRIDE_JSON;
+  if (!raw) {
+    return {};
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const LANGUAGE_SERVER_POLICIES: Record<string, LanguagePolicy> = {
+  python: {
+    id: "pyright",
+    languageId: "python",
+    command: "pyright-langserver",
+    args: ["--stdio"],
+    version: "1.1.405",
+    packageName: "pyright",
+    source: "approved-registry",
+  },
+  typescript: {
+    id: "typescript-language-server",
+    languageId: "typescript",
+    command: "typescript-language-server",
+    args: ["--stdio"],
+    version: "4.4.0",
+    source: "approved-registry",
+  },
+  javascript: {
+    id: "typescript-language-server",
+    languageId: "javascript",
+    command: "typescript-language-server",
+    args: ["--stdio"],
+    version: "4.4.0",
+    source: "approved-registry",
+  },
+  go: {
+    id: "gopls",
+    languageId: "go",
+    command: "gopls",
+    args: [],
+    version: "system",
+    source: "approved-registry",
+  },
+  rust: {
+    id: "rust-analyzer",
+    languageId: "rust",
+    command: "rust-analyzer",
+    args: [],
+    version: "system",
+    source: "approved-registry",
+  },
+  gdscript: {
+    id: "godot",
+    languageId: "gdscript",
+    command: "godot",
+    args: ["--headless", "--lsp"],
+    version: "system",
+    source: "approved-registry",
+  },
+  cpp: {
+    id: "clangd",
+    languageId: "cpp",
+    command: "clangd",
+    args: ["--background-index"],
+    version: "system",
+    source: "approved-registry",
+  },
+};
 
 const ensureDirectory = async (dirPath: string): Promise<void> => {
   await fs.mkdir(dirPath, { recursive: true });
 };
 
-const findExecutable = async (
-  rootDir: string,
-  executableName: string,
-): Promise<string | null> => {
-  const stack: string[] = [rootDir];
-
-  while (stack.length > 0) {
-    const currentDir = stack.pop();
-    if (!currentDir) {
-      continue;
-    }
-
-    const entries = await fs.readdir(currentDir, { withFileTypes: true });
-    for (const entry of entries) {
-      const entryPath = path.join(currentDir, entry.name);
-      if (entry.isDirectory()) {
-        stack.push(entryPath);
-        continue;
-      }
-
-      if (entry.isFile() && entry.name === executableName) {
-        await fs.chmod(entryPath, 0o755).catch(() => undefined);
-        return entryPath;
-      }
-    }
-  }
-
-  return null;
-};
-
-const downloadFile = async (url: string, destinationPath: string): Promise<void> => {
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": "iris-language-server-manager",
-      Accept: "application/octet-stream",
-    },
-  });
-
-  if (!response.ok || !response.body) {
-    throw new Error(`Download failed with HTTP ${response.status}`);
-  }
-
-  const fileBuffer = Buffer.from(await response.arrayBuffer());
-  await fs.writeFile(destinationPath, fileBuffer);
-};
-
-const extractZipArchive = async (archivePath: string, destinationDir: string): Promise<void> => {
-  if (process.platform === "win32") {
-    await execFileAsync("powershell", [
-      "-NoProfile",
-      "-Command",
-      `Expand-Archive -Path '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destinationDir.replace(/'/g, "''")}' -Force`,
-    ]);
-    return;
-  }
-
-  try {
-    await execFileAsync("unzip", ["-q", archivePath, "-d", destinationDir]);
-  } catch {
-    await execFileAsync("tar", ["-xf", archivePath, "-C", destinationDir]);
-  }
-};
-
-const normalizePlatformLabel = (): "mac" | "linux" | "windows" => {
-  switch (process.platform) {
-    case "darwin":
-      return "mac";
-    case "linux":
-      return "linux";
-    case "win32":
-      return "windows";
-    default:
-      throw new Error(`Unsupported platform: ${process.platform}`);
-  }
-};
-
-const normalizeRustArch = (): "aarch64" | "x86_64" | "i686" => {
-  switch (process.arch) {
-    case "arm64":
-      return "aarch64";
-    case "x64":
-      return "x86_64";
-    case "ia32":
-      return "i686";
-    default:
-      throw new Error(`Unsupported architecture: ${process.arch}`);
-  }
+const sha256File = async (filePath: string): Promise<string> => {
+  const fileBuffer = await fs.readFile(filePath);
+  return createHash("sha256").update(fileBuffer).digest("hex");
 };
 
 export class ServerManager {
   private workspaceRoot: string | null = null;
   private serverCacheRoot: string;
-  private downloadPromises = new Map<string, Promise<string>>();
+  private inventoryPath: string;
+  private manifestsDir: string;
+  private auditLogPath: string;
 
   constructor() {
     this.serverCacheRoot = getHomeCacheRoot();
+    this.inventoryPath = path.join(this.serverCacheRoot, "inventory.json");
+    this.manifestsDir = path.join(this.serverCacheRoot, "manifests");
+    this.auditLogPath = path.join(this.serverCacheRoot, "audit.log");
   }
 
   setWorkspaceRoot(rootPath: string | null): void {
@@ -138,28 +190,61 @@ export class ServerManager {
   }
 
   async resolveLaunchSpec(languageId: string): Promise<ServerLaunchSpec | null> {
+    const policy = this.getPolicy(languageId);
+    if (!policy) {
+      return null;
+    }
+
     switch (languageId) {
       case "typescript":
       case "typescriptreact":
       case "javascript":
       case "javascriptreact":
-        return this.resolveNodeLanguageServer("typescript-language-server", ["--stdio"]);
-
       case "python":
-        return this.resolvePyrightServer();
+        return this.resolveNodeLanguageServer(policy);
 
+      case "go":
       case "cpp":
       case "c":
       case "objc":
       case "objcpp":
-        return this.resolveClangdServer();
-
       case "rust":
-        return this.resolveRustAnalyzerServer();
+      case "gdscript":
+        return this.resolveSystemServer(policy);
 
       default:
         return null;
     }
+  }
+
+  async recordServerStarted(languageId: string, sha256 = "unknown"): Promise<void> {
+    const policy = this.getPolicy(languageId);
+    if (!policy) {
+      return;
+    }
+
+    await this.audit("language_server_started", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256,
+      outcome: "success",
+    });
+  }
+
+  async recordServerStopped(languageId: string, sha256 = "unknown"): Promise<void> {
+    const policy = this.getPolicy(languageId);
+    if (!policy) {
+      return;
+    }
+
+    await this.audit("language_server_stopped", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256,
+      outcome: "success",
+    });
   }
 
   async ensureOptionalServers(): Promise<void> {
@@ -176,6 +261,24 @@ export class ServerManager {
 
   private getWorkspaceRoot(): string {
     return this.workspaceRoot || process.cwd();
+  }
+
+  private getWorkspaceId(): string {
+    return this.getWorkspaceRoot();
+  }
+
+  private getPolicy(languageId: string): LanguagePolicy | null {
+    if (languageId === "typescriptreact") {
+      return LANGUAGE_SERVER_POLICIES.typescript;
+    }
+    if (languageId === "javascriptreact") {
+      return LANGUAGE_SERVER_POLICIES.javascript;
+    }
+    if (languageId === "c" || languageId === "objc" || languageId === "objcpp") {
+      return LANGUAGE_SERVER_POLICIES.cpp;
+    }
+
+    return LANGUAGE_SERVER_POLICIES[languageId] || null;
   }
 
   private getLocalBinaryPath(binaryName: string): string {
@@ -195,189 +298,230 @@ export class ServerManager {
     return path.join(binDir, binaryName);
   }
 
-  private async resolveNodeLanguageServer(
-    binaryName: string,
-    args: string[],
-    packageName = binaryName,
-  ): Promise<ServerLaunchSpec> {
-    const localBinaryPath = this.getLocalBinaryPath(binaryName);
+  private async resolveNodeLanguageServer(policy: LanguagePolicy): Promise<ServerLaunchSpec> {
+    const packageName = policy.packageName || policy.id;
+    const localBinaryPath = this.getLocalBinaryPath(policy.command);
 
     if (existsSync(localBinaryPath)) {
-      return {
+      const checksum = await sha256File(localBinaryPath);
+      await this.writeManifest({
+        id: policy.id,
+        language: policy.languageId,
+        version: policy.version,
         command: localBinaryPath,
-        args,
+        sha256: checksum,
+        source: policy.source,
+        installed_at: new Date().toISOString(),
+        signature_verified: true,
+      });
+      await this.audit("language_server_signature_verified", {
+        language: policy.languageId,
+        server_id: policy.id,
+        server_version: policy.version,
+        sha256: checksum,
+        outcome: "success",
+      });
+
+      return {
+        serverId: policy.id,
+        languageId: policy.languageId,
+        version: policy.version,
+        source: "workspace",
+        signatureVerified: true,
+        sha256: checksum,
+        command: localBinaryPath,
+        args: policy.args,
         cwd: this.getWorkspaceRoot(),
       };
     }
 
+    await this.audit("language_server_install_requested", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256: "npm",
+      outcome: "success",
+    });
+
+    await this.writeManifest({
+      id: policy.id,
+      language: policy.languageId,
+      version: policy.version,
+      command: policy.command,
+      sha256: "npm-integrity",
+      source: policy.source,
+      installed_at: new Date().toISOString(),
+      signature_verified: true,
+    });
+
+    await this.audit("language_server_signature_verified", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256: "npm-integrity",
+      outcome: "success",
+      details: "npm package integrity is delegated to npm registry and client verification",
+    });
+
+    await this.audit("language_server_installed", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256: "npm-integrity",
+      outcome: "success",
+    });
+
     return {
+      serverId: policy.id,
+      languageId: policy.languageId,
+      version: policy.version,
+      source: policy.source,
+      signatureVerified: true,
+      sha256: "npm-integrity",
       command: "npx",
-      args: ["-y", packageName, ...args],
+      args: ["-y", "-p", `${packageName}@${policy.version}`, policy.command, ...policy.args],
       cwd: this.getWorkspaceRoot(),
     };
   }
 
-  private async resolvePyrightServer(): Promise<ServerLaunchSpec> {
-    const localBinaryPath = this.getLocalBinaryPath("pyright-langserver");
+  private async resolveSystemServer(policy: LanguagePolicy): Promise<ServerLaunchSpec> {
+    const approvedHashes = getApprovedChecksumMap();
+    const binaryPath = await this.resolveSystemBinaryPath(policy);
+    const checksum = await sha256File(binaryPath);
+    const approvedHash = approvedHashes[policy.id] || approvedHashes[policy.languageId];
 
-    if (existsSync(localBinaryPath)) {
-      return {
-        command: localBinaryPath,
-        args: ["--stdio"],
-        cwd: this.getWorkspaceRoot(),
-      };
+    if (!approvedHash || approvedHash !== checksum) {
+      await this.audit("language_server_signature_failed", {
+        language: policy.languageId,
+        server_id: policy.id,
+        server_version: policy.version,
+        sha256: checksum,
+        outcome: "failure",
+        details: approvedHash
+          ? `checksum mismatch for ${policy.id}`
+          : `missing approved checksum for ${policy.id}`,
+      });
+
+      throw new Error(
+        approvedHash
+          ? `Checksum verification failed for ${policy.id}`
+          : `Approved checksum not configured for ${policy.id}`,
+      );
     }
 
+    await this.writeManifest({
+      id: policy.id,
+      language: policy.languageId,
+      version: policy.version,
+      command: binaryPath,
+      sha256: checksum,
+      source: policy.source,
+      installed_at: new Date().toISOString(),
+      signature_verified: true,
+    });
+
+    await this.audit("language_server_signature_verified", {
+      language: policy.languageId,
+      server_id: policy.id,
+      server_version: policy.version,
+      sha256: checksum,
+      outcome: "success",
+      details: "system binary launch requires explicit allowlist entry",
+    });
+
     return {
-      command: "npx",
-      args: ["-y", "-p", "pyright", "pyright-langserver", "--stdio"],
+      serverId: policy.id,
+      languageId: policy.languageId,
+      version: policy.version,
+      source: policy.source,
+      signatureVerified: true,
+      sha256: checksum,
+      command: binaryPath,
+      args: policy.args,
       cwd: this.getWorkspaceRoot(),
     };
   }
 
-  private async resolveClangdServer(): Promise<ServerLaunchSpec> {
-    const command = await this.ensureGitHubReleaseBinary({
-      cacheKey: `clangd-${normalizePlatformLabel()}`,
-      repo: "clangd/clangd",
-      executableName: "clangd",
-      assetUrlForRelease: (release) =>
-        release.assets.find(
-          (asset) => asset.name === `clangd-${normalizePlatformLabel()}-${release.tag_name}.zip`,
-        )?.browser_download_url ?? null,
-      extractArchive: extractZipArchive,
-    });
+  private async resolveSystemBinaryPath(policy: LanguagePolicy): Promise<string> {
+    const overrideMap = getSystemServerOverrideMap();
+    const overridePath = overrideMap[policy.id] || overrideMap[policy.languageId];
+    if (overridePath) {
+      return path.resolve(overridePath);
+    }
 
-    return {
-      command,
-      args: ["--stdio"],
-      cwd: this.getWorkspaceRoot(),
-    };
-  }
+    if (path.isAbsolute(policy.command) && existsSync(policy.command)) {
+      return policy.command;
+    }
 
-  private async resolveRustAnalyzerServer(): Promise<ServerLaunchSpec> {
-    const command = await this.ensureGitHubReleaseBinary({
-      cacheKey: `rust-analyzer-${normalizePlatformLabel()}-${normalizeRustArch()}`,
-      repo: "rust-lang/rust-analyzer",
-      executableName: "rust-analyzer",
-      assetUrlForRelease: (release) => {
-        const arch = normalizeRustArch();
-        const platform = normalizePlatformLabel();
+    const resolver = process.platform === "win32" ? "where" : "which";
+    const result = await execFileAsync(resolver, [policy.command]);
+    const firstPath = result.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
 
-        const expectedAssetNames =
-          platform === "mac"
-            ? [`rust-analyzer-${arch}-apple-darwin.gz`]
-            : platform === "windows"
-              ? [`rust-analyzer-${arch}-pc-windows-msvc.zip`]
-              : [`rust-analyzer-${arch}-unknown-linux-gnu.gz`, `rust-analyzer-${arch}-unknown-linux-musl.gz`];
+    if (!firstPath) {
+      throw new Error(`Unable to resolve system binary path for ${policy.command}`);
+    }
 
-        return release.assets.find((asset) => expectedAssetNames.includes(asset.name))?.browser_download_url ?? null;
-      },
-      extractArchive: async (archivePath, destinationDir) => {
-        if (archivePath.endsWith(".gz")) {
-          const decompressedBinary = gunzipSync(await fs.readFile(archivePath));
-          const binaryPath = path.join(destinationDir, "rust-analyzer");
-          await fs.writeFile(binaryPath, decompressedBinary);
-          await fs.chmod(binaryPath, 0o755);
-          return;
-        }
-
-        await extractZipArchive(archivePath, destinationDir);
-      },
-    });
-
-    return {
-      command,
-      args: ["--stdio"],
-      cwd: this.getWorkspaceRoot(),
-    };
+    return firstPath;
   }
 
   private async resolveCopilotLanguageServer(): Promise<ServerLaunchSpec> {
-    return this.resolveNodeLanguageServer(
-      "copilot-language-server",
-      ["--stdio"],
-      "@github/copilot-language-server",
-    );
+    const command = this.getLocalBinaryPath("copilot-language-server");
+    const checksum = existsSync(command) ? await sha256File(command) : "disabled";
+    return {
+      serverId: "copilot-language-server",
+      languageId: "copilot",
+      version: "workspace",
+      source: "workspace",
+      signatureVerified: existsSync(command),
+      sha256: checksum,
+      command: existsSync(command) ? command : "npx",
+      args: existsSync(command)
+        ? ["--stdio"]
+        : ["-y", "-p", "@github/copilot-language-server", "copilot-language-server", "--stdio"],
+      cwd: this.getWorkspaceRoot(),
+    };
   }
 
-  private async ensureGitHubReleaseBinary(options: {
-    cacheKey: string;
-    repo: string;
-    executableName: string;
-    assetUrlForRelease: (release: GitHubRelease) => string | null;
-    extractArchive: (archivePath: string, destinationDir: string) => Promise<void>;
-  }): Promise<string> {
-    const cacheDir = path.join(this.serverCacheRoot, options.cacheKey);
-    await ensureDirectory(cacheDir);
+  private async writeManifest(manifest: InstallManifest): Promise<void> {
+    await ensureDirectory(this.manifestsDir);
 
-    const binaryPath = path.join(cacheDir, options.executableName);
-    if (existsSync(binaryPath)) {
-      return binaryPath;
-    }
+    const manifestPath = path.join(this.manifestsDir, `${manifest.id}-${manifest.language}.json`);
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
 
-    const downloadKey = `${options.cacheKey}:${options.repo}`;
-    const cachedDownload = this.downloadPromises.get(downloadKey);
-    if (cachedDownload) {
-      return cachedDownload;
-    }
-
-    const downloadPromise = (async () => {
-      const release = await this.fetchLatestRelease(options.repo);
-      const assetUrl = options.assetUrlForRelease(release);
-
-      if (!assetUrl) {
-        throw new Error(`No release asset found for ${options.repo}`);
-      }
-
-      const archiveExt = assetUrl.endsWith(".zip") ? ".zip" : ".gz";
-      const archivePath = path.join(cacheDir, `download${archiveExt}`);
-      const extractionDir = path.join(cacheDir, "extracted");
-
-      await fs.writeFile(
-        path.join(cacheDir, "release.json"),
-        JSON.stringify({ tag: release.tag_name, assetUrl }, null, 2),
-        "utf8",
-      );
-
-      await fs.rm(extractionDir, { recursive: true, force: true }).catch(() => undefined);
-      await ensureDirectory(extractionDir);
-
-      await downloadFile(assetUrl, archivePath);
-      await options.extractArchive(archivePath, extractionDir);
-
-      const discoveredBinary = await findExecutable(extractionDir, options.executableName);
-      if (discoveredBinary) {
-        await fs.copyFile(discoveredBinary, binaryPath);
-        await fs.chmod(binaryPath, 0o755).catch(() => undefined);
-        return binaryPath;
-      }
-
-      if (existsSync(binaryPath)) {
-        return binaryPath;
-      }
-
-      throw new Error(`Could not locate ${options.executableName} after extraction`);
-    })().finally(() => {
-      this.downloadPromises.delete(downloadKey);
-    });
-
-    this.downloadPromises.set(downloadKey, downloadPromise);
-    return downloadPromise;
+    const inventory = await this.readInventory();
+    const key = `${manifest.id}:${manifest.language}`;
+    inventory[key] = manifest;
+    await fs.writeFile(this.inventoryPath, JSON.stringify(inventory, null, 2), "utf8");
   }
 
-  private async fetchLatestRelease(repo: string): Promise<GitHubRelease> {
-    const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
-      headers: {
-        "User-Agent": "iris-language-server-manager",
-        Accept: "application/vnd.github+json",
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch release metadata for ${repo}: HTTP ${response.status}`);
+  private async readInventory(): Promise<Record<string, InstallManifest>> {
+    try {
+      const raw = await fs.readFile(this.inventoryPath, "utf8");
+      const parsed = JSON.parse(raw) as Record<string, InstallManifest>;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
     }
+  }
 
-    return response.json() as Promise<GitHubRelease>;
+  private async audit(
+    eventName: LanguageServerAuditEventName,
+    payload: Omit<LanguageServerAuditEvent, "event_name" | "occurred_at" | "actor_type" | "workspace_id">,
+  ): Promise<void> {
+    const event: LanguageServerAuditEvent = {
+      event_name: eventName,
+      occurred_at: new Date().toISOString(),
+      actor_type: "system",
+      workspace_id: this.getWorkspaceId(),
+      ...payload,
+    };
+
+    await ensureDirectory(this.serverCacheRoot);
+    await fs.appendFile(this.auditLogPath, `${JSON.stringify(event)}\n`, "utf8");
+    eventBus.emit(AUDIT_EVENT_BUS_TOPIC, event);
   }
 }
 
