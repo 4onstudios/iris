@@ -242,7 +242,6 @@
   overflow: hidden;
   position: relative;
   background-color: var(--color-bg-primary);
-  padding-bottom: 30px;
 }
 
 #rateLimitedCodeMirrorContainer {
@@ -254,116 +253,6 @@
   pointer-events: none;
   filter: blur(2px);
 }
-
-/* ── VS Code-style status bar ── */
-.editor-status-bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  justify-content: space-between;
-  align-items: stretch;
-  height: 22px;
-  background-color: var(--color-bg-tertiary);
-  border-top: 1px solid var(--color-border);
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  font-family: var(--app-ui-font-family);
-  z-index: 10;
-  overflow: hidden;
-}
-
-.status-bar-left,
-.status-bar-right {
-  display: flex;
-  align-items: stretch;
-}
-
-.status-item {
-  display: flex;
-  align-items: center;
-  padding: 0 8px;
-  cursor: default;
-  white-space: nowrap;
-  line-height: 22px;
-}
-
-.status-item + .status-item {
-  border-left: 1px solid var(--color-border);
-}
-
-.language-selector,
-.ruler-toggle {
-  cursor: pointer;
-  transition: background 0.1s, color 0.1s;
-}
-
-.language-selector:hover,
-.ruler-toggle:hover {
-  background-color: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-primary);
-}
-
-.language-dropdown-menu {
-  position: absolute;
-  bottom: 22px;
-  right: 0;
-  background-color: var(--color-bg-secondary);
-  border: 1px solid var(--color-border);
-  border-radius: 4px;
-  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.35);
-  z-index: 1000;
-  min-width: 220px;
-  max-height: 320px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.language-dropdown-header {
-  padding: 6px 12px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-tertiary);
-}
-
-.language-dropdown-list {
-  overflow-y: auto;
-  max-height: 280px;
-}
-
-.language-dropdown-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 5px 12px;
-  cursor: pointer;
-  font-size: 12px;
-  transition: background-color 0.1s;
-  color: var(--color-text-primary);
-}
-
-.language-dropdown-item:hover {
-  background-color: var(--color-bg-hover);
-}
-
-.language-dropdown-item.active {
-  color: var(--color-primary);
-}
-
-.language-name {
-  font-size: 12px;
-}
-
-.language-checkmark {
-  color: var(--color-primary);
-}
-
-/* File Viewer (Images, Videos, PDFs) */
 .file-viewer {
   height: 100%;
   width: 100%;
