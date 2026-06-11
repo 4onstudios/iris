@@ -9,7 +9,7 @@ import { EventEmitter } from "events";
 import fs from "fs/promises";
 import path from "path";
 import { pathToFileURL } from "url";
-import { serverManager } from "./serverManager";
+import { serverManager } from "./serverManager.js";
 import type {
   JsonRpcId,
   LspMessage,
@@ -496,6 +496,8 @@ class CoreLsp extends EventEmitter {
       ".c": "c",
       ".go": "go",
       ".rs": "rust",
+      ".gd": "gdscript",
+      ".gdshader": "gdscript",
       ".rb": "ruby",
       ".php": "php",
     };
@@ -523,6 +525,7 @@ class CoreLsp extends EventEmitter {
       const client = new LSPClient(serverProcess, languageId);
       const rootUri = pathToFileURL(this.rootPath || process.cwd()).toString();
       await client.initialize(rootUri);
+      await serverManager.recordServerStarted(languageId, launchSpec.sha256);
 
       client.on("notification", (message: LspMessage & { params?: unknown }) => {
         if (message.method !== "textDocument/publishDiagnostics") {
@@ -544,6 +547,9 @@ class CoreLsp extends EventEmitter {
       });
 
       this.servers.set(languageId, client);
+      client.on("exit", () => {
+        void serverManager.recordServerStopped(languageId, launchSpec.sha256);
+      });
       return client;
     } catch (error) {
       const err = error as Error;
