@@ -524,6 +524,8 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
         originalContent,
         modifiedContent,
         fileExisted: true,
+        readOnly: true,
+        source: "source-control",
       });
     } catch {
       setSourceToast({ kind: "error", message: "Unable to open git diff" });

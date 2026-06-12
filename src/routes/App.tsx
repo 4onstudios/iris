@@ -20,6 +20,7 @@ import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
 import GitDiffEditor from "../components/GitDiffEditor";
+import DiffViewer from "../components/DiffViewer";
 import {
   saveOpenTabs,
   loadOpenTabs,
@@ -2783,6 +2784,8 @@ const App = (props: any) => {
       modifiedContent,
       defaultContent,
       fileExisted,
+      readOnly,
+      source,
       session: providedSession,
       onAccept,
       onReject,
@@ -3000,6 +3003,7 @@ const App = (props: any) => {
         modifiedContent: session.modifiedContent,
         defaultContent,
         fileExisted: fileExisted !== false,
+        readOnly: readOnly === true || source === "source-control",
         session,
         onAccept,
         onReject,
@@ -5357,81 +5361,104 @@ const App = (props: any) => {
                       isSplitActive={isSplitView}
                       isFocused={isSplitView && focusedPane === "left"}
                     />
-                    {/* Render read-only GitDiffEditor for diff tabs */}
+                    {/* Render DiffViewer for read-only source-control diffs; otherwise editable GitDiffEditor */}
                     {activeTab &&
                     activeTab.startsWith("diff://") &&
                     diffTabs[activeTab] ? (
                       <>
-                        <div className="diff-editor-hint" role="note" aria-live="polite">
-                          Tip: Use gutter revert arrows to keep or reject individual hunks before accepting.
-                        </div>
-                        <GitDiffEditor
-                          key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
-                          filePath={diffTabs[activeTab].filePath}
-                          oldCode={
-                            diffTabs[activeTab].originalContent ??
-                            diffTabs[activeTab].session?.originalContent ??
-                            originalContents[diffTabs[activeTab].filePath]?.content ??
-                            ""
-                          }
-                          newCode={
-                            diffTabs[activeTab].modifiedContent ??
-                            diffTabs[activeTab].session?.modifiedContent ??
-                            diffTabs[activeTab].defaultContent ??
-                            ""
-                          }
-                          onModifiedCodeChange={(updatedContent) => {
-                            const activeDiffPath = activeTab;
-                            if (!activeDiffPath || !activeDiffPath.startsWith("diff://")) {
-                              return;
+                        {diffTabs[activeTab].readOnly ? (
+                          <DiffViewer
+                            key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                            filePath={diffTabs[activeTab].filePath}
+                            originalContent={
+                              diffTabs[activeTab].originalContent ??
+                              diffTabs[activeTab].session?.originalContent ??
+                              originalContents[diffTabs[activeTab].filePath]?.content ??
+                              ""
                             }
-
-                            setDiffTabs((prev) => {
-                              const existing = prev[activeDiffPath];
-                              if (!existing) {
-                                return prev;
+                            modifiedContent={
+                              diffTabs[activeTab].modifiedContent ??
+                              diffTabs[activeTab].session?.modifiedContent ??
+                              diffTabs[activeTab].defaultContent ??
+                              ""
+                            }
+                            hunks={diffTabs[activeTab].session?.hunks || []}
+                            readOnly={true}
+                          />
+                        ) : (
+                          <>
+                            <div className="diff-editor-hint" role="note" aria-live="polite">
+                              Tip: Use gutter revert arrows to keep or reject individual hunks before accepting.
+                            </div>
+                            <GitDiffEditor
+                              key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                              filePath={diffTabs[activeTab].filePath}
+                              oldCode={
+                                diffTabs[activeTab].originalContent ??
+                                diffTabs[activeTab].session?.originalContent ??
+                                originalContents[diffTabs[activeTab].filePath]?.content ??
+                                ""
                               }
-
-                              const currentModified =
-                                existing.modifiedContent ??
-                                existing.session?.modifiedContent ??
-                                existing.defaultContent ??
-                                "";
-
-                              if (currentModified === updatedContent) {
-                                return prev;
+                              newCode={
+                                diffTabs[activeTab].modifiedContent ??
+                                diffTabs[activeTab].session?.modifiedContent ??
+                                diffTabs[activeTab].defaultContent ??
+                                ""
                               }
+                              onModifiedCodeChange={(updatedContent) => {
+                                const activeDiffPath = activeTab;
+                                if (!activeDiffPath || !activeDiffPath.startsWith("diff://")) {
+                                  return;
+                                }
 
-                              const originalForSession =
-                                existing.originalContent ??
-                                existing.session?.originalContent ??
-                                originalContentsRef.current[existing.filePath]?.content ??
-                                "";
+                                setDiffTabs((prev) => {
+                                  const existing = prev[activeDiffPath];
+                                  if (!existing) {
+                                    return prev;
+                                  }
 
-                              const nextSession = createDiffSession(
-                                existing.filePath,
-                                originalForSession,
-                                updatedContent,
-                                {
-                                  version: (existing.session?.sessionVersion || 0) + 1,
-                                },
-                              );
+                                  const currentModified =
+                                    existing.modifiedContent ??
+                                    existing.session?.modifiedContent ??
+                                    existing.defaultContent ??
+                                    "";
 
-                              return {
-                                ...prev,
-                                [activeDiffPath]: {
-                                  ...existing,
-                                  modifiedContent: updatedContent,
-                                  diffContent: nextSession.diffContent,
-                                  linesAdded: nextSession.linesAdded,
-                                  linesRemoved: nextSession.linesRemoved,
-                                  session: nextSession,
-                                  resolved: false,
-                                },
-                              };
-                            });
-                          }}
-                        />
+                                  if (currentModified === updatedContent) {
+                                    return prev;
+                                  }
+
+                                  const originalForSession =
+                                    existing.originalContent ??
+                                    existing.session?.originalContent ??
+                                    originalContentsRef.current[existing.filePath]?.content ??
+                                    "";
+
+                                  const nextSession = createDiffSession(
+                                    existing.filePath,
+                                    originalForSession,
+                                    updatedContent,
+                                    {
+                                      version: (existing.session?.sessionVersion || 0) + 1,
+                                    },
+                                  );
+
+                                  return {
+                                    ...prev,
+                                    [activeDiffPath]: {
+                                      ...existing,
+                                      modifiedContent: updatedContent,
+                                      diffContent: nextSession.diffContent,
+                                      linesAdded: nextSession.linesAdded,
+                                      linesRemoved: nextSession.linesRemoved,
+                                      session: nextSession,
+                                      resolved: false,
+                                    },
+                                  };
+                                });
+                              }}
+                            />
+                          </>
+                        )}
                       </>
                     ) : currentFile &&
                       currentFile.isImage &&
