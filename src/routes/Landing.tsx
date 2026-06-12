@@ -123,18 +123,182 @@ type LandingProps = {
   };
 };
 
-class Landing extends Component<LandingProps> {
+type PlatformId = "macos" | "windows" | "linux";
+
+type LandingState = {
+  preferredPlatform: PlatformId;
+  downloadUrls: Record<PlatformId, string>;
+  heroCommentIndex: number;
+};
+
+const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
+const GITHUB_RELEASES_API = "https://api.github.com/repos/osimuka/iris/releases/latest";
+
+const PLATFORM_LABELS: Record<PlatformId, string> = {
+  macos: "macOS",
+  windows: "Windows",
+  linux: "Linux",
+};
+
+const HERO_COMMENTS = [
+  "OpenRouter integrated: route across top models with one key",
+  "BYOK at the core: bring your own provider keys",
+  "Open source core: inspect behavior for full transparency",
+  "Hugging Face support available alongside OpenAI, Anthropic, and Google",
+];
+
+class Landing extends Component<LandingProps, LandingState> {
+  private heroCommentTimer: ReturnType<typeof setInterval> | null = null;
+
   constructor(props: LandingProps) {
     super(props);
+    const preferredPlatform = this.detectPreferredPlatform();
+
+    this.state = {
+      preferredPlatform,
+      downloadUrls: {
+        macos: LATEST_RELEASE_URL,
+        windows: LATEST_RELEASE_URL,
+        linux: LATEST_RELEASE_URL,
+      },
+      heroCommentIndex: 0,
+    };
+
     this.onGetStarted = this.onGetStarted.bind(this);
+    this.onNavGetStarted = this.onNavGetStarted.bind(this);
+    this.onDownload = this.onDownload.bind(this);
+  }
+
+  componentDidMount() {
+    this.loadLatestDownloadUrls();
+
+    this.heroCommentTimer = setInterval(() => {
+      this.setState((prevState) => ({
+        heroCommentIndex: (prevState.heroCommentIndex + 1) % HERO_COMMENTS.length,
+      }));
+    }, 3200);
+  }
+
+  componentWillUnmount() {
+    if (this.heroCommentTimer) {
+      clearInterval(this.heroCommentTimer);
+      this.heroCommentTimer = null;
+    }
+  }
+
+  detectPreferredPlatform(): PlatformId {
+    const userAgentDataPlatform = (navigator as any)?.userAgentData?.platform;
+    const platformSource = `${userAgentDataPlatform || ""} ${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+
+    if (platformSource.includes("mac") || platformSource.includes("darwin")) {
+      return "macos";
+    }
+
+    if (platformSource.includes("win")) {
+      return "windows";
+    }
+
+    return "linux";
+  }
+
+  pickAssetUrl(
+    assets: Array<{ name?: string; browser_download_url?: string }> = [],
+    priorityRegexes: RegExp[],
+  ): string | null {
+    for (const regex of priorityRegexes) {
+      const asset = assets.find((candidate) => {
+        const name = (candidate?.name || "").toLowerCase();
+        return Boolean(candidate?.browser_download_url) && regex.test(name);
+      });
+
+      if (asset?.browser_download_url) {
+        return asset.browser_download_url;
+      }
+    }
+
+    return null;
+  }
+
+  async loadLatestDownloadUrls() {
+    try {
+      const response = await fetch(GITHUB_RELEASES_API, {
+        headers: {
+          Accept: "application/vnd.github+json",
+        },
+      });
+
+      if (!response.ok) {
+        return;
+      }
+
+      const release = await response.json();
+      const assets = Array.isArray(release?.assets) ? release.assets : [];
+
+      const macosUrl = this.pickAssetUrl(assets, [
+        /\.dmg$/i,
+        /\.pkg$/i,
+        /mac|darwin|apple/i,
+      ]);
+
+      const windowsUrl = this.pickAssetUrl(assets, [
+        /\.msi$/i,
+        /\.exe$/i,
+        /windows|win/i,
+      ]);
+
+      const linuxUrl = this.pickAssetUrl(assets, [
+        /\.appimage$/i,
+        /\.deb$/i,
+        /\.rpm$/i,
+        /linux/i,
+      ]);
+
+      this.setState({
+        downloadUrls: {
+          macos: macosUrl || LATEST_RELEASE_URL,
+          windows: windowsUrl || LATEST_RELEASE_URL,
+          linux: linuxUrl || LATEST_RELEASE_URL,
+        },
+      });
+    } catch {
+      // Keep fallback links to the latest release page when API lookup fails.
+    }
   }
 
   onGetStarted() {
     this.props.router.navigate("/playground");
   }
 
+  isDesktopDevice(): boolean {
+    const userAgent = (navigator.userAgent || "").toLowerCase();
+    const isMobileLikeDevice = /iphone|ipad|android|mobile|tablet|ipod/.test(userAgent);
+    return !isMobileLikeDevice;
+  }
+
+  onNavGetStarted() {
+    if (this.isDesktopDevice()) {
+      this.onDownload();
+      return;
+    }
+
+    this.onGetStarted();
+  }
+
+  getPreferredDownloadUrl(): string {
+    const { preferredPlatform, downloadUrls } = this.state;
+    return downloadUrls[preferredPlatform] || LATEST_RELEASE_URL;
+  }
+
+  onDownload(platform?: PlatformId) {
+    const selectedPlatform = platform || this.state.preferredPlatform;
+    const targetUrl = this.state.downloadUrls[selectedPlatform] || LATEST_RELEASE_URL;
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+  }
+
   render() {
     const { navigate } = this.props.router;
+    const { preferredPlatform, heroCommentIndex } = this.state;
+    const preferredPlatformLabel = PLATFORM_LABELS[preferredPlatform];
 
     return (
       <div id="landing">
@@ -152,35 +316,36 @@ class Landing extends Component<LandingProps> {
           </ul>
           <div className="nav-ctas">
             <button className="btn-ghost" onClick={() => navigate("/login")}>Sign in</button>
-            <button className="btn-primary" onClick={this.onGetStarted}>Get started</button>
+            <button className="btn-primary" onClick={this.onNavGetStarted}>Get started</button>
           </div>
         </nav>
 
         <section id="hero">
           <div className="hero-badge">
             <span className="badge-dot" />
-            Now in private beta — request access
+            {HERO_COMMENTS[heroCommentIndex]}
           </div>
 
           <h1 id="heroTitle">
-            Intelligent editor.<br />
-            Built for <em>serious</em> teams.
+            AI-native coding workspace.<br />
+            Built for <em>professional</em> teams.
 
             {/* AI-native coding, <br /><em>privacy first</em>. */}
           </h1>
 
           <p id="heroSubtitle">
-            AIRIS is the intelligent secure editor built for professional
-            teams: agent workflows, local-first controls, and enterprise
-            trust in one workspace.
+            AIRIS combines agent workflows, local-first controls, and enterprise
+            BYOK. Connect OpenAI, Anthropic, Google, Ollama, Hugging Face, or OpenRouter
+            from one secure workspace. The core runtime is open source for
+            full transparency.
           </p>
 
           <div className="hero-actions">
-            <button className="btn-lg primary" onClick={this.onGetStarted}>
-              Get started free
+            <button className="btn-lg download-primary" onClick={() => this.onDownload()}>
+              Download for {preferredPlatformLabel} ↓
             </button>
-            <button className="btn-lg secondary">
-              ▶ Watch demo
+            <button className="btn-lg secondary" onClick={this.onGetStarted}>
+              Get started free
             </button>
           </div>
 
@@ -203,9 +368,9 @@ class Landing extends Component<LandingProps> {
         </section>
 
         <div id="trustStrip">
-          <p className="trust-label">Trusted by engineering teams at</p>
+          <p className="trust-label">Built for secure AI engineering workflows</p>
           <div className="logo-strip">
-            {["VERCEL", "STRIPE", "NOTION", "FIGMA", "LINEAR", "SUPABASE"].map(name => (
+            {["BYOK", "OPEN SOURCE CORE", "OPENROUTER", "OPENAI", "ANTHROPIC", "GOOGLE", "OLLAMA", "HUGGING FACE"].map(name => (
               <span key={name} className="logo-item">{name}</span>
             ))}
           </div>
@@ -215,16 +380,18 @@ class Landing extends Component<LandingProps> {
           <p className="section-label">Capabilities</p>
           <h2 className="section-title">Everything your team needs,<br />nothing you don't.</h2>
           <p className="section-sub">
-            Built from the ground up for agentic development — not bolted on after the fact.
+            Built for real software delivery with model choice, codebase context, and approval-based execution.
           </p>
           <div className="features-grid">
             {[
               { icon: "✦", title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents." },
               { icon: "⊕", title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control." },
-              { icon: "◈", title: "Bring your own keys", desc: "Connect your own model API keys. Never share access tokens with a third-party proxy." },
+              { icon: "◈", title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control." },
+              { icon: "⌘", title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency." },
+              { icon: "◎", title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing." },
               { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state." },
               { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval." },
-              { icon: "⊞", title: "GitHub integration", desc: "Import repos, review PRs, and manage branches — all from inside your AIRIS workspace." },
+              { icon: "⊞", title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support." },
             ].map(({ icon, title, desc }) => (
               <div key={title} className="feat-card">
                 <div className="feat-icon">{icon}</div>
@@ -308,7 +475,7 @@ class Landing extends Component<LandingProps> {
 
         <div id="ctaSection">
           <h2>Ready to ship faster?</h2>
-          <p>Join thousands of engineers building with AIRIS.</p>
+          <p>Build with a privacy-first workspace and your own model stack.</p>
           <div className="cta-actions">
             <button className="btn-lg primary" onClick={this.onGetStarted}>Get started free</button>
           </div>

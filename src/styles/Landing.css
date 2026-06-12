@@ -231,6 +231,38 @@
   background: var(--accent2);
 }
 
+.btn-lg.download-primary {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-lg.download-primary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.btn-lg.secondary {
+  background: transparent;
+  border: 1px solid var(--border2);
+  color: var(--text2);
+}
+
+.btn-lg.secondary:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.download-options a:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
 .hero-terminal {
   max-width: 700px;
   margin: 0 auto;
@@ -717,6 +749,15 @@
 
   #heroTitle {
     font-size: 36px;
+  }
+
+  .try-now-group {
+    align-items: center;
+    width: 100%;
+  }
+
+  .download-options {
+    justify-content: center;
   }
 
   .features-grid {

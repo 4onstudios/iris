@@ -1,14 +1,13 @@
 import React, { Component } from "react";
 import "../../src/styles/Section.css";
-import IRIS from "../../public/iris.png";
 
 export class MetricsBar extends Component {
   render() {
     const metrics = [
-      { num: "12k+", label: "Active developers\nin private beta", sub: "↑ 34% MOM" },
-      { num: "4", label: "AI model providers\nsupported", sub: "OPENAI · ANTHROPIC · MISTRAL · OLLAMA" },
-      { num: "<80ms", label: "Average completion\nlatency", sub: "P95 ACROSS ALL REGIONS" },
-      { num: "100%", label: "Local-first\nby default", sub: "ZERO CODE EGRESS" },
+      { num: "5+", label: "Model routes\nsupported", sub: "OPENAI · ANTHROPIC · GOOGLE · OLLAMA · OPENROUTER" },
+      { num: "2", label: "Runtime modes", sub: "WEB + TAURI DESKTOP" },
+      { num: "BYOK", label: "Enterprise key\nownership", sub: "YOUR KEYS, YOUR BILLING" },
+      { num: "LIVE", label: "Observability\ndashboard", sub: "TOKENS · EVENTS · COST" },
     ];
 
     return (
@@ -16,10 +15,10 @@ export class MetricsBar extends Component {
         <div className="metrics-head">
           <div>
             <p className="section-label">By the numbers</p>
-            <h2 className="section-title">Built for scale from day one.</h2>
+            <h2 className="section-title">Built for control from day one.</h2>
           </div>
           <p className="section-sub" style={{ textAlign: "right", maxWidth: 320 }}>
-            Numbers from our private beta — updated monthly as the platform grows.
+            Product capabilities you can verify directly in workspace settings and runtime behavior.
           </p>
         </div>
         <div className="metrics-grid">
@@ -49,25 +48,25 @@ export class Testimonials extends Component {
   render() {
     const items: Testimonial[] = [
       {
-        quote: "AIRIS is the first editor where the AI actually understands our codebase architecture — not just the file I have open. Switched our whole team in two days.",
-        name: "Kofi Asante",
-        role: "Staff Engineer · Paystack",
-        initials: "KA",
+        quote: "Agent workflows plan and execute multi-step changes with approval checkpoints, so teams can move faster without losing control.",
+        name: "Agentic Delivery",
+        role: "Task plans, diffs, and review gates",
+        initials: "AD",
         color: "accent",
         featured: true,
       },
       {
-        quote: "The privacy model is what sold us. BYOK means our IP never touches a third-party proxy. For a fintech team, that's non-negotiable.",
-        name: "Tanya Petrova",
-        role: "CTO · Ledger Labs",
-        initials: "TP",
+        quote: "BYOK and local-first execution keep provider access, billing, and credential lifecycle under your own enterprise policy.",
+        name: "Security Posture",
+        role: "BYOK, local runtime, policy alignment",
+        initials: "SP",
         color: "green",
       },
       {
-        quote: "I've tried Copilot, Cursor, Codeium. AIRIS is the only one that felt designed for how I actually work — context-first, not autocomplete-first.",
-        name: "James Mwangi",
-        role: "Solo founder · Buildspace alum",
-        initials: "JM",
+        quote: "OpenRouter adds a unified route for model selection while preserving direct provider options for teams that need flexibility.",
+        name: "Model Flexibility",
+        role: "OpenRouter + direct providers",
+        initials: "MF",
         color: "purple",
       },
     ];
@@ -75,9 +74,9 @@ export class Testimonials extends Component {
     return (
       <section id="testimonialsSection">
         <p className="section-label">Testimonials</p>
-        <h2 className="section-title">Engineers love it.</h2>
+        <h2 className="section-title">Why teams choose AIRIS.</h2>
         <p className="section-sub">
-          Don't take our word for it — here's what teams building with AIRIS say.
+          Core product advantages for secure and flexible AI development.
         </p>
         <div className="testi-grid">
           {items.map(({ quote, name, role, initials, color, featured }) => (
@@ -109,18 +108,18 @@ type Integration = {
 export class Integrations extends Component {
   render() {
     const items: Integration[] = [
+      { icon: "🧭", name: "OpenRouter", badge: "UNIFIED", featured: true },
       { icon: "🤖", name: "OpenAI", badge: "CONNECTED", featured: true },
-      { icon: "⚡", name: "Anthropic", badge: "CONNECTED", featured: true },
-      { icon: "🌊", name: "Mistral", badge: "BYOK" },
+      { icon: "⚡", name: "Anthropic", badge: "CONNECTED" },
+      { icon: "☁", name: "Google", badge: "CONNECTED" },
       { icon: "🦙", name: "Ollama", badge: "LOCAL" },
-      { icon: "◈", name: "GitHub", badge: "POWER" },
-      { icon: "☁", name: "Gemini", badge: "SOON" },
+      { icon: "◈", name: "GitHub", badge: "INTEGRATED" },
     ];
 
     const bullets = [
-      "Connect your own model API keys",
-      "Self-host with any OpenAI-compatible endpoint",
-      "Sync repos from GitHub, GitLab, or Bitbucket",
+      "Use OPENROUTER_API_KEY for openrouter/<provider>/<model> routes",
+      "Connect direct provider keys in Settings > API Keys",
+      "Run local models with Ollama and keep code close to your environment",
     ];
 
     return (
@@ -130,7 +129,7 @@ export class Integrations extends Component {
             <p className="section-label">Integrations</p>
             <h2 className="section-title">Works with your entire stack.</h2>
             <p className="section-sub">
-              AIRIS connects to the tools and models you already use. No migration. No lock-in.
+              AIRIS connects to the models and providers your team already uses. No forced migration, no lock-in.
             </p>
             <ul className="int-bullets">
               {bullets.map((b) => (
@@ -223,8 +222,8 @@ export class EditorPreview extends Component {
             <p className="section-label">Product</p>
             <h2 className="section-title">Your editor, supercharged.</h2>
             <p className="section-sub">
-              Write, debug, and refactor with an AI that understands the full context of your
-              codebase — not just the current file.
+              Write, debug, and refactor with an AI that understands repository context, tracks
+              token usage, and supports secure BYOK model access.
             </p>
           </div>
           <div className="editor-tags">
@@ -242,7 +241,7 @@ export class EditorPreview extends Component {
           </div>
           <div className="editor-media">
             <img
-              src={IRIS}
+              src="/iris.png"
               alt="AIRIS editor in action"
             />
           </div>
