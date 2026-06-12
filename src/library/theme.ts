@@ -277,27 +277,27 @@ export const themes = {
 
     // Status Colors (WCAG AA)
     status: {
-      error: "#D06A7B", // Soft rose
+      error: "#F85149", // Red
       warning: "#CCA700", // Orange
-      success: "#5FAFA7", // Teal
+      success: "#3FB950", // Green
       info: "#3B8EEA", // Blue
     },
 
     // Code Diff Colors
     diff: {
-      added: "#5FAFA7", // Teal
-      addedBg: "rgba(95, 175, 167, 0.12)",
-      removed: "#D06A7B", // Soft rose
-      removedBg: "rgba(208, 106, 123, 0.12)",
+      added: "#3FB950", // Green
+      addedBg: "rgba(63, 185, 80, 0.12)",
+      removed: "#F85149", // Red
+      removedBg: "rgba(248, 81, 73, 0.12)",
       modified: "#569CD6", // Blue
       modifiedBg: "rgba(86, 156, 214, 0.12)",
     },
 
     // Git Gutter Colors (Sublime Text style)
     git: {
-      added: "color-mix(in srgb, #5FAFA7 78%, #111824 22%)", // Softer teal bar for new lines
+      added: "color-mix(in srgb, #3FB950 78%, #111824 22%)", // Softer green bar for new lines
       modified: "#569CD6", // Blue bar for modified lines
-      deleted: "color-mix(in srgb, #D06A7B 78%, #111824 22%)", // Softer rose bar for deleted lines
+      deleted: "color-mix(in srgb, #F85149 78%, #111824 22%)", // Softer red bar for deleted lines
     },
 
     // UI Elements

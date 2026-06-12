@@ -249,21 +249,96 @@ const stopServer = async (child: ChildProcess): Promise<void> => {
 };
 
 const findStatusEntry = (files: any[], targetPath: string) => {
-  const normalizedTarget = targetPath.replace(/\\/g, "/");
-  return files.find((file) => (typeof file?.path === "string"
-    ? file.path.replace(/\\/g, "/")
-    : "") === normalizedTarget);
+  const normalizedTargetAbsolute = path.resolve(targetPath).replace(/\\/g, "/");
+  const normalizedTargetRelative = path
+    .relative(process.cwd(), path.resolve(targetPath))
+    .replace(/\\/g, "/");
+
+  return files.find((file) => {
+    const normalizedPath = typeof file?.path === "string"
+      ? path.resolve(file.path).replace(/\\/g, "/")
+      : "";
+    const normalizedRelativePath = typeof file?.relativePath === "string"
+      ? file.relativePath.replace(/\\/g, "/")
+      : "";
+
+    return normalizedPath === normalizedTargetAbsolute
+      || normalizedRelativePath === normalizedTargetRelative;
+  });
+};
+
+const waitForStatusEntry = async (
+  baseUrl: string,
+  workspacePath: string,
+  filePath: string,
+  attempts = 5,
+  delayMs = 120,
+) => {
+  let lastFilesPreview: unknown[] = [];
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const response = await getJson(
+      baseUrl,
+      `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+    );
+
+    if (response.status === 200 && Array.isArray(response.body.files)) {
+      lastFilesPreview = response.body.files.slice(0, 10);
+      const entry = findStatusEntry(response.body.files, filePath);
+      if (entry) {
+        return { entry, response };
+      }
+    }
+
+    if (attempt < attempts - 1) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, delayMs);
+      });
+    }
+  }
+
+  const lastResponse = await getJson(
+    baseUrl,
+    `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+  );
+
+  if (lastResponse.status === 200 && Array.isArray(lastResponse.body.files)) {
+    lastFilesPreview = lastResponse.body.files.slice(0, 10);
+  }
+
+  const filesCount = Array.isArray(lastResponse.body?.files)
+    ? lastResponse.body.files.length
+    : -1;
+
+  // Only logs on failure path to aid debugging intermittent CI flakes.
+  console.warn("waitForStatusEntry: unable to find target file", {
+    workspacePath,
+    targetPath: filePath,
+    attempts,
+    delayMs,
+    status: lastResponse.status,
+    filesCount,
+    filesPreview: lastFilesPreview,
+  });
+
+  return { entry: undefined, response: lastResponse };
 };
 
 describe("Web source control routes", () => {
   const repoRoot = process.cwd();
-  const tempDir = path.join(repoRoot, "tests", "__tmp__", "git-web-routes");
+  let tempDir = "";
 
   beforeEach(async () => {
-    await fs.mkdir(tempDir, { recursive: true });
+    const tempRoot = path.join(repoRoot, "tests", "__tmp__");
+    await fs.mkdir(tempRoot, { recursive: true });
+    tempDir = await fs.mkdtemp(path.join(tempRoot, "git-web-routes-"));
   });
 
   afterEach(async () => {
+    if (!tempDir) {
+      return;
+    }
+
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 
@@ -273,14 +348,9 @@ describe("Web source control routes", () => {
     await fs.writeFile(filePath, "hello\nweb", "utf8");
 
     try {
-      const response = await getJson(
-        baseUrl,
-        `/api/git/status?path=${encodeURIComponent(tempDir)}`,
-      );
-
+      const { entry, response } = await waitForStatusEntry(baseUrl, tempDir, filePath);
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body.files)).toBe(true);
-      const entry = findStatusEntry(response.body.files, filePath);
       expect(entry).toBeDefined();
       expect(entry.isNew).toBe(true);
     } finally {
@@ -302,11 +372,9 @@ describe("Web source control routes", () => {
       expect(stageResponse.status).toBe(200);
       expect(stageResponse.body).toEqual({ ok: true });
 
-      const stagedStatus = await getJson(
-        baseUrl,
-        `/api/git/status?path=${encodeURIComponent(tempDir)}`,
-      );
-      const stagedEntry = findStatusEntry(stagedStatus.body.files, filePath);
+      const { entry: stagedEntry, response: stagedStatus } = await waitForStatusEntry(baseUrl, tempDir, filePath);
+      expect(stagedStatus.status).toBe(200);
+      expect(Array.isArray(stagedStatus.body.files)).toBe(true);
       expect(stagedEntry).toBeDefined();
       expect(Boolean(stagedEntry?.isStaged)).toBe(true);
 
@@ -318,11 +386,9 @@ describe("Web source control routes", () => {
       expect(unstageResponse.status).toBe(200);
       expect(unstageResponse.body).toEqual({ ok: true });
 
-      const unstagedStatus = await getJson(
-        baseUrl,
-        `/api/git/status?path=${encodeURIComponent(tempDir)}`,
-      );
-      const unstagedEntry = findStatusEntry(unstagedStatus.body.files, filePath);
+      const { entry: unstagedEntry, response: unstagedStatus } = await waitForStatusEntry(baseUrl, tempDir, filePath);
+      expect(unstagedStatus.status).toBe(200);
+      expect(Array.isArray(unstagedStatus.body.files)).toBe(true);
       expect(unstagedEntry).toBeDefined();
       expect(Boolean(unstagedEntry?.isUnstaged)).toBe(true);
     } finally {

@@ -215,13 +215,19 @@ const stopServer = async (child: ChildProcess): Promise<void> => {
 
 describe("GET /api/git/file-diff", () => {
   const repoRoot = process.cwd();
-  const tempDir = path.join(repoRoot, "tests", "__tmp__", "git-file-diff-route");
+  let tempDir = "";
 
   beforeEach(async () => {
-    await fs.mkdir(tempDir, { recursive: true });
+    const tempRoot = path.join(repoRoot, "tests", "__tmp__");
+    await fs.mkdir(tempRoot, { recursive: true });
+    tempDir = await fs.mkdtemp(path.join(tempRoot, "git-file-diff-route-"));
   });
 
   afterEach(async () => {
+    if (!tempDir) {
+      return;
+    }
+
     await fs.rm(tempDir, { recursive: true, force: true });
   });
 

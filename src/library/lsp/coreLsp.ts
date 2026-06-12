@@ -9,7 +9,7 @@ import { EventEmitter } from "events";
 import fs from "fs/promises";
 import path from "path";
 import { pathToFileURL } from "url";
-import { serverManager } from "./serverManager.js";
+import { serverManager } from "./serverManager";
 import type {
   JsonRpcId,
   LspMessage,
