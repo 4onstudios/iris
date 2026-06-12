@@ -107,10 +107,17 @@ const defineMonacoThemes = (monaco: Monaco): void => {
     const propertyColor = toMonacoColor(theme.syntax.property);
     const stringColor = toMonacoColor(theme.syntax.string);
     const numberColor = toMonacoColor(theme.syntax.number);
+    // Monaco requires #RRGGBBAA hex — rgba() strings are silently ignored.
+    const diffAddedLine = isLightTheme ? "#DCFCE780" : "#14532D66";
+    const diffRemovedLine = isLightTheme ? "#FEE2E280" : "#7F1D1D66";
+    const diffAddedText = isLightTheme ? "#16A34A66" : "#22C55E88";
+    const diffRemovedText = isLightTheme ? "#DC262666" : "#F8717188";
+    const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
+    const overviewRemoved = isLightTheme ? "#DC2626" : "#F87171";
 
     const monacoTheme: any = {
       base: isLightTheme ? "vs" : "vs-dark",
-      inherit: true,
+      inherit: false,
       semanticHighlighting: true,
       rules: [
         { token: "keyword", foreground: keywordColor },
@@ -150,10 +157,16 @@ const defineMonacoThemes = (monaco: Monaco): void => {
         "editor.background": theme.bg.primary,
         "editor.foreground": theme.text.primary,
         "editorGutter.background": theme.bg.secondary,
-        "diffEditor.insertedTextBackground": theme.diff.addedBg,
-        "diffEditor.removedTextBackground": theme.diff.removedBg,
-        "diffEditor.insertedLineBackground": theme.diff.addedBg,
-        "diffEditor.removedLineBackground": theme.diff.removedBg,
+        "diffEditor.insertedTextBackground": diffAddedText,
+        "diffEditor.removedTextBackground": diffRemovedText,
+        "diffEditor.insertedLineBackground": diffAddedLine,
+        "diffEditor.removedLineBackground": diffRemovedLine,
+        "diffEditorGutter.insertedLineBackground": diffAddedLine,
+        "diffEditorGutter.removedLineBackground": diffRemovedLine,
+        "diffEditorOverview.insertedForeground": overviewAdded,
+        "diffEditorOverview.removedForeground": overviewRemoved,
+        "editorOverviewRuler.addedForeground": overviewAdded,
+        "editorOverviewRuler.deletedForeground": overviewRemoved,
         "minimap.background": theme.bg.primary,
         "editorHoverWidget.background": theme.bg.secondary,
         "editorHoverWidget.foreground": theme.text.primary,
@@ -546,6 +559,10 @@ const DiffViewer = ({
     }
   };
 
+  const handleBeforeMount = (monacoNs: Monaco): void => {
+    defineMonacoThemes(monacoNs);
+  };
+
   const handleMount = (
     editor: MonacoType.editor.IStandaloneDiffEditor,
     monacoNs: Monaco,
@@ -713,6 +730,7 @@ const DiffViewer = ({
             language={mapLanguageFromPath(filePath)}
             theme={monacoThemeName}
             value={displayedModifiedContent}
+            beforeMount={handleBeforeMount}
             onMount={handleFileMount}
             options={{
               ...diffEditorOptions,
@@ -732,6 +750,7 @@ const DiffViewer = ({
             modified={displayedModifiedContent}
             language={mapLanguageFromPath(filePath)}
             theme={monacoThemeName}
+            beforeMount={handleBeforeMount}
             onMount={handleMount}
             options={diffEditorOptions}
           />
