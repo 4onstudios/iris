@@ -27,13 +27,22 @@ jest.mock("../src/library/eventBus", () => ({
 jest.mock("../src/components/Alert", () => () => null);
 jest.mock("../src/containers/RateLimitMessage", () => () => null);
 
-const mockInitDesktopConnection = jest.fn(async () => undefined);
-const mockAgentHeaders: jest.Mock<Record<string, string>, []> = jest.fn(() => ({ "X-Desktop-Token": "test-token" }));
 const mockResolveApiUrl = jest.fn((path: string) => `http://127.0.0.1:8080${path}`);
+const mockIsTauri = jest.fn(() => false);
+const mockInvoke = jest.fn();
+const mockTauriImport = jest.fn(async (_moduleName?: string) => ({ invoke: mockInvoke }));
+
+jest.mock("../src/library/tauri", () => ({
+  isTauri: () => mockIsTauri(),
+}));
+
+jest.mock("../src/library/tauriImport", () => ({
+  tauriImport: (moduleName: string) => mockTauriImport(moduleName),
+}));
 
 jest.mock("../src/library/agentApi", () => ({
-  initDesktopConnection: () => mockInitDesktopConnection(),
-  agentHeaders: () => mockAgentHeaders(),
+  initDesktopConnection: async () => undefined,
+  agentHeaders: () => ({}),
   resolveApiUrl: (path: string) => mockResolveApiUrl(path),
 }));
 
@@ -48,13 +57,15 @@ describe("fetchGitDiffHunks", () => {
 
   beforeEach(() => {
     fetchMock.mockReset();
-    mockInitDesktopConnection.mockClear();
-    mockAgentHeaders.mockClear();
     mockResolveApiUrl.mockClear();
+    mockIsTauri.mockReset();
+    mockIsTauri.mockReturnValue(false);
+    mockInvoke.mockReset();
+    mockTauriImport.mockClear();
     (global as any).fetch = fetchMock;
   });
 
-  it("calls git diff endpoint with no-store cache and desktop headers", async () => {
+  it("calls git diff endpoint with no-store cache in web mode", async () => {
     const hunks = [{ id: "h1", linesAdded: 1, linesRemoved: 0 } as any];
     fetchMock.mockResolvedValue({
       ok: true,
@@ -63,15 +74,14 @@ describe("fetchGitDiffHunks", () => {
 
     const result = await fetchGitDiffHunks("/Users/me/iris/src/containers/CodeEditor.tsx");
 
-    expect(mockInitDesktopConnection).toHaveBeenCalledTimes(1);
     expect(mockResolveApiUrl).toHaveBeenCalledWith("/api/git/file-diff");
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8080/api/git/file-diff?path=%2FUsers%2Fme%2Firis%2Fsrc%2Fcontainers%2FCodeEditor.tsx",
       {
         cache: "no-store",
-        headers: { "X-Desktop-Token": "test-token" },
       },
     );
+    expect(mockTauriImport).not.toHaveBeenCalled();
     expect(result).toEqual(hunks);
   });
 
@@ -95,14 +105,17 @@ describe("fetchGitDiffHunks", () => {
     await expect(fetchGitDiffHunks("/tmp/file.ts")).rejects.toThrow("git diff request failed: 500");
   });
 
-  it("short-circuits when desktop token is unavailable", async () => {
-    mockAgentHeaders.mockReturnValue({} as Record<string, string>);
+  it("uses Tauri invoke in desktop mode", async () => {
+    const hunks = [{ id: "h2", linesAdded: 2, linesRemoved: 1 } as any];
+    mockIsTauri.mockReturnValue(true);
+    mockInvoke.mockResolvedValue({ hunks });
 
     const result = await fetchGitDiffHunks("/tmp/file.ts");
 
-    expect(mockInitDesktopConnection).toHaveBeenCalledTimes(1);
+    expect(mockTauriImport).toHaveBeenCalledWith("@tauri-apps/api/tauri");
+    expect(mockInvoke).toHaveBeenCalledWith("get_git_file_diff", { filePath: "/tmp/file.ts" });
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(result).toEqual([]);
+    expect(result).toEqual(hunks);
   });
 });
 

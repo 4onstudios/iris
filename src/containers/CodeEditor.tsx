@@ -24,6 +24,8 @@ import { ICON_SIZE } from "../library/iconSizes";
 import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import { tauriImport } from "../library/tauriImport";
+import { isTauri } from "../library/tauri";
 
 type LanguageOption = {
   label: string;
@@ -96,22 +98,28 @@ export const getGitGutterChangeKind = (
 };
 
 export const fetchGitDiffHunks = async (filePath: string): Promise<DiffSessionHunk[]> => {
-  await initDesktopConnection().catch(() => undefined);
-  const desktopHeaders = agentHeaders();
-  if (!desktopHeaders["X-Desktop-Token"]) {
-    return [];
+  let payload: { hunks?: DiffSessionHunk[] } = {};
+
+  if (isTauri()) {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    payload = await invoke("get_git_file_diff", {
+      filePath,
+    }) as {
+      hunks?: DiffSessionHunk[];
+    };
+  } else {
+    const response = await fetch(
+      `${resolveApiUrl("/api/git/file-diff")}?path=${encodeURIComponent(filePath)}`,
+      { cache: "no-store" },
+    );
+
+    if (!response.ok) {
+      throw new Error(`git diff request failed: ${response.status}`);
+    }
+
+    payload = await response.json() as { hunks?: DiffSessionHunk[] };
   }
 
-  const response = await fetch(`${resolveApiUrl("/api/git/file-diff")}?path=${encodeURIComponent(filePath)}`, {
-    cache: "no-store",
-    headers: desktopHeaders,
-  });
-
-  if (!response.ok) {
-    throw new Error(`git diff request failed: ${response.status}`);
-  }
-
-  const payload = await response.json();
   return Array.isArray(payload?.hunks) ? payload.hunks : [];
 };
 

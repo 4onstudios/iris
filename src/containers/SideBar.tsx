@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import "../styles/SideBar.css";
 import { Files, PullRequest, Integrate, Activity } from "../components/icons";
 import Search from "../components/icons/Search";
@@ -7,6 +7,9 @@ import ObservabilityPanel from "../components/ObservabilityPanel";
 import SearchPanel from "../components/SearchPanel";
 import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";
+import { isTauri } from "../library/tauri";
+import { tauriImport } from "../library/tauriImport";
+import { resolveApiUrl } from "../library/agentApi";
 
 type SidebarProps = {
   isExpanded?: boolean;
@@ -20,6 +23,31 @@ type SidebarTabId =
   | "source"
   | "extensions";
 
+type SourceControlFile = {
+  path: string;
+  status?: string;
+  isNew?: boolean;
+  isModified?: boolean;
+  isDeleted?: boolean;
+  isRenamed?: boolean;
+  isStaged?: boolean;
+  isUnstaged?: boolean;
+};
+
+type SourceToast = {
+  kind: "success" | "error";
+  message: string;
+};
+
+type SourceDiffHunkLine = {
+  type?: "context" | "added" | "removed" | "meta";
+  content?: string;
+};
+
+type SourceDiffHunk = {
+  lines?: SourceDiffHunkLine[];
+};
+
 const isSidebarTabId = (value: unknown): value is SidebarTabId =>
   value === "files" ||
   value === "search" ||
@@ -29,6 +57,16 @@ const isSidebarTabId = (value: unknown): value is SidebarTabId =>
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps) => {
   const [activeTab, setActiveTab] = useState<SidebarTabId>("files");
+  const [sourceFiles, setSourceFiles] = useState<SourceControlFile[]>([]);
+  const [sourceRepoRoot, setSourceRepoRoot] = useState<string>("");
+  const [sourceLoading, setSourceLoading] = useState<boolean>(false);
+  const [sourceError, setSourceError] = useState<string>("");
+  const [sourceToast, setSourceToast] = useState<SourceToast | null>(null);
+  const [sourceCommitMessage, setSourceCommitMessage] = useState<string>("");
+  const [sourceCommitBusy, setSourceCommitBusy] = useState<boolean>(false);
+  const [sourceFilter, setSourceFilter] = useState<string>("");
+  const [selectedSourcePath, setSelectedSourcePath] = useState<string>("");
+  const [sourceActionBusyByPath, setSourceActionBusyByPath] = useState<Record<string, boolean>>({});
 
   // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
   const [isExpanded, setIsExpanded] = useState(() => {
@@ -62,6 +100,20 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, [isExpanded, activeTab]);
 
   useEffect(() => {
+    if (!sourceToast) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setSourceToast(null);
+    }, 2200);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [sourceToast]);
+
+  useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.OPEN_SEARCH_PANEL, () => {
       setActiveTab("search");
       setIsExpanded(true);
@@ -72,6 +124,504 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
 
     return () => unsubscribe();
   }, [onExpandedChange]);
+
+  const getWorkspacePath = useCallback((): string => {
+    const root = (window.tauriWorkspaceStructure ||
+      window.workspaceStructure) as { path?: string } | null;
+    return typeof root?.path === "string" ? root.path : "";
+  }, []);
+
+  const loadSourceControlStatus = useCallback(async (force = false) => {
+    if (!force && (activeTab !== "source" || !isExpanded)) {
+      return;
+    }
+
+    const workspacePath = getWorkspacePath();
+    if (!workspacePath) {
+      if (!sourceFiles.length) {
+        setSourceFiles([]);
+        setSourceRepoRoot("");
+      }
+      setSourceError("Open a workspace folder to use source control.");
+      return;
+    }
+
+    setSourceLoading(true);
+    setSourceError("");
+
+    try {
+      if (isTauri()) {
+        const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+        const tauriPayload = await invoke(
+          "get_git_status",
+          { workspacePath },
+        ) as { repoRoot?: string; files?: SourceControlFile[] };
+        const files = Array.isArray(tauriPayload?.files) ? tauriPayload.files : [];
+
+        setSourceFiles(files);
+        setSourceRepoRoot(typeof tauriPayload?.repoRoot === "string" ? tauriPayload.repoRoot : "");
+      } else {
+        const response = await fetch(
+          `${resolveApiUrl("/api/git/status")}?path=${encodeURIComponent(workspacePath)}`,
+          { cache: "no-store" },
+        );
+        if (!response.ok) {
+          throw new Error(`git status request failed: ${response.status}`);
+        }
+
+        const payload = await response.json() as { repoRoot?: string; files?: SourceControlFile[] };
+        const files = Array.isArray(payload?.files) ? payload.files : [];
+        setSourceFiles(files);
+        setSourceRepoRoot(typeof payload?.repoRoot === "string" ? payload.repoRoot : "");
+      }
+
+      setSourceLoading(false);
+      if (force) {
+        setSourceToast({ kind: "success", message: "Source control refreshed" });
+      }
+    } catch {
+      setSourceLoading(false);
+      setSourceError("Unable to read git status for this workspace.");
+      setSourceToast({ kind: "error", message: "Refresh failed" });
+    }
+  }, [activeTab, getWorkspacePath, isExpanded, sourceFiles.length]);
+
+  useEffect(() => {
+    void loadSourceControlStatus();
+  }, [loadSourceControlStatus]);
+
+  useEffect(() => {
+    if (activeTab !== "source" || !isExpanded) {
+      return;
+    }
+
+    const refreshId = window.setInterval(() => {
+      void loadSourceControlStatus();
+    }, 5000);
+
+    const unsubscribe = eventBus.subscribe(Events.FILE_SAVE, () => {
+      void loadSourceControlStatus();
+    });
+
+    return () => {
+      window.clearInterval(refreshId);
+      unsubscribe();
+    };
+  }, [activeTab, isExpanded, loadSourceControlStatus]);
+
+  const runSourceControlAction = useCallback(async (
+    action: "stage_git_file" | "unstage_git_file" | "discard_git_file",
+    filePath: string,
+    options?: { suppressToast?: boolean },
+  ) => {
+    const workspacePath = getWorkspacePath();
+    if (!workspacePath) {
+      setSourceError("Open a workspace folder to use source control.");
+      return;
+    }
+
+    setSourceActionBusyByPath((prev) => ({
+      ...prev,
+      [filePath]: true,
+    }));
+
+    try {
+      if (isTauri()) {
+        const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+        await invoke(action, {
+          workspacePath,
+          filePath,
+        });
+      } else {
+        const response = await fetch(resolveApiUrl("/api/git/action"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            action,
+            workspacePath,
+            filePath,
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`git action failed: ${response.status}`);
+        }
+      }
+
+      await loadSourceControlStatus();
+      if (!options?.suppressToast) {
+        const label = action === "stage_git_file"
+          ? "Staged file"
+          : action === "unstage_git_file"
+            ? "Unstaged file"
+            : "Discarded changes";
+        setSourceToast({ kind: "success", message: label });
+      }
+    } catch {
+      setSourceError("Unable to complete source control action.");
+      if (!options?.suppressToast) {
+        setSourceToast({ kind: "error", message: "Action failed" });
+      }
+    } finally {
+      setSourceActionBusyByPath((prev) => ({
+        ...prev,
+        [filePath]: false,
+      }));
+    }
+  }, [getWorkspacePath, loadSourceControlStatus]);
+
+  const runSourceControlCommit = useCallback(async () => {
+    const workspacePath = getWorkspacePath();
+    const message = sourceCommitMessage.trim();
+
+    if (!workspacePath) {
+      setSourceError("Open a workspace folder to use source control.");
+      return;
+    }
+
+    if (!message) {
+      setSourceError("Enter a commit message.");
+      return;
+    }
+
+    setSourceCommitBusy(true);
+    setSourceError("");
+
+    try {
+      const response = await fetch(resolveApiUrl("/api/git/commit"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          workspacePath,
+          message,
+        }),
+      });
+
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        const messageFromServer = typeof payload?.error === "string"
+          ? payload.error
+          : `git commit failed: ${response.status}`;
+        throw new Error(messageFromServer);
+      }
+
+      setSourceCommitMessage("");
+      await loadSourceControlStatus();
+      setSourceToast({ kind: "success", message: "Commit created" });
+    } catch (error) {
+      const err = error as Error;
+      setSourceError(err.message || "Unable to create commit.");
+      setSourceToast({ kind: "error", message: "Commit failed" });
+    } finally {
+      setSourceCommitBusy(false);
+    }
+  }, [getWorkspacePath, loadSourceControlStatus, sourceCommitMessage]);
+
+  const normalizedFilter = sourceFilter.trim().toLowerCase();
+  const filteredSourceFiles = sourceFiles.filter((file) => {
+    if (!normalizedFilter) {
+      return true;
+    }
+
+    return file.path.toLowerCase().includes(normalizedFilter);
+  });
+
+  const unstagedFiles = filteredSourceFiles.filter((file) => Boolean(file.isUnstaged) || Boolean(file.isNew));
+  const stagedFiles = filteredSourceFiles.filter((file) => Boolean(file.isStaged));
+  const sourceFilesByPath = useMemo(() => {
+    const map: Record<string, SourceControlFile> = {};
+    filteredSourceFiles.forEach((file) => {
+      map[file.path] = file;
+    });
+    return map;
+  }, [filteredSourceFiles]);
+
+  const orderedSourcePaths = useMemo(
+    () => [...unstagedFiles, ...stagedFiles].map((file) => file.path),
+    [stagedFiles, unstagedFiles],
+  );
+
+  useEffect(() => {
+    if (!orderedSourcePaths.length) {
+      if (selectedSourcePath) {
+        setSelectedSourcePath("");
+      }
+      return;
+    }
+
+    if (!selectedSourcePath || !sourceFilesByPath[selectedSourcePath]) {
+      setSelectedSourcePath(orderedSourcePaths[0]);
+    }
+  }, [orderedSourcePaths, selectedSourcePath, sourceFilesByPath]);
+
+  const runBatchSourceControlAction = useCallback(async (
+    action: "stage_git_file" | "unstage_git_file",
+    files: SourceControlFile[],
+  ) => {
+    if (files.length === 0) {
+      return;
+    }
+
+    for (const file of files) {
+      // eslint-disable-next-line no-await-in-loop
+      await runSourceControlAction(action, file.path, { suppressToast: true });
+    }
+
+    setSourceToast({
+      kind: "success",
+      message: action === "stage_git_file"
+        ? `Staged ${files.length} file${files.length > 1 ? "s" : ""}`
+        : `Unstaged ${files.length} file${files.length > 1 ? "s" : ""}`,
+    });
+  }, [runSourceControlAction]);
+
+  const handleSourceListKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!orderedSourcePaths.length) {
+      return;
+    }
+
+    const currentIndex = Math.max(0, orderedSourcePaths.indexOf(selectedSourcePath));
+
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const nextIndex = Math.min(orderedSourcePaths.length - 1, currentIndex + 1);
+      setSelectedSourcePath(orderedSourcePaths[nextIndex]);
+      return;
+    }
+
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      const nextIndex = Math.max(0, currentIndex - 1);
+      setSelectedSourcePath(orderedSourcePaths[nextIndex]);
+      return;
+    }
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const selectedFile = sourceFilesByPath[selectedSourcePath];
+      if (!selectedFile) {
+        return;
+      }
+
+      void openSourceFile(selectedFile.path);
+    }
+  }, [orderedSourcePaths, runSourceControlAction, selectedSourcePath, sourceFilesByPath]);
+
+  const getDisplayPath = (filePath: string) => (
+    sourceRepoRoot && filePath.startsWith(sourceRepoRoot)
+      ? filePath.slice(sourceRepoRoot.length + 1)
+      : filePath
+  );
+
+  const splitPathParts = (displayPath: string) => {
+    const normalizedPath = displayPath.replace(/\\\\/g, "/");
+    const slashIndex = normalizedPath.lastIndexOf("/");
+
+    if (slashIndex <= 0) {
+      return {
+        fileName: normalizedPath,
+        folderPath: "",
+      };
+    }
+
+    return {
+      fileName: normalizedPath.slice(slashIndex + 1),
+      folderPath: normalizedPath.slice(0, slashIndex),
+    };
+  };
+
+  const fetchSourceDiffHunks = useCallback(async (filePath: string): Promise<SourceDiffHunk[]> => {
+    if (isTauri()) {
+      const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+      const payload = await invoke("get_git_file_diff", {
+        filePath,
+      }) as { hunks?: SourceDiffHunk[] };
+      return Array.isArray(payload?.hunks) ? payload.hunks : [];
+    }
+
+    const response = await fetch(
+      `${resolveApiUrl("/api/git/file-diff")}?path=${encodeURIComponent(filePath)}`,
+      { cache: "no-store" },
+    );
+
+    if (!response.ok) {
+      throw new Error(`git diff request failed: ${response.status}`);
+    }
+
+    const payload = await response.json() as { hunks?: SourceDiffHunk[] };
+    return Array.isArray(payload?.hunks) ? payload.hunks : [];
+  }, []);
+
+  const buildDiffContentsFromHunks = useCallback((hunks: SourceDiffHunk[]) => {
+    const originalParts: string[] = [];
+    const modifiedParts: string[] = [];
+
+    hunks.forEach((hunk, index) => {
+      const originalLines: string[] = [];
+      const modifiedLines: string[] = [];
+
+      (hunk.lines || []).forEach((line) => {
+        const content = typeof line?.content === "string" ? line.content : "";
+        switch (line?.type) {
+          case "context":
+            originalLines.push(content);
+            modifiedLines.push(content);
+            break;
+          case "removed":
+            originalLines.push(content);
+            break;
+          case "added":
+            modifiedLines.push(content);
+            break;
+          default:
+            break;
+        }
+      });
+
+      if (index > 0) {
+        originalParts.push("...");
+        modifiedParts.push("...");
+      }
+
+      originalParts.push(...originalLines);
+      modifiedParts.push(...modifiedLines);
+    });
+
+    return {
+      originalContent: originalParts.join("\n"),
+      modifiedContent: modifiedParts.join("\n"),
+    };
+  }, []);
+
+  const getSourceOpenPath = useCallback((filePath: string) => {
+    // Keep native absolute paths as-is; otherwise resolve against detected repo root.
+    if (/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(filePath)) {
+      return filePath;
+    }
+
+    if (!sourceRepoRoot) {
+      return filePath;
+    }
+
+    const normalizedRoot = sourceRepoRoot.replace(/[\\/]+$/, "");
+    const normalizedPath = filePath.replace(/^[\\/]+/, "");
+    return `${normalizedRoot}/${normalizedPath}`;
+  }, [sourceRepoRoot]);
+
+  const openSourceFile = useCallback(async (filePath: string) => {
+    const resolvedPath = getSourceOpenPath(filePath);
+
+    try {
+      const hunks = await fetchSourceDiffHunks(resolvedPath);
+      const { originalContent, modifiedContent } = buildDiffContentsFromHunks(hunks);
+
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath: resolvedPath,
+        originalContent,
+        modifiedContent,
+        fileExisted: true,
+      });
+    } catch {
+      setSourceToast({ kind: "error", message: "Unable to open git diff" });
+    }
+  }, [buildDiffContentsFromHunks, fetchSourceDiffHunks, getSourceOpenPath]);
+
+  const renderSourceList = (files: SourceControlFile[]) => files.map((file) => {
+    const statusLabel = file.isNew
+      ? "NEW"
+      : file.isDeleted
+        ? "DEL"
+        : file.isRenamed
+          ? "REN"
+          : "MOD";
+    const statusShort = file.isNew
+      ? "U"
+      : file.isDeleted
+        ? "D"
+        : file.isRenamed
+          ? "R"
+          : "M";
+
+    const displayPath = getDisplayPath(file.path);
+    const { fileName, folderPath } = splitPathParts(displayPath);
+
+    const isBusy = Boolean(sourceActionBusyByPath[file.path]);
+    const canStage = Boolean(file.isUnstaged) || Boolean(file.isNew);
+    const canUnstage = Boolean(file.isStaged);
+    const canDiscard = Boolean(file.isUnstaged) || Boolean(file.isNew);
+
+    return (
+      <div
+        key={file.path}
+        className={`source-list-item ${selectedSourcePath === file.path ? "selected" : ""}`}
+        onClick={() => {
+          setSelectedSourcePath(file.path);
+          void openSourceFile(file.path);
+        }}
+      >
+        <div className="source-file-row">
+          <div className="source-file-main">
+            <span className="source-file-name" title={file.path}>
+              {fileName}
+            </span>
+            {folderPath ? (
+              <span className="source-file-folder" title={displayPath}>
+                {folderPath}
+              </span>
+            ) : null}
+          </div>
+          <span
+            className={`source-status-marker status-${statusLabel.toLowerCase()}`}
+            title={statusLabel}
+          >
+            {statusShort}
+          </span>
+        </div>
+        <div className="source-actions">
+          <button
+            className="source-action-btn"
+            disabled={isBusy || !canStage}
+            title="Stage"
+            aria-label="Stage"
+            onClick={(event) => {
+              event.stopPropagation();
+              void runSourceControlAction("stage_git_file", file.path);
+            }}
+          >
+            +
+          </button>
+          <button
+            className="source-action-btn"
+            disabled={isBusy || !canUnstage}
+            title="Unstage"
+            aria-label="Unstage"
+            onClick={(event) => {
+              event.stopPropagation();
+              void runSourceControlAction("unstage_git_file", file.path);
+            }}
+          >
+            -
+          </button>
+          <button
+            className="source-action-btn danger"
+            disabled={isBusy || !canDiscard}
+            title="Discard"
+            aria-label="Discard"
+            onClick={(event) => {
+              event.stopPropagation();
+              void runSourceControlAction("discard_git_file", file.path);
+            }}
+          >
+            ×
+          </button>
+        </div>
+      </div>
+    );
+  });
 
   const tabs: Array<{ id: SidebarTabId; icon: React.ElementType; label: string }> = [
     { id: "files", icon: Files, label: "Explorer" },
@@ -156,13 +706,125 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
           {/* Source Control Tab */}
           {activeTab === "source" && isExpanded && (
             <div className="sidebar-tab-content" data-tab="source">
-              <div className="sidebar-content">
-                <div className="sidebar-title">SOURCE CONTROL</div>
-                <div className="empty-state">
-                  <div style={{ marginBottom: "8px" }}>No changes</div>
-                  <div style={{ fontSize: "12px", opacity: "0.7" }}>
-                    Initialize a repository to start tracking changes
+              <div className="sidebar-content source-content">
+                <div className="sidebar-title source-header-row">
+                  <span>SOURCE CONTROL</span>
+                  <button
+                    className="source-refresh-button"
+                    onClick={() => void loadSourceControlStatus(true)}
+                    disabled={sourceLoading}
+                    title="Refresh source control status"
+                  >
+                    {sourceLoading ? "Refreshing..." : "Refresh"}
+                  </button>
+                </div>
+
+                <div className="source-commit-bar">
+                  <input
+                    className="source-commit-input"
+                    type="text"
+                    placeholder="Message (⌘Enter to commit on 'main')"
+                    value={sourceCommitMessage}
+                    onChange={(event) => setSourceCommitMessage(event.target.value)}
+                    onKeyDown={(event) => {
+                      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+                        event.preventDefault();
+                        void runSourceControlCommit();
+                      }
+                    }}
+                  />
+                  <button
+                    className="source-commit-button"
+                    disabled={sourceCommitBusy || !sourceCommitMessage.trim()}
+                    title="Commit"
+                    onClick={() => void runSourceControlCommit()}
+                  >
+                    {sourceCommitBusy ? "Committing..." : "Commit"}
+                  </button>
+                </div>
+
+                {sourceToast ? (
+                  <div className={`source-toast ${sourceToast.kind === "error" ? "error" : "success"}`}>
+                    {sourceToast.message}
                   </div>
+                ) : null}
+
+                <div className="source-filter-row">
+                  <input
+                    className="source-filter-input"
+                    type="text"
+                    placeholder="Filter changed files"
+                    value={sourceFilter}
+                    onChange={(event) => setSourceFilter(event.target.value)}
+                  />
+                </div>
+
+                <div className="source-results">
+
+                {sourceLoading && sourceFiles.length === 0 ? (
+                  <div className="empty-state">Checking repository status…</div>
+                ) : sourceFiles.length === 0 ? (
+                  <div className="empty-state">
+                    <div style={{ marginBottom: "8px" }}>No changes</div>
+                    <div style={{ fontSize: "12px", opacity: "0.7" }}>
+                      Working tree is clean.
+                    </div>
+                  </div>
+                ) : (
+                  <div className="source-list-wrap">
+                    <div className="source-section-header">
+                      <span>CHANGES</span>
+                      <div className="source-header-meta">
+                        {sourceLoading ? (
+                          <span className="source-refresh-inline">Refreshing...</span>
+                        ) : null}
+                        <span className="source-count-badge">{filteredSourceFiles.length}</span>
+                      </div>
+                    </div>
+                    {sourceError ? (
+                      <div className="source-inline-error">{sourceError}</div>
+                    ) : null}
+                    <div
+                      className="source-list"
+                      role="listbox"
+                      tabIndex={0}
+                      onKeyDown={handleSourceListKeyDown}
+                      aria-label="Source control file list"
+                    >
+                      {unstagedFiles.length > 0 ? (
+                        <>
+                          <div className="source-subsection-header">
+                            <span>Unstaged ({unstagedFiles.length})</span>
+                            <button
+                              className="source-subsection-action"
+                              onClick={() => void runBatchSourceControlAction("stage_git_file", unstagedFiles)}
+                            >
+                              Stage all
+                            </button>
+                          </div>
+                          {renderSourceList(unstagedFiles)}
+                        </>
+                      ) : null}
+                      {stagedFiles.length > 0 ? (
+                        <>
+                          <div className="source-subsection-header">
+                            <span>Staged ({stagedFiles.length})</span>
+                            <button
+                              className="source-subsection-action"
+                              onClick={() => void runBatchSourceControlAction("unstage_git_file", stagedFiles)}
+                            >
+                              Unstage all
+                            </button>
+                          </div>
+                          {renderSourceList(stagedFiles)}
+                        </>
+                      ) : null}
+                      {filteredSourceFiles.length === 0 ? (
+                        <div className="source-empty-filter">No files match this filter.</div>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
                 </div>
               </div>
             </div>

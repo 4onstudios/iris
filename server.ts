@@ -4,9 +4,12 @@ import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 import dotenv from "dotenv";
+import fsNative from "fs";
 import { promises as fs } from "fs";
 import { exec, execFile } from "child_process";
 import { promisify } from "util";
+import { structuredPatch } from "diff";
+import git from "isomorphic-git";
 import agentRouter, { requireDesktopAuth } from "./api/agent";
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
@@ -42,6 +45,10 @@ type GitStatusEntry = {
   status: string;
   isNew: boolean;
   isModified: boolean;
+  isDeleted?: boolean;
+  isRenamed?: boolean;
+  isStaged?: boolean;
+  isUnstaged?: boolean;
 };
 
 // Load environment variables
@@ -65,9 +72,95 @@ const EXTENSION_VERIFICATION_COMMANDS: Record<string, { command: string; args: s
 };
 
 const toGitPath = (filePath: string) => filePath.split(path.sep).join("/");
+const isPathInsideOrEqualRoot = (rootPath: string, candidatePath: string) => {
+  const relativePath = path.relative(rootPath, candidatePath);
+  return relativePath === "" || (!relativePath.startsWith("..") && !path.isAbsolute(relativePath));
+};
 const isPathInsideRoot = (rootPath: string, candidatePath: string) => {
   const relativePath = path.relative(rootPath, candidatePath);
   return !!relativePath && !relativePath.startsWith("..") && !path.isAbsolute(relativePath);
+};
+
+const requireDesktopAuthIfBundled = (req: Request, res: Response, next: NextFunction) => {
+  if (process.env.TAURI_BUNDLED) {
+    return requireDesktopAuth(req, res, next);
+  }
+
+  return next();
+};
+
+const getAllowedGitRoot = async () => {
+  const configuredRoot = process.env.IRIS_GIT_ROOT;
+  const baseRoot = configuredRoot && configuredRoot.trim()
+    ? path.resolve(configuredRoot)
+    : path.resolve(process.cwd());
+
+  try {
+    return await fs.realpath(baseRoot);
+  } catch {
+    return baseRoot;
+  }
+};
+
+const resolveWebGitRepoRoot = async (targetPath: string) => {
+  const normalizedInput = targetPath.trim();
+  const allowedRoot = await getAllowedGitRoot();
+  const resolvedPath = normalizedInput
+    ? path.resolve(normalizedInput)
+    : allowedRoot;
+
+  let realResolvedPath = resolvedPath;
+  try {
+    realResolvedPath = await fs.realpath(resolvedPath);
+  } catch {
+    realResolvedPath = resolvedPath;
+  }
+
+  if (!isPathInsideOrEqualRoot(allowedRoot, realResolvedPath)) {
+    throw new Error("Path is outside allowed workspace root");
+  }
+
+  const repoRoot = await git.findRoot({
+    fs: fsNative,
+    filepath: realResolvedPath,
+  });
+
+  if (!repoRoot) {
+    return { repoRoot: "", targetPath: realResolvedPath };
+  }
+
+  const realRepoRoot = await fs.realpath(repoRoot).catch(() => repoRoot);
+  if (!isPathInsideOrEqualRoot(allowedRoot, realRepoRoot)) {
+    throw new Error("Repository is outside allowed workspace root");
+  }
+
+  return {
+    repoRoot: realRepoRoot,
+    targetPath: realResolvedPath,
+  };
+};
+
+const toStatusEntryFromMatrix = (repoRoot: string, row: [string, number, number, number]): GitStatusEntry => {
+  const [relativePath, head, workdir, stage] = row;
+  const absolutePath = path.resolve(repoRoot, relativePath);
+  const isNew = head === 0 && (workdir !== 0 || stage !== 0);
+  const isDeleted = workdir === 0 && head !== 0;
+  const isStaged = stage !== head;
+  const isUnstaged = workdir !== stage;
+  const isModified = isNew || isDeleted || isStaged || isUnstaged;
+  const status = isNew ? "new" : isDeleted ? "deleted" : isModified ? "modified" : "changed";
+
+  return {
+    path: absolutePath,
+    relativePath,
+    status,
+    isNew,
+    isModified,
+    isDeleted,
+    isRenamed: false,
+    isStaged,
+    isUnstaged,
+  };
 };
 
 const countTextLines = (content: string) => {
@@ -312,6 +405,82 @@ const parseGitDiffHunks = (diffText: string, relativePath: string): GitDiffHunkP
   return hunks;
 };
 
+const buildStructuredDiffHunks = (
+  relativePath: string,
+  originalContent: string,
+  modifiedContent: string,
+): GitDiffHunkPayload[] => {
+  const patch = structuredPatch(
+    `a/${relativePath}`,
+    `b/${relativePath}`,
+    originalContent,
+    modifiedContent,
+    "",
+    "",
+    { context: 0 },
+  );
+
+  if (!Array.isArray(patch.hunks) || patch.hunks.length === 0) {
+    return [];
+  }
+
+  return patch.hunks.map((hunk, index) => {
+    const oldStart = hunk.oldStart || 0;
+    const oldLines = hunk.oldLines || 0;
+    const newStart = hunk.newStart || 0;
+    const newLines = hunk.newLines || 0;
+
+    let linesAdded = 0;
+    let linesRemoved = 0;
+    let preview = "";
+
+    const mappedLines = (hunk.lines || []).map((line) => {
+      if (line.startsWith("+") && !line.startsWith("+++")) {
+        const content = line.slice(1);
+        linesAdded += 1;
+        if (!preview) {
+          preview = buildPreview(content, `Added near line ${newStart || 1}`);
+        }
+        return { type: "added" as const, content };
+      }
+
+      if (line.startsWith("-") && !line.startsWith("---")) {
+        const content = line.slice(1);
+        linesRemoved += 1;
+        if (!preview) {
+          preview = buildPreview(content, `Removed near line ${oldStart || 1}`);
+        }
+        return { type: "removed" as const, content };
+      }
+
+      if (line.startsWith("\\")) {
+        return { type: "meta" as const, content: line };
+      }
+
+      const content = line.startsWith(" ") ? line.slice(1) : line;
+      return { type: "context" as const, content };
+    });
+
+    return {
+      id: `${relativePath}:${index}:${oldStart}:${newStart}`,
+      sessionVersion: 1,
+      header: "",
+      oldStart,
+      oldLines,
+      newStart,
+      newLines,
+      linesAdded,
+      linesRemoved,
+      preview: preview || `Change near line ${newStart || oldStart || 1}`,
+      lines: mappedLines,
+      originalRangeStart: oldStart,
+      originalRangeLines: oldLines,
+      modifiedRangeStart: Math.max(1, newStart || oldStart || 1),
+      modifiedRangeLines: newLines,
+    };
+  });
+};
+
 const parseGitStatusEntries = (stdout: string, repoRoot: string): GitStatusEntry[] => {
   const entries = stdout.split("\0").filter(Boolean);
   const statuses: GitStatusEntry[] = [];
@@ -451,7 +620,7 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   return next(err);
 });
 
-app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Response) => {
+app.get("/api/git/file-diff", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
   const filePath = typeof req.query.path === "string" ? req.query.path : "";
 
   if (!filePath) {
@@ -459,6 +628,66 @@ app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Resp
   }
 
   try {
+    if (!process.env.TAURI_BUNDLED) {
+      const absolutePath = path.resolve(filePath);
+      const { repoRoot } = await resolveWebGitRepoRoot(absolutePath);
+
+      if (!repoRoot) {
+        return res.json({ hunks: [], tracked: false, repoRoot: "" });
+      }
+
+      const realAbsolutePath = await fs.realpath(absolutePath).catch(() => absolutePath);
+      if (!isPathInsideRoot(repoRoot, realAbsolutePath)) {
+        return res.status(400).json({ error: "File path is outside the git repository" });
+      }
+
+      const relativePath = toGitPath(path.relative(repoRoot, realAbsolutePath));
+      const matrix = await git.statusMatrix({
+        fs: fsNative,
+        dir: repoRoot,
+        filepaths: [relativePath],
+      });
+      const row = matrix[0];
+      const head = row?.[1] ?? 0;
+      const workdir = row?.[2] ?? 0;
+      const stage = row?.[3] ?? 0;
+
+      if (head === 0 && workdir !== 0) {
+        try {
+          const hunks = await buildUntrackedFileHunk(realAbsolutePath, relativePath);
+          return res.json({ hunks, tracked: false, repoRoot });
+        } catch {
+          return res.json({ hunks: [], tracked: false, repoRoot });
+        }
+      }
+
+      if (head === workdir && stage === head) {
+        return res.json({ hunks: [], tracked: true, repoRoot });
+      }
+
+      let originalContent = "";
+      try {
+        const headOid = await git.resolveRef({
+          fs: fsNative,
+          dir: repoRoot,
+          ref: "HEAD",
+        });
+        const { blob } = await git.readBlob({
+          fs: fsNative,
+          dir: repoRoot,
+          oid: headOid,
+          filepath: relativePath,
+        });
+        originalContent = Buffer.from(blob).toString("utf8");
+      } catch {
+        originalContent = "";
+      }
+
+      const modifiedContent = await fs.readFile(realAbsolutePath, "utf8").catch(() => "");
+      const hunks = buildStructuredDiffHunks(relativePath, originalContent, modifiedContent);
+      return res.json({ hunks, tracked: true, repoRoot });
+    }
+
     const absolutePath = path.resolve(filePath);
     const fileDir = path.dirname(absolutePath);
 
@@ -538,7 +767,7 @@ app.get("/api/git/file-diff", requireDesktopAuth, async (req: Request, res: Resp
   }
 });
 
-app.get("/api/git/status", requireDesktopAuth, async (req: Request, res: Response) => {
+app.get("/api/git/status", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
   const targetPath = typeof req.query.path === "string" ? req.query.path : "";
 
   if (!targetPath) {
@@ -546,6 +775,29 @@ app.get("/api/git/status", requireDesktopAuth, async (req: Request, res: Respons
   }
 
   try {
+    if (!process.env.TAURI_BUNDLED) {
+      const { repoRoot } = await resolveWebGitRepoRoot(targetPath);
+      if (!repoRoot) {
+        return res.json({ files: [], repoRoot: "" });
+      }
+
+      const matrix = await git.statusMatrix({
+        fs: fsNative,
+        dir: repoRoot,
+      });
+
+      const files = matrix
+        .map((row) => toStatusEntryFromMatrix(repoRoot, row))
+        .filter((entry) => entry.isModified || entry.isDeleted || entry.isNew || entry.isStaged || entry.isUnstaged);
+
+      files.sort((a, b) => a.path.localeCompare(b.path));
+
+      return res.json({
+        files,
+        repoRoot,
+      });
+    }
+
     const absolutePath = path.resolve(targetPath);
     const { stdout: repoRootStdout } = await execFileAsync("git", [
       "-C",
@@ -577,6 +829,149 @@ app.get("/api/git/status", requireDesktopAuth, async (req: Request, res: Respons
     });
   } catch {
     return res.json({ files: [], repoRoot: "" });
+  }
+});
+
+app.post("/api/git/action", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const action = typeof req.body?.action === "string" ? req.body.action : "";
+  const workspacePath = typeof req.body?.workspacePath === "string" ? req.body.workspacePath : "";
+  const filePath = typeof req.body?.filePath === "string" ? req.body.filePath : "";
+
+  if (!action || !workspacePath || !filePath) {
+    return res.status(400).json({ error: "Missing action, workspacePath, or filePath" });
+  }
+
+  if (![
+    "stage_git_file",
+    "unstage_git_file",
+    "discard_git_file",
+  ].includes(action)) {
+    return res.status(400).json({ error: "Unsupported git action" });
+  }
+
+  try {
+    const { repoRoot } = await resolveWebGitRepoRoot(workspacePath);
+    if (!repoRoot) {
+      return res.status(400).json({ error: "Unable to resolve repository root" });
+    }
+
+    const absoluteFilePath = path.resolve(filePath);
+    if (!isPathInsideOrEqualRoot(repoRoot, absoluteFilePath)) {
+      return res.status(400).json({ error: "File path is outside repository root" });
+    }
+
+    const relativePath = toGitPath(path.relative(repoRoot, absoluteFilePath));
+    if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+      return res.status(400).json({ error: "Invalid repository-relative file path" });
+    }
+
+    if (action === "stage_git_file") {
+      await git.add({
+        fs: fsNative,
+        dir: repoRoot,
+        filepath: relativePath,
+      });
+      return res.json({ ok: true });
+    }
+
+    if (action === "unstage_git_file") {
+      await git.resetIndex({
+        fs: fsNative,
+        dir: repoRoot,
+        filepath: relativePath,
+      });
+      return res.json({ ok: true });
+    }
+
+    const matrix = await git.statusMatrix({
+      fs: fsNative,
+      dir: repoRoot,
+      filepaths: [relativePath],
+    });
+    const row = matrix[0];
+    if (!row) {
+      return res.json({ ok: true });
+    }
+
+    const [, head, workdir] = row;
+    if (head === 0 && workdir !== 0) {
+      await fs.rm(path.join(repoRoot, relativePath), { force: true });
+      return res.json({ ok: true });
+    }
+
+    await git.checkout({
+      fs: fsNative,
+      dir: repoRoot,
+      force: true,
+      filepaths: [relativePath],
+    });
+    return res.json({ ok: true });
+  } catch (error) {
+    const err = error as Error;
+    return res.status(500).json({ error: err.message || "Unable to complete git action" });
+  }
+});
+
+app.post("/api/git/commit", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const workspacePath = typeof req.body?.workspacePath === "string" ? req.body.workspacePath : "";
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+
+  if (!workspacePath || !message) {
+    return res.status(400).json({ error: "Missing workspacePath or commit message" });
+  }
+
+  try {
+    const { repoRoot } = await resolveWebGitRepoRoot(workspacePath);
+    if (!repoRoot) {
+      return res.status(400).json({ error: "Unable to resolve repository root" });
+    }
+
+    if (process.env.TAURI_BUNDLED) {
+      const { stdout } = await execFileAsync("git", [
+        "-C",
+        repoRoot,
+        "commit",
+        "-m",
+        message,
+      ], {
+        maxBuffer: 5 * 1024 * 1024,
+        encoding: "utf8",
+      });
+
+      return res.json({
+        ok: true,
+        output: stdout,
+      });
+    }
+
+    const authorName = await git.getConfig({
+      fs: fsNative,
+      dir: repoRoot,
+      path: "user.name",
+    }).catch(() => undefined);
+    const authorEmail = await git.getConfig({
+      fs: fsNative,
+      dir: repoRoot,
+      path: "user.email",
+    }).catch(() => undefined);
+
+    const commitOid = await git.commit({
+      fs: fsNative,
+      dir: repoRoot,
+      message,
+      author: {
+        name: authorName || "Iris User",
+        email: authorEmail || "iris@example.com",
+      },
+    });
+
+    return res.json({
+      ok: true,
+      oid: commitOid,
+    });
+  } catch (error) {
+    const err = error as Error;
+    return res.status(500).json({ error: err.message || "Unable to create commit" });
   }
 });
 

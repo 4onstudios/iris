@@ -24,14 +24,14 @@ jest.mock("../src/auth/withAuth", () => ({
   default:
     (Component: React.ComponentType<any>) =>
     (props: Record<string, unknown>) =>
-      Component(props),
+      React.createElement(Component, props),
 }));
 
 jest.mock("../src/library/utilities", () => ({
   withRouter:
     (Component: React.ComponentType<any>) =>
     (props: Record<string, unknown>) =>
-      Component(props),
+      React.createElement(Component, props),
   updateDirtyByPathForContent: (prev: Record<string, boolean>) => prev,
 }));
 

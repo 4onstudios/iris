@@ -40,6 +40,7 @@ describe("mcp settings sanitization", () => {
       name: "Filesystem",
       command: "npx",
       args: ["-y", "@modelcontextprotocol/server-filesystem"],
+      env: {},
       enabled: true,
     });
 
