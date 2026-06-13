@@ -141,6 +141,14 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
       "Optional API key for local OpenAI-compatible runtime (defaults to 'ollama')",
     secret: true,
   },
+  {
+    id: "HF_TOKEN",
+    label: "HuggingFace",
+    placeholder: "hf_...",
+    description:
+      "Required for HuggingFace router models (any 'huggingface/...' model slug)",
+    secret: true,
+  },
 ];
 
 const LOCAL_RUNTIME_LAST_TESTED_KEY = "settings.localRuntimeLastTestedAt";
@@ -1077,6 +1085,15 @@ const Settings = ({
     setKeyVisibility((prev) => ({ ...prev, [keyId]: !prev[keyId] }));
   };
 
+  const unsyncedKeyCount = API_KEY_PROVIDERS.filter(({ id }) => {
+    const localValue = (apiKeys[id] || "").trim();
+    const backendConfigured = Boolean(backendKeyStatus[id]);
+    const hasLocalValue = localValue.length > 0;
+    return (hasLocalValue && !backendConfigured) || (!hasLocalValue && backendConfigured);
+  }).length;
+
+  const hasUnsyncedKeys = unsyncedKeyCount > 0;
+
   const renderTabContent = () => {
     switch (activeTab) {
       case "skills":
@@ -1126,7 +1143,11 @@ const Settings = ({
             {API_KEY_PROVIDERS.map((provider) => {
               const isVisible = keyVisibility[provider.id];
               const currentValue = apiKeys[provider.id] || "";
-              const isConfigured = backendKeyStatus[provider.id];
+              const hasLocalValue = currentValue.trim().length > 0;
+              const isConfigured = Boolean(backendKeyStatus[provider.id]) && hasLocalValue;
+              const isUnsynced =
+                (hasLocalValue && !Boolean(backendKeyStatus[provider.id])) ||
+                (!hasLocalValue && Boolean(backendKeyStatus[provider.id]));
               return (
                 <div key={provider.id} className="setting-item">
                   <div className="setting-info">
@@ -1137,10 +1158,27 @@ const Settings = ({
                           Active
                         </span>
                       )}
-                      {!isConfigured && currentValue && (
-                        <span className="api-key-status pending" title="Key saved locally, click Save to activate">
+                      {isUnsynced && (
+                        <span
+                          className="api-key-status pending"
+                          title={
+                            hasLocalValue
+                              ? "Key saved locally, click Sync now to activate"
+                              : "Key was cleared locally, click Sync now to remove from backend"
+                          }
+                        >
                           Not synced
                         </span>
+                      )}
+                      {isUnsynced && (
+                        <button
+                          className="api-key-sync-inline-btn"
+                          onClick={handleSyncKeys}
+                          disabled={keySyncStatus === "saving"}
+                          type="button"
+                        >
+                          {keySyncStatus === "saving" ? "Syncing..." : "Sync now"}
+                        </button>
                       )}
                     </label>
                     <p className="setting-description">
@@ -1174,6 +1212,11 @@ const Settings = ({
               );
             })}
             <div className="api-keys-actions">
+              {hasUnsyncedKeys && (
+                <span className="api-keys-unsynced-count" role="status" aria-live="polite">
+                  {unsyncedKeyCount} unsynced key{unsyncedKeyCount === 1 ? "" : "s"}
+                </span>
+              )}
               <button
                 className={`api-keys-test-btn ${
                   localRuntimeTestStatus === "ok"
@@ -1206,7 +1249,9 @@ const Settings = ({
                     ? "Saved \u2713"
                     : keySyncStatus === "error"
                       ? "Failed \u2014 Retry"
-                      : "Save & Activate Keys"}
+                      : hasUnsyncedKeys
+                        ? `Sync ${unsyncedKeyCount} Unsynced Key${unsyncedKeyCount === 1 ? "" : "s"}`
+                        : "Save & Activate Keys"}
               </button>
             </div>
             {localRuntimeTestMessage && (

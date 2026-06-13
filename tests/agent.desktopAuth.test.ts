@@ -191,4 +191,64 @@ describe("desktop auth for mutable agent endpoints", () => {
       await stopServer(server);
     }
   });
+
+  it("syncs HuggingFace token via /api/agent/keys", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const headers = {
+        "X-Desktop-Token": "desktop-secret",
+      };
+
+      const res = await postJson(
+        baseUrl,
+        "/api/agent/keys",
+        {
+          keys: {
+            HF_TOKEN: "hf_test_token_abc123",
+          },
+        },
+        headers,
+      );
+
+      expect(res.status).toBe(200);
+      expect(process.env.HF_TOKEN).toBe("hf_test_token_abc123");
+    } finally {
+      await stopServer(server);
+      delete process.env.HF_TOKEN;
+    }
+  });
+
+  it("rejects unknown keys and does not set HF_TOKEN when not in allowlist", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const headers = {
+        "X-Desktop-Token": "desktop-secret",
+      };
+
+      const originalHfToken = process.env.HF_TOKEN;
+      delete process.env.HF_TOKEN;
+
+      const res = await postJson(
+        baseUrl,
+        "/api/agent/keys",
+        {
+          keys: {
+            UNKNOWN_SECRET_KEY: "should-be-ignored",
+          },
+        },
+        headers,
+      );
+
+      expect(res.status).toBe(200);
+      expect(process.env.UNKNOWN_SECRET_KEY).toBeUndefined();
+
+      if (originalHfToken !== undefined) {
+        process.env.HF_TOKEN = originalHfToken;
+      }
+    } finally {
+      await stopServer(server);
+    }
+  });
 });

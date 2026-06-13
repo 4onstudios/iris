@@ -350,6 +350,33 @@ const getModel = (modelId: string) => {
     apiKey: localApiKey,
   });
 
+  const isHuggingFaceModelId = (candidateModelId: string): boolean => {
+    const normalized = (candidateModelId || "").toLowerCase();
+    if (!normalized) return false;
+    if (normalized.startsWith("huggingface/")) return true;
+    // Common HuggingFace router provider suffix (e.g. "...:fireworks-ai")
+    if (normalized.endsWith(":fireworks-ai")) return true;
+    return false;
+  };
+
+  // HuggingFace Inference Router (OpenAI-compatible)
+  if (isHuggingFaceModelId(normalizedModelId)) {
+    const hfToken = process.env.HF_TOKEN;
+    if (!hfToken) {
+      throw new Error(
+        "HuggingFace token is not configured. Set HF_TOKEN in Settings and click Save API Keys.",
+      );
+    }
+    const hfClient = createOpenAI({
+      baseURL: "https://router.huggingface.co/v1",
+      apiKey: hfToken,
+    });
+    const cleanId = normalizedModelId.startsWith("huggingface/")
+      ? normalizedModelId.slice("huggingface/".length)
+      : normalizedModelId;
+    return hfClient.chat(cleanId);
+  }
+
   const resolveOpenrouterModel = (candidateModelId: string) => {
     const openrouterApiKey = process.env.OPENROUTER_API_KEY;
     if (!openrouterApiKey) {
@@ -401,6 +428,7 @@ const getModel = (modelId: string) => {
   // without the `openrouter/` namespace. Treat these as OpenRouter models.
   if (
     normalizedModelId.includes("/") &&
+    !isHuggingFaceModelId(normalizedModelId) &&
     !normalizedModelId.startsWith("google/") &&
     !normalizedModelId.startsWith("ollama/") &&
     !normalizedModelId.startsWith("local/")

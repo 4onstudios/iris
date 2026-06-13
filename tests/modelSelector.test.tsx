@@ -213,4 +213,87 @@ describe("ModelSelector", () => {
     expect(container.querySelector(".model-selector-dropdown")).toBeNull();
     expect(onModelChange).not.toHaveBeenCalled();
   });
+
+  it("shows HuggingFace models when searching 'huggingface'", async () => {
+    const onModelChange = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        <ModelSelector
+          selectedModel="gpt-5.3-codex"
+          onModelChange={onModelChange}
+          compact
+        />,
+        container,
+      );
+    });
+
+    const trigger = container.querySelector(".model-selector-button") as HTMLButtonElement;
+
+    await act(async () => {
+      Simulate.click(trigger);
+      jest.runOnlyPendingTimers();
+    });
+
+    const searchInput = container.querySelector(
+      ".model-selector-search-input",
+    ) as HTMLInputElement;
+    expect(searchInput).not.toBeNull();
+
+    await act(async () => {
+      searchInput.value = "huggingface";
+      Simulate.change(searchInput);
+    });
+
+    expect(container.textContent).toContain("Kimi K2.7 Code (via HuggingFace)");
+    expect(container.textContent).toContain("Llama 4 Maverick (via HuggingFace)");
+    expect(container.textContent).toContain("Qwen3 235B (via HuggingFace)");
+    expect(container.textContent).not.toContain("GPT-5.4");
+    expect(onModelChange).not.toHaveBeenCalled();
+  });
+
+  it("selects a HuggingFace model and fires the correct model id", async () => {
+    const onModelChange = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        <ModelSelector
+          selectedModel="gpt-5.3-codex"
+          onModelChange={onModelChange}
+          compact
+        />,
+        container,
+      );
+    });
+
+    const trigger = container.querySelector(".model-selector-button") as HTMLButtonElement;
+
+    await act(async () => {
+      Simulate.click(trigger);
+      jest.runOnlyPendingTimers();
+    });
+
+    const searchInput = container.querySelector(
+      ".model-selector-search-input",
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      searchInput.value = "kimi";
+      Simulate.change(searchInput);
+    });
+
+    const kimiOption = Array.from(
+      container.querySelectorAll<HTMLElement>(".model-selector-option"),
+    ).find((el) => el.textContent?.includes("Kimi K2.7 Code"));
+
+    expect(kimiOption).not.toBeNull();
+
+    await act(async () => {
+      Simulate.click(kimiOption!);
+    });
+
+    expect(onModelChange).toHaveBeenCalledWith(
+      "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
+    );
+  });
 });
