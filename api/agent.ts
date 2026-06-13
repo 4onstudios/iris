@@ -175,6 +175,7 @@ type AgentStepContentItem = {
   toolCallId?: string;
   args?: Record<string, unknown>;
   input?: Record<string, unknown>;
+  suspendPayload?: Record<string, unknown>;
   result?: unknown;
   output?: unknown;
   content?: unknown;
@@ -208,6 +209,12 @@ type ExecutedToolResult = {
   args: Record<string, unknown>;
   result: any;
   toolCallId?: string;
+};
+
+type SuspendedToolCall = {
+  name: string;
+  toolCallId?: string;
+  suspendPayload?: Record<string, unknown>;
 };
 
 type ToolExecutionStatus =
@@ -1456,6 +1463,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         const thoughtBuffer: string[] = [];
         const streamedPendingToolCalls: PendingToolCall[] = [];
         const streamedExecutedToolResults: ExecutedToolResult[] = [];
+        const streamedSuspendedTools: SuspendedToolCall[] = [];
         const emittedPendingKeys = new Set<string>();
 
         const getPendingKey = (call: PendingToolCall): string => {
@@ -1543,6 +1551,36 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   ? (chunk.payload.toolCallId as string)
                   : undefined,
             });
+
+            continue;
+          }
+
+          if (chunk.type === "tool-suspended" || chunk.type === "tool_suspended") {
+            const toolName = chunk.payload?.toolName;
+            if (typeof toolName !== "string" || toolName.length === 0) {
+              continue;
+            }
+
+            const suspended: SuspendedToolCall = {
+              name: toolName,
+              toolCallId:
+                typeof chunk.payload?.toolCallId === "string"
+                  ? (chunk.payload.toolCallId as string)
+                  : undefined,
+              suspendPayload:
+                chunk.payload?.suspendPayload &&
+                typeof chunk.payload.suspendPayload === "object"
+                  ? (chunk.payload.suspendPayload as Record<string, unknown>)
+                  : undefined,
+            };
+
+            streamedSuspendedTools.push(suspended);
+
+            writeEvent("tool_suspended", {
+              name: suspended.name,
+              toolCallId: suspended.toolCallId,
+              suspendPayload: suspended.suspendPayload,
+            });
           }
         }
 
@@ -1587,6 +1625,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           response: finalText,
           toolCalls: normalizedStreamToolCalls,
           executedToolResults: normalizedStreamExecutedResults,
+          suspendedTools: streamedSuspendedTools,
           thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
           model: modelId,
           autoFixAttempted: false,
@@ -1631,6 +1670,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     const toolCalls: PendingToolCall[] = [];
     const executedToolResults: ExecutedToolResult[] = []; // Track all tools that were executed
+    const suspendedTools: SuspendedToolCall[] = [];
     const toolCallArgs = new Map<string, Record<string, unknown>>(); // Map to store tool call args by toolCallId
     const thoughtSteps: string[] = []; // Intermediate agent text steps for UI display
 
@@ -1696,6 +1736,28 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 args: args,
                 result: toolResult,
                 toolCallId: item.toolCallId,
+              });
+            }
+
+            if (
+              (item.type === "tool-suspended" || item.type === "tool_suspended") &&
+              item.toolName
+            ) {
+              let suspendPayload: Record<string, unknown> | undefined;
+              if ("suspendPayload" in item && item.suspendPayload && typeof item.suspendPayload === "object") {
+                suspendPayload = item.suspendPayload as Record<string, unknown>;
+              } else if ("result" in item && item.result && typeof item.result === "object") {
+                suspendPayload = item.result as Record<string, unknown>;
+              } else if ("output" in item && item.output && typeof item.output === "object") {
+                suspendPayload = item.output as Record<string, unknown>;
+              } else if ("data" in item && item.data && typeof item.data === "object") {
+                suspendPayload = item.data as Record<string, unknown>;
+              }
+
+              suspendedTools.push({
+                name: item.toolName,
+                toolCallId: item.toolCallId,
+                suspendPayload,
               });
             }
           });
@@ -2103,6 +2165,37 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       });
     }
 
+    if (suspendedTools.length > 0) {
+      const primarySuspension = suspendedTools[0];
+      const payload = primarySuspension.suspendPayload || {};
+      const question =
+        typeof payload.question === "string" && payload.question.trim().length > 0
+          ? payload.question
+          : typeof payload.prompt === "string" && payload.prompt.trim().length > 0
+            ? payload.prompt
+            : primarySuspension.name === "submit_plan"
+              ? "A plan requires your review. Please approve, reject, or provide feedback."
+              : "Additional input is required to continue. Please provide your response.";
+
+      return res.json({
+        success: true,
+        response: question,
+        waitingForUserInput: true,
+        suspendedTools,
+        toolCalls: [],
+        executedToolResults: normalizedExecutedToolResults,
+        thoughtSteps: uniqueThoughtSteps,
+        model: modelId,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
+        maxStepsReached: false,
+        stepsUsed: stepsCount,
+        maxSteps: effectiveMaxSteps,
+      });
+    }
+
     // Check if max steps was reached
     const maxStepsReached =
       stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
@@ -2117,6 +2210,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       response: responseText, // Use result.text, not aiResponse.content
       toolCalls: normalizedToolCalls, // Pending tool calls that need client execution
       executedToolResults: normalizedExecutedToolResults, // Tools that were already executed with results
+      suspendedTools,
       thoughtSteps: uniqueThoughtSteps,
       model: modelId,
       autoFixAttempted,

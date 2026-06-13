@@ -13,6 +13,8 @@ type SseHandlers = {
   onThoughtDelta?: (text: string) => void | Promise<void>;
   // eslint-disable-next-line no-unused-vars
   onTextDelta?: (text: string) => void | Promise<void>;
+  // eslint-disable-next-line no-unused-vars
+  onToolSuspended?: (payload: AnyRecord) => void | Promise<void>;
 };
 
 const parseSseEvent = (rawEvent: string): { event: string; payload: AnyRecord } | null => {
@@ -63,6 +65,7 @@ export const consumeAgentChatSse = async (
   const decoder = new TextDecoder();
   let buffer = "";
   let finalPayload: AnyRecord | null = null;
+  const suspendedTools: AnyRecord[] = [];
 
   const consumeRawEvent = async (rawEvent: string) => {
     const parsed = parseSseEvent(rawEvent);
@@ -87,7 +90,30 @@ export const consumeAgentChatSse = async (
     }
 
     if (event === "done") {
-      finalPayload = payload;
+      finalPayload = {
+        ...payload,
+        suspendedTools:
+          Array.isArray(payload?.suspendedTools) && payload.suspendedTools.length > 0
+            ? payload.suspendedTools
+            : suspendedTools,
+      };
+      return;
+    }
+
+    if (event === "tool_suspended") {
+      const toolSuspension = {
+        name: payload?.name,
+        toolCallId: payload?.toolCallId,
+        suspendPayload:
+          payload?.suspendPayload && typeof payload.suspendPayload === "object"
+            ? payload.suspendPayload
+            : undefined,
+      };
+
+      suspendedTools.push(toolSuspension);
+      if (handlers.onToolSuspended) {
+        await handlers.onToolSuspended(toolSuspension);
+      }
       return;
     }
 

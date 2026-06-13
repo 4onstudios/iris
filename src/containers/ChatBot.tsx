@@ -1976,6 +1976,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         let aiResponse: string = response.data.response;
         const thoughtSteps = response.data.thoughtSteps || [];
         const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
+        const suspendedTools: AnyRecord[] = response.data.suspendedTools || [];
         const toolCalls: AnyRecord[] = response.data.toolCalls || [];
         const executedToolResults = response.data.executedToolResults || [];
         const autoFixAttempted = Boolean(response.data.autoFixAttempted);
@@ -2011,6 +2012,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
         console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
         console.log("🔧 Tool Calls Details:", toolCalls);
+        console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
         console.log(
           "🔧 Executed Tool Results:",
           executedToolResults?.length || 0,
@@ -2052,6 +2054,58 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
           return updated;
         });
+
+        if (suspendedTools && suspendedTools.length > 0) {
+          const firstSuspension = suspendedTools[0] || {};
+          const suspendPayload =
+            firstSuspension.suspendPayload &&
+            typeof firstSuspension.suspendPayload === "object"
+              ? firstSuspension.suspendPayload
+              : {};
+          const fallbackPrompt =
+            firstSuspension.name === "submit_plan"
+              ? "A plan needs your approval. Reply with approved/rejected and optional feedback."
+              : "I need your input before continuing.";
+
+          const suspensionPrompt =
+            typeof suspendPayload.question === "string" &&
+            suspendPayload.question.trim().length > 0
+              ? suspendPayload.question
+              : typeof suspendPayload.prompt === "string" &&
+                  suspendPayload.prompt.trim().length > 0
+                ? suspendPayload.prompt
+                : typeof suspendPayload.title === "string" &&
+                    suspendPayload.title.trim().length > 0
+                  ? `${suspendPayload.title}${
+                      typeof suspendPayload.plan === "string" &&
+                      suspendPayload.plan.trim().length > 0
+                        ? `\n\n${suspendPayload.plan}`
+                        : ""
+                    }`
+                  : fallbackPrompt;
+
+          const finalSuspensionResponse =
+            typeof aiResponse === "string" && aiResponse.trim().length > 0
+              ? aiResponse
+              : suspensionPrompt;
+
+          conversationMessages.push({
+            role: "assistant",
+            content: finalSuspensionResponse,
+            toolCalls: [],
+          });
+
+          completionTracker.completeTask("Waiting for explicit user input");
+          console.groupEnd();
+
+          return {
+            success: true,
+            response: finalSuspensionResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: true,
+            toolResults: allExecutedToolResults,
+          };
+        }
 
         // Process executed tool results (tools that already ran on server)
         // Update message with executed tool results for UI to process (e.g., diff tabs)

@@ -23,6 +23,12 @@ type StreamingResponse = {
   body: string;
 };
 
+type JsonResponse = {
+  status: number;
+  contentType: string;
+  body: Record<string, unknown>;
+};
+
 const postStreaming = async (
   baseUrl: string,
   apiPath: string,
@@ -53,6 +59,54 @@ const postStreaming = async (
             status: res.statusCode || 0,
             contentType: String(res.headers["content-type"] || ""),
             body: text,
+          });
+        });
+      },
+    );
+
+    req.on("error", reject);
+    req.write(body);
+    req.end();
+  });
+};
+
+const postJson = async (
+  baseUrl: string,
+  apiPath: string,
+  payload: Record<string, unknown>,
+): Promise<JsonResponse> => {
+  const url = new URL(`${baseUrl}${apiPath}`);
+  const body = JSON.stringify(payload);
+
+  return await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: url.port,
+        path: url.pathname,
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Content-Length": Buffer.byteLength(body).toString(),
+        },
+      },
+      (res) => {
+        let text = "";
+        res.on("data", (chunk) => {
+          text += chunk;
+        });
+        res.on("end", () => {
+          let parsed: Record<string, unknown> = {};
+          try {
+            parsed = JSON.parse(text || "{}");
+          } catch {
+            parsed = {};
+          }
+
+          resolve({
+            status: res.statusCode || 0,
+            contentType: String(res.headers["content-type"] || ""),
+            body: parsed,
           });
         });
       },
@@ -149,8 +203,8 @@ describe("agent chat streaming", () => {
     try {
       const response = await postStreaming(baseUrl, "/api/agent/chat", {
         message: "hello",
-        modelId: "gpt-4o",
-        workspaceRoot: "/tmp/stream-test",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-test-suspension",
         isTauri: false,
         stream: true,
       });
@@ -171,6 +225,120 @@ describe("agent chat streaming", () => {
       expect(response.body).toContain("Plan first.");
       expect(response.body).toContain("Final answer part 1.");
       expect(response.body).toContain("Final answer part 2.");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool_suspended",
+            payload: {
+              toolName: "ask_user",
+              toolCallId: "tool_call_123",
+              suspendPayload: {
+                question: "Which file should I update?",
+              },
+            },
+          },
+        ]),
+        text: Promise.resolve("I need your input."),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/stream-test",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.contentType).toContain("text/event-stream");
+      expect(response.body).toContain("event: tool_suspended");
+      expect(response.body).toContain("ask_user");
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+
+      expect(doneChunk).toBeDefined();
+
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      expect(doneDataLine).toBeDefined();
+
+      const payload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      expect(Array.isArray(payload.suspendedTools)).toBe(true);
+      expect(payload.suspendedTools).toHaveLength(1);
+      expect(payload.suspendedTools[0]).toMatchObject({
+        name: "ask_user",
+        toolCallId: "tool_call_123",
+      });
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("returns waitingForUserInput in non-stream mode when tool is suspended", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({
+        text: "",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool_suspended",
+                toolName: "ask_user",
+                toolCallId: "tool_call_456",
+                suspendPayload: {
+                  question: "Which file should I edit?",
+                },
+              },
+            ],
+          },
+        ],
+        toolCalls: [],
+      })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/non-stream-suspension",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.contentType).toContain("application/json");
+      expect(response.body.success).toBe(true);
+      expect(response.body.waitingForUserInput).toBe(true);
+      expect(response.body.response).toBe("Which file should I edit?");
+      expect(Array.isArray(response.body.suspendedTools)).toBe(true);
+      expect(response.body.suspendedTools).toHaveLength(1);
+      expect((response.body.suspendedTools as Array<Record<string, unknown>>)[0]).toMatchObject({
+        name: "ask_user",
+        toolCallId: "tool_call_456",
+      });
+      expect(response.body.toolCalls).toEqual([]);
     } finally {
       await stopServer(server);
     }

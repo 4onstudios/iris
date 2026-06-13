@@ -6,6 +6,18 @@ Your agent has been enhanced with **full terminal and system command execution**
 
 ## Summary of New Features
 
+### Interactive User Questions via Native Suspension ✅ NEW
+
+```
+Agent can now pause execution and explicitly ask the user for input
+Example: "Which file should I edit first?" or "Approve this plan?"
+```
+
+- Supports agent-agnostic `ask_user` and `submit_plan` style pauses.
+- Suspended tool prompts are surfaced in chat and wait for your reply.
+- The agent no longer attempts to execute these prompts as normal tools.
+- Works in both standard and streaming chat responses.
+
 ### Terminal Commands ✅
 
 ```
