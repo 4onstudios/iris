@@ -945,6 +945,7 @@ You have access to a complete development toolkit:
 • Terminal Integration: Execute commands, run tests, install packages
 • Code Analysis: Extract symbols, analyze structure, understand dependencies
 • Workspace Management: Navigate project structures and maintain organization
+• Interactive Pauses: Request user input when needed via suspended interactive tools
 </capabilities>
 
 <tool_categories>
