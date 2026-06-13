@@ -304,6 +304,48 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "1M",
   },
 
+  // HuggingFace Router
+  {
+    id: "huggingface/moonshotai/Kimi-K2.7-Code:fastest",
+    name: "Kimi K2.7 Code (via HuggingFace)",
+    description: "Moonshot AI Kimi K2.7 code model via HuggingFace router",
+    provider: "HuggingFace",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
+    id: "huggingface/meta-llama/Llama-4-Maverick-17B-128E-Instruct:fastest",
+    name: "Llama 4 Maverick (via HuggingFace)",
+    description: "Meta Llama 4 Maverick instruct model via HuggingFace router",
+    provider: "HuggingFace",
+    tier: 3,
+    contextWindow: "1M",
+  },
+  {
+    id: "huggingface/Qwen/Qwen3-235B-A22B:fastest",
+    name: "Qwen3 235B (via HuggingFace)",
+    description: "Qwen3 235B MoE model via HuggingFace router",
+    provider: "HuggingFace",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
+    id: "huggingface/deepseek-ai/DeepSeek-V3-0324:fastest",
+    name: "DeepSeek V3 (via HuggingFace)",
+    description: "DeepSeek V3 model via HuggingFace router",
+    provider: "HuggingFace",
+    tier: 2,
+    contextWindow: "128K",
+  },
+  {
+    id: "huggingface/mistralai/Mistral-Small-3.2-24B-Instruct-2506:fastest",
+    name: "Mistral Small 3.2 (via HuggingFace)",
+    description: "Mistral Small 3.2 24B instruct model via HuggingFace router",
+    provider: "HuggingFace",
+    tier: 2,
+    contextWindow: "128K",
+  },
+
   // Anthropic Models
   {
     id: "claude-haiku-4-5",

@@ -3039,6 +3039,7 @@ const ALLOWED_KEY_NAMES = new Set([
   "OPENROUTER_BASE_URL",
   "OLLAMA_BASE_URL",
   "OLLAMA_API_KEY",
+  "HF_TOKEN",
 ]);
 
 // POST /api/agent/keys - Set API keys at runtime (desktop app only)

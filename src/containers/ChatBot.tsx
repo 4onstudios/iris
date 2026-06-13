@@ -1409,11 +1409,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       content: initialMessage,
     });
 
+    const isHuggingFaceModel = (candidateModelId: string): boolean => {
+      const normalized = (candidateModelId || "").toLowerCase();
+      if (!normalized) return false;
+      if (normalized.startsWith("huggingface/")) return true;
+      return normalized.endsWith(":fireworks-ai");
+    };
+
     const isOpenRouterModel = (candidateModelId: string): boolean => {
       const normalized = (candidateModelId || "").toLowerCase();
       if (!normalized) return false;
       if (normalized.startsWith("openrouter/")) return true;
       if (!normalized.includes("/")) return false;
+      if (isHuggingFaceModel(normalized)) return false;
       if (normalized.startsWith("google/")) return false;
       if (normalized.startsWith("ollama/")) return false;
       if (normalized.startsWith("local/")) return false;
@@ -1429,14 +1437,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const settingsModule = await import("../components/Settings");
         await settingsModule.syncApiKeysToBackend?.();
 
-        if (isOpenRouterModel(modelId)) {
+        if (isOpenRouterModel(modelId) || isHuggingFaceModel(modelId)) {
           const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
             headers: agentHeaders(),
           });
           if (keyStatusRes.ok) {
             const keyStatus = await keyStatusRes.json();
             const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
-            if (!hasOpenRouterKey) {
+            const hasHuggingFaceToken = Boolean(keyStatus?.keys?.HF_TOKEN);
+
+            if (isHuggingFaceModel(modelId) && !hasHuggingFaceToken) {
+              throw new Error(
+                "HuggingFace token is not synced. Open Settings > API Keys and click Save API Keys.",
+              );
+            }
+
+            if (isOpenRouterModel(modelId) && !hasOpenRouterKey) {
               throw new Error(
                 "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
               );
