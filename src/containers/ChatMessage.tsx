@@ -19,6 +19,10 @@ import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
 
 import { Refresh, Files, Warning } from "../components/icons";
+import {
+  linkifyAssistantMarkdown,
+  parseWorkspaceFileLinkHref,
+} from "./utils/chatLinkification";
 
 import "../styles/ChatMessage.css";
 import "../styles/CodeReference.css";
@@ -785,6 +789,9 @@ const ChatMessage = ({
     const renderedMessageContent = shouldShowWarningBanner
       ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
       : rawMessageContent;
+    const linkifiedMessageContent = !isUserSubmitted
+      ? linkifyAssistantMarkdown(renderedMessageContent)
+      : renderedMessageContent;
     const shouldShowAutoFixMeta =
       !isUserSubmitted && (autoFixAttempted || autoFixFailureCount > 0);
     const shouldShowReflectionMeta =
@@ -1002,9 +1009,41 @@ const ChatMessage = ({
             p({ children, ...props }: any) {
               return <p {...props}>{children}</p>;
             },
+            a({ href, children, ...props }: any) {
+              const parsed = parseWorkspaceFileLinkHref(
+                typeof href === "string" ? href : undefined,
+              );
+
+              if (parsed && onFileClick) {
+                return (
+                  <button
+                    type="button"
+                    className="file-reference-badge markdown-file-link"
+                    onClick={() => onFileClick(parsed.path, parsed.line)}
+                    title={`Open ${parsed.path}${
+                      parsed.line ? `:${parsed.line}` : ""
+                    }`}
+                  >
+                    <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    {children}
+                  </button>
+                );
+              }
+
+              return (
+                <a
+                  href={href}
+                  target="_blank"
+                  rel="noreferrer"
+                  {...props}
+                >
+                  {children}
+                </a>
+              );
+            },
             }}
           >
-            {renderedMessageContent}
+            {linkifiedMessageContent}
           </ReactMarkdown>
         </div>
       </div>
