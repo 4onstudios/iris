@@ -22,13 +22,13 @@ export default class Button extends Component<ButtonProps> {
     >
   > &
     Pick<ButtonProps, "id"> = {
-    id: undefined,
-    className: "",
-    isPrimary: false,
-    isLoading: false,
-    isDisabled: false,
-    onClick: () => {},
-  };
+      id: undefined,
+      className: "",
+      isPrimary: false,
+      isLoading: false,
+      isDisabled: false,
+      onClick: () => { },
+    };
 
   constructor(props: ButtonProps) {
     super(props);
@@ -53,9 +53,9 @@ export default class Button extends Component<ButtonProps> {
     return (
       <div
         id={id}
-        className={`${className} ${
-          isPrimary ? "primaryButton" : "secondaryButton"
-        } ${isDisabled ? "disabled" : ""}`}
+        className={`${className} 
+          ${isPrimary ? "primaryButton" : "secondaryButton"
+          } ${isDisabled ? "disabled" : ""}`}
         onClick={this.onClickButton}
       >
         {isLoading ? <Spinner /> : children}

@@ -1719,8 +1719,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
       const message =
         payload &&
-        typeof payload === "object" &&
-        "message" in (payload as { message?: unknown })
+          typeof payload === "object" &&
+          "message" in (payload as { message?: unknown })
           ? (payload as { message?: unknown }).message
           : undefined;
 
@@ -2365,7 +2365,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const editorOptions: any = {
     automaticLayout: true,
-    fontFamily: "Menlo, Monaco, Courier New, monospace",
+    fontFamily: "monospace",
     fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
     lineNumbers: "on",
     lineDecorationsWidth: 5,

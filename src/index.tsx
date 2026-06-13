@@ -9,6 +9,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { primeDesktopWorkspaceFromLaunch } from "./library/desktopWorkspace";
 import App from "./routes/App";
+import Landing from "./routes/Landing";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -196,8 +197,8 @@ ReactDOM.render(
           <BrowserRouter>
             <AuthProviderWithHistory>
               <Routes>
-                {/* <Route path="/" exact element={<Landing />} /> */}
-                <Route path="/" element={<App />} />
+                <Route path="/" element={<Landing />} />
+                <Route path="/playground" element={<App />} />
               </Routes>
             </AuthProviderWithHistory>
           </BrowserRouter>

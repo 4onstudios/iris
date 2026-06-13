@@ -3,11 +3,11 @@
 # Copies the current system's Node.js binary into src-tauri/binaries/
 # with the Tauri-required target-triple suffix.
 #
-# Usage:  ./scripts/setup-sidecar.sh
+# Usage:  bash scripts/setup-sidecar.sh
 #
 set -euo pipefail
 
-# ── Detect platform ──────────────────────────────────────────────────
+# Detect platform
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 EXT=""
@@ -36,20 +36,20 @@ case "$OS" in
     ;;
 esac
 
-# ── Resolve node binary ─────────────────────────────────────────────
-NODE_PATH="$(which node)"
+# Resolve node binary
+NODE_PATH="$(command -v node || true)"
 if [[ -z "$NODE_PATH" ]]; then
-  echo "❌  node not found in PATH"
+  echo "Error: node not found in PATH"
   exit 1
 fi
 
-# ── Copy to sidecar location ────────────────────────────────────────
+# Copy to sidecar location
 BINDIR="src-tauri/binaries"
 mkdir -p "$BINDIR"
 
 DEST="${BINDIR}/node-${TRIPLE}${EXT}"
 
-echo "Copying node binary for Tauri sidecar…"
+echo "Copying node binary for Tauri sidecar..."
 echo "  From: $NODE_PATH"
 echo "  To:   $DEST"
 
@@ -59,5 +59,5 @@ cp "$NODE_PATH" "$DEST"
 chmod +x "$DEST"
 
 echo ""
-echo "✅  Sidecar ready: $DEST"
-echo "    Target triple: $TRIPLE"
+echo "Sidecar ready: $DEST"
+echo "Target triple: $TRIPLE"
