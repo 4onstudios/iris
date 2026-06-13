@@ -42,11 +42,7 @@ import {
   isPathWithinHomeDirectory,
   isPathWithinRoot,
 } from "../library/workspaceAccess";
-import {
-  agentHeaders,
-  initDesktopConnection,
-  resolveApiUrl,
-} from "../library/agentApi";
+import { resolveApiUrl } from "../library/agentApi";
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -177,40 +173,39 @@ const FileExplorer = () => {
   };
 
   const refreshGitStatuses = useCallback(async () => {
-    if (!isTauriApp) {
-      setGitStatusByPath({});
-      return;
-    }
-
     const workspacePath = directoryPath || fileStructure?.path;
     if (!workspacePath) {
       setGitStatusByPath({});
       return;
     }
 
-    await initDesktopConnection().catch(() => undefined);
-    const headers = agentHeaders();
-    if (!headers["X-Desktop-Token"]) {
-      setGitStatusByPath({});
-      return;
-    }
-
     try {
-      const response = await fetch(
-        `${resolveApiUrl("/api/git/status")}?path=${encodeURIComponent(
-          workspacePath,
-        )}`,
-        {
-          cache: "no-store",
-          headers,
-        },
-      );
+      let payload: {
+        files?: Array<{ path?: string; isNew?: boolean; isModified?: boolean }>;
+      } = {};
 
-      if (!response.ok) {
-        throw new Error(`git status request failed: ${response.status}`);
+      if (isTauriApp) {
+        const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+        payload = await invoke("get_git_status", {
+          workspacePath,
+        }) as {
+          files?: Array<{ path?: string; isNew?: boolean; isModified?: boolean }>;
+        };
+      } else {
+        const response = await fetch(
+          `${resolveApiUrl("/api/git/status")}?path=${encodeURIComponent(workspacePath)}`,
+          { cache: "no-store" },
+        );
+
+        if (!response.ok) {
+          throw new Error(`git status request failed: ${response.status}`);
+        }
+
+        payload = await response.json() as {
+          files?: Array<{ path?: string; isNew?: boolean; isModified?: boolean }>;
+        };
       }
 
-      const payload = await response.json();
       const nextState: Record<string, { isNew: boolean; isModified: boolean }> = {};
 
       const files = Array.isArray(payload?.files) ? payload.files : [];

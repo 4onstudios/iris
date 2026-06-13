@@ -9,6 +9,7 @@ use std::time::Duration;
 use tauri::Manager;
 use uuid::Uuid;
 
+mod git;
 mod search;
 mod terminal;
 
@@ -275,6 +276,11 @@ fn main() {
             terminal::close_terminal,
             terminal::pause_terminal_output,
             terminal::resume_terminal_output,
+            git::get_git_status,
+            git::get_git_file_diff,
+            git::stage_git_file,
+            git::unstage_git_file,
+            git::discard_git_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")

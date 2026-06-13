@@ -6,6 +6,8 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { act } from "react-dom/test-utils";
 
+const mockReact = require("react");
+
 jest.mock("../src/styles/App.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ImagePreview.css", () => ({}), { virtual: true });
 
@@ -24,14 +26,14 @@ jest.mock("../src/auth/withAuth", () => ({
   default:
     (Component: React.ComponentType<any>) =>
     (props: Record<string, unknown>) =>
-      Component(props),
+      mockReact.createElement(Component, props),
 }));
 
 jest.mock("../src/library/utilities", () => ({
   withRouter:
     (Component: React.ComponentType<any>) =>
     (props: Record<string, unknown>) =>
-      Component(props),
+      mockReact.createElement(Component, props),
   updateDirtyByPathForContent: (prev: Record<string, boolean>) => prev,
 }));
 

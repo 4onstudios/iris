@@ -23,6 +23,7 @@
     "diff": "^5.2.2",
     "framer-motion": "^5.3.3",
     "glob": "^13.0.0",
+    "isomorphic-git": "^1.38.4",
     "mixpanel-browser": "^2.45.0",
     "monaco-editor": "^0.55.1",
     "puppeteer": "^24.37.5",

@@ -47,13 +47,13 @@
   --color-status-info: #3B8EEA;
   
   /* Diff Colors */
-  --color-diff-added: #4EC9B0;
-  --color-diff-added-bg: rgba(78, 201, 176, 0.15);
-  --color-diff-removed: #F14C4C;
-  --color-diff-removed-bg: rgba(241, 76, 76, 0.15);
-  --color-diff-removed-border-muted: rgba(241, 76, 76, 0.2);
-  --color-diff-removed-border-strong: rgba(241, 76, 76, 0.34);
-  --color-diff-removed-glow: rgba(241, 76, 76, 0.22);
+  --color-diff-added: #3FB950;
+  --color-diff-added-bg: rgba(63, 185, 80, 0.15);
+  --color-diff-removed: #F85149;
+  --color-diff-removed-bg: rgba(248, 81, 73, 0.15);
+  --color-diff-removed-border-muted: rgba(248, 81, 73, 0.2);
+  --color-diff-removed-border-strong: rgba(248, 81, 73, 0.34);
+  --color-diff-removed-glow: rgba(248, 81, 73, 0.22);
   --color-diff-modified: #569CD6;
   --color-diff-modified-bg: rgba(86, 156, 214, 0.15);
   

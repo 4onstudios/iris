@@ -78,13 +78,13 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 jest.mock("../src/components/icons", () => ({
-  Folder: "Folder",
-  Warning: "Warning",
-  Zap: "Zap",
-  Edit: "Edit",
-  Refresh: "Refresh",
-  Close: "Close",
-  Minimize: "Minimize",
+  Folder: "span",
+  Warning: "span",
+  Zap: "span",
+  Edit: "span",
+  Refresh: "span",
+  Close: "span",
+  Minimize: "span",
 }));
 
 const cssVars: Record<string, string> = {

@@ -188,7 +188,11 @@ describe("ChatMessage diff auto-open", () => {
                 old_string: "old section\n",
                 new_string: "new section\n",
               },
-              result: "Replaced 1 occurrence in README.md",
+              result: {
+                value: {
+                  summary: "Replaced 1 occurrence in README.md",
+                },
+              },
             },
           ],
         }),

@@ -8,4 +8,4 @@ export type {
 } from "./protocol";
 
 export { coreLsp } from "./coreLsp";
-export { serverManager } from "./serverManager.js";
+export { serverManager } from "./serverManager";

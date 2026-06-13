@@ -11,11 +11,11 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 10px;
+  padding: 0 12px;
   background-color: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
-  min-height: 30px;
+  min-height: 35px;
 }
 
 .diff-viewer-title {
@@ -33,7 +33,7 @@
 
 .diff-file-path {
   color: var(--color-text-primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -49,13 +49,13 @@
 .stat-added {
   color: var(--color-git-added);
   font-weight: 600;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .stat-removed {
   color: var(--color-git-deleted);
   font-weight: 600;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .diff-viewer:focus {
@@ -179,7 +179,7 @@
   padding: 2px 6px;
   border-radius: 5px;
   color: var(--color-text-secondary);
-  font-size: 12px;
+  font-size: 11px;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }

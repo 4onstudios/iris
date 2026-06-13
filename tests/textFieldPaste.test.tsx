@@ -98,7 +98,7 @@ describe("TextField paste handling", () => {
     expect(textarea.value).toBe("/he");
 
     await act(async () => {
-      Simulate.change(textarea, { target: { value: "/help" } });
+      Simulate.change(textarea, { target: { value: "/help" } as any });
     });
 
     expect(onValueChange).toHaveBeenCalledWith("/help");
@@ -130,7 +130,7 @@ describe("TextField paste handling", () => {
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
 
     await act(async () => {
-      Simulate.change(textarea, { target: { value: "/he" } });
+      Simulate.change(textarea, { target: { value: "/he" } as any });
     });
 
     await act(async () => {
