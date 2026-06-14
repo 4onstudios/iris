@@ -23,7 +23,7 @@ describe("openDefinitionLocation", () => {
       expect.objectContaining({ path: "src/other.ts" }),
     );
 
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(250);
 
     expect(emit).toHaveBeenCalledWith(
       "editor:scroll_to_line",
@@ -41,7 +41,7 @@ describe("openDefinitionLocation", () => {
       expect.anything(),
     );
 
-    jest.advanceTimersByTime(200);
+    jest.advanceTimersByTime(250);
 
     expect(emit).toHaveBeenCalledWith(
       "editor:scroll_to_line",

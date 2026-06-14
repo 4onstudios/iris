@@ -8,11 +8,26 @@ export const openDefinitionLocation = (
 ) => {
   if (!targetPath) return;
 
-  if (targetPath !== currentFilePath) {
-    emit(Events.OPEN_FILE_BY_PATH, { path: targetPath, allowOutsideWorkspace: true });
+  const normalizePath = (value: string) => {
+    const withoutUri = value.replace(/^file:\/\//, "");
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(withoutUri);
+      } catch {
+        return withoutUri;
+      }
+    })();
+    return decoded.replace(/\\/g, "/");
+  };
+
+  const normalizedCurrent = normalizePath(currentFilePath);
+  const normalizedTarget = normalizePath(targetPath);
+
+  if (normalizedTarget !== normalizedCurrent) {
+    emit(Events.OPEN_FILE_BY_PATH, { path: normalizedTarget, allowOutsideWorkspace: true });
   }
 
   setTimeout(() => {
-    emit(Events.EDITOR_SCROLL_TO_LINE, { line: targetLine, file: targetPath });
-  }, 200);
+    emit(Events.EDITOR_SCROLL_TO_LINE, { line: targetLine, file: normalizedTarget });
+  }, 250);
 };

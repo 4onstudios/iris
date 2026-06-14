@@ -1685,12 +1685,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [activeMonacoTheme]);
 
   useEffect(() => {
+    const normalizePathForCompare = (value: string) => {
+      const withoutUri = value.replace(/^file:\/\//, "");
+      const decoded = (() => {
+        try {
+          return decodeURIComponent(withoutUri);
+        } catch {
+          return withoutUri;
+        }
+      })();
+      return decoded.replace(/\\/g, "/");
+    };
+
+    const isSamePath = (a: string, b: string) => {
+      const na = normalizePathForCompare(a);
+      const nb = normalizePathForCompare(b);
+      if (na === nb) return true;
+      return na.endsWith(`/${nb}`) || nb.endsWith(`/${na}`);
+    };
+
     const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, (payload) => {
       const { line, file } = (payload || {}) as { line?: number; file?: string };
       const editor = editorRef.current;
       const model = editor?.getModel();
       if (!editor || !model) return;
-      if (file && currentFileRef.current?.path && file !== currentFileRef.current.path) return;
+      if (
+        file &&
+        currentFileRef.current?.path &&
+        !isSamePath(file, currentFileRef.current.path)
+      ) return;
 
       const targetLine = Math.min(Math.max(1, line || 1), model.getLineCount());
       editor.setPosition({ lineNumber: targetLine, column: 1 });
@@ -2020,12 +2043,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         const pos = ed.getPosition();
         if (!pos) return;
         try {
-          const result = await postLspRequest("/api/agent/lsp/hover", {
-            filePath,
-            line: pos.lineNumber,
-            character: pos.column,
-          }).catch(() => null);
-          // Use find-definition route
           const defResult = await postLspRequest("/api/agent/lsp/definition", {
             filePath,
             line: pos.lineNumber,
