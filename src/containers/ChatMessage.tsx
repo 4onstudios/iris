@@ -10,6 +10,7 @@ import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import RegexSearchResults from "../components/RegexSearchResults";
 import { ToolStatusGroup } from "../components/ToolStatus";
+import { AgentTimelineFromTools } from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
@@ -776,11 +777,7 @@ const ChatMessage = ({
       );
     }
 
-    const visibleThoughtSteps = !isUserSubmitted
-      ? thoughtSteps
-          .map((step) => (typeof step === "string" ? step.trim() : ""))
-          .filter((step) => step.length > 0)
-      : [];
+    const visibleThoughtSteps = getVisibleThoughtSteps();
 
     const rawMessageContent = typeof children === "string" ? children : "";
     const hasMessageContent = rawMessageContent.trim().length > 0;
@@ -830,21 +827,6 @@ const ChatMessage = ({
           isFreshChunk ? "chunk-ease-in" : ""
         }`.trim()}
       >
-        {visibleThoughtSteps.length > 0 && (
-          <details className="assistant-thoughts" open>
-            <summary className="assistant-thoughts-summary">
-              Thought Process ({visibleThoughtSteps.length} step
-              {visibleThoughtSteps.length === 1 ? "" : "s"})
-            </summary>
-            <ol className="assistant-thoughts-list">
-              {visibleThoughtSteps.map((step, index) => (
-                <li key={`thought-${index}`} className="assistant-thoughts-item">
-                  {step}
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
         {shouldShowAutoFixMeta && (
           <div className="assistant-autofix-meta" role="status" aria-live="polite">
             {autoFixLabel}
@@ -1131,12 +1113,21 @@ const ChatMessage = ({
     return null;
   };
 
+  const getVisibleThoughtSteps = (): string[] =>
+    !isUserSubmitted
+      ? thoughtSteps
+          .map((step) => (typeof step === "string" ? step.trim() : ""))
+          .filter((step) => step.length > 0)
+      : [];
+
   const renderToolStatus = () => {
-    if (!toolResults || toolResults.length === 0) return null;
+    const visibleThoughtSteps = getVisibleThoughtSteps();
+
+    const toolResultList = toolResults || [];
 
     // Filter out tools that have completed and have results to show (diff, regex, etc.)
     // Only show status for in-progress tools or completed simple tools
-    const toolsToShow = toolResults.filter((toolResult: ToolResultItem) => {
+    const toolsToShow = toolResultList.filter((toolResult: ToolResultItem) => {
       const result = getToolResultValue(toolResult.result);
       const name = toolResult.name || toolResult.tool;
 
@@ -1154,7 +1145,11 @@ const ChatMessage = ({
       return true; // Show status for this tool
     });
 
-    if (toolsToShow.length === 0) return null;
+    // Render the timeline whenever there are tools to show OR agent reasoning
+    // to surface (thinking shows before the output, VS Code-style).
+    if (toolsToShow.length === 0 && visibleThoughtSteps.length === 0) {
+      return null;
+    }
 
     // Show executing tools with status indicators
     const executingTools = toolsToShow.map((toolResult) => {
@@ -1184,7 +1179,13 @@ const ChatMessage = ({
       };
     });
 
-    return <ToolStatusGroup tools={executingTools} />;
+    return (
+      <AgentTimelineFromTools
+        tools={executingTools}
+        isStreaming={isLoading}
+        thinking={visibleThoughtSteps}
+      />
+    );
   };
 
   const renderToolResults = () => {
@@ -1417,9 +1418,9 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
+        {renderToolStatus()}
         {renderMessage()}
         {renderCodeReferences()}
-        {renderToolStatus()}
         {renderToolResults()}
         {renderMessageActions()}
       </div>

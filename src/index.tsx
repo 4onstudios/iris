@@ -1,5 +1,5 @@
 import React from "react";
-import ReactDOM from "react-dom";
+import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import "./index.css";
@@ -189,7 +189,9 @@ if (!rootElement) {
 
 primeDesktopWorkspaceFromLaunch();
 
-ReactDOM.render(
+const root = createRoot(rootElement);
+
+root.render(
   <ErrorBoundary>
     <React.StrictMode>
       <ThemeProvider>
@@ -206,5 +208,4 @@ ReactDOM.render(
       </ThemeProvider>
     </React.StrictMode>
   </ErrorBoundary>,
-  rootElement
 );

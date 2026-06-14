@@ -133,6 +133,16 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
   },
   module: {
     rules: [
+      // Allow ESM packages that ship .mjs files (e.g. react-virtuoso) to resolve
+      // React's internal sub-paths like 'react/jsx-runtime' without a file extension.
+      {
+        test: /\.mjs$/,
+        include: /node_modules/,
+        type: "javascript/auto",
+        resolve: {
+          fullySpecified: false,
+        },
+      },
       {
         test: /\.(js|jsx|ts|tsx)$/,
         exclude: /node_modules/,

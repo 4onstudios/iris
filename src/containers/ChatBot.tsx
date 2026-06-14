@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { flushSync } from "react-dom";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -1801,17 +1802,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           const renderStreamMessage = () => {
             streamRenderTimer = null;
-            setMessages([
-              ...newMessages.slice(0, newMessages.length - 1),
-              {
+            setMessages((prev: ChatMessagePayload[]) => {
+              const updated = [...prev];
+              const lastIdx = updated.length - 1;
+              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+                return prev;
+              }
+
+              updated[lastIdx] = {
+                ...updated[lastIdx],
                 message: answerText,
-                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                isUserSubmitted: false,
+                thoughtSteps:
+                  thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
                 isComplete: false,
                 isLoading: true,
                 isStreaming: true,
-              },
-            ]);
+              };
+              return updated;
+            });
           };
 
           const scheduleStreamRender = () => {
@@ -2154,21 +2162,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (usedLiveSseRendering) {
           // Final update without cursor after SSE streaming completes
-          setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
+          setMessages((prev: ChatMessagePayload[]) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+
+            updated[lastIdx] = {
+              ...updated[lastIdx],
               message: displayResponse,
               thoughtSteps: normalizedThoughtSteps,
               autoFixAttempted,
               autoFixFailureCount,
               reflectionAttemptCount,
               gitSafety,
-              isUserSubmitted: false,
               isComplete: false,
               isLoading: false,
               isStreaming: false,
-            },
-          ]);
+            };
+            return updated;
+          });
         }
 
         setMessages((prev: ChatMessagePayload[]) => {
@@ -2598,17 +2612,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result: null, // Not completed yet
           };
 
-          setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: aiResponse,
-              thoughtSteps: normalizedThoughtSteps,
-              isUserSubmitted: false,
-              isComplete: false,
-              isLoading: true,
-              toolResults: [...toolResults, currentToolStatus],
-            },
-          ]);
+          // Paint the running state immediately before awaiting tool execution.
+          flushSync(() => {
+            setMessages((prev: ChatMessagePayload[]) => {
+              const updated = [...prev];
+              const lastIdx = updated.length - 1;
+              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+                return prev;
+              }
+
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                message: aiResponse,
+                thoughtSteps: normalizedThoughtSteps,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: false,
+                toolResults: [...toolResults, currentToolStatus],
+              };
+              return updated;
+            });
+          });
 
           let result;
           const isMcpTool = name.startsWith("mcp_");
@@ -2755,22 +2779,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result,
           });
 
+          // Paint each completed tool immediately to avoid end-of-loop summary jumps.
+          setMessages((prev: ChatMessagePayload[]) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              message: aiResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              isComplete: false,
+              isLoading: true,
+              isStreaming: false,
+              toolResults: [...toolResults],
+            };
+            return updated;
+          });
+
           console.groupEnd();
         }
-
-        // Update UI to show tool execution
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: `${displayResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
-            thoughtSteps: normalizedThoughtSteps,
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-            isTemporary: true, // Don't persist loading indicators
-            toolResults,
-          },
-        ]);
 
         // Accumulate important context from tool results
         accumulateContext(toolResults);
@@ -3630,21 +3660,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <ChatMessage
           key={id || `msg-${index}`}
           isUserSubmitted={isUserSubmitted}
-          onRegenerateResponse={onRegenerateResponse}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
-          isStreaming={isStreaming}
+          thoughtSteps={thoughtSteps}
           autoFixAttempted={autoFixAttempted}
           autoFixFailureCount={autoFixFailureCount}
           reflectionAttemptCount={reflectionAttemptCount}
           gitSafety={gitSafety}
-          thoughtSteps={thoughtSteps}
+          onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
-          suppressDiffAutoOpen={true}
+          isStreaming={isStreaming}
         >
           {message}
         </ChatMessage>
@@ -3794,30 +3823,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         typeof window !== "undefined" &&
         typeof window.showOpenFilePicker === "function"
       ) {
-        const handles = await window.showOpenFilePicker({
-          multiple: true,
-        });
-
-        filesToAdd = await Promise.all(
-          handles.map(async (handle) => {
-            const selectedFile = await handle.getFile();
-            const { path: resolvedPath, isWorkspaceRelative } =
-              await getContextFilePathFromHandle(handle, selectedFile);
-            const entry: AnyRecord = {
-              id: null,
-              name: selectedFile.name,
-              path: resolvedPath,
-              handle,
-              size: selectedFile.size,
-              lastModified: selectedFile.lastModified,
-              type: selectedFile.type,
-            };
-            entry.id = isWorkspaceRelative
-              ? resolvedPath
-              : getContextFileId(entry);
-            return entry;
-          }),
-        );
+        
       } else {
         const selected = await dialog.open({
           multiple: true,
