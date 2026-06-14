@@ -14,6 +14,7 @@ const mockDialogOpen = jest.fn();
 const mockOpenDesktopWorkspaceWindow = jest.fn();
 const mockGetDesktopWorkspacePath = jest.fn(() => null as string | null);
 const mockTauriReadDir = jest.fn();
+const mockTauriReadFile = jest.fn();
 
 jest.mock("../src/styles/FileExplorer.css", () => ({}), { virtual: true });
 
@@ -45,6 +46,7 @@ jest.mock("../src/library/tauri", () => ({
   },
   fileSystem: {
     readDir: (path: string) => mockTauriReadDir(path),
+    readFile: (path: string) => mockTauriReadFile(path),
   },
   dialog: {
     open: (options: unknown) => mockDialogOpen(options),
@@ -125,6 +127,7 @@ const flushPromises = async () => {
 
 describe("FileExplorer refresh bootstrap", () => {
   let container: HTMLDivElement;
+  let alertSpy: jest.SpyInstance;
 
   beforeEach(() => {
     jest.useFakeTimers();
@@ -139,11 +142,13 @@ describe("FileExplorer refresh bootstrap", () => {
     mockGetDesktopWorkspacePath.mockReturnValue(null);
     mockTauriReadDir.mockReset();
     mockTauriReadDir.mockResolvedValue([]);
+    mockTauriReadFile.mockReset();
     localStorage.clear();
 
     mockLoadDirectoryHandle.mockResolvedValue(null);
     (window as any).workspaceStructure = null;
     (window as any).directoryHandle = null;
+    alertSpy = jest.spyOn(window, "alert").mockImplementation(() => undefined);
   });
 
   afterEach(() => {
@@ -153,6 +158,7 @@ describe("FileExplorer refresh bootstrap", () => {
     ReactDOM.unmountComponentAtNode(container);
     container.remove();
     jest.useRealTimers();
+    alertSpy.mockRestore();
   });
 
   it("loads folder from persisted handle when refresh is clicked with no loaded tree", async () => {
@@ -281,5 +287,53 @@ describe("FileExplorer refresh bootstrap", () => {
       "/Users/test/project",
     );
     expect(closeAllTabs).not.toHaveBeenCalled();
+  });
+
+  it("opens outside-workspace files when OPEN_FILE_BY_PATH allows it", async () => {
+    mockIsTauri.mockReturnValue(true);
+
+    const openFile = jest.fn();
+    const subscribedHandlerRef: { current?: (payload?: unknown) => void } = {};
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "OPEN_FILE_BY_PATH") {
+        subscribedHandlerRef.current = handler as (payload?: unknown) => void;
+      }
+      return jest.fn();
+    });
+
+    mockTauriReadFile.mockResolvedValue("declare const test: string;");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile,
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    await act(async () => {
+      subscribedHandlerRef.current?.({
+        path: "/outside/lib.es2015.core.d.ts",
+        allowOutsideWorkspace: true,
+      });
+    });
+    await flushPromises();
+
+    expect(openFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: "/outside/lib.es2015.core.d.ts",
+        name: "lib.es2015.core.d.ts",
+      }),
+      expect.objectContaining({ allowOutsideWorkspace: true }),
+    );
+    expect(alertSpy).not.toHaveBeenCalledWith("boundary");
   });
 });
