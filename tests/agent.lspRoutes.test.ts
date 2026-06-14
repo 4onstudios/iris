@@ -22,6 +22,7 @@ const mockCoreLsp = {
   getDeclaration: jest.fn(),
   getTypeDefinition: jest.fn(),
   getImplementation: jest.fn(),
+  getDefinition: jest.fn(),
   getDocumentHighlight: jest.fn(),
   getMoniker: jest.fn(),
   getCompletion: jest.fn(),
@@ -203,6 +204,7 @@ describe("agent LSP routes", () => {
     mockCoreLsp.getDeclaration.mockResolvedValue([]);
     mockCoreLsp.getTypeDefinition.mockResolvedValue([]);
     mockCoreLsp.getImplementation.mockResolvedValue([]);
+    mockCoreLsp.getDefinition.mockResolvedValue([]);
     mockCoreLsp.getDocumentHighlight.mockResolvedValue([]);
     mockCoreLsp.getMoniker.mockResolvedValue([]);
     mockCoreLsp.getCompletion.mockResolvedValue({ isIncomplete: false, items: [] });
@@ -652,6 +654,7 @@ describe("agent LSP routes", () => {
           workspaceRoot: "/tmp/project",
           line: 10,
           character: 3,
+          text: "const value = 1;",
         },
         { "X-Desktop-Token": "desktop-secret" },
       );
@@ -670,6 +673,7 @@ describe("agent LSP routes", () => {
         path.join("/tmp/project", "src/example.ts"),
         10,
         3,
+        "const value = 1;",
       );
     } finally {
       await stopServer(server);

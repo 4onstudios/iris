@@ -1022,7 +1022,7 @@ class CoreLsp extends EventEmitter {
     return client;
   }
 
-  private async ensureDocumentSynced(filePath: string): Promise<{
+  private async ensureDocumentSynced(filePath: string, text?: string): Promise<{
     client: LSPClient;
     uri: string;
     languageId: string;
@@ -1039,29 +1039,31 @@ class CoreLsp extends EventEmitter {
 
     const uri = pathToFileURL(path.resolve(filePath)).toString();
 
-    let text: string;
-    try {
-      text = await fs.readFile(filePath, "utf8");
-    } catch {
-      return null;
+    let currentText = text;
+    if (typeof currentText !== "string") {
+      try {
+        currentText = await fs.readFile(filePath, "utf8");
+      } catch {
+        return null;
+      }
     }
 
     const currentVersion = this.documentVersions.get(uri) ?? 0;
     const previousText = this.lastDocumentText.get(uri);
 
     if (currentVersion === 0) {
-      await client.openDocument(uri, languageId, 1, text);
+      await client.openDocument(uri, languageId, 1, currentText);
       this.documentVersions.set(uri, 1);
       this.openDocumentLanguages.set(uri, languageId);
-      this.lastDocumentText.set(uri, text);
+      this.lastDocumentText.set(uri, currentText);
       return { client, uri, languageId };
     }
 
-    if (previousText !== text) {
+    if (previousText !== currentText) {
       const nextVersion = currentVersion + 1;
-      await client.changeDocument(uri, nextVersion, text);
+      await client.changeDocument(uri, nextVersion, currentText);
       this.documentVersions.set(uri, nextVersion);
-      this.lastDocumentText.set(uri, text);
+      this.lastDocumentText.set(uri, currentText);
     }
 
     return { client, uri, languageId };
@@ -1501,8 +1503,8 @@ class CoreLsp extends EventEmitter {
     }
   }
 
-  async getDefinition(filePath: string, line: number, character: number) {
-    const synced = await this.ensureDocumentSynced(filePath);
+  async getDefinition(filePath: string, line: number, character: number, text?: string) {
+    const synced = await this.ensureDocumentSynced(filePath, text);
     if (!synced) {
       return null;
     }
@@ -1515,8 +1517,8 @@ class CoreLsp extends EventEmitter {
     }
   }
 
-  async getDeclaration(filePath: string, line: number, character: number) {
-    const synced = await this.ensureDocumentSynced(filePath);
+  async getDeclaration(filePath: string, line: number, character: number, text?: string) {
+    const synced = await this.ensureDocumentSynced(filePath, text);
     if (!synced) {
       return null;
     }
@@ -1524,7 +1526,30 @@ class CoreLsp extends EventEmitter {
     try {
       return await synced.client.getDeclaration(synced.uri, this.toPosition(line, character));
     } catch (error) {
-      console.error("LSP declaration failed:", (error as Error).message);
+      const err = error as Error;
+      const message = err.message || "";
+
+      if (/Unhandled method|Method not found|not supported/i.test(message)) {
+        try {
+          const fallbackDefinition = await synced.client.getDefinition(
+            synced.uri,
+            this.toPosition(line, character),
+          );
+          if (fallbackDefinition) {
+            return fallbackDefinition;
+          }
+
+          return await synced.client.getTypeDefinition(
+            synced.uri,
+            this.toPosition(line, character),
+          );
+        } catch (fallbackError) {
+          console.error("LSP declaration fallback failed:", (fallbackError as Error).message);
+          return null;
+        }
+      }
+
+      console.error("LSP declaration failed:", message);
       return null;
     }
   }

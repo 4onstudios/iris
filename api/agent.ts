@@ -3522,6 +3522,7 @@ type LspPositionRequestBody = {
   workspaceRoot?: string;
   line?: number;
   character?: number;
+  text?: string;
 };
 
 type LspRawLocation = {
@@ -3574,7 +3575,7 @@ router.post(
   requireDesktopAuth,
   async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
     try {
-      const { filePath, workspaceRoot, line, character } = req.body;
+      const { filePath, workspaceRoot, line, character, text } = req.body;
       if (typeof filePath !== "string" || filePath.trim().length === 0) {
         return res.status(400).json({ success: false, error: "filePath is required" });
       }
@@ -3584,7 +3585,7 @@ router.post(
       const workspacePath = workspaceRoot || process.cwd();
       const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
       coreLsp.setRootPath(workspacePath);
-      const raw = await coreLsp.getDefinition(absolutePath, line, character);
+      const raw = await coreLsp.getDefinition(absolutePath, line, character, text);
       const locations = normalizeLocationResults(raw);
 
       return res.json({ success: true, locations });
@@ -3600,7 +3601,7 @@ router.post(
   requireDesktopAuth,
   async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
     try {
-      const { filePath, workspaceRoot, line, character } = req.body;
+      const { filePath, workspaceRoot, line, character, text } = req.body;
       if (typeof filePath !== "string" || filePath.trim().length === 0) {
         return res.status(400).json({ success: false, error: "filePath is required" });
       }
@@ -3610,7 +3611,7 @@ router.post(
       const workspacePath = workspaceRoot || process.cwd();
       const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
       coreLsp.setRootPath(workspacePath);
-      const raw = await coreLsp.getDeclaration(absolutePath, line, character);
+      const raw = await coreLsp.getDeclaration(absolutePath, line, character, text);
       const locations = normalizeLocationResults(raw);
 
       return res.json({ success: true, locations });
