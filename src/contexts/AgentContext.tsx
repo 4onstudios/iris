@@ -3,7 +3,7 @@ import { eventBus, Events } from "../library/eventBus";
 
 /**
  * Agent Context
- * Manages agentic coding operations with full observability
+ * Manages agentic coding operations with full telemetry
  */
 
 const AgentContext = createContext<any>(null);
@@ -31,7 +31,7 @@ export const AgentProvider = ({ children }) => {
   const [error, setError] = useState(null);
 
   /**
-   * Execute an agentic task with observability
+    * Execute an agentic task with telemetry
    */
   const executeTask = async (task) => {
     try {

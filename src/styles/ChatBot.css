@@ -292,8 +292,6 @@
     padding-top: 8px;
     padding-bottom: 14px;
     z-index: 100;
-    border-top: var(--chat-divider-width) solid var(--chat-divider-color);
-    box-shadow: 0 -2px 6px color-mix(in srgb, var(--color-shadow) 42%, transparent);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
 }
@@ -422,9 +420,9 @@
 .chatbot-composer-area {
     position: relative;
     border-radius: 14px !important;
-    border: 1px solid var(--color-border-light) !important;
-    background: linear-gradient(180deg, var(--color-bg-primary), var(--color-bg-secondary)) !important;
-    box-shadow: 0 0 0 1px var(--color-border-light), 0 10px 24px color-mix(in srgb, var(--color-shadow) 78%, transparent);
+    border: 1px solid var(--color-border) !important;
+    background: linear-gradient(180deg, var(--color-bg-input), color-mix(in srgb, var(--color-bg-input) 84%, var(--color-bg-secondary) 16%)) !important;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-border) 78%, var(--color-border-light) 22%), 0 10px 24px color-mix(in srgb, var(--color-shadow) 68%, transparent);
     gap: 12px !important;
     overflow-x: hidden !important;
     overflow-y: visible !important;
@@ -436,7 +434,7 @@
     overflow-y: visible !important;
     padding-top: 0 !important;
     background: var(--color-bg-input) !important;
-    box-shadow: 0 0 0 1px var(--color-border-light);
+    box-shadow: 0 0 0 1px var(--color-border);
 }
 
 .chatbot-composer-area--has-edit-session .inputFieldTopContent {

@@ -15,7 +15,7 @@ class EventBus {
   constructor() {
     this.listeners = new Map(); // event -> Set of listeners
     this.buffer = new Map(); // event -> buffered data
-    this.eventHistory = []; // For observability
+    this.eventHistory = []; // For telemetry
     this.maxHistorySize = 100;
   }
 
@@ -59,7 +59,7 @@ class EventBus {
    * @param {*} data - Event data
    */
   emit(event: string, data: unknown = undefined) {
-    // Track for observability
+    // Track for telemetry
     this.trackEvent(event, data);
 
     const listeners = this.listeners.get(event);
@@ -84,7 +84,7 @@ class EventBus {
   }
 
   /**
-   * Track events for observability
+    * Track events for telemetry
    */
   trackEvent(event: string, data: unknown) {
     const timestamp = Date.now();
@@ -101,7 +101,7 @@ class EventBus {
   }
 
   /**
-   * Get event statistics for observability
+    * Get event statistics for telemetry
    */
   getStatistics() {
     const stats: Record<string, number> = {};

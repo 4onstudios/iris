@@ -47,12 +47,11 @@ import {
 import { codeEditOpenAI } from "../api/chatgpt";
 import { codeEditClaude } from "../api/anthropic";
 
-import { ObservabilityProvider } from "../contexts/ObservabilityContext";
 import { AgentProvider } from "../contexts/AgentContext";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import {
   useFileTracking,
-} from "../library/observabilityHooks";
+} from "../library/telemetryHooks";
 import { tauriImport } from "../library/tauriImport";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
@@ -123,9 +122,6 @@ import { FolderOpen } from "../components/icons";
 // Create context for file operations
 export const FileContext = createContext<any>(null);
 
-const LazyObservabilityDashboard = lazy(
-  () => import("../components/ObservabilityDashboard"),
-);
 const LazyTerminalPanel = lazy(() => import("../components/TerminalPanel"));
 const LazySettings = lazy(() => import("../components/Settings"));
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
@@ -544,7 +540,6 @@ const App = (props: any) => {
         (t) => !isSessionOnlyTabPath(t.path),
       ).length > 0,
   );
-  const [isObservabilityOpen, setIsObservabilityOpen] = useState(false);
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -763,7 +758,7 @@ const App = (props: any) => {
   // originalContents is session-only (not persisted to localStorage)
   // This prevents false diffs when reloading the app
 
-  // Observability hooks
+  // Telemetry hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
   const { updateCurrentFile } = useWorkspace();
 
@@ -4868,11 +4863,6 @@ const App = (props: any) => {
         e.preventDefault();
         eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN);
       }
-      // Cmd+K (Mac) or Ctrl+K (Windows/Linux) - Toggle Observability Dashboard
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        setIsObservabilityOpen((prev) => !prev);
-      }
       // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
       if (
         (e.metaKey || e.ctrlKey) &&
@@ -5249,16 +5239,15 @@ const App = (props: any) => {
   }
 
   return (
-    <ObservabilityProvider>
-      <AgentProvider>
-        <FileContext.Provider
-          value={{
-            openFile,
-            openFileAsPreview,
-            currentFile,
-            dirtyByPath,
-            saveCurrentFile,
-            closeAllTabs: () => {
+    <AgentProvider>
+      <FileContext.Provider
+        value={{
+          openFile,
+          openFileAsPreview,
+          currentFile,
+          dirtyByPath,
+          saveCurrentFile,
+          closeAllTabs: () => {
               cleanupBlobUrlsForTabs(openTabs, "closeAllTabs");
 
               setOpenTabs([]);
@@ -5271,9 +5260,9 @@ const App = (props: any) => {
                 code: [""],
               }));
             },
-          }}
-        >
-          <div className="app">
+        }}
+      >
+        <div className="app">
             <Header
               onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
               onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
@@ -5779,14 +5768,6 @@ const App = (props: any) => {
 
             </div>
 
-            {/* Observability Dashboard */}
-            <Suspense fallback={null}>
-              <LazyObservabilityDashboard
-                isOpen={isObservabilityOpen}
-                onClose={() => setIsObservabilityOpen(false)}
-              />
-            </Suspense>
-
             {/* Settings Modal */}
             <Suspense fallback={null}>
               <LazySettings
@@ -5798,10 +5779,9 @@ const App = (props: any) => {
                 onEditorZoomChange={setEditorZoom}
               />
             </Suspense>
-          </div>
-        </FileContext.Provider>
-      </AgentProvider>
-    </ObservabilityProvider>
+        </div>
+      </FileContext.Provider>
+    </AgentProvider>
   );
 };
 

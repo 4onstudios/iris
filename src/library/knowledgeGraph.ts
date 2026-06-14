@@ -1274,7 +1274,7 @@ class KnowledgeGraph {
   }
 
   /**
-   * Get statistics for observability
+    * Get statistics for telemetry
    */
   getStatistics(): GraphStatistics {
     const totalRequests = this.cacheHits + this.cacheMisses;

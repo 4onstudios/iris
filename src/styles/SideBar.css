@@ -50,12 +50,6 @@
       min-height: 0;
     }
 
-    /* Observability Panel - Full Height */
-    .sidebar-panel .observability-panel {
-      height: 100%;
-      padding: 0;
-    }
-
     .sidebar-title {
       font-size: var(--app-sidebar-title-font-size);
       font-weight: 600;
