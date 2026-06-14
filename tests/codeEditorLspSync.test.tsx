@@ -8,6 +8,7 @@ import { act } from "react-dom/test-utils";
 
 const changeListeners: Array<() => void> = [];
 let modelValue = "const value = 1;";
+const registeredActions: Array<{ id: string; run?: (editor: any) => Promise<void> | void }> = [];
 
 const mockModel = {
   getValue: jest.fn(() => modelValue),
@@ -27,7 +28,9 @@ const mockEditor = {
   getModel: jest.fn(() => mockModel),
   getValue: jest.fn(() => modelValue),
   addCommand: jest.fn(),
-  addAction: jest.fn(),
+  addAction: jest.fn((action: { id: string; run?: (editor: any) => Promise<void> | void }) => {
+    registeredActions.push(action);
+  }),
   getAction: jest.fn(() => ({ run: jest.fn(async () => undefined) })),
   onDidChangeCursorPosition: jest.fn(() => ({ dispose: jest.fn() })),
   onDidFocusEditorText: jest.fn(() => ({ dispose: jest.fn() })),
@@ -118,7 +121,12 @@ jest.mock("../src/contexts/ThemeContext", () => ({
 }));
 jest.mock("../src/library/eventBus", () => ({
   eventBus: { subscribe: jest.fn(() => jest.fn()), emit: jest.fn() },
-  Events: {},
+  Events: {
+    FILE_OPEN: "file:open",
+    OPEN_FILE_BY_PATH: "ui:file:open_by_path",
+    EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
+    EDITOR_ALERT: "editor:alert",
+  },
 }));
 jest.mock("../src/components/Alert", () => () => null);
 jest.mock("../src/containers/RateLimitMessage", () => () => null);
@@ -173,6 +181,7 @@ describe("CodeEditor LSP sync", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     changeListeners.length = 0;
+    registeredActions.length = 0;
     modelValue = "const value = 1;";
 
     container = document.createElement("div");
@@ -190,6 +199,23 @@ describe("CodeEditor LSP sync", () => {
         return {
           ok: true,
           json: async () => ({ success: true, diagnostics: [] }),
+        } as Response;
+      }
+
+      if (typeof input === "string" && input.includes("/api/agent/lsp/definition")) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            locations: [
+              {
+                filePath: "src/other.ts",
+                uri: "file:///Users/test/project/src/other.ts",
+                line: 10,
+                character: 5,
+              },
+            ],
+          }),
         } as Response;
       }
 
@@ -241,6 +267,38 @@ describe("CodeEditor LSP sync", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/agent/lsp/diagnostics",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("opens the target file for LSP go to definition", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{
+            path: "src/example.ts",
+            name: "example.ts",
+          }}
+        />,
+        container,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const definitionAction = registeredActions.find((action) => action.id === "lsp.goToDefinition");
+    expect(definitionAction).toBeDefined();
+
+    await act(async () => {
+      await definitionAction?.run?.(mockEditor as any);
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/lsp/definition",
       expect.objectContaining({ method: "POST" }),
     );
   });

@@ -1076,7 +1076,11 @@ const FileExplorer = () => {
     };
 
     const unsubscribe = eventBus.subscribe(Events.OPEN_FILE_BY_PATH, (payload) => {
-      const targetPath = (payload as { path?: string } | undefined)?.path;
+      const typedPayload = payload as
+        | { path?: string; allowOutsideWorkspace?: boolean }
+        | undefined;
+      const targetPath = typedPayload?.path;
+      const allowOutsideWorkspace = Boolean(typedPayload?.allowOutsideWorkspace);
       if (!targetPath) return;
 
       const matchingFile = findFileNodeByPath(fileStructure, targetPath);
@@ -1087,7 +1091,7 @@ const FileExplorer = () => {
 
       if (isTauriApp) {
         const fileName = targetPath.split(/[\\/]/).pop() || targetPath;
-        if (!isWithinActiveWorkspace(targetPath)) {
+        if (!allowOutsideWorkspace && !isWithinActiveWorkspace(targetPath)) {
           alert(getWorkspaceBoundaryErrorMessage(fileName));
           return;
         }
