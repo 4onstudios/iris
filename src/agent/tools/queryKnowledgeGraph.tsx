@@ -10,11 +10,15 @@ type QueryType =
   | "relationships"
   | "components"
   | "related-files"
-  | "stats";
+  | "stats"
+  | "question";
 
 type QueryKnowledgeGraphParams = {
-  filePath: string;
+  filePath?: string;
   queryType?: QueryType;
+  question?: string;
+  maxDepth?: number;
+  maxTokens?: number;
 };
 
 type ComponentSummary = {
@@ -78,12 +82,26 @@ type GraphStatistics = {
   estimatedCostSaved: string;
 };
 
+type QuestionSummary = {
+  question: string;
+  matchedTerms: string[];
+  anchorNodes: Array<{
+    id: string;
+    type: string;
+    name: unknown;
+  }>;
+  nodeCount: number;
+  tokenCount: number;
+  contextPreview: string;
+};
+
 type QueryKnowledgeGraphData =
   | FileSummary
   | RelationshipSummary
   | ComponentGroups
   | RelatedFilesSummary
-  | GraphStatistics;
+  | GraphStatistics
+  | QuestionSummary;
 
 type QueryKnowledgeGraphResult =
   | {
@@ -107,12 +125,64 @@ type QueryKnowledgeGraphResult =
 export async function queryKnowledgeGraph({
   filePath,
   queryType = "summary",
+  question,
+  maxDepth = 2,
+  maxTokens = 4000,
 }: QueryKnowledgeGraphParams): Promise<QueryKnowledgeGraphResult> {
   try {
+    if (queryType === "stats") {
+      return {
+        success: true,
+        filePath: "<graph>",
+        queryType,
+        data: knowledgeGraph.getStatistics(),
+      };
+    }
+
+    if (queryType === "question") {
+      if (!question) {
+        return {
+          success: false,
+          error: "Question is required when queryType is 'question'",
+        };
+      }
+
+      const context = knowledgeGraph.queryByQuestion({
+        question,
+        anchorId: filePath,
+        maxDepth,
+        maxTokens,
+      });
+
+      const anchorNodeIds = context.retrieval?.anchorNodeIds || [];
+      const anchorNodes = anchorNodeIds
+        .map((id) => knowledgeGraph.nodes.get(id))
+        .filter((node): node is KnowledgeNode => Boolean(node))
+        .map((node) => ({
+          id: node.id,
+          type: node.type,
+          name: node.metadata.name || node.id.split(":").pop(),
+        }));
+
+      return {
+        success: true,
+        filePath: filePath || "<question>",
+        queryType,
+        data: {
+          question,
+          matchedTerms: context.retrieval?.matchedTerms || [],
+          anchorNodes,
+          nodeCount: context.nodes.length,
+          tokenCount: context.tokenCount,
+          contextPreview: context.contextText.slice(0, 2000),
+        },
+      };
+    }
+
     if (!filePath) {
       return {
         success: false,
-        error: "File path is required",
+        error: "File path is required for this query type",
       };
     }
 
@@ -142,10 +212,6 @@ export async function queryKnowledgeGraph({
 
       case "related-files":
         result = getRelatedFiles(filePath, node);
-        break;
-
-      case "stats":
-        result = knowledgeGraph.getStatistics();
         break;
 
       default:
@@ -310,9 +376,15 @@ function getRelatedFiles(
   node.relationships.forEach(({ nodeId, type }) => {
     if (type === "imports") {
       const importNode = knowledgeGraph.nodes.get(nodeId);
-      if (importNode?.metadata?.filePath) {
-        related.imports.push(importNode.metadata.filePath);
-        related.dependencies.add(importNode.metadata.filePath);
+      const importedPath = importNode
+        ? importNode.type === "file"
+          ? importNode.id
+          : (importNode.metadata.filePath as string | undefined)
+        : undefined;
+
+      if (importedPath) {
+        related.imports.push(importedPath);
+        related.dependencies.add(importedPath);
       }
     }
   });
@@ -323,7 +395,13 @@ function getRelatedFiles(
       n.relationships.forEach(({ nodeId }) => {
         // Check if this node imports anything from our file
         const targetNode = knowledgeGraph.nodes.get(nodeId);
-        if (targetNode?.metadata?.filePath === filePath) {
+        const targetFilePath = targetNode
+          ? targetNode.type === "file"
+            ? targetNode.id
+            : (targetNode.metadata.filePath as string | undefined)
+          : undefined;
+
+        if (targetFilePath === filePath) {
           related.importedBy.push(n.id);
           related.dependencies.add(n.id);
         }
@@ -347,6 +425,7 @@ export const queryKnowledgeGraphTool = {
   parameters: z.object({
     filePath: z
       .string()
+      .optional()
       .describe("The path to the file to query in the knowledge graph"),
     queryType: z
       .enum([
@@ -355,11 +434,32 @@ export const queryKnowledgeGraphTool = {
         "components",
         "related-files",
         "stats",
+        "question",
       ])
       .default("summary")
       .describe(
-        "Type of query: 'summary' (basic file info), 'relationships' (imports/exports/calls), 'components' (functions/classes), 'related-files' (dependencies), 'stats' (graph statistics)"
+        "Type of query: 'summary' (basic file info), 'relationships' (imports/exports/calls), 'components' (functions/classes), 'related-files' (dependencies), 'stats' (graph statistics), 'question' (question-aware multi-hop retrieval)"
       ),
+    question: z
+      .string()
+      .optional()
+      .describe(
+        "Natural language question to resolve against graph entities and relationships. Required when queryType is 'question'."
+      ),
+    maxDepth: z
+      .number()
+      .int()
+      .min(1)
+      .max(4)
+      .default(2)
+      .describe("Maximum graph traversal depth for question queries"),
+    maxTokens: z
+      .number()
+      .int()
+      .min(200)
+      .max(12000)
+      .default(4000)
+      .describe("Token budget for the assembled context"),
   }),
   execute: queryKnowledgeGraph,
 };

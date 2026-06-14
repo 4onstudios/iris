@@ -22,6 +22,7 @@ export type KnowledgeRelationship = {
   type: string;
   metadata: Record<string, unknown>;
   timestamp: number;
+  confidence?: number;
 };
 
 export type KnowledgeMethod = {
@@ -73,6 +74,13 @@ export type KnowledgeContext = {
   nodes: KnowledgeNode[];
   tokenCount: number;
   contextText: string;
+  retrieval?: {
+    mode: "entity" | "question";
+    question?: string;
+    anchorNodeIds?: string[];
+    hops?: number;
+    matchedTerms?: string[];
+  };
 };
 
 type CacheEntry = {
@@ -87,6 +95,25 @@ type ContextQuery = {
   id: string;
   relatedFiles?: string[];
   maxTokens?: number;
+};
+
+type QuestionQuery = {
+  question: string;
+  anchorId?: string;
+  relatedFiles?: string[];
+  maxTokens?: number;
+  maxDepth?: number;
+};
+
+type ScoredNode = {
+  node: KnowledgeNode;
+  score: number;
+};
+
+type RankedCandidate = {
+  node: KnowledgeNode;
+  score: number;
+  depth: number;
 };
 
 type IndexedFile = {
@@ -180,13 +207,15 @@ export class KnowledgeNode {
   addRelationship(
     nodeId: string,
     relationshipType: string,
-    metadata: Record<string, unknown> = {}
+    metadata: Record<string, unknown> = {},
+    confidence = 1
   ) {
     this.relationships.add({
       nodeId,
       type: relationshipType,
       metadata,
       timestamp: Date.now(),
+      confidence,
     });
   }
 
@@ -340,7 +369,29 @@ class KnowledgeGraph {
       // Track imports/dependencies
       if (comp.type === "import") {
         comp.dependencies?.forEach((dep) => {
-          compNode.addRelationship(dep, "imports");
+          const resolvedImport = this.resolveImportPath(path, dep);
+
+          compNode.addRelationship(
+            resolvedImport || dep,
+            "imports",
+            {
+              sourceFile: path,
+              importPath: dep,
+              resolved: Boolean(resolvedImport),
+            },
+            resolvedImport ? 0.95 : 0.4
+          );
+
+          fileNode.addRelationship(
+            resolvedImport || dep,
+            "imports",
+            {
+              sourceFile: path,
+              importPath: dep,
+              resolved: Boolean(resolvedImport),
+            },
+            resolvedImport ? 0.95 : 0.4
+          );
         });
       }
     });
@@ -353,6 +404,58 @@ class KnowledgeGraph {
       path,
       nodeCount: components.length + 1,
     });
+  }
+
+  normalizePathLike(input: string) {
+    const rawParts = input.replace(/\\/g, "/").split("/");
+    const parts: string[] = [];
+
+    rawParts.forEach((part) => {
+      if (!part || part === ".") {
+        return;
+      }
+
+      if (part === "..") {
+        parts.pop();
+        return;
+      }
+
+      parts.push(part);
+    });
+
+    const hasLeadingSlash = input.startsWith("/");
+    return `${hasLeadingSlash ? "/" : ""}${parts.join("/")}`;
+  }
+
+  resolveImportPath(sourceFilePath: string, importPath: string) {
+    if (!importPath || !importPath.startsWith(".")) {
+      return null;
+    }
+
+    const sourceDir = sourceFilePath.includes("/")
+      ? sourceFilePath.slice(0, sourceFilePath.lastIndexOf("/"))
+      : "";
+    const base = this.normalizePathLike(`${sourceDir}/${importPath}`);
+
+    const candidates = [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      `${base}.js`,
+      `${base}.jsx`,
+      `${base}/index.ts`,
+      `${base}/index.tsx`,
+      `${base}/index.js`,
+      `${base}/index.jsx`,
+    ];
+
+    for (const candidate of candidates) {
+      if (this.nodes.has(candidate)) {
+        return candidate;
+      }
+    }
+
+    return null;
   }
 
   /**
@@ -726,6 +829,14 @@ class KnowledgeGraph {
   queryContext(query: ContextQuery) {
     const { type, id, relatedFiles, maxTokens = 4000 } = query;
 
+    if (type === "question") {
+      return this.queryByQuestion({
+        question: id,
+        relatedFiles,
+        maxTokens,
+      });
+    }
+
     const cacheKey = JSON.stringify(query);
 
     // Check cache
@@ -817,6 +928,269 @@ class KnowledgeGraph {
       nodes: relevantNodes,
       tokenCount,
       contextText: relevantNodes.map((n) => n.content).join("\n\n"),
+      retrieval: {
+        mode: "entity",
+      },
+    };
+  }
+
+  extractQuestionTerms(question: string) {
+    const stopWords = new Set([
+      "a",
+      "an",
+      "and",
+      "are",
+      "as",
+      "at",
+      "be",
+      "by",
+      "for",
+      "from",
+      "how",
+      "i",
+      "in",
+      "is",
+      "it",
+      "of",
+      "on",
+      "or",
+      "that",
+      "the",
+      "this",
+      "to",
+      "what",
+      "where",
+      "which",
+      "who",
+      "why",
+      "with",
+      "you",
+    ]);
+
+    const normalized = (question || "").toLowerCase();
+    const rawTerms = normalized.match(/[a-z0-9_./-]+/g) || [];
+
+    return Array.from(
+      new Set(rawTerms.filter((term) => term.length > 1 && !stopWords.has(term)))
+    );
+  }
+
+  scoreNodeForQuestion(
+    node: KnowledgeNode,
+    terms: string[],
+    relatedFiles: string[]
+  ) {
+    if (terms.length === 0) {
+      return 0;
+    }
+
+    const metaName = String(node.metadata.name || "").toLowerCase();
+    const nodeId = node.id.toLowerCase();
+    const pathHint = String(
+      node.metadata.filePath || node.metadata.path || ""
+    ).toLowerCase();
+
+    let score = 0;
+
+    terms.forEach((term) => {
+      if (metaName === term) {
+        score += 8;
+      } else if (metaName.includes(term)) {
+        score += 4;
+      }
+
+      if (nodeId.includes(term)) {
+        score += 2;
+      }
+
+      if (pathHint.includes(term)) {
+        score += 2;
+      }
+
+      if (node.content.toLowerCase().includes(term)) {
+        score += 1;
+      }
+    });
+
+    const typeBoost: Record<KnowledgeNodeType, number> = {
+      file: 0.9,
+      function: 1.3,
+      class: 1.2,
+      import: 0.7,
+      context: 0.8,
+      method: 1.1,
+      interface: 1,
+      variable: 0.9,
+    };
+
+    score *= typeBoost[node.type] || 1;
+
+    if (
+      relatedFiles.length > 0 &&
+      relatedFiles.some((filePath) => node.id === filePath || pathHint.includes(filePath))
+    ) {
+      score += 3;
+    }
+
+    return score;
+  }
+
+  findAnchorNodes(question: string, relatedFiles: string[] = [], limit = 8) {
+    const terms = this.extractQuestionTerms(question);
+    const scored: ScoredNode[] = [];
+
+    this.nodes.forEach((node) => {
+      const score = this.scoreNodeForQuestion(node, terms, relatedFiles);
+      if (score > 0) {
+        scored.push({ node, score });
+      }
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return {
+      terms,
+      anchors: scored.slice(0, limit),
+    };
+  }
+
+  getRelationshipWeight(type: string) {
+    const weights: Record<string, number> = {
+      contains: 1.2,
+      belongsTo: 1,
+      imports: 1.1,
+      calls: 1.3,
+      extends: 1.2,
+      implements: 1.1,
+      uses: 0.9,
+      defines: 1.1,
+      definedBy: 1,
+    };
+
+    return weights[type] || 0.8;
+  }
+
+  collectNeighbors(nodeId: string) {
+    const neighbors: Array<{ nodeId: string; edgeWeight: number }> = [];
+    const currentNode = this.nodes.get(nodeId);
+
+    if (currentNode) {
+      currentNode.relationships.forEach((rel) => {
+        neighbors.push({
+          nodeId: rel.nodeId,
+          edgeWeight: this.getRelationshipWeight(rel.type) * (rel.confidence || 1),
+        });
+      });
+    }
+
+    this.nodes.forEach((node) => {
+      node.relationships.forEach((rel) => {
+        if (rel.nodeId === nodeId) {
+          neighbors.push({
+            nodeId: node.id,
+            edgeWeight: this.getRelationshipWeight(rel.type) * (rel.confidence || 1),
+          });
+        }
+      });
+    });
+
+    return neighbors;
+  }
+
+  queryByQuestion(query: QuestionQuery): KnowledgeContext {
+    const {
+      question,
+      anchorId,
+      relatedFiles = [],
+      maxTokens = 4000,
+      maxDepth = 2,
+    } = query;
+
+    const { terms, anchors } = this.findAnchorNodes(question, relatedFiles);
+    const candidates = new Map<string, RankedCandidate>();
+    const queue: Array<{ nodeId: string; score: number; depth: number }> = [];
+    const visited = new Set<string>();
+
+    if (anchorId && this.nodes.has(anchorId)) {
+      queue.push({ nodeId: anchorId, score: 10, depth: 0 });
+    }
+
+    anchors.forEach(({ node, score }) => {
+      queue.push({ nodeId: node.id, score, depth: 0 });
+    });
+
+    while (queue.length > 0) {
+      const current = queue.shift();
+      if (!current) {
+        continue;
+      }
+
+      const dedupeKey = `${current.nodeId}:${current.depth}`;
+      if (visited.has(dedupeKey)) {
+        continue;
+      }
+      visited.add(dedupeKey);
+
+      const node = this.nodes.get(current.nodeId);
+      if (!node) {
+        continue;
+      }
+
+      const pathScore = current.score / (current.depth + 1);
+      const recencyBonus = node.accessCount > 0 ? 0.2 : 0;
+      const totalScore = pathScore + recencyBonus;
+      const existing = candidates.get(node.id);
+
+      if (!existing || totalScore > existing.score) {
+        candidates.set(node.id, {
+          node,
+          score: totalScore,
+          depth: current.depth,
+        });
+      }
+
+      if (current.depth >= maxDepth) {
+        continue;
+      }
+
+      this.collectNeighbors(node.id).forEach((neighbor) => {
+        if (!this.nodes.has(neighbor.nodeId)) {
+          return;
+        }
+
+        queue.push({
+          nodeId: neighbor.nodeId,
+          score: current.score * neighbor.edgeWeight,
+          depth: current.depth + 1,
+        });
+      });
+    }
+
+    const ranked = Array.from(candidates.values()).sort((a, b) => b.score - a.score);
+
+    const selectedNodes: KnowledgeNode[] = [];
+    let tokenCount = 0;
+
+    ranked.forEach(({ node }) => {
+      if (tokenCount + node.tokenCount > maxTokens) {
+        return;
+      }
+
+      selectedNodes.push(node);
+      tokenCount += node.tokenCount;
+      node.access();
+    });
+
+    return {
+      nodes: selectedNodes,
+      tokenCount,
+      contextText: selectedNodes.map((node) => node.content).join("\n\n"),
+      retrieval: {
+        mode: "question",
+        question,
+        anchorNodeIds: anchors.map(({ node }) => node.id).slice(0, 5),
+        hops: maxDepth,
+        matchedTerms: terms,
+      },
     };
   }
 
