@@ -46,6 +46,7 @@ import {
   createUndoCloseDiffPayload,
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
+import { knowledgeGraph } from "../library/knowledgeGraph";
 import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
 import { consumeAgentChatSse } from "./utils/chatSseStream";
 import type { SseResponseLike } from "./utils/chatSseStream";
@@ -530,6 +531,89 @@ const estimateConversationTokens = (msgs: ChatMessagePayload[]): number => {
     }
   }
   return Math.ceil(chars / 4);
+};
+
+const buildQuestionKnowledgeGraphContext = ({
+  question,
+  anchorId,
+  relatedFiles,
+}: {
+  question: string;
+  anchorId?: string;
+  relatedFiles: string[];
+}): Array<{ id: string; preview: string }> => {
+  const normalizedQuestion = (question || "").trim();
+  if (!normalizedQuestion || normalizedQuestion.length < 8) {
+    return [];
+  }
+
+  // Skip context injection on internal loop continuation payloads.
+  if (normalizedQuestion.startsWith("Tool execution results:")) {
+    return [];
+  }
+
+  try {
+    const kgContext = knowledgeGraph.queryByQuestion({
+      question: normalizedQuestion,
+      anchorId,
+      relatedFiles,
+      maxDepth: 2,
+      maxTokens: 1500,
+    });
+
+    if (!kgContext.nodes || kgContext.nodes.length === 0) {
+      return [];
+    }
+
+    const matchedTerms = kgContext.retrieval?.matchedTerms || [];
+    const anchorNodeIds = kgContext.retrieval?.anchorNodeIds || [];
+    const relevanceScore =
+      anchorNodeIds.length * 3 +
+      Math.min(matchedTerms.length, 8) +
+      Math.min(kgContext.nodes.length, 5);
+
+    const isHighConfidence =
+      relevanceScore >= 7 &&
+      (anchorNodeIds.length >= 1 || matchedTerms.length >= 3) &&
+      kgContext.nodes.length >= 2;
+
+    if (!isHighConfidence) {
+      return [];
+    }
+
+    const anchorNames = anchorNodeIds
+      .map((nodeId) => knowledgeGraph.nodes.get(nodeId)?.metadata?.name || nodeId)
+      .slice(0, 5)
+      .join(", ");
+
+    const headerPreview = [
+      `question=${normalizedQuestion.slice(0, 140)}`,
+      `terms=${matchedTerms.slice(0, 8).join(", ") || "none"}`,
+      `anchors=${anchorNames || "none"}`,
+      `nodes=${kgContext.nodes.length}`,
+      `tokens=${kgContext.tokenCount}`,
+      `score=${relevanceScore}`,
+    ].join(" | ");
+
+    const excerpt = kgContext.contextText
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 1000);
+
+    return [
+      {
+        id: "knowledge_graph_question",
+        preview: headerPreview,
+      },
+      {
+        id: "knowledge_graph_context",
+        preview: excerpt,
+      },
+    ];
+  } catch (error) {
+    console.warn("Failed to build question-aware KG context:", error);
+    return [];
+  }
 };
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
@@ -1620,6 +1704,37 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             preview: ctx.content.substring(0, 200), // Send preview only
             timestamp: ctx.timestamp,
           }));
+        }
+
+        const currentQuestion =
+          conversationMessages[conversationMessages.length - 1]?.content || "";
+        const relatedFilePaths = (filesInContext || [])
+          .map((file) => (typeof file?.path === "string" ? file.path : ""))
+          .filter((filePath) => filePath.length > 0);
+
+        if (currentFile?.path) {
+          relatedFilePaths.push(currentFile.path);
+        }
+
+        const uniqueRelatedFilePaths = Array.from(new Set(relatedFilePaths));
+        const questionKnowledgeContext = buildQuestionKnowledgeGraphContext({
+          question: currentQuestion,
+          anchorId: currentFile?.path,
+          relatedFiles: uniqueRelatedFilePaths,
+        });
+
+        if (questionKnowledgeContext.length > 0) {
+          eventBus.emit(Events.CONTEXT_QUERY, {
+            type: "question",
+            id: currentQuestion,
+            relatedFiles: uniqueRelatedFilePaths,
+            maxTokens: 1500,
+          });
+
+          contextSummary = [
+            ...(contextSummary || []),
+            ...questionKnowledgeContext,
+          ];
         }
 
         if (isTauri()) {

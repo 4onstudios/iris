@@ -33,7 +33,21 @@ The agent can now query the knowledge graph for insights:
 - "relationships" - See imports, exports, function calls
 - "related-files" - Find files that depend on this file
 - "stats" - Get overall graph statistics
+- "question" - Resolve natural-language questions via entity matching + multi-hop traversal
 ```
+
+For question-aware retrieval, the tool now accepts:
+
+- `question` - The natural language query to resolve
+- `maxDepth` - Graph traversal depth (default `2`, max `4`)
+- `maxTokens` - Token budget for assembled context
+
+This enables multi-hop reasoning such as:
+
+1. Match entity anchors from the question (files/functions/classes/methods)
+2. Walk relationship edges (`calls`, `imports`, `contains`, `extends`, etc.)
+3. Rank by lexical relevance, relationship confidence, and graph distance
+4. Return compact context for downstream LLM prompts
 
 ### 4. **Knowledge Graph Hook**
 

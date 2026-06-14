@@ -729,7 +729,7 @@ export const createCodingAgent = async (
     async (p: Parameters<typeof queryKnowledgeGraphTool.execute>[0]) =>
       queryKnowledgeGraphTool.execute({
         ...p,
-        filePath: resolvePath(p.filePath),
+        filePath: p.filePath ? resolvePath(p.filePath) : undefined,
       }),
   );
 
