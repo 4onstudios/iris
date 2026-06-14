@@ -57,7 +57,7 @@ export const shouldTruncate = (response: string, threshold = 12000): boolean => 
 };
 
 /**
- * Get truncation info for observability
+ * Get truncation info for telemetry
  * @param {string} original - Original response
  * @param {string} truncated - Truncated response
  * @returns {object} Truncation metadata

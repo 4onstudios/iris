@@ -7,7 +7,7 @@ export class MetricsBar extends Component {
       { num: "5+", label: "Model routes\nsupported", sub: "OPENAI · ANTHROPIC · GOOGLE · OLLAMA · OPENROUTER" },
       { num: "2", label: "Runtime modes", sub: "WEB + TAURI DESKTOP" },
       { num: "BYOK", label: "Enterprise key\nownership", sub: "YOUR KEYS, YOUR BILLING" },
-      { num: "LIVE", label: "Observability\ndashboard", sub: "TOKENS · EVENTS · COST" },
+      { num: "LIVE", label: "Runtime\ninsights", sub: "TOKENS · EVENTS · ACTIVITY" },
     ];
 
     return (

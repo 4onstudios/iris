@@ -8,7 +8,7 @@
   --terminal-scrollbar-thumb-hover: color-mix(in srgb, var(--terminal-scrollbar-hover) 88%, var(--terminal-bg) 12%);
   font-family: var(--app-chat-terminal-font-family);
   font-size: var(--app-chat-terminal-font-size);
-  border-top: 1px solid var(--terminal-border, var(--color-border));
+  border-top: none;
   height: 100%;
   overflow: hidden;
 }
@@ -25,7 +25,7 @@
   justify-content: space-between;
   align-items: center;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
-  border-bottom: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
+  border-bottom: none;
   height: 35px;
   flex-shrink: 0;
 }
@@ -182,14 +182,13 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border-top: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
+  border-top: none;
   border-radius: 8px;
   background: color-mix(in srgb, var(--terminal-header-bg, var(--color-bg-secondary)) 66%, transparent);
   flex-shrink: 0;
 }
 
 .terminal-input-line:focus-within {
-  border-top-color: var(--terminal-tab-divider-accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--terminal-tab-divider-accent) 78%, transparent);
 }
 
@@ -284,6 +283,8 @@
   background-color: transparent !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
+  border: none !important;
+  box-shadow: none !important;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%) var(--terminal-bg);
 }
@@ -352,7 +353,6 @@
   color: color-mix(in srgb, var(--color-git-deleted, #f85149) 82%, white 18%) !important;
 }
 
-/* Prevent xterm dotted/dashed underline variants only. */
 .terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-4,
 .terminal-xterm .xterm .xterm-cursor-pointer.xterm-underline-5,
 .terminal-xterm .xterm .xterm-link.xterm-underline-4,

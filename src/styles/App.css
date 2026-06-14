@@ -49,7 +49,7 @@
   min-height: 100px;
   max-height: 600px;
   position: relative;
-  border-top: 1px solid var(--color-border);
+  border-top: none;
   background: var(--terminal-bg);
   transition: height 0.2s ease;
   display: flex;
@@ -79,7 +79,7 @@
   left: 0;
   right: 0;
   height: 1px;
-  background: color-mix(in srgb, var(--color-border) 76%, transparent);
+  background: transparent;
   transition: background-color 0.2s ease;
 }
 
@@ -88,7 +88,7 @@
 }
 
 .terminal-resize-handle:hover::before {
-  background: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  background: transparent;
 }
 
 .terminal-resize-handle:active {
@@ -96,7 +96,7 @@
 }
 
 .terminal-resize-handle:active::before {
-  background: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+  background: transparent;
 }
 
 /* VS Code layout: editor + terminal stacked, sidebar and chat are siblings */
@@ -161,6 +161,8 @@
   position: absolute;
   inset: 0;
   border: 1px solid var(--color-accent, #0078d4);
+  border-top-color: transparent;
+  border-bottom-color: transparent;
   pointer-events: none;
   box-sizing: border-box;
 }
@@ -554,7 +556,7 @@ body.resizing * {
   align-items: center;
   justify-content: space-between;
   background-color: var(--color-bg-secondary);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
   padding: 0 8px;
   font-size: 12px;
   color: var(--color-text-secondary);

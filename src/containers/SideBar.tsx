@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import "../styles/SideBar.css";
-import { Files, PullRequest, Integrate, Activity } from "../components/icons";
+import { Files, PullRequest, Integrate } from "../components/icons";
 import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
-import ObservabilityPanel from "../components/ObservabilityPanel";
 import SearchPanel from "../components/SearchPanel";
 import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";
@@ -19,7 +18,6 @@ type SidebarProps = {
 type SidebarTabId =
   | "files"
   | "search"
-  | "observability"
   | "source"
   | "extensions";
 
@@ -51,7 +49,6 @@ type SourceDiffHunk = {
 const isSidebarTabId = (value: unknown): value is SidebarTabId =>
   value === "files" ||
   value === "search" ||
-  value === "observability" ||
   value === "source" ||
   value === "extensions";
 
@@ -628,7 +625,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   const tabs: Array<{ id: SidebarTabId; icon: React.ElementType; label: string }> = [
     { id: "files", icon: Files, label: "Explorer" },
     { id: "search", icon: Search, label: "Search" },
-    { id: "observability", icon: Activity, label: "Observability" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Integrate, label: "Extensions" },
   ];
@@ -688,13 +684,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
           {activeTab === "files" && isExpanded && (
             <div className="sidebar-tab-content" data-tab="files">
               <FileExplorer />
-            </div>
-          )}
-
-          {/* Observability Tab */}
-          {activeTab === "observability" && isExpanded && (
-            <div className="sidebar-tab-content" data-tab="observability">
-              <ObservabilityPanel />
             </div>
           )}
 

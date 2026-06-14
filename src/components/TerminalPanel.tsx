@@ -12,7 +12,6 @@ import { WebLinksAddon } from "xterm-addon-web-links";
 import { invoke } from "@tauri-apps/api/tauri";
 import { listen } from "@tauri-apps/api/event";
 import { isAbsolute } from "@tauri-apps/api/path";
-import { useObservability } from "../contexts/ObservabilityContext";
 import { useTheme } from "../contexts/ThemeContext";
 import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
@@ -222,7 +221,6 @@ const TerminalPanel = forwardRef(
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
-  const { logs } = useObservability();
 
   // Guard fit() calls to prevent ResizeObserver loops when the terminal
   // container is detached or has zero dimensions (e.g. during workspace switch).
@@ -1279,7 +1277,6 @@ const TerminalPanel = forwardRef(
         addOutput("  ls       - List files", "output");
         addOutput("  pwd      - Print working directory", "output");
         addOutput("  echo     - Echo text", "output");
-        addOutput("  logs     - Show observability logs", "output");
         addOutput("  real     - Switch to real terminal", "output");
         break;
 
@@ -1335,19 +1332,6 @@ const TerminalPanel = forwardRef(
           addOutput("Running tests...", "output");
         } else {
           addOutput(`Running make ${args[0]}...`, "output");
-        }
-        break;
-
-      case "logs":
-        if (logs && logs.length > 0) {
-          logs.slice(-10).forEach((log: { level: string; message: string }) => {
-            addOutput(
-              `[${log.level}] ${log.message}`,
-              log.level === "error" ? "error" : "output",
-            );
-          });
-        } else {
-          addOutput("No logs available", "output");
         }
         break;
 
