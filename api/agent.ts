@@ -96,6 +96,7 @@ type SemanticTokensRequestBody = {
   language?: string;
   filePath?: string;
   workspaceRoot?: string;
+  previousResultId?: string;
 };
 
 type LspDocumentRequestBody = {
@@ -107,6 +108,7 @@ type LspDocumentRequestBody = {
 type LspDiagnosticsRequestBody = {
   filePath?: string;
   workspaceRoot?: string;
+  languageId?: string;
 };
 
 type LspCodeActionsRequestBody = {
@@ -143,6 +145,37 @@ type LspFormatRequestBody = {
   };
 };
 
+type LspRangeFormatRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  startLine?: number;
+  startCharacter?: number;
+  endLine?: number;
+  endCharacter?: number;
+  options?: {
+    tabSize?: number;
+    insertSpaces?: boolean;
+    trimTrailingWhitespace?: boolean;
+    insertFinalNewline?: boolean;
+    trimFinalNewlines?: boolean;
+  };
+};
+
+type LspOnTypeFormatRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  line?: number;
+  character?: number;
+  ch?: string;
+  options?: {
+    tabSize?: number;
+    insertSpaces?: boolean;
+    trimTrailingWhitespace?: boolean;
+    insertFinalNewline?: boolean;
+    trimFinalNewlines?: boolean;
+  };
+};
+
 type LspWorkspaceSymbolsRequestBody = {
   workspaceRoot?: string;
   query?: string;
@@ -167,6 +200,104 @@ type LspWatchedFilesRequestBody = {
     filePath?: string;
     type?: 1 | 2 | 3;
   }>;
+};
+
+type LspFileCreateDeleteRequestBody = {
+  workspaceRoot?: string;
+  filePaths?: string[];
+};
+
+type LspFileRenameRequestBody = {
+  workspaceRoot?: string;
+  files?: Array<{
+    oldFilePath?: string;
+    newFilePath?: string;
+  }>;
+};
+
+type LspRangeRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  startLine?: number;
+  startCharacter?: number;
+  endLine?: number;
+  endCharacter?: number;
+};
+
+type LspInlineValuesRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  startLine?: number;
+  startCharacter?: number;
+  endLine?: number;
+  endCharacter?: number;
+  frameId?: number;
+  stoppedStartLine?: number;
+  stoppedStartCharacter?: number;
+  stoppedEndLine?: number;
+  stoppedEndCharacter?: number;
+};
+
+type LspCallHierarchyItemRequestBody = {
+  workspaceRoot?: string;
+  item?: Record<string, unknown>;
+};
+
+type LspExecuteCommandRequestBody = {
+  workspaceRoot?: string;
+  command?: string;
+  args?: unknown[];
+  languageId?: string;
+  filePath?: string;
+};
+
+type LspColorPresentationRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  color?: unknown;
+  startLine?: number;
+  startCharacter?: number;
+  endLine?: number;
+  endCharacter?: number;
+};
+
+type LspResolveRequestBody = {
+  workspaceRoot?: string;
+  languageId?: string;
+  filePath?: string;
+  item?: Record<string, unknown>;
+};
+
+type LspInlineCompletionRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  line?: number;
+  character?: number;
+  context?: Record<string, unknown>;
+};
+
+type LspWorkspaceFoldersRequestBody = {
+  workspaceRoot?: string;
+  added?: Array<{ uri?: string; name?: string }>;
+  removed?: Array<{ uri?: string; name?: string }>;
+};
+
+type LspWillSaveRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  reason?: number;
+};
+
+type LspWillSaveWaitUntilRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  reason?: number;
+};
+
+type LspSemanticTokensFullRequestBody = {
+  filePath?: string;
+  workspaceRoot?: string;
+  previousResultId?: string;
 };
 
 type AgentStepContentItem = {
@@ -2535,6 +2666,88 @@ router.post(
   },
 );
 
+// POST /api/agent/semantic-tokens-delta - Get semantic token deltas for supported LSP snippets
+router.post(
+  "/semantic-tokens-delta",
+  async (req: Request<{}, {}, SemanticTokensRequestBody>, res: Response) => {
+    try {
+      const { code, language, filePath, workspaceRoot, previousResultId } = req.body;
+
+      if (typeof code !== "string") {
+        return res.status(400).json({ success: false, error: "Code is required" });
+      }
+
+      if (typeof language !== "string" || language.length === 0) {
+        return res.status(400).json({ success: false, error: "Language is required" });
+      }
+
+      const normalizedLanguage = language.toLowerCase();
+      const languageIdMap: Record<string, string> = {
+        ts: "typescript",
+        tsx: "typescriptreact",
+        typescript: "typescript",
+        typescriptreact: "typescriptreact",
+        js: "javascript",
+        jsx: "javascriptreact",
+        javascript: "javascript",
+        javascriptreact: "javascriptreact",
+        py: "python",
+        python: "python",
+      };
+
+      const languageId = languageIdMap[normalizedLanguage];
+      if (!languageId) {
+        return res.status(400).json({
+          success: false,
+          error: `Semantic tokens are not supported for language: ${language}`,
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const semanticFilePath = filePath
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : path.join(
+            workspacePath,
+            `.iris-semantic-preview.${
+              languageId.startsWith("typescript")
+                ? "ts"
+                : languageId === "python"
+                  ? "py"
+                  : "js"
+            }`,
+          );
+
+      coreLsp.setRootPath(workspacePath);
+      const semanticTokens = await coreLsp.getSemanticTokensDelta(
+        semanticFilePath,
+        languageId,
+        code,
+        typeof previousResultId === "string" ? previousResultId : undefined,
+      );
+
+      if (!semanticTokens) {
+        return res.json({ success: false, error: "No semantic tokens available" });
+      }
+
+      return res.json({
+        success: true,
+        data: semanticTokens.data,
+        edits: semanticTokens.edits,
+        resultId: semanticTokens.resultId,
+        legend: semanticTokens.legend,
+        languageId: semanticTokens.languageId,
+      });
+    } catch (error) {
+      const err = error as Error;
+      console.error("Semantic tokens delta error:", error);
+      return res.status(500).json({
+        success: false,
+        error: err.message || "Failed to fetch semantic token delta",
+      });
+    }
+  },
+);
+
 router.post(
   "/lsp/document/open",
   requireDesktopAuth,
@@ -2668,6 +2881,59 @@ router.post(
 );
 
 router.post(
+  "/lsp/diagnostic",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const report = await coreLsp.getPullDiagnosticsForFile(absolutePath);
+
+      if (!report) {
+        return res.json({ success: false, error: "No diagnostic report available" });
+      }
+
+      return res.json({ success: true, report });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get diagnostic report" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/workspace-diagnostic",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId } = req.body;
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      const report = await coreLsp.getWorkspacePullDiagnostics(languageId);
+
+      if (!report) {
+        return res.json({ success: false, error: "No workspace diagnostic report available" });
+      }
+
+      return res.json({ success: true, report });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get workspace diagnostic report" });
+    }
+  },
+);
+
+router.post(
   "/lsp/code-actions",
   requireDesktopAuth,
   async (req: Request<{}, {}, LspCodeActionsRequestBody>, res: Response) => {
@@ -2749,6 +3015,35 @@ router.post(
 );
 
 router.post(
+  "/lsp/prepare-rename",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+
+      coreLsp.setRootPath(workspacePath);
+      const result = await coreLsp.prepareRename(absolutePath, line, character);
+
+      return res.json({ success: true, range: result });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to prepare rename" });
+    }
+  },
+);
+
+router.post(
   "/lsp/format",
   requireDesktopAuth,
   async (req: Request<{}, {}, LspFormatRequestBody>, res: Response) => {
@@ -2779,6 +3074,118 @@ router.post(
     } catch (error) {
       const err = error as Error;
       return res.status(500).json({ success: false, error: err.message || "Failed to format document" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/range-format",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspRangeFormatRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+        options,
+      } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      const formatOptions = {
+        tabSize: typeof options?.tabSize === "number" ? options.tabSize : 2,
+        insertSpaces: typeof options?.insertSpaces === "boolean" ? options.insertSpaces : true,
+        trimTrailingWhitespace:
+          typeof options?.trimTrailingWhitespace === "boolean" ? options.trimTrailingWhitespace : true,
+        insertFinalNewline:
+          typeof options?.insertFinalNewline === "boolean" ? options.insertFinalNewline : true,
+        trimFinalNewlines:
+          typeof options?.trimFinalNewlines === "boolean" ? options.trimFinalNewlines : true,
+      };
+
+      coreLsp.setRootPath(workspacePath);
+      const edits = await coreLsp.formatRange(
+        absolutePath,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+        formatOptions,
+      );
+
+      return res.json({ success: true, edits });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to format range" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/on-type-format",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspOnTypeFormatRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character, ch, options } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      if (
+        typeof line !== "number" ||
+        typeof character !== "number" ||
+        typeof ch !== "string" ||
+        ch.length === 0
+      ) {
+        return res.status(400).json({ success: false, error: "line, character, and ch are required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      const formatOptions = {
+        tabSize: typeof options?.tabSize === "number" ? options.tabSize : 2,
+        insertSpaces: typeof options?.insertSpaces === "boolean" ? options.insertSpaces : true,
+        trimTrailingWhitespace:
+          typeof options?.trimTrailingWhitespace === "boolean" ? options.trimTrailingWhitespace : true,
+        insertFinalNewline:
+          typeof options?.insertFinalNewline === "boolean" ? options.insertFinalNewline : true,
+        trimFinalNewlines:
+          typeof options?.trimFinalNewlines === "boolean" ? options.trimFinalNewlines : true,
+      };
+
+      coreLsp.setRootPath(workspacePath);
+      const edits = await coreLsp.formatOnType(
+        absolutePath,
+        line,
+        character,
+        ch,
+        formatOptions,
+      );
+
+      return res.json({ success: true, edits });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed on type formatting" });
     }
   },
 );
@@ -2882,6 +3289,232 @@ router.post(
   },
 );
 
+router.post(
+  "/lsp/will-save",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspWillSaveRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, reason } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      coreLsp.willSaveDocument(absolutePath, typeof reason === "number" ? reason : 1);
+      return res.json({ success: true });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to send willSave" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/workspace-folders",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspWorkspaceFoldersRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, added, removed } = req.body;
+
+      const normalizeFolder = (f: { uri?: string; name?: string }) => ({
+        uri: typeof f.uri === "string" ? f.uri : "",
+        name: typeof f.name === "string" ? f.name : "",
+      });
+
+      const addedFolders = Array.isArray(added) ? added.map(normalizeFolder) : [];
+      const removedFolders = Array.isArray(removed) ? removed.map(normalizeFolder) : [];
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      await coreLsp.didChangeWorkspaceFolders(addedFolders, removedFolders);
+      return res.json({ success: true, added: addedFolders.length, removed: removedFolders.length });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify workspace folder changes" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/will-create-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileCreateDeleteRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, filePaths } = req.body;
+      if (!Array.isArray(filePaths)) {
+        return res.status(400).json({ success: false, error: "filePaths array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = filePaths
+        .filter((filePath) => typeof filePath === "string" && filePath.trim().length > 0)
+        .map((filePath) => (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath)));
+
+      coreLsp.setRootPath(workspacePath);
+      const results = await coreLsp.willCreateFiles(normalized);
+      return res.json({ success: true, count: normalized.length, results });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify willCreateFiles" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/did-create-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileCreateDeleteRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, filePaths } = req.body;
+      if (!Array.isArray(filePaths)) {
+        return res.status(400).json({ success: false, error: "filePaths array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = filePaths
+        .filter((filePath) => typeof filePath === "string" && filePath.trim().length > 0)
+        .map((filePath) => (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath)));
+
+      coreLsp.setRootPath(workspacePath);
+      await coreLsp.didCreateFiles(normalized);
+      return res.json({ success: true, count: normalized.length });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify didCreateFiles" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/will-rename-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileRenameRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, files } = req.body;
+      if (!Array.isArray(files)) {
+        return res.status(400).json({ success: false, error: "files array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = files
+        .filter(
+          (file) =>
+            typeof file.oldFilePath === "string" &&
+            file.oldFilePath.trim().length > 0 &&
+            typeof file.newFilePath === "string" &&
+            file.newFilePath.trim().length > 0,
+        )
+        .map((file) => ({
+          oldFilePath: path.isAbsolute(file.oldFilePath as string)
+            ? (file.oldFilePath as string)
+            : path.join(workspacePath, String(file.oldFilePath)),
+          newFilePath: path.isAbsolute(file.newFilePath as string)
+            ? (file.newFilePath as string)
+            : path.join(workspacePath, String(file.newFilePath)),
+        }));
+
+      coreLsp.setRootPath(workspacePath);
+      const results = await coreLsp.willRenameFiles(normalized);
+      return res.json({ success: true, count: normalized.length, results });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify willRenameFiles" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/did-rename-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileRenameRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, files } = req.body;
+      if (!Array.isArray(files)) {
+        return res.status(400).json({ success: false, error: "files array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = files
+        .filter(
+          (file) =>
+            typeof file.oldFilePath === "string" &&
+            file.oldFilePath.trim().length > 0 &&
+            typeof file.newFilePath === "string" &&
+            file.newFilePath.trim().length > 0,
+        )
+        .map((file) => ({
+          oldFilePath: path.isAbsolute(file.oldFilePath as string)
+            ? (file.oldFilePath as string)
+            : path.join(workspacePath, String(file.oldFilePath)),
+          newFilePath: path.isAbsolute(file.newFilePath as string)
+            ? (file.newFilePath as string)
+            : path.join(workspacePath, String(file.newFilePath)),
+        }));
+
+      coreLsp.setRootPath(workspacePath);
+      await coreLsp.didRenameFiles(normalized);
+      return res.json({ success: true, count: normalized.length });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify didRenameFiles" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/will-delete-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileCreateDeleteRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, filePaths } = req.body;
+      if (!Array.isArray(filePaths)) {
+        return res.status(400).json({ success: false, error: "filePaths array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = filePaths
+        .filter((filePath) => typeof filePath === "string" && filePath.trim().length > 0)
+        .map((filePath) => (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath)));
+
+      coreLsp.setRootPath(workspacePath);
+      const results = await coreLsp.willDeleteFiles(normalized);
+      return res.json({ success: true, count: normalized.length, results });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify willDeleteFiles" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/did-delete-files",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspFileCreateDeleteRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, filePaths } = req.body;
+      if (!Array.isArray(filePaths)) {
+        return res.status(400).json({ success: false, error: "filePaths array is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const normalized = filePaths
+        .filter((filePath) => typeof filePath === "string" && filePath.trim().length > 0)
+        .map((filePath) => (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath)));
+
+      coreLsp.setRootPath(workspacePath);
+      await coreLsp.didDeleteFiles(normalized);
+      return res.json({ success: true, count: normalized.length });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to notify didDeleteFiles" });
+    }
+  },
+);
+
 // ── LSP query routes for editor context-menu actions ────────────────────────
 
 type LspPositionRequestBody = {
@@ -2889,6 +3522,28 @@ type LspPositionRequestBody = {
   workspaceRoot?: string;
   line?: number;
   character?: number;
+  text?: string;
+};
+
+type LspRawLocation = {
+  uri?: string;
+  targetUri?: string;
+  range?: { start?: { line?: number; character?: number } };
+  targetRange?: { start?: { line?: number; character?: number } };
+};
+
+const normalizeLocationResults = (raw: unknown) => {
+  const rawLocations = (Array.isArray(raw) ? raw : raw ? [raw] : []) as LspRawLocation[];
+  return rawLocations.map((loc) => {
+    const uri = loc.uri || loc.targetUri || "";
+    const range = loc.range || loc.targetRange;
+    return {
+      filePath: uri.replace("file://", ""),
+      uri,
+      line: (range?.start?.line ?? 0) + 1,
+      character: (range?.start?.character ?? 0) + 1,
+    };
+  });
 };
 
 router.post(
@@ -2920,6 +3575,58 @@ router.post(
   requireDesktopAuth,
   async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
     try {
+      const { filePath, workspaceRoot, line, character, text } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const raw = await coreLsp.getDefinition(absolutePath, line, character, text);
+      const locations = normalizeLocationResults(raw);
+
+      return res.json({ success: true, locations });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get definition" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/declaration",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character, text } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const raw = await coreLsp.getDeclaration(absolutePath, line, character, text);
+      const locations = normalizeLocationResults(raw);
+
+      return res.json({ success: true, locations });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get declaration" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/type-definition",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
       const { filePath, workspaceRoot, line, character } = req.body;
       if (typeof filePath !== "string" || filePath.trim().length === 0) {
         return res.status(400).json({ success: false, error: "filePath is required" });
@@ -2930,27 +3637,39 @@ router.post(
       const workspacePath = workspaceRoot || process.cwd();
       const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
       coreLsp.setRootPath(workspacePath);
-      const raw = await coreLsp.getDefinition(absolutePath, line, character);
-      const rawLocations = (Array.isArray(raw) ? raw : raw ? [raw] : []) as Array<{
-        uri?: string;
-        targetUri?: string;
-        range?: { start?: { line?: number; character?: number } };
-        targetRange?: { start?: { line?: number; character?: number } };
-      }>;
-      const locations = rawLocations.map((loc) => {
-        const uri = loc.uri || loc.targetUri || "";
-        const range = loc.range || loc.targetRange;
-        return {
-          filePath: uri.replace("file://", ""),
-          uri,
-          line: (range?.start?.line ?? 0) + 1,
-          character: (range?.start?.character ?? 0) + 1,
-        };
-      });
+      const raw = await coreLsp.getTypeDefinition(absolutePath, line, character);
+      const locations = normalizeLocationResults(raw);
+
       return res.json({ success: true, locations });
     } catch (error) {
       const err = error as Error;
-      return res.status(500).json({ success: false, error: err.message || "Failed to get definition" });
+      return res.status(500).json({ success: false, error: err.message || "Failed to get type definition" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/implementation",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const raw = await coreLsp.getImplementation(absolutePath, line, character);
+      const locations = normalizeLocationResults(raw);
+
+      return res.json({ success: true, locations });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get implementation" });
     }
   },
 );
@@ -2984,6 +3703,962 @@ router.post(
     } catch (error) {
       const err = error as Error;
       return res.status(500).json({ success: false, error: err.message || "Failed to get references" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document-highlight",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const highlights = await coreLsp.getDocumentHighlight(absolutePath, line, character);
+      return res.json({ success: true, highlights: Array.isArray(highlights) ? highlights : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get document highlights" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/moniker",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const monikers = await coreLsp.getMoniker(absolutePath, line, character);
+      return res.json({ success: true, monikers: Array.isArray(monikers) ? monikers : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get moniker" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/completion",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+      const completion = await coreLsp.getCompletion(absolutePath, line, character);
+      return res.json({ success: true, completion });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get completion" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document-symbols",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const symbols = await coreLsp.getDocumentSymbols(absolutePath);
+      return res.json({ success: true, symbols: Array.isArray(symbols) ? symbols : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get document symbols" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/code-lens",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const codeLens = await coreLsp.getCodeLens(absolutePath);
+      return res.json({ success: true, codeLens: Array.isArray(codeLens) ? codeLens : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get code lens" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/folding-ranges",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const ranges = await coreLsp.getFoldingRange(absolutePath);
+      return res.json({ success: true, ranges: Array.isArray(ranges) ? ranges : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get folding ranges" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/selection-range",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const ranges = await coreLsp.getSelectionRange(absolutePath, line, character);
+      return res.json({ success: true, ranges: Array.isArray(ranges) ? ranges : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get selection range" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/linked-editing-range",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const ranges = await coreLsp.getLinkedEditingRange(absolutePath, line, character);
+      return res.json({ success: true, ranges });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get linked editing range" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document-colors",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const colors = await coreLsp.getDocumentColors(absolutePath);
+      return res.json({ success: true, colors: Array.isArray(colors) ? colors : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get document colors" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/color-presentations",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspColorPresentationRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        color,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (
+        color == null ||
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "color, startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const presentations = await coreLsp.getColorPresentations(
+        absolutePath,
+        color,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      );
+      return res.json({ success: true, presentations: Array.isArray(presentations) ? presentations : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get color presentations" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document-links",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspDiagnosticsRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const links = await coreLsp.getDocumentLinks(absolutePath);
+      return res.json({ success: true, links: Array.isArray(links) ? links : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get document links" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/semantic-tokens-range",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspRangeRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const semanticTokens = await coreLsp.getSemanticTokensRange(
+        absolutePath,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      );
+
+      if (!semanticTokens) {
+        return res.json({ success: false, error: "No semantic tokens available" });
+      }
+
+      return res.json({
+        success: true,
+        data: semanticTokens.data,
+        legend: semanticTokens.legend,
+        languageId: semanticTokens.languageId,
+      });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get semantic tokens" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/semantic-tokens-full",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspSemanticTokensFullRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const semanticTokens = await coreLsp.getSemanticTokensFull(absolutePath);
+
+      if (!semanticTokens) {
+        return res.json({ success: false, error: "No semantic tokens available" });
+      }
+
+      return res.json({
+        success: true,
+        data: semanticTokens.data,
+        resultId: semanticTokens.resultId,
+        legend: semanticTokens.legend,
+        languageId: semanticTokens.languageId,
+      });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get semantic tokens" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/semantic-tokens-delta",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspSemanticTokensFullRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, previousResultId } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const semanticTokens = await coreLsp.getSemanticTokensDocumentDelta(
+        absolutePath,
+        typeof previousResultId === "string" ? previousResultId : undefined,
+      );
+
+      if (!semanticTokens) {
+        return res.json({ success: false, error: "No semantic token delta available" });
+      }
+
+      return res.json({
+        success: true,
+        data: semanticTokens.data,
+        resultId: semanticTokens.resultId,
+        edits: semanticTokens.edits,
+        legend: semanticTokens.legend,
+        languageId: semanticTokens.languageId,
+      });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get semantic token delta" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/execute-command",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspExecuteCommandRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, command, args, languageId, filePath } = req.body;
+      if (typeof command !== "string" || command.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "command is required" });
+      }
+
+      if (
+        typeof languageId !== "string" &&
+        (typeof filePath !== "string" || filePath.trim().length === 0)
+      ) {
+        return res.status(400).json({ success: false, error: "languageId or filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath =
+        typeof filePath === "string" && filePath.length > 0
+          ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+          : undefined;
+
+      const result = await coreLsp.executeWorkspaceCommand(
+        command,
+        Array.isArray(args) ? args : [],
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, result });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to execute command" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/call-hierarchy/prepare",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const items = await coreLsp.prepareCallHierarchy(absolutePath, line, character);
+      return res.json({ success: true, items: Array.isArray(items) ? items : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to prepare call hierarchy" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/call-hierarchy/incoming",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspCallHierarchyItemRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const calls = await coreLsp.getIncomingCalls(item);
+      return res.json({ success: true, calls: Array.isArray(calls) ? calls : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get incoming calls" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/call-hierarchy/outgoing",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspCallHierarchyItemRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const calls = await coreLsp.getOutgoingCalls(item);
+      return res.json({ success: true, calls: Array.isArray(calls) ? calls : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get outgoing calls" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/type-hierarchy/prepare",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspPositionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const items = await coreLsp.prepareTypeHierarchy(absolutePath, line, character);
+      return res.json({ success: true, items: Array.isArray(items) ? items : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to prepare type hierarchy" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/type-hierarchy/supertypes",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspCallHierarchyItemRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const items = await coreLsp.getTypeHierarchySupertypes(item);
+      return res.json({ success: true, items: Array.isArray(items) ? items : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get type hierarchy supertypes" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/type-hierarchy/subtypes",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspCallHierarchyItemRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const items = await coreLsp.getTypeHierarchySubtypes(item);
+      return res.json({ success: true, items: Array.isArray(items) ? items : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get type hierarchy subtypes" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/inlay-hints",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspRangeRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const hints = await coreLsp.getInlayHints(
+        absolutePath,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+      );
+      return res.json({ success: true, hints: Array.isArray(hints) ? hints : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get inlay hints" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/inline-values",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspInlineValuesRequestBody>, res: Response) => {
+    try {
+      const {
+        filePath,
+        workspaceRoot,
+        startLine,
+        startCharacter,
+        endLine,
+        endCharacter,
+        frameId,
+        stoppedStartLine,
+        stoppedStartCharacter,
+        stoppedEndLine,
+        stoppedEndCharacter,
+      } = req.body;
+
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (
+        typeof startLine !== "number" ||
+        typeof startCharacter !== "number" ||
+        typeof endLine !== "number" ||
+        typeof endCharacter !== "number"
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "startLine, startCharacter, endLine, and endCharacter are required",
+        });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const inlineValues = await coreLsp.getInlineValues(
+        absolutePath,
+        {
+          start: { line: startLine, character: startCharacter },
+          end: { line: endLine, character: endCharacter },
+        },
+        {
+          frameId: typeof frameId === "number" ? frameId : undefined,
+          stoppedLocation:
+            typeof stoppedStartLine === "number" &&
+            typeof stoppedStartCharacter === "number" &&
+            typeof stoppedEndLine === "number" &&
+            typeof stoppedEndCharacter === "number"
+              ? {
+                  start: { line: stoppedStartLine, character: stoppedStartCharacter },
+                  end: { line: stoppedEndLine, character: stoppedEndCharacter },
+                }
+              : undefined,
+        },
+      );
+
+      return res.json({ success: true, inlineValues: Array.isArray(inlineValues) ? inlineValues : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get inline values" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/inline-completion",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspInlineCompletionRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, line, character, context } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+      if (typeof line !== "number" || typeof character !== "number") {
+        return res.status(400).json({ success: false, error: "line and character are required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const completion = await coreLsp.getInlineCompletion(
+        absolutePath,
+        line,
+        character,
+        context && typeof context === "object" ? context : {},
+      );
+
+      return res.json({ success: true, completion });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to get inline completion" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/will-save-wait-until",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspWillSaveWaitUntilRequestBody>, res: Response) => {
+    try {
+      const { filePath, workspaceRoot, reason } = req.body;
+      if (typeof filePath !== "string" || filePath.trim().length === 0) {
+        return res.status(400).json({ success: false, error: "filePath is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      const absolutePath = path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath);
+      coreLsp.setRootPath(workspacePath);
+
+      const edits = await coreLsp.willSaveWaitUntil(absolutePath, typeof reason === "number" ? reason : 1);
+      return res.json({ success: true, edits: Array.isArray(edits) ? edits : [] });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to run willSaveWaitUntil" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/completion/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveCompletionItem(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve completion item" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/code-action/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveCodeAction(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve code action" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/code-lens/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveCodeLens(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve code lens" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/document-link/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveDocumentLink(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve document link" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/workspace-symbol/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+
+      const resolved = await coreLsp.resolveWorkspaceSymbol(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve workspace symbol" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/inlay-hint/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveInlayHint(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve inlay hint" });
+    }
+  },
+);
+
+router.post(
+  "/lsp/inline-completion/resolve",
+  requireDesktopAuth,
+  async (req: Request<{}, {}, LspResolveRequestBody>, res: Response) => {
+    try {
+      const { workspaceRoot, languageId, filePath, item } = req.body;
+      if (!item || typeof item !== "object") {
+        return res.status(400).json({ success: false, error: "item is required" });
+      }
+
+      const workspacePath = workspaceRoot || process.cwd();
+      coreLsp.setRootPath(workspacePath);
+      const absolutePath = typeof filePath === "string" && filePath.length > 0
+        ? (path.isAbsolute(filePath) ? filePath : path.join(workspacePath, filePath))
+        : undefined;
+
+      const resolved = await coreLsp.resolveInlineCompletionItem(
+        item,
+        typeof languageId === "string" ? languageId : undefined,
+        absolutePath,
+      );
+      return res.json({ success: true, item: resolved });
+    } catch (error) {
+      const err = error as Error;
+      return res.status(500).json({ success: false, error: err.message || "Failed to resolve inline completion item" });
     }
   },
 );

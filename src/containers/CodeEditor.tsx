@@ -26,6 +26,8 @@ import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { tauriImport } from "../library/tauriImport";
 import { isTauri } from "../library/tauri";
+import { openDefinitionLocation } from "../library/lsp/navigation";
+import { normalizeFormattingEdits } from "../library/lsp/edits";
 
 type LanguageOption = {
   label: string;
@@ -58,6 +60,13 @@ type LspDiagnostic = {
   code?: string | number;
   source?: string;
   message?: string;
+};
+
+type LspNavigationLocation = {
+  uri?: string;
+  filePath?: string;
+  line?: number;
+  character?: number;
 };
 
 export const isGitDiffTrackableFile = (file?: CurrentFile | null): boolean => {
@@ -951,6 +960,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspDiagnosticsTimerRef = useRef<number | null>(null);
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
+  const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
 
   const refreshGitTerminalDiffs = useCallback(() => {
     setGitDiffRefreshVersion((version) => version + 1);
@@ -1093,6 +1103,126 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       console.warn("LSP document change failed:", (error as Error).message);
     }
   }, [onLspStatusChange, onLspStatusMessageChange]);
+
+  const requestLspNavigationLocations = useCallback(async (
+    endpoint: string,
+    filePath: string,
+    line: number,
+    character: number,
+    text?: string,
+  ): Promise<LspNavigationLocation[]> => {
+    const result = await postLspRequest(endpoint, {
+      filePath,
+      line,
+      character,
+      text,
+    }).catch(() => null);
+
+    const locations = result?.locations;
+    return Array.isArray(locations) ? locations as LspNavigationLocation[] : [];
+  }, []);
+
+  const toMonacoUri = useCallback((monacoNs: Monaco, location: LspNavigationLocation) => {
+    const uri = typeof location.uri === "string" && location.uri.length > 0
+      ? location.uri
+      : typeof location.filePath === "string" && location.filePath.length > 0
+        ? encodeURI(`file://${location.filePath.startsWith("/") ? "" : "/"}${location.filePath.replace(/\\/g, "/")}`)
+        : "";
+
+    if (!uri) {
+      return null;
+    }
+
+    try {
+      return monacoNs.Uri.parse(uri);
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const toMonacoLocations = useCallback((monacoNs: Monaco, locations: LspNavigationLocation[]) => {
+    return locations.flatMap((location) => {
+      const uri = toMonacoUri(monacoNs, location);
+      if (!uri) {
+        return [];
+      }
+
+      const lineNumber = Math.max(1, location.line ?? 1);
+      const column = Math.max(1, location.character ?? 1);
+
+      return [{
+        uri,
+        range: new monacoNs.Range(lineNumber, column, lineNumber, column),
+      }];
+    });
+  }, [toMonacoUri]);
+
+  useEffect(() => {
+    const monacoNs = monacoRef.current ?? monaco;
+    if (!monacoNs) {
+      return;
+    }
+
+    const monacoLanguage = mapLanguageToMonaco(language.value);
+    if (!monacoLanguage || monacoLanguage === "plaintext") {
+      lspNavigationProvidersRef.current.forEach((provider) => provider.dispose());
+      lspNavigationProvidersRef.current = [];
+      return;
+    }
+
+    lspNavigationProvidersRef.current.forEach((provider) => provider.dispose());
+
+    const definitionProvider = monacoNs.languages.registerDefinitionProvider(monacoLanguage, {
+      provideDefinition: async (model, position) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) {
+          return [];
+        }
+
+        const locations = await requestLspNavigationLocations(
+          "/api/agent/lsp/definition",
+          filePath,
+          position.lineNumber,
+          position.column,
+          model.getValue(),
+        );
+
+        return toMonacoLocations(monacoNs, locations);
+      },
+    });
+
+    const declarationProviderRegistration = (monacoNs.languages as typeof monacoNs.languages & {
+      registerDeclarationProvider?: typeof monacoNs.languages.registerDefinitionProvider;
+    }).registerDeclarationProvider;
+
+    const declarationProvider = declarationProviderRegistration?.call(monacoNs.languages, monacoLanguage, {
+      provideDeclaration: async (model, position) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) {
+          return [];
+        }
+
+        const locations = await requestLspNavigationLocations(
+          "/api/agent/lsp/declaration",
+          filePath,
+          position.lineNumber,
+          position.column,
+          model.getValue(),
+        );
+
+        return toMonacoLocations(monacoNs, locations);
+      },
+    });
+
+    lspNavigationProvidersRef.current = [definitionProvider, declarationProvider].filter(
+      (provider): provider is MonacoType.IDisposable => Boolean(provider),
+    );
+
+    return () => {
+      lspNavigationProvidersRef.current.forEach((provider) => provider.dispose());
+      lspNavigationProvidersRef.current = [];
+    };
+  }, [language.value, monaco, requestLspNavigationLocations, toMonacoLocations]);
 
   const saveLspDocument = useCallback(async (filePath: string) => {
     try {
@@ -1683,12 +1813,35 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [activeMonacoTheme]);
 
   useEffect(() => {
+    const normalizePathForCompare = (value: string) => {
+      const withoutUri = value.replace(/^file:\/\//, "");
+      const decoded = (() => {
+        try {
+          return decodeURIComponent(withoutUri);
+        } catch {
+          return withoutUri;
+        }
+      })();
+      return decoded.replace(/\\/g, "/");
+    };
+
+    const isSamePath = (a: string, b: string) => {
+      const na = normalizePathForCompare(a);
+      const nb = normalizePathForCompare(b);
+      if (na === nb) return true;
+      return na.endsWith(`/${nb}`) || nb.endsWith(`/${na}`);
+    };
+
     const unsubscribe = eventBus.subscribe(Events.EDITOR_SCROLL_TO_LINE, (payload) => {
       const { line, file } = (payload || {}) as { line?: number; file?: string };
       const editor = editorRef.current;
       const model = editor?.getModel();
       if (!editor || !model) return;
-      if (file && currentFileRef.current?.path && file !== currentFileRef.current.path) return;
+      if (
+        file &&
+        currentFileRef.current?.path &&
+        !isSamePath(file, currentFileRef.current.path)
+      ) return;
 
       const targetLine = Math.min(Math.max(1, line || 1), model.getLineCount());
       editor.setPosition({ lineNumber: targetLine, column: 1 });
@@ -2006,53 +2159,133 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     // languages whose LSP server is registered. They supplement Monaco's built-in
     // actions which only cover TypeScript/JavaScript via the in-browser worker.
 
+    const runDefinition = async (ed: MonacoType.editor.ICodeEditor) => {
+      const filePath = currentFileRef.current?.path;
+      if (!filePath || !isLspTrackablePath(filePath)) return;
+      const model = ed.getModel();
+      const pos = ed.getPosition();
+      if (!pos) return;
+      try {
+        const locations = await requestLspNavigationLocations(
+          "/api/agent/lsp/definition",
+          filePath,
+          pos.lineNumber,
+          pos.column,
+          model?.getValue(),
+        );
+        if (!locations || locations.length === 0) {
+          eventBus.emit(Events.EDITOR_ALERT, "No definition found");
+          return;
+        }
+        const primary = locations[0];
+        const targetPath = primary.filePath || primary.uri?.replace("file://", "") || "";
+        const targetLine = primary.line ?? 1;
+        openDefinitionLocation(filePath, targetPath, targetLine);
+      } catch {
+        // ignore
+      }
+    };
+
     editor.addAction({
-      id: "lsp.goToDefinition",
-      label: "Go to Definition (LSP)",
-      keybindings: [monacoNs.KeyCode.F12],
+      id: "lsp.goToDeclaration",
+      label: "Go to Declaration",
       contextMenuGroupId: "navigation",
-      contextMenuOrder: 1.1,
+      contextMenuOrder: 1.15,
+      run: async (ed) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) return;
+        const model = ed.getModel();
+        const pos = ed.getPosition();
+        if (!pos) return;
+        try {
+          const locations = await requestLspNavigationLocations(
+            "/api/agent/lsp/declaration",
+            filePath,
+            pos.lineNumber,
+            pos.column,
+            model?.getValue(),
+          );
+          if (!locations || locations.length === 0) {
+            eventBus.emit(Events.EDITOR_ALERT, "No declaration found");
+            return;
+          }
+          const primary = locations[0];
+          const targetPath = primary.filePath || primary.uri?.replace("file://", "") || "";
+          const targetLine = primary.line ?? 1;
+          openDefinitionLocation(filePath, targetPath, targetLine);
+        } catch {
+          // Silently ignore
+        }
+      },
+    });
+
+    editor.addAction({
+      id: "lsp.goToTypeDefinition",
+      label: "Go to Type Definition",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1.16,
       run: async (ed) => {
         const filePath = currentFileRef.current?.path;
         if (!filePath || !isLspTrackablePath(filePath)) return;
         const pos = ed.getPosition();
         if (!pos) return;
         try {
-          const result = await postLspRequest("/api/agent/lsp/hover", {
-            filePath,
-            line: pos.lineNumber,
-            character: pos.column,
-          }).catch(() => null);
-          // Use find-definition route
-          const defResult = await postLspRequest("/api/agent/lsp/definition", {
+          const typeDefResult = await postLspRequest("/api/agent/lsp/type-definition", {
             filePath,
             line: pos.lineNumber,
             character: pos.column,
           }).catch(() => null);
 
-          const locations = defResult?.locations as Array<{ uri?: string; filePath?: string; line?: number }> | null;
+          const locations = typeDefResult?.locations as Array<{ uri?: string; filePath?: string; line?: number }> | null;
           if (!locations || locations.length === 0) {
-            eventBus.emit(Events.EDITOR_ALERT, "No definition found");
+            eventBus.emit(Events.EDITOR_ALERT, "No type definition found");
             return;
           }
           const primary = locations[0];
           const targetPath = primary.filePath || primary.uri?.replace("file://", "") || "";
           const targetLine = primary.line ?? 1;
-          if (targetPath && targetPath !== filePath) {
-            eventBus.emit(Events.FILE_OPEN, { path: targetPath });
-            setTimeout(() => eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { line: targetLine, file: targetPath }), 200);
-          } else {
-            eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { line: targetLine, file: filePath });
-          }
+          openDefinitionLocation(filePath, targetPath, targetLine);
         } catch {
-          // Silently ignore; Monaco's built-in handler will still run for TS/JS
+          // Silently ignore
+        }
+      },
+    });
+
+    editor.addAction({
+      id: "lsp.goToImplementation",
+      label: "Go to Implementation",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1.17,
+      run: async (ed) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) return;
+        const pos = ed.getPosition();
+        if (!pos) return;
+        try {
+          const implResult = await postLspRequest("/api/agent/lsp/implementation", {
+            filePath,
+            line: pos.lineNumber,
+            character: pos.column,
+          }).catch(() => null);
+
+          const locations = implResult?.locations as Array<{ uri?: string; filePath?: string; line?: number }> | null;
+          if (!locations || locations.length === 0) {
+            eventBus.emit(Events.EDITOR_ALERT, "No implementation found");
+            return;
+          }
+          const primary = locations[0];
+          const targetPath = primary.filePath || primary.uri?.replace("file://", "") || "";
+          const targetLine = primary.line ?? 1;
+          openDefinitionLocation(filePath, targetPath, targetLine);
+        } catch {
+          // Silently ignore
         }
       },
     });
 
     editor.addAction({
       id: "lsp.findAllReferences",
-      label: "Find All References (LSP)",
+      label: "Find All References",
       keybindings: [monacoNs.KeyMod.Shift | monacoNs.KeyCode.F12],
       contextMenuGroupId: "navigation",
       contextMenuOrder: 1.2,
@@ -2085,7 +2318,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     editor.addAction({
       id: "lsp.renameSymbol",
-      label: "Rename Symbol (LSP)",
+      label: "Rename Symbol",
       keybindings: [monacoNs.KeyCode.F2],
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 1.5,
@@ -2094,6 +2327,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         if (!filePath || !isLspTrackablePath(filePath)) return;
         const pos = ed.getPosition();
         if (!pos) return;
+        try {
+          const prepareResult = await postLspRequest("/api/agent/lsp/prepare-rename", {
+            filePath,
+            line: pos.lineNumber,
+            character: pos.column,
+          }).catch(() => null);
+          if (!prepareResult?.success || !prepareResult?.range) {
+            eventBus.emit(Events.EDITOR_ALERT, "Symbol is not renameable at this location");
+            return;
+          }
+        } catch {
+          eventBus.emit(Events.EDITOR_ALERT, "Rename is not available here");
+          return;
+        }
         const newName = window.prompt("Rename symbol to:");
         if (!newName || newName.trim().length === 0) return;
         try {
@@ -2141,7 +2388,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     editor.addAction({
       id: "lsp.formatDocument",
-      label: "Format Document (LSP)",
+      label: "Format Document",
       keybindings: [monacoNs.KeyMod.Shift | monacoNs.KeyMod.Alt | monacoNs.KeyCode.KeyF],
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 1.6,
@@ -2150,19 +2397,32 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         if (!filePath || !isLspTrackablePath(filePath)) return;
         const model = ed.getModel();
         if (!model) return;
+        const selection = ed.getSelection();
+        const hasSelection =
+          !!selection &&
+          (selection.startLineNumber !== selection.endLineNumber ||
+            selection.startColumn !== selection.endColumn);
         try {
-          const result = await postLspRequest("/api/agent/lsp/format", {
-            filePath,
-            options: { tabSize, insertSpaces },
-          });
-          if (!result?.success || !Array.isArray(result.edits) || result.edits.length === 0) {
+          const result = hasSelection
+            ? await postLspRequest("/api/agent/lsp/range-format", {
+                filePath,
+                startLine: selection.startLineNumber,
+                startCharacter: selection.startColumn,
+                endLine: selection.endLineNumber,
+                endCharacter: selection.endColumn,
+                options: { tabSize, insertSpaces },
+              })
+            : await postLspRequest("/api/agent/lsp/format", {
+                filePath,
+                options: { tabSize, insertSpaces },
+              });
+          if (!result?.success) {
             return;
           }
-          const formattingEdits = result.edits as Array<{
-            startLine: number; startCharacter: number;
-            endLine: number; endCharacter: number;
-            newText: string;
-          }>;
+          const formattingEdits = normalizeFormattingEdits(result.edits);
+          if (formattingEdits.length === 0) {
+            return;
+          }
           model.pushEditOperations(
             [],
             formattingEdits.map((e) => ({
@@ -2179,7 +2439,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
     editor.addAction({
       id: "lsp.codeActions",
-      label: "Code Actions (LSP)…",
+      label: "Code Actions…",
       keybindings: [monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.Period],
       contextMenuGroupId: "1_modification",
       contextMenuOrder: 1.7,
@@ -2207,6 +2467,103 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             .map((a, i) => `${i + 1}. [${a.kind}] ${a.title}`)
             .join("\n");
           eventBus.emit(Events.EDITOR_ALERT, `Available code actions:\n${summary}`);
+        } catch {
+          // Silently ignore
+        }
+      },
+    });
+
+    editor.addAction({
+      id: "lsp.callHierarchy",
+      label: "Show Call Hierarchy",
+      contextMenuGroupId: "navigation",
+      contextMenuOrder: 1.8,
+      run: async (ed) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) return;
+        const pos = ed.getPosition();
+        if (!pos) return;
+
+        try {
+          const prepResult = await postLspRequest("/api/agent/lsp/call-hierarchy/prepare", {
+            filePath,
+            line: pos.lineNumber,
+            character: pos.column,
+          }).catch(() => null);
+
+          const items = prepResult?.items as Array<Record<string, unknown>> | null;
+          if (!items || items.length === 0) {
+            eventBus.emit(Events.EDITOR_ALERT, "No call hierarchy available");
+            return;
+          }
+
+          const item = items[0];
+          const [incomingResult, outgoingResult] = await Promise.all([
+            postLspRequest("/api/agent/lsp/call-hierarchy/incoming", { item }).catch(() => null),
+            postLspRequest("/api/agent/lsp/call-hierarchy/outgoing", { item }).catch(() => null),
+          ]);
+
+          const incoming = (incomingResult?.calls as Array<{ from?: { name?: string } }> | null) || [];
+          const outgoing = (outgoingResult?.calls as Array<{ to?: { name?: string } }> | null) || [];
+          const incomingSummary = incoming.slice(0, 5).map((c) => c.from?.name || "(unknown)").join(", ");
+          const outgoingSummary = outgoing.slice(0, 5).map((c) => c.to?.name || "(unknown)").join(", ");
+
+          eventBus.emit(
+            Events.EDITOR_ALERT,
+            `Call hierarchy: ${incoming.length} incoming, ${outgoing.length} outgoing` +
+              `${incomingSummary ? `\nIncoming: ${incomingSummary}` : ""}` +
+              `${outgoingSummary ? `\nOutgoing: ${outgoingSummary}` : ""}`,
+          );
+        } catch {
+          // Silently ignore
+        }
+      },
+    });
+
+    editor.addAction({
+      id: "lsp.inlayHints",
+      label: "Show Inlay Hints",
+      contextMenuGroupId: "1_modification",
+      contextMenuOrder: 1.75,
+      run: async (ed) => {
+        const filePath = currentFileRef.current?.path;
+        if (!filePath || !isLspTrackablePath(filePath)) return;
+        const pos = ed.getPosition();
+        if (!pos) return;
+        const sel = ed.getSelection();
+
+        try {
+          const result = await postLspRequest("/api/agent/lsp/inlay-hints", {
+            filePath,
+            startLine: sel?.startLineNumber ?? pos.lineNumber,
+            startCharacter: sel?.startColumn ?? pos.column,
+            endLine: sel?.endLineNumber ?? pos.lineNumber,
+            endCharacter: sel?.endColumn ?? pos.column,
+          }).catch(() => null);
+
+          const hints = (result?.hints as Array<{ label?: string | Array<{ value?: string }> }> | null) || [];
+          if (hints.length === 0) {
+            eventBus.emit(Events.EDITOR_ALERT, "No inlay hints available");
+            return;
+          }
+
+          const preview = hints
+            .slice(0, 8)
+            .map((hint) => {
+              if (typeof hint.label === "string") {
+                return hint.label;
+              }
+              if (Array.isArray(hint.label)) {
+                return hint.label.map((part) => part.value || "").join("");
+              }
+              return "(hint)";
+            })
+            .join(" | ");
+
+          eventBus.emit(
+            Events.EDITOR_ALERT,
+            `${hints.length} inlay hint${hints.length === 1 ? "" : "s"} found${preview ? `\n${preview}` : ""}`,
+          );
         } catch {
           // Silently ignore
         }

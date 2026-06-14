@@ -8,6 +8,9 @@ import { act } from "react-dom/test-utils";
 
 const changeListeners: Array<() => void> = [];
 let modelValue = "const value = 1;";
+const registeredActions: Array<{ id: string; run?: (editor: any) => Promise<void> | void }> = [];
+const registeredDefinitionProviders: Array<{ language: string; provider: any }> = [];
+const registeredDeclarationProviders: Array<{ language: string; provider: any }> = [];
 
 const mockModel = {
   getValue: jest.fn(() => modelValue),
@@ -27,7 +30,9 @@ const mockEditor = {
   getModel: jest.fn(() => mockModel),
   getValue: jest.fn(() => modelValue),
   addCommand: jest.fn(),
-  addAction: jest.fn(),
+  addAction: jest.fn((action: { id: string; run?: (editor: any) => Promise<void> | void }) => {
+    registeredActions.push(action);
+  }),
   getAction: jest.fn(() => ({ run: jest.fn(async () => undefined) })),
   onDidChangeCursorPosition: jest.fn(() => ({ dispose: jest.fn() })),
   onDidFocusEditorText: jest.fn(() => ({ dispose: jest.fn() })),
@@ -73,10 +78,21 @@ const mockMonaco = {
   },
   KeyMod: { CtrlCmd: 1, Shift: 2, Alt: 4 },
   KeyCode: { KeyY: 1, KeyN: 2, F7: 3, KeyZ: 4, KeyO: 5, Insert: 6, KeyS: 7 },
+  Uri: {
+    parse: jest.fn((value: string) => ({ toString: () => value })),
+  },
   Range: MockRange,
   languages: {
     getLanguages: jest.fn(() => []),
     register: jest.fn(),
+    registerDefinitionProvider: jest.fn((language: string, provider: any) => {
+      registeredDefinitionProviders.push({ language, provider });
+      return { dispose: jest.fn() };
+    }),
+    registerDeclarationProvider: jest.fn((language: string, provider: any) => {
+      registeredDeclarationProviders.push({ language, provider });
+      return { dispose: jest.fn() };
+    }),
     setLanguageConfiguration: jest.fn(),
     setMonarchTokensProvider: jest.fn(),
   },
@@ -118,7 +134,12 @@ jest.mock("../src/contexts/ThemeContext", () => ({
 }));
 jest.mock("../src/library/eventBus", () => ({
   eventBus: { subscribe: jest.fn(() => jest.fn()), emit: jest.fn() },
-  Events: {},
+  Events: {
+    FILE_OPEN: "file:open",
+    OPEN_FILE_BY_PATH: "ui:file:open_by_path",
+    EDITOR_SCROLL_TO_LINE: "editor:scroll_to_line",
+    EDITOR_ALERT: "editor:alert",
+  },
 }));
 jest.mock("../src/components/Alert", () => () => null);
 jest.mock("../src/containers/RateLimitMessage", () => () => null);
@@ -173,6 +194,9 @@ describe("CodeEditor LSP sync", () => {
   beforeEach(() => {
     jest.useFakeTimers();
     changeListeners.length = 0;
+    registeredActions.length = 0;
+    registeredDefinitionProviders.length = 0;
+    registeredDeclarationProviders.length = 0;
     modelValue = "const value = 1;";
 
     container = document.createElement("div");
@@ -190,6 +214,40 @@ describe("CodeEditor LSP sync", () => {
         return {
           ok: true,
           json: async () => ({ success: true, diagnostics: [] }),
+        } as Response;
+      }
+
+      if (typeof input === "string" && input.includes("/api/agent/lsp/definition")) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            locations: [
+              {
+                filePath: "src/other.ts",
+                uri: "file:///Users/test/project/src/other.ts",
+                line: 10,
+                character: 5,
+              },
+            ],
+          }),
+        } as Response;
+      }
+
+      if (typeof input === "string" && input.includes("/api/agent/lsp/declaration")) {
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            locations: [
+              {
+                filePath: "src/declaration.ts",
+                uri: "file:///Users/test/project/src/declaration.ts",
+                line: 7,
+                character: 2,
+              },
+            ],
+          }),
         } as Response;
       }
 
@@ -241,6 +299,111 @@ describe("CodeEditor LSP sync", () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/agent/lsp/diagnostics",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("uses the Monaco definition provider for LSP go to definition", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{
+            path: "src/example.ts",
+            name: "example.ts",
+          }}
+        />,
+        container,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(registeredActions.find((action) => action.id === "lsp.goToDefinition")).toBeUndefined();
+    expect(registeredDefinitionProviders).toHaveLength(1);
+
+    await act(async () => {
+      await registeredDefinitionProviders[0]?.provider.provideDefinition(
+        mockModel,
+        { lineNumber: 1, column: 1 },
+      );
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/lsp/definition",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("opens the target file for LSP go to declaration", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{
+            path: "src/example.ts",
+            name: "example.ts",
+          }}
+        />,
+        container,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const declarationAction = registeredActions.find((action) => action.id === "lsp.goToDeclaration");
+    expect(declarationAction).toBeDefined();
+
+    await act(async () => {
+      await declarationAction?.run?.(mockEditor as any);
+      jest.advanceTimersByTime(250);
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/lsp/declaration",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("registers Monaco definition and declaration providers backed by LSP", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CodeEditor
+          {...baseProps}
+          currentFile={{
+            path: "src/example.ts",
+            name: "example.ts",
+          }}
+        />,
+        container,
+      );
+    });
+
+    expect(registeredDefinitionProviders).toHaveLength(1);
+    expect(registeredDeclarationProviders).toHaveLength(1);
+
+    await act(async () => {
+      await registeredDefinitionProviders[0]?.provider.provideDefinition(
+        mockModel,
+        { lineNumber: 1, column: 1 },
+      );
+      await registeredDeclarationProviders[0]?.provider.provideDeclaration(
+        mockModel,
+        { lineNumber: 1, column: 1 },
+      );
+    });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/lsp/definition",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/lsp/declaration",
       expect.objectContaining({ method: "POST" }),
     );
   });

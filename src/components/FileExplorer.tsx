@@ -65,6 +65,8 @@ type ContextMenuState = {
 
 type OpenFileOptions = {
   openInPreviewTab?: boolean;
+  openInNewTab?: boolean;
+  allowOutsideWorkspace?: boolean;
 };
 
 type TauriDirEntry = {
@@ -769,7 +771,12 @@ const FileExplorer = () => {
   const handleFileClick = async (file: ExplorerNode, options?: OpenFileOptions) => {
     console.log("📄 handleFileClick", file.name, file.path);
 
-    if (isTauriApp && file.path && !isWithinActiveWorkspace(file.path)) {
+    if (
+      isTauriApp &&
+      file.path &&
+      !options?.allowOutsideWorkspace &&
+      !isWithinActiveWorkspace(file.path)
+    ) {
       alert(getWorkspaceBoundaryErrorMessage(file.name));
       return;
     }
@@ -982,7 +989,7 @@ const FileExplorer = () => {
           imageUrl: isImageFile(file.name) ? previewUrl : null,
           previewUrl,
           blobUrl,
-        });
+        }, options);
       } else {
         openFileHandler({
           name: file.name,
@@ -992,7 +999,7 @@ const FileExplorer = () => {
           language: fileConfig.language,
           fileType: fileConfig,
           type: fileViewerType,
-        });
+        }, options);
       }
 
       console.log("✅ Opened");
@@ -1076,18 +1083,26 @@ const FileExplorer = () => {
     };
 
     const unsubscribe = eventBus.subscribe(Events.OPEN_FILE_BY_PATH, (payload) => {
-      const targetPath = (payload as { path?: string } | undefined)?.path;
+      const typedPayload = payload as
+        | { path?: string; allowOutsideWorkspace?: boolean; openInNewTab?: boolean }
+        | undefined;
+      const targetPath = typedPayload?.path;
+      const allowOutsideWorkspace = Boolean(typedPayload?.allowOutsideWorkspace);
+      const openInNewTab = Boolean(typedPayload?.openInNewTab);
       if (!targetPath) return;
 
       const matchingFile = findFileNodeByPath(fileStructure, targetPath);
       if (matchingFile) {
-        handleFileClick(matchingFile);
+        handleFileClick(matchingFile, {
+          openInNewTab,
+          allowOutsideWorkspace,
+        });
         return;
       }
 
       if (isTauriApp) {
         const fileName = targetPath.split(/[\\/]/).pop() || targetPath;
-        if (!isWithinActiveWorkspace(targetPath)) {
+        if (!allowOutsideWorkspace && !isWithinActiveWorkspace(targetPath)) {
           alert(getWorkspaceBoundaryErrorMessage(fileName));
           return;
         }
@@ -1096,6 +1111,9 @@ const FileExplorer = () => {
           name: fileName,
           path: targetPath,
           type: "file" as const,
+        }, {
+          openInNewTab,
+          allowOutsideWorkspace,
         });
       }
     });

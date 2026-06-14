@@ -18,6 +18,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     path: path.resolve(__dirname, "./dist"),
     publicPath: "/",
     filename: "bundle.js",
+    chunkFilename: "[name].bundle.js",
     sourceMapFilename: "bundle.js.map",
   },
   resolve: {
@@ -107,6 +108,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Cache-Control": "no-store",
     },
     setupMiddlewares: (middlewares, devServer) => {
       // Intercept loader.js.map requests and return empty source map to suppress 404
@@ -125,6 +127,9 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
         timeout: 5 * 60 * 1000,
       },
     ],
+  },
+  optimization: {
+    chunkIds: "named",
   },
   module: {
     rules: [
