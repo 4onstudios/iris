@@ -452,14 +452,13 @@ const ModelSelector = ({
         ? `No models match ${searchQuery}.`
         : "No models available."
       : `${orderedModels.length} model${orderedModels.length === 1 ? "" : "s"} available. Use up and down arrow keys to move through results, then press Enter to select.`;
-
   const updateDropdownPosition = useCallback(() => {
     const trigger = triggerButtonRef.current;
     if (!trigger) return;
 
     const rect = trigger.getBoundingClientRect();
     const viewportPadding = 12;
-    const preferredWidth = compact ? 300 : rect.width;
+    const preferredWidth = compact ? 340 : rect.width;
     const maxAllowedWidth = Math.max(220, window.innerWidth - viewportPadding * 2);
     const width = Math.min(preferredWidth, maxAllowedWidth);
     const left = Math.max(
@@ -467,7 +466,7 @@ const ModelSelector = ({
       Math.min(rect.left, window.innerWidth - width - viewportPadding),
     );
     const bottom = Math.max(viewportPadding, window.innerHeight - rect.top + 10);
-    const maxHeight = Math.max(180, Math.min(compact ? 320 : 400, rect.top - viewportPadding));
+    const maxHeight = Math.max(220, Math.min(compact ? 360 : 460, rect.top - viewportPadding));
 
     setDropdownPosition({ left, bottom, width, maxHeight });
   }, [compact]);
@@ -671,9 +670,11 @@ const ModelSelector = ({
           <span className="model-selector-name">{currentModel.name}</span>
           {compact && currentModel.tier != null && (
             <span className="model-selector-tier">
-              {" · "}
               {currentModel.tier >= 3 ? "High" : currentModel.tier === 2 ? "Medium" : "Fast"}
             </span>
+          )}
+          {compact && (
+            <span className="model-selector-context-window">{currentModel.contextWindow}</span>
           )}
           <svg
             className={`model-selector-chevron ${isOpen ? "open" : ""}`}
@@ -791,6 +792,10 @@ const ModelSelector = ({
               aria-label="Search models"
               aria-describedby={`${searchHintId} ${searchStatusId}`}
             />
+          </div>
+
+          <div className="model-selector-dropdown-meta" aria-hidden="true">
+            <span>{orderedModels.length} results</span>
           </div>
 
           <p className="model-selector-sr-only" id={searchHintId}>
