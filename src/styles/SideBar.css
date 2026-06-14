@@ -166,24 +166,26 @@
 
     .icon-badge {
       position: absolute;
-      right: 8px;
-      top: 8px;
+      right: 6px;
+      top: 6px;
       min-width: 16px;
       height: 16px;
       padding: 0 4px;
       border-radius: 999px;
       font-size: 10px;
-      font-weight: 600;
+      font-weight: 700;
       line-height: 16px;
-      background: #1976d2;
-      color: #fff;
+      background: var(--color-primary);
+      color: #ffffff;
       text-align: center;
       box-sizing: border-box;
       pointer-events: none;
+      text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
     }
 
     .icon-badge-warning {
-      background: #d97706;
+      background: var(--color-warning, #d97706);
+      color: #fff;
     }
 
     .source-header-row {
