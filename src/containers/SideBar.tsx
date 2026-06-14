@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import "../styles/SideBar.css";
-import { Files, PullRequest, Integrate } from "../components/icons";
+import { Files, PullRequest, Extensions } from "../components/icons";
 import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
 import SearchPanel from "../components/SearchPanel";
@@ -626,7 +626,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     { id: "files", icon: Files, label: "Explorer" },
     { id: "search", icon: Search, label: "Search" },
     { id: "source", icon: PullRequest, label: "Source Control" },
-    { id: "extensions", icon: Integrate, label: "Extensions" },
+    { id: "extensions", icon: Extensions, label: "Extensions" },
   ];
 
   const handleTabClick = (tabId: SidebarTabId) => {
