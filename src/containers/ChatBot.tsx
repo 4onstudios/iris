@@ -441,11 +441,29 @@ const applyStreamStateToMessageList = (
     return prev;
   }
 
+  const nextThoughtSteps =
+    state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [];
+  const previous = updated[lastIdx];
+
+  const thoughtStepsUnchanged =
+    (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
+    (previous.thoughtSteps || []).every((step, index) => step === nextThoughtSteps[index]);
+
+  if (
+    previous.message === state.answerText &&
+    thoughtStepsUnchanged &&
+    previous.toolResults === state.streamedToolResults &&
+    previous.isLoading === true &&
+    previous.isStreaming === true &&
+    previous.isComplete === false
+  ) {
+    return prev;
+  }
+
   updated[lastIdx] = {
-    ...updated[lastIdx],
+    ...previous,
     message: state.answerText,
-    thoughtSteps:
-      state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [],
+    thoughtSteps: nextThoughtSteps,
     toolResults: state.streamedToolResults,
     isComplete: false,
     isLoading: true,
@@ -733,6 +751,14 @@ const hashString = (str: string): string => {
     hash |= 0;
   }
   return Math.abs(hash).toString(36);
+};
+
+const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 const normalizeText = (value: unknown): string => {
@@ -1030,8 +1056,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
+  const footerRelayoutRafRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const suppressAutoScrollRef = useRef(false);
+  const lastFooterHeightRef = useRef<number>(0);
   const scrollLockRef = useRef(true);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1458,7 +1487,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [filesInContext]);
 
   // Auto-add current file to context when it changes
-  // Auto-add current file to context when it changes
   useEffect(() => {
     if (isDevelopment) {
       console.log("🤖 ChatBot useEffect triggered");
@@ -1543,6 +1571,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (!scrollLockRef.current) {
       return;
     }
+    if (suppressAutoScrollRef.current) {
+      return;
+    }
 
     if (scrollRafRef.current !== null) {
       cancelAnimationFrame(scrollRafRef.current);
@@ -1591,8 +1622,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, []);
 
+  const withPersistedAutoScroll = useCallback((fn: () => void) => {
+    const container = messagesScrollContainerRef.current;
+    const wasAtBottom = !!container && isAtBottom(container);
+    const wasScrollLocked = scrollLockRef.current;
+    suppressAutoScrollRef.current = true;
+    fn();
+    suppressAutoScrollRef.current = false;
+
+    if (wasAtBottom || wasScrollLocked) {
+      scrollLockRef.current = true;
+      scrollToBottom();
+    }
+  }, [scrollToBottom]);
+
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
+      return;
+    }
+    if (suppressAutoScrollRef.current) {
       return;
     }
 
@@ -1601,16 +1649,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    const nativeEvent = event?.nativeEvent as Event | undefined;
+    const isTrusted = typeof nativeEvent?.isTrusted === "boolean" ? nativeEvent.isTrusted : true;
+    if (!isTrusted) {
+      return;
+    }
+
     const atBottom = isAtBottom(container);
     scrollLockRef.current = atBottom;
     // no-op: we intentionally keep scroll lock internal without a jump button.
   }, []);
 
+  // When generation starts, just relock — the [messages] effect handles
+  // the actual scroll-to-bottom via withPersistedAutoScroll.
   useEffect(() => {
     if (isGenerating) {
-      scrollToBottom();
+      scrollLockRef.current = true;
     }
-  }, [isGenerating, scrollToBottom]);
+  }, [isGenerating]);
 
   // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (
@@ -2175,9 +2231,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           usedLiveSseRendering = true;
           let streamState = createInitialStreamReducerState();
           let streamRenderTimer: number | null = null;
+          let streamRenderRaf: number | null = null;
+          let firstQueuedAt = 0;
+
+          const STREAM_RENDER_INTERVAL_MS = 80;
+          const STREAM_RENDER_MAX_LATENCY_MS = 200;
 
           const renderStreamMessage = () => {
             streamRenderTimer = null;
+            streamRenderRaf = null;
+            firstQueuedAt = 0;
             setMessages((prev: ChatMessagePayload[]) => {
               return applyStreamStateToMessageList(prev, streamState);
             });
@@ -2185,15 +2248,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           const scheduleStreamRender = () => {
             if (streamRenderTimer !== null) {
+              if (
+                firstQueuedAt > 0 &&
+                Date.now() - firstQueuedAt >= STREAM_RENDER_MAX_LATENCY_MS
+              ) {
+                window.clearTimeout(streamRenderTimer);
+                streamRenderTimer = null;
+                if (streamRenderRaf !== null) {
+                  cancelAnimationFrame(streamRenderRaf);
+                  streamRenderRaf = null;
+                }
+                streamRenderRaf = requestAnimationFrame(renderStreamMessage);
+              }
               return;
             }
 
-            streamRenderTimer = window.setTimeout(renderStreamMessage, 40);
+            if (firstQueuedAt === 0) {
+              firstQueuedAt = Date.now();
+            }
+
+            streamRenderTimer = window.setTimeout(() => {
+              streamRenderTimer = null;
+              streamRenderRaf = requestAnimationFrame(renderStreamMessage);
+            }, STREAM_RENDER_INTERVAL_MS);
           };
 
           const flushStreamRender = () => {
             if (streamRenderTimer !== null) {
               window.clearTimeout(streamRenderTimer);
+              streamRenderTimer = null;
+            }
+            if (streamRenderRaf !== null) {
+              cancelAnimationFrame(streamRenderRaf);
+              streamRenderRaf = null;
             }
             renderStreamMessage();
           };
@@ -3290,6 +3377,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return;
       }
 
+      // Explicitly relock auto-follow on user send, matching VS Code behavior.
+      scrollLockRef.current = true;
+
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
@@ -3317,6 +3407,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ? [
             ...messages.slice(0, messages.length - 1),
             {
+              id: createMessageId("assistant"),
               message: "",
               isUserSubmitted: false,
               isComplete: false,
@@ -3325,8 +3416,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]
         : [
             ...messages,
-            { message: normalizedMessage, isUserSubmitted: true, isComplete: false },
             {
+              id: createMessageId("user"),
+              message: normalizedMessage,
+              isUserSubmitted: true,
+              isComplete: false,
+            },
+            {
+              id: createMessageId("assistant"),
               message: "",
               isUserSubmitted: false,
               isComplete: false,
@@ -4420,9 +4517,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [currentFileChanges],
   );
 
+  const prevMessageCountRef = useRef(0);
+
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    const newCount = messages.length;
+    const prevCount = prevMessageCountRef.current;
+    prevMessageCountRef.current = newCount;
+
+    // Only scroll when a new message is appended or the last message
+    // content changes (streaming updates). Avoid triggering on
+    // unrelated state updates that re-run this effect.
+    if (newCount === 0) {
+      return;
+    }
+
+    withPersistedAutoScroll(() => {
+      // messages changed; preserve follow behavior only if we were already pinned.
+    });
+  }, [messages, withPersistedAutoScroll]);
 
   useEffect(() => {
     const footer = footerRef.current;
@@ -4431,10 +4543,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     const observer = new ResizeObserver(() => {
-      if (scrollLockRef.current) {
-        scrollToBottom();
+      const nextHeight = footer.getBoundingClientRect().height;
+      const prevHeight = lastFooterHeightRef.current;
+      lastFooterHeightRef.current = nextHeight;
+
+      // Ignore noise-level dimension changes.
+      if (Math.abs(nextHeight - prevHeight) < 1) {
+        return;
       }
+
+      if (footerRelayoutRafRef.current !== null) {
+        cancelAnimationFrame(footerRelayoutRafRef.current);
+      }
+
+      footerRelayoutRafRef.current = requestAnimationFrame(() => {
+        footerRelayoutRafRef.current = null;
+        // Only repin from footer resize when NOT actively streaming —
+        // during streaming the [messages] effect owns scroll-to-bottom.
+        if (!scrollLockRef.current || isGenerating) {
+          return;
+        }
+        scrollToBottom();
+      });
     });
+
+    lastFooterHeightRef.current = footer.getBoundingClientRect().height;
     observer.observe(footer);
 
     return () => {
@@ -4446,6 +4579,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
+      }
+      if (footerRelayoutRafRef.current !== null) {
+        cancelAnimationFrame(footerRelayoutRafRef.current);
       }
       if (programmaticScrollTimeoutRef.current !== null) {
         window.clearTimeout(programmaticScrollTimeoutRef.current);

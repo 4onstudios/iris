@@ -539,6 +539,7 @@ const ChatMessage = ({
   const [responseCopyStatus, setResponseCopyStatus] = useState<
     "idle" | "success" | "error"
   >("idle");
+  const [streamingA11yText, setStreamingA11yText] = useState("");
   const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState<
     Record<string, "success" | "error">
   >({});
@@ -591,6 +592,27 @@ const ChatMessage = ({
       window.clearTimeout(timeoutId);
     };
   }, [children, thoughtSteps, isLoading, isUserSubmitted]);
+
+  useEffect(() => {
+    if (isUserSubmitted || !isLoading) {
+      if (!isLoading && streamingA11yText !== "") {
+        setStreamingA11yText("");
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const raw = typeof children === "string" ? children : "";
+      const normalized = raw.replace(/\s+/g, " ").trim();
+      if (normalized && normalized !== streamingA11yText) {
+        setStreamingA11yText(normalized);
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [children, isLoading, isUserSubmitted, streamingA11yText]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -1253,6 +1275,40 @@ const ChatMessage = ({
   const renderToolResults = () => {
     if (!toolResults || toolResults.length === 0) return null;
 
+    // Keep streaming progress and finalized rich results separate.
+    // While streaming, only render explicit finalized payloads (diff/files/regex/code refs).
+    // This avoids reflow churn from repeatedly rendering transient simple tool outputs.
+    const finalizedToolResults = toolResults.filter((toolResult: ToolResultItem) => {
+      const result = getToolResultValue(toolResult.result);
+      if (!result || typeof result !== "object") {
+        return false;
+      }
+
+      const hasFinalizedStatus =
+        typeof toolResult.status === "string" &&
+        ["completed", "done", "success", "failed", "error"].includes(
+          toolResult.status.toLowerCase(),
+        );
+
+      const hasRichPayload =
+        isDiffPayloadResult(result) ||
+        (Array.isArray(result.files) && result.files.length > 0) ||
+        (toolResult.name === "regexSearch" && Boolean(result.results)) ||
+        (Array.isArray(result.codeReferences) && result.codeReferences.length > 0) ||
+        ((toolResult.name === "readFile" || toolResult.tool === "readFile") &&
+          Boolean(result.content));
+
+      if (!isLoading) {
+        return true;
+      }
+
+      return hasFinalizedStatus || hasRichPayload;
+    });
+
+    if (finalizedToolResults.length === 0) {
+      return null;
+    }
+
     // Collect all file edits for the FileChangesSummary component.
     // For files edited multiple times, keep the earliest oldContent baseline
     // and latest newContent so Undo truly restores the pre-change file.
@@ -1263,7 +1319,7 @@ const ChatMessage = ({
       index: number;
     }> = [];
 
-    toolResults.forEach((toolResult: ToolResultItem, index: number) => {
+    finalizedToolResults.forEach((toolResult: ToolResultItem, index: number) => {
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
@@ -1480,6 +1536,11 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
+        {!isUserSubmitted && isLoading ? (
+          <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
+            {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
+          </span>
+        ) : null}
         {renderTimeline()}
         {renderMessage()}
         {renderCodeReferences()}
