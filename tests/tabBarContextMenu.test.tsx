@@ -3,8 +3,8 @@
  */
 
 import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 jest.mock("../src/styles/TabBar.css", () => ({}), { virtual: true });
@@ -67,14 +67,18 @@ const getMenuButton = (label: string): HTMLButtonElement => {
 
 describe("TabBar context menu", () => {
   let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    root = createRoot(container);
   });
 
   afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    act(() => {
+      root.unmount();
+    });
     container.remove();
     jest.clearAllMocks();
   });
@@ -88,7 +92,7 @@ describe("TabBar context menu", () => {
     const onAddFileToChat = callbacks?.onAddFileToChat ?? jest.fn();
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         <TabBar
           openTabs={openTabs}
           activeTab={openTabs[0]?.path ?? null}
@@ -99,7 +103,6 @@ describe("TabBar context menu", () => {
           onCloseTabsToRight={onCloseTabsToRight}
           onAddFileToChat={onAddFileToChat}
         />,
-        container,
       );
     });
 
