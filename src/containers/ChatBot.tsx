@@ -233,6 +233,8 @@ const toolNameToKind = (name: string): ChatTimelineEvent["kind"] => {
       return "search";
     case "runTerminalCommand":
     case "run_in_terminal":
+    case "executeCommand":
+    case "execute_command":
       return "command";
     case "applyDiff":
       return "diff";
@@ -262,6 +264,8 @@ const toolNameToLabel = (name: string): string => {
       return "Searched";
     case "runTerminalCommand":
     case "run_in_terminal":
+    case "executeCommand":
+    case "execute_command":
       return "Ran";
     case "applyDiff":
       return "Applied diff";
@@ -277,8 +281,19 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
     (typeof args?.dirPath === "string" && args.dirPath) ||
     "";
 
-  if (name === "runTerminalCommand" || name === "run_in_terminal") {
-    return typeof args?.command === "string" ? args.command : undefined;
+  if (
+    name === "runTerminalCommand" ||
+    name === "run_in_terminal" ||
+    name === "executeCommand" ||
+    name === "execute_command"
+  ) {
+    if (typeof args?.command === "string" && args.command.length > 0) {
+      return args.command;
+    }
+    if (typeof args?.action === "string" && typeof args?.target === "string") {
+      return `${args.action} ${args.target}`;
+    }
+    return undefined;
   }
 
   if (filePath) {
@@ -4160,7 +4175,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
-          turn={messagePayload.turn}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
           isStreaming={isStreaming}

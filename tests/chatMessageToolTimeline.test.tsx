@@ -67,7 +67,10 @@ jest.mock("react-virtuoso", () => {
   };
 });
 
-import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
+import ChatMessage, {
+  globalOpenedDiffs,
+  type ChatTurn,
+} from "../src/containers/ChatMessage";
 
 describe("ChatMessage tool activity timeline", () => {
   let container: HTMLDivElement;
@@ -86,23 +89,28 @@ describe("ChatMessage tool activity timeline", () => {
   });
 
   it("injects a 'Read' activity row with file + line detail into the chat", async () => {
+    const turn: ChatTurn = {
+      id: "t-read",
+      role: "assistant",
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-read",
+            kind: "read",
+            label: "Read",
+            detail: "ChatBot.tsx, lines 10 to 42",
+            status: "done",
+          },
+        ],
+      },
+    };
+
     await act(async () => {
       ReactDOM.render(
         React.createElement(ChatMessage, {
           children: "",
-          isLoading: true,
-          toolResults: [
-            {
-              name: "read_file",
-              args: {
-                filePath: "src/containers/ChatBot.tsx",
-                startLine: 10,
-                endLine: 42,
-              },
-              status: "completed",
-              result: { success: true },
-            },
-          ],
+          turn,
         }),
         container,
       );
@@ -116,19 +124,28 @@ describe("ChatMessage tool activity timeline", () => {
   });
 
   it("shows an in-progress tool and the streaming 'Processing' tail", async () => {
+    const turn: ChatTurn = {
+      id: "t-run",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-run",
+            kind: "command",
+            label: "Running",
+            detail: "npm test",
+            status: "running",
+          },
+        ],
+      },
+    };
+
     await act(async () => {
       ReactDOM.render(
         React.createElement(ChatMessage, {
           children: "",
-          isLoading: true,
-          toolResults: [
-            {
-              name: "run_in_terminal",
-              args: { command: "npm test" },
-              status: "in_progress",
-              result: null,
-            },
-          ],
+          turn,
         }),
         container,
       );
@@ -138,26 +155,35 @@ describe("ChatMessage tool activity timeline", () => {
 
     const text = container.textContent || "";
     // Verb for terminal commands + the live "Processing" tail while streaming.
-    expect(text).toContain("Ran");
+    expect(text).toContain("Running");
     expect(text).toContain("npm test");
     expect(text).toContain("Processing");
   });
 
   it("renders the agent thinking row before the tool activity", async () => {
+    const turn: ChatTurn = {
+      id: "t-think",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-search",
+            kind: "search",
+            label: "Searching",
+            detail: "renderToolStatus",
+            status: "running",
+          },
+        ],
+        thinking: ["Inspecting the failing test", "Planning the fix"],
+      },
+    };
+
     await act(async () => {
       ReactDOM.render(
         React.createElement(ChatMessage, {
           children: "",
-          isLoading: true,
-          thoughtSteps: ["Inspecting the failing test", "Planning the fix"],
-          toolResults: [
-            {
-              name: "grep_search",
-              args: { query: "renderToolStatus" },
-              status: "completed",
-              result: { success: true },
-            },
-          ],
+          turn,
         }),
         container,
       );
@@ -167,25 +193,28 @@ describe("ChatMessage tool activity timeline", () => {
 
     const text = container.textContent || "";
     expect(text).toContain("Thought through 2 steps");
-    expect(text).toContain("Searched for text in");
+    expect(text).toContain("Searching");
   });
 
   it("updates timeline when tool status transitions from pending to completed", async () => {
     const baseProps = {
       children: "",
-      isLoading: true,
-      toolResults: [
-        {
-          name: "read_file",
-          args: {
-            filePath: "src/containers/ChatBot.tsx",
-            startLine: 1,
-            endLine: 12,
-          },
-          status: "pending",
-          result: null,
+      turn: {
+        id: "t-transition",
+        role: "assistant",
+        state: "streaming",
+        timeline: {
+          events: [
+            {
+              id: "e-read-pending",
+              kind: "read",
+              label: "Reading",
+              detail: "ChatBot.tsx, lines 1 to 12",
+              status: "running",
+            },
+          ],
         },
-      ],
+      } as ChatTurn,
     };
 
     await act(async () => {
@@ -194,7 +223,7 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     let text = container.textContent || "";
-    expect(text).toContain("Read");
+    expect(text).toContain("Reading");
     expect(text).toContain("ChatBot.tsx, lines 1 to 12");
     expect(text).toContain("Processing");
 
@@ -202,20 +231,22 @@ describe("ChatMessage tool activity timeline", () => {
       ReactDOM.render(
         React.createElement(ChatMessage, {
           ...baseProps,
-          isLoading: false,
-          isComplete: true,
-          toolResults: [
-            {
-              name: "read_file",
-              args: {
-                filePath: "src/containers/ChatBot.tsx",
-                startLine: 1,
-                endLine: 12,
-              },
-              status: "completed",
-              result: { success: true },
+          turn: {
+            id: "t-transition",
+            role: "assistant",
+            state: "complete",
+            timeline: {
+              events: [
+                {
+                  id: "e-read-done",
+                  kind: "read",
+                  label: "Read",
+                  detail: "ChatBot.tsx, lines 1 to 12",
+                  status: "done",
+                },
+              ],
             },
-          ],
+          } as ChatTurn,
         }),
         container,
       );

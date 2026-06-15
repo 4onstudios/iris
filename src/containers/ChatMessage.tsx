@@ -11,7 +11,6 @@ import remarkGfm from "remark-gfm";
 import RegexSearchResults from "../components/RegexSearchResults";
 import {
   AgentTimeline,
-  AgentTimelineFromTools,
   type TimelineEvent,
 } from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
@@ -1178,80 +1177,6 @@ const ChatMessage = ({
 
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
-  const renderLegacyTimeline = () => {
-    const visibleThoughtSteps = getVisibleThoughtSteps();
-
-    const toolResultList = toolResults || [];
-
-    // Filter out tools that have completed and have results to show (diff, regex, etc.)
-    // Only show status for in-progress tools or completed simple tools
-    const toolsToShow = toolResultList.filter((toolResult: ToolResultItem) => {
-      const result = getToolResultValue(toolResult.result);
-      const name = toolResult.name || toolResult.tool;
-
-      // Don't show status for tools that have rich UI components
-      if (name === "regexSearch" && result?.success && result.results) {
-        return false; // Will be shown by renderToolResults
-      }
-      if (isDiffPayloadResult(result)) {
-        return false; // Will be shown by renderToolResults
-      }
-      if (result?.files && Array.isArray(result.files)) {
-        return false; // Will be shown by renderToolResults
-      }
-
-      return true; // Show status for this tool
-    });
-
-    // Render the timeline whenever there are tools to show OR agent reasoning
-    // to surface (thinking shows before the output, VS Code-style).
-    if (toolsToShow.length === 0 && visibleThoughtSteps.length === 0) {
-      return null;
-    }
-
-    // Show executing tools with status indicators
-    const executingTools = toolsToShow.map((toolResult) => {
-      const normalizedResult = getToolResultValue(toolResult.result);
-      const resultStatus = normalizedResult?.status;
-      const normalizedStatus =
-        typeof toolResult.status === "string"
-          ? toolResult.status.toLowerCase()
-          : typeof resultStatus === "string"
-            ? resultStatus.toLowerCase()
-            : null;
-      const statusImpliesExecuting =
-        normalizedStatus === "pending" ||
-        normalizedStatus === "in_progress" ||
-        normalizedStatus === "running" ||
-        normalizedStatus === "queued";
-
-      return {
-        name: toolResult.name || toolResult.tool,
-        status: normalizedStatus || undefined,
-        args: toolResult.args,
-        isExecuting:
-          normalizedStatus !== null
-            ? statusImpliesExecuting ||
-              (isLoading && normalizedStatus !== "failed")
-            : !toolResult.result || isLoading,
-        result: {
-          success: normalizedResult?.success,
-          is_error: normalizedResult?.is_error,
-          linesAdded: normalizedResult?.linesAdded,
-          linesRemoved: normalizedResult?.linesRemoved,
-        },
-      };
-    });
-
-    return (
-      <AgentTimelineFromTools
-        tools={executingTools}
-        isStreaming={isLoading}
-        thinking={visibleThoughtSteps}
-      />
-    );
-  };
-
   const renderTimeline = () => {
     if (memoizedTurn?.timeline) {
       const events = memoizedTurn.timeline.events;
@@ -1269,7 +1194,18 @@ const ChatMessage = ({
       return <AgentTimeline {...timelineProps} />;
     }
 
-    return renderLegacyTimeline();
+    const visibleThoughtSteps = getVisibleThoughtSteps();
+    if (visibleThoughtSteps.length === 0) {
+      return null;
+    }
+
+    return (
+      <AgentTimeline
+        events={[]}
+        isStreaming={isLoading}
+        thinking={visibleThoughtSteps}
+      />
+    );
   };
 
   const renderToolResults = () => {
