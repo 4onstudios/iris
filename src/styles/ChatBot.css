@@ -18,7 +18,7 @@
     padding-right: 0;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     min-height: 0;
     overflow: hidden;
     position: relative;
@@ -281,8 +281,7 @@
 
 /* Sticky Footer Container */
 .chatbot-sticky-footer {
-    position: sticky;
-    bottom: 0;
+    position: relative;
     flex-shrink: 0;
     background-color: var(--color-bg-primary);
     margin-left: 0;
@@ -311,6 +310,7 @@
     flex: 1;
     min-height: 0;
     overflow: hidden;
+    overscroll-behavior: contain;
 }
 
 #messages {
@@ -322,10 +322,11 @@
     overflow-anchor: none;
     overscroll-behavior: contain;
     position: relative;
-    margin-bottom: 16px;
+    margin-bottom: 0;
     padding-left: 20px;
     padding-right: 20px;
     padding-top: 10px;
+    padding-bottom: 8px;
     width: 100%;
     flex: 1;
     min-height: 0;
@@ -353,60 +354,6 @@
     background-color: var(--color-text-tertiary);
 }
 
-.chatbot-jump-latest-button {
-    position: absolute;
-    left: 50%;
-    bottom: 12px;
-    transform: translateX(-50%);
-    z-index: 3;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 30px;
-    padding: 5px 10px 5px 8px;
-    border: 1px solid color-mix(in srgb, var(--chat-divider-accent) 58%, var(--color-border) 42%);
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--color-bg-primary) 92%, var(--color-bg-secondary) 8%);
-    color: var(--color-text-primary);
-    box-shadow: 0 8px 22px color-mix(in srgb, var(--color-shadow) 52%, transparent), 0 0 0 1px color-mix(in srgb, var(--color-bg-primary) 64%, transparent);
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 650;
-    line-height: 1;
-    animation: chatbot-jump-latest-in 0.16s ease-out both;
-}
-
-.chatbot-jump-latest-button:hover,
-.chatbot-jump-latest-button:focus-visible {
-    background: color-mix(in srgb, var(--color-bg-secondary) 88%, var(--color-bg-primary) 12%);
-    border-color: var(--chat-divider-accent);
-    color: var(--color-text-primary);
-}
-
-.chatbot-jump-latest-button:focus-visible {
-    outline: 2px solid var(--chat-divider-focus);
-    outline-offset: 2px;
-}
-
-.chatbot-jump-latest-icon {
-    transform: rotate(90deg);
-    stroke: currentColor;
-}
-
-@keyframes chatbot-jump-latest-in {
-    from {
-        opacity: 0;
-    }
-    to {
-        opacity: 1;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .chatbot-jump-latest-button {
-        animation: none;
-    }
-}
 
 .chatbot-composer {
     margin-top: 0 !important;

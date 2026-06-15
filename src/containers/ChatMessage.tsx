@@ -9,8 +9,11 @@ import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import RegexSearchResults from "../components/RegexSearchResults";
-import { ToolStatusGroup } from "../components/ToolStatus";
-import { AgentTimelineFromTools } from "../components/AgentTimeline";
+import {
+  AgentTimeline,
+  AgentTimelineFromTools,
+  type TimelineEvent,
+} from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
@@ -93,6 +96,35 @@ type FileChangeSummary = {
   fileExisted: boolean;
 };
 
+export type ChatTurnId = string;
+
+export type ChatTurnState = "pending" | "streaming" | "complete" | "failed" | "aborted";
+
+export type ChatTimelineEvent = TimelineEvent;
+
+export type ChatTimeline = {
+  events: ChatTimelineEvent[];
+  thinking?: string[];
+};
+
+export type ChatTurn = {
+  id: ChatTurnId;
+  role: "user" | "assistant" | "system";
+  state: ChatTurnState;
+  request?: {
+    message?: string;
+    files?: unknown[];
+  };
+  response?: {
+    raw?: string;
+    stream?: string;
+    final?: string;
+  };
+  timeline?: ChatTimeline;
+  startedAt?: number;
+  completedAt?: number;
+};
+
 type ChatMessageProps = {
   isLoading?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
@@ -100,6 +132,7 @@ type ChatMessageProps = {
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
+  turn?: ChatTurn;
   autoFixAttempted?: boolean;
   autoFixFailureCount?: number;
   reflectionAttemptCount?: number;
@@ -489,6 +522,7 @@ const ChatMessage = ({
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
+  turn,
   autoFixAttempted = false,
   autoFixFailureCount = 0,
   reflectionAttemptCount = 0,
@@ -1120,7 +1154,9 @@ const ChatMessage = ({
           .filter((step) => step.length > 0)
       : [];
 
-  const renderToolStatus = () => {
+  const memoizedTurn = useMemo(() => turn ?? null, [turn]);
+
+  const renderLegacyTimeline = () => {
     const visibleThoughtSteps = getVisibleThoughtSteps();
 
     const toolResultList = toolResults || [];
@@ -1153,7 +1189,8 @@ const ChatMessage = ({
 
     // Show executing tools with status indicators
     const executingTools = toolsToShow.map((toolResult) => {
-      const resultStatus = getToolResultValue(toolResult.result)?.status;
+      const normalizedResult = getToolResultValue(toolResult.result);
+      const resultStatus = normalizedResult?.status;
       const normalizedStatus =
         typeof toolResult.status === "string"
           ? toolResult.status.toLowerCase()
@@ -1175,7 +1212,12 @@ const ChatMessage = ({
             ? statusImpliesExecuting ||
               (isLoading && normalizedStatus !== "failed")
             : !toolResult.result || isLoading,
-        result: toolResult.result,
+        result: {
+          success: normalizedResult?.success,
+          is_error: normalizedResult?.is_error,
+          linesAdded: normalizedResult?.linesAdded,
+          linesRemoved: normalizedResult?.linesRemoved,
+        },
       };
     });
 
@@ -1186,6 +1228,26 @@ const ChatMessage = ({
         thinking={visibleThoughtSteps}
       />
     );
+  };
+
+  const renderTimeline = () => {
+    if (memoizedTurn?.timeline) {
+      const events = memoizedTurn.timeline.events;
+      const hasThinking = (memoizedTurn.timeline.thinking || []).length > 0;
+      if (events.length === 0 && !hasThinking) {
+        return null;
+      }
+
+      const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
+        events,
+        isStreaming: memoizedTurn.state === "streaming",
+        thinking: memoizedTurn.timeline.thinking,
+      };
+
+      return <AgentTimeline {...timelineProps} />;
+    }
+
+    return renderLegacyTimeline();
   };
 
   const renderToolResults = () => {
@@ -1418,7 +1480,7 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
-        {renderToolStatus()}
+        {renderTimeline()}
         {renderMessage()}
         {renderCodeReferences()}
         {renderToolResults()}

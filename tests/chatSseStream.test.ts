@@ -87,4 +87,29 @@ describe("consumeAgentChatSse", () => {
     expect(answer).toBe("Hi");
     expect(finalPayload).toMatchObject({ success: true, response: "Hi" });
   });
+
+  it("routes tool call/result events while streaming", async () => {
+    const seen: string[] = [];
+
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_result\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+      'event: done\ndata: {"success":true,"response":"ok"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onToolCall: async (payload) => {
+        seen.push(`call:${payload.name}:${payload.status}`);
+      },
+      onToolResult: async (payload) => {
+        seen.push(`result:${payload.name}:${payload.status}`);
+      },
+    });
+
+    expect(seen).toEqual([
+      "call:read_file:pending",
+      "result:read_file:completed",
+    ]);
+    expect(finalPayload).toMatchObject({ success: true, response: "ok" });
+  });
 });

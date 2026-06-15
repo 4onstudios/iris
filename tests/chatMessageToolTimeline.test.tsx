@@ -169,4 +169,62 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).toContain("Thought through 2 steps");
     expect(text).toContain("Searched for text in");
   });
+
+  it("updates timeline when tool status transitions from pending to completed", async () => {
+    const baseProps = {
+      children: "",
+      isLoading: true,
+      toolResults: [
+        {
+          name: "read_file",
+          args: {
+            filePath: "src/containers/ChatBot.tsx",
+            startLine: 1,
+            endLine: 12,
+          },
+          status: "pending",
+          result: null,
+        },
+      ],
+    };
+
+    await act(async () => {
+      ReactDOM.render(React.createElement(ChatMessage, baseProps), container);
+      await Promise.resolve();
+    });
+
+    let text = container.textContent || "";
+    expect(text).toContain("Read");
+    expect(text).toContain("ChatBot.tsx, lines 1 to 12");
+    expect(text).toContain("Processing");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          ...baseProps,
+          isLoading: false,
+          isComplete: true,
+          toolResults: [
+            {
+              name: "read_file",
+              args: {
+                filePath: "src/containers/ChatBot.tsx",
+                startLine: 1,
+                endLine: 12,
+              },
+              status: "completed",
+              result: { success: true },
+            },
+          ],
+        }),
+        container,
+      );
+      await Promise.resolve();
+    });
+
+    text = container.textContent || "";
+    expect(text).toContain("Read");
+    expect(text).toContain("ChatBot.tsx, lines 1 to 12");
+    expect(text).not.toContain("Processing");
+  });
 });

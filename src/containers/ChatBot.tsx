@@ -3,7 +3,12 @@ import { flushSync } from "react-dom";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
-import ChatMessage, { globalOpenedDiffs } from "./ChatMessage";
+import ChatMessage, {
+  globalOpenedDiffs,
+  type ChatTurn,
+  type ChatTurnState,
+  type ChatTimelineEvent,
+} from "./ChatMessage";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -72,6 +77,68 @@ type ChatToolResult = {
   result?: AnyRecord | null;
 };
 
+const normalizeToolName = (value: unknown): string => {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : "unknown";
+};
+
+const toToolStatus = (value: unknown): string => {
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim().toLowerCase();
+  }
+  return "pending";
+};
+
+const upsertToolProgress = (
+  existing: ChatToolResult[],
+  incoming: ChatToolResult,
+): ChatToolResult[] => {
+  const name = normalizeToolName(incoming.name || incoming.tool);
+  const argsSignature = JSON.stringify(incoming.args || {});
+  const incomingToolCallId =
+    typeof incoming.result?.toolCallId === "string"
+      ? incoming.result.toolCallId
+      : typeof incoming.args?.toolCallId === "string"
+        ? incoming.args.toolCallId
+        : null;
+
+  const existingIndex = existing.findIndex((item) => {
+    const itemName = normalizeToolName(item.name || item.tool);
+    if (itemName !== name) {
+      return false;
+    }
+
+    const itemToolCallId =
+      typeof item.result?.toolCallId === "string"
+        ? item.result.toolCallId
+        : typeof item.args?.toolCallId === "string"
+          ? item.args.toolCallId
+          : null;
+
+    if (incomingToolCallId && itemToolCallId) {
+      return incomingToolCallId === itemToolCallId;
+    }
+
+    return JSON.stringify(item.args || {}) === argsSignature;
+  });
+
+  const merged: ChatToolResult = {
+    ...(existingIndex >= 0 ? existing[existingIndex] : {}),
+    ...incoming,
+    name,
+    tool: name,
+  };
+
+  if (existingIndex >= 0) {
+    const next = [...existing];
+    next[existingIndex] = merged;
+    return next;
+  }
+
+  return [...existing, merged];
+};
+
 type GitSafetyPayload = {
   enabled?: boolean;
   gitDetected?: boolean;
@@ -100,6 +167,292 @@ type ChatMessagePayload = {
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
   [key: string]: any;
+};
+
+const mapStatusToTurnState = (
+  isLoading?: boolean,
+  isComplete?: boolean,
+  explicitStatus?: string,
+): ChatTurnState => {
+  const normalized = typeof explicitStatus === "string" ? explicitStatus.toLowerCase() : "";
+  if (normalized === "failed" || normalized === "error") {
+    return "failed";
+  }
+  if (normalized === "aborted" || normalized === "cancelled") {
+    return "aborted";
+  }
+  if (isLoading) {
+    return "streaming";
+  }
+  if (isComplete) {
+    return "complete";
+  }
+  return "pending";
+};
+
+const toTimelineEventStatus = (
+  status: unknown,
+  hasResult: boolean,
+): "pending" | "running" | "done" | "failed" => {
+  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  if (normalized === "failed" || normalized === "error") {
+    return "failed";
+  }
+  if (
+    normalized === "pending" ||
+    normalized === "running" ||
+    normalized === "in_progress" ||
+    normalized === "queued"
+  ) {
+    return "running";
+  }
+  if (hasResult) {
+    return "done";
+  }
+  return "pending";
+};
+
+const toolNameToKind = (name: string): ChatTimelineEvent["kind"] => {
+  switch (name) {
+    case "readFile":
+    case "read_file":
+      return "read";
+    case "writeFile":
+    case "create_file":
+      return "create";
+    case "editFile":
+    case "replace_string_in_file":
+      return "edit";
+    case "deleteFile":
+      return "delete";
+    case "searchFiles":
+    case "grep_search":
+    case "semantic_search":
+    case "grepSearch":
+    case "regexSearch":
+      return "search";
+    case "runTerminalCommand":
+    case "run_in_terminal":
+      return "command";
+    case "applyDiff":
+      return "diff";
+    default:
+      return "tool";
+  }
+};
+
+const toolNameToLabel = (name: string): string => {
+  switch (name) {
+    case "readFile":
+    case "read_file":
+      return "Read";
+    case "writeFile":
+    case "create_file":
+      return "Created";
+    case "editFile":
+    case "replace_string_in_file":
+      return "Edited";
+    case "deleteFile":
+      return "Deleted";
+    case "searchFiles":
+    case "grep_search":
+    case "semantic_search":
+    case "grepSearch":
+    case "regexSearch":
+      return "Searched";
+    case "runTerminalCommand":
+    case "run_in_terminal":
+      return "Ran";
+    case "applyDiff":
+      return "Applied diff";
+    default:
+      return "Executed";
+  }
+};
+
+const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
+  const filePath =
+    (typeof args?.filePath === "string" && args.filePath) ||
+    (typeof args?.path === "string" && args.path) ||
+    (typeof args?.dirPath === "string" && args.dirPath) ||
+    "";
+
+  if (name === "runTerminalCommand" || name === "run_in_terminal") {
+    return typeof args?.command === "string" ? args.command : undefined;
+  }
+
+  if (filePath) {
+    const base = filePath.split("/").pop();
+    return base || filePath;
+  }
+
+  if (typeof args?.query === "string") {
+    return args.query;
+  }
+
+  return undefined;
+};
+
+const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
+  const role: ChatTurn["role"] = messagePayload.isUserSubmitted
+    ? "user"
+    : messagePayload.type === "command_confirmation"
+      ? "system"
+      : "assistant";
+
+  const state = mapStatusToTurnState(
+    messagePayload.isLoading,
+    messagePayload.isComplete,
+    messagePayload.status,
+  );
+
+  const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
+    (toolResult, index) => {
+      const toolName = normalizeToolName(toolResult.name || toolResult.tool);
+      return {
+        id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
+        kind: toolNameToKind(toolName),
+        label: toolNameToLabel(toolName),
+        detail: toolDetailFromArgs(toolName, toolResult.args),
+        status: toTimelineEventStatus(toolResult.status, Boolean(toolResult.result)),
+      };
+    },
+  );
+
+  return {
+    id:
+      messagePayload.id ||
+      `turn-${role}-${(messagePayload.toolResults || []).length}-${
+        (messagePayload.message || "").slice(0, 32).replace(/\s+/g, "-") || "empty"
+      }`,
+    role,
+    state,
+    request:
+      role === "user"
+        ? {
+            message: messagePayload.message,
+          }
+        : undefined,
+    response:
+      role !== "user"
+        ? {
+            raw: messagePayload.message,
+            stream: state === "streaming" ? messagePayload.message : undefined,
+            final: state === "complete" ? messagePayload.message : undefined,
+          }
+        : undefined,
+    timeline:
+      timelineEvents.length > 0 || (messagePayload.thoughtSteps || []).length > 0
+        ? {
+            events: timelineEvents,
+            thinking: (messagePayload.thoughtSteps || []).filter(
+              (step): step is string => typeof step === "string" && step.trim().length > 0,
+            ),
+          }
+        : undefined,
+  };
+};
+
+type StreamReducerState = {
+  answerText: string;
+  thoughtText: string;
+  streamedToolResults: ChatToolResult[];
+};
+
+const createInitialStreamReducerState = (): StreamReducerState => ({
+  answerText: "",
+  thoughtText: "",
+  streamedToolResults: [],
+});
+
+const applyStreamEventToState = (
+  state: StreamReducerState,
+  event:
+    | { type: "thought_delta"; text: string }
+    | { type: "text_delta"; text: string }
+    | { type: "tool_call"; payload: AnyRecord }
+    | { type: "tool_result"; payload: AnyRecord },
+): StreamReducerState => {
+  if (event.type === "thought_delta") {
+    return {
+      ...state,
+      thoughtText: `${state.thoughtText}${event.text}`,
+    };
+  }
+
+  if (event.type === "text_delta") {
+    return {
+      ...state,
+      answerText: `${state.answerText}${event.text}`,
+    };
+  }
+
+  if (event.type === "tool_call") {
+    return {
+      ...state,
+      streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+        tool: normalizeToolName(event.payload?.name),
+        name: normalizeToolName(event.payload?.name),
+        args: (event.payload?.args as AnyRecord) || {},
+        status: toToolStatus(event.payload?.status || "pending"),
+        result: {
+          success: undefined,
+          toolCallId:
+            typeof event.payload?.toolCallId === "string"
+              ? event.payload.toolCallId
+              : undefined,
+        },
+      }),
+    };
+  }
+
+  const resultPayload =
+    event.payload?.result && typeof event.payload.result === "object"
+      ? event.payload.result
+      : event.payload?.result !== undefined
+        ? { value: event.payload.result }
+        : {};
+
+  return {
+    ...state,
+    streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+      tool: normalizeToolName(event.payload?.name),
+      name: normalizeToolName(event.payload?.name),
+      args: (event.payload?.args as AnyRecord) || {},
+      status: toToolStatus(event.payload?.status || "completed"),
+      result: {
+        ...resultPayload,
+        toolCallId:
+          typeof event.payload?.toolCallId === "string"
+            ? event.payload.toolCallId
+            : undefined,
+      },
+    }),
+  };
+};
+
+const applyStreamStateToMessageList = (
+  prev: ChatMessagePayload[],
+  state: StreamReducerState,
+): ChatMessagePayload[] => {
+  const updated = [...prev];
+  const lastIdx = updated.length - 1;
+  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+    return prev;
+  }
+
+  updated[lastIdx] = {
+    ...updated[lastIdx],
+    message: state.answerText,
+    thoughtSteps:
+      state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [],
+    toolResults: state.streamedToolResults,
+    isComplete: false,
+    isLoading: true,
+    isStreaming: true,
+  };
+
+  return updated;
 };
 
 type SlashCommandDescriptor = {
@@ -672,12 +1025,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
-  const shouldAutoScrollRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const scrollLockRef = useRef(true);
   const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
   const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -1180,60 +1535,82 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     currentFile?.cursorInfo?.endLine,
   ]);
 
+  const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
+    return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
+  };
+
   const scrollToBottom = useCallback(() => {
+    if (!scrollLockRef.current) {
+      return;
+    }
+
     if (scrollRafRef.current !== null) {
       cancelAnimationFrame(scrollRafRef.current);
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
       const container = messagesScrollContainerRef.current;
-      if (container && shouldAutoScrollRef.current) {
+      if (container && scrollLockRef.current) {
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        const targetTop = maxTop;
+        const distance = Math.abs(targetTop - container.scrollTop);
+        if (distance < 2) {
+          scrollRafRef.current = null;
+          return;
+        }
+
+        programmaticScrollRef.current = true;
+        if (programmaticScrollTimeoutRef.current !== null) {
+          window.clearTimeout(programmaticScrollTimeoutRef.current);
+        }
         if (typeof container.scrollTo === "function") {
           container.scrollTo({
-            top: container.scrollHeight,
+            top: targetTop,
             behavior: "auto",
           });
         } else {
-          container.scrollTop = container.scrollHeight;
+          container.scrollTop = targetTop;
         }
-        setShowJumpToLatest(false);
-      } else if (messagesEnd.current && shouldAutoScrollRef.current) {
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+          programmaticScrollRef.current = false;
+          programmaticScrollTimeoutRef.current = null;
+        }, 120);
+      } else if (messagesEnd.current && scrollLockRef.current) {
         // Fallback for older layouts that still rely on the sentinel element.
+        programmaticScrollRef.current = true;
+        if (programmaticScrollTimeoutRef.current !== null) {
+          window.clearTimeout(programmaticScrollTimeoutRef.current);
+        }
         messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
-        setShowJumpToLatest(false);
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+          programmaticScrollRef.current = false;
+          programmaticScrollTimeoutRef.current = null;
+        }, 120);
       }
       scrollRafRef.current = null;
     });
   }, []);
 
-  const handleMessagesScroll = useCallback(() => {
+  const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
+    if (programmaticScrollRef.current) {
+      return;
+    }
+
     const container = messagesScrollContainerRef.current;
     if (!container) {
       return;
     }
 
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
-    const isNearBottom = distanceFromBottom < 48;
-    shouldAutoScrollRef.current = isNearBottom;
-    setShowJumpToLatest(!isNearBottom);
+    const atBottom = isAtBottom(container);
+    scrollLockRef.current = atBottom;
+    // no-op: we intentionally keep scroll lock internal without a jump button.
   }, []);
 
-  const handleJumpToLatest = useCallback(() => {
-    const container = messagesScrollContainerRef.current;
-    shouldAutoScrollRef.current = true;
-    setShowJumpToLatest(false);
-
-    if (container) {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: "smooth",
-      });
-      return;
+  useEffect(() => {
+    if (isGenerating) {
+      scrollToBottom();
     }
-
-    messagesEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, []);
+  }, [isGenerating, scrollToBottom]);
 
   // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (
@@ -1796,29 +2173,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (isSse && _agentRes.body) {
           usedLiveSseRendering = true;
-          let thoughtText = "";
-          let answerText = "";
+          let streamState = createInitialStreamReducerState();
           let streamRenderTimer: number | null = null;
 
           const renderStreamMessage = () => {
             streamRenderTimer = null;
             setMessages((prev: ChatMessagePayload[]) => {
-              const updated = [...prev];
-              const lastIdx = updated.length - 1;
-              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-                return prev;
-              }
-
-              updated[lastIdx] = {
-                ...updated[lastIdx],
-                message: answerText,
-                thoughtSteps:
-                  thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                isComplete: false,
-                isLoading: true,
-                isStreaming: true,
-              };
-              return updated;
+              return applyStreamStateToMessageList(prev, streamState);
             });
           };
 
@@ -1839,11 +2200,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Coalesce token deltas so streaming text updates at a steadier visual cadence.
           const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            if (isThought) {
-              thoughtText += chunk;
-            } else {
-              answerText += chunk;
-            }
+            streamState = applyStreamEventToState(streamState, {
+              type: isThought ? "thought_delta" : "text_delta",
+              text: chunk,
+            });
 
             scheduleStreamRender();
           };
@@ -1855,7 +2215,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             onTextDelta: async (delta: string) => {
               await streamDeltaChunk(delta, false);
             },
+            onToolCall: async (payload: AnyRecord) => {
+              streamState = applyStreamEventToState(streamState, {
+                type: "tool_call",
+                payload,
+              });
+              scheduleStreamRender();
+            },
+            onToolResult: async (payload: AnyRecord) => {
+              streamState = applyStreamEventToState(streamState, {
+                type: "tool_result",
+                payload,
+              });
+              scheduleStreamRender();
+            },
           });
+
+          if (Array.isArray(responseData?.executedToolResults)) {
+            responseData.executedToolResults = responseData.executedToolResults.map(
+              (tool: AnyRecord) => ({
+                ...tool,
+                status: toToolStatus(tool?.status || "completed"),
+              }),
+            );
+          }
+
           flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
@@ -3619,6 +4003,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     );
 
     return messages.map((messagePayload, index) => {
+      const turn = buildTurnFromMessage(messagePayload);
       const {
         id,
         isUserSubmitted,
@@ -3646,11 +4031,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           command,
           onApprove,
           onSkip,
-        };
+        } as const;
 
         return (
           <ChatMessage
             key={id || `msg-${index}`}
+            turn={turn}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -3664,6 +4050,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return (
         <ChatMessage
           key={id || `msg-${index}`}
+          turn={turn}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
@@ -3676,6 +4063,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
+          turn={messagePayload.turn}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
           isStreaming={isStreaming}
@@ -4037,9 +4425,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [messages]);
 
   useEffect(() => {
+    const footer = footerRef.current;
+    if (!footer || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (scrollLockRef.current) {
+        scrollToBottom();
+      }
+    });
+    observer.observe(footer);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [scrollToBottom]);
+
+  useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
+      }
+      if (programmaticScrollTimeoutRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimeoutRef.current);
       }
     };
   }, []);
@@ -4498,27 +4907,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {renderChatMessages()}
             <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
           </div>
-          {showJumpToLatest ? (
-            <button
-              type="button"
-              className="chatbot-jump-latest-button"
-              onClick={handleJumpToLatest}
-              aria-label="Jump to latest message"
-              title="Jump to latest message"
-            >
-              <ChevronRight
-                width={ICON_SIZE.compact}
-                height={ICON_SIZE.compact}
-                className="chatbot-jump-latest-icon"
-              />
-              <span>Latest</span>
-            </button>
-          ) : null}
         </div>
       )}
 
       <div
         className="chatbot-sticky-footer"
+        ref={footerRef}
       >
         <TextField
           onSubmit={onSendMessage}

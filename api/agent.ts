@@ -1708,6 +1708,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                   : undefined,
             });
 
+            writeEvent("tool_result", {
+              name: toolName,
+              args: (chunk.payload?.args as Record<string, unknown>) || {},
+              result: toolResult,
+              toolCallId:
+                typeof chunk.payload?.toolCallId === "string"
+                  ? (chunk.payload.toolCallId as string)
+                  : undefined,
+              status: resolveToolExecutionStatus(toolResult),
+            });
+
             continue;
           }
 

@@ -230,6 +230,69 @@ describe("agent chat streaming", () => {
     }
   });
 
+  it("streams tool_call and tool_result events before done", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([
+          {
+            type: "tool-call",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+            },
+          },
+          {
+            type: "tool-result",
+            payload: {
+              toolName: "read_file",
+              args: { filePath: "src/containers/ChatBot.tsx" },
+              toolCallId: "call_1",
+              result: { success: true, linesAdded: 0, linesRemoved: 0 },
+            },
+          },
+          {
+            type: "text-delta",
+            payload: { text: "Done." },
+          },
+        ]),
+        text: Promise.resolve("Done."),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "run tool",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/stream-tools",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.contentType).toContain("text/event-stream");
+
+      const toolCallIndex = response.body.indexOf("event: tool_call");
+      const toolResultIndex = response.body.indexOf("event: tool_result");
+      const doneIndex = response.body.indexOf("event: done");
+
+      expect(toolCallIndex).toBeGreaterThanOrEqual(0);
+      expect(toolResultIndex).toBeGreaterThanOrEqual(0);
+      expect(doneIndex).toBeGreaterThanOrEqual(0);
+      expect(toolCallIndex).toBeLessThan(toolResultIndex);
+      expect(toolResultIndex).toBeLessThan(doneIndex);
+
+      expect(response.body).toContain("read_file");
+      expect(response.body).toContain("call_1");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
