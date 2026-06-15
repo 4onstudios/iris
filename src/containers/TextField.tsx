@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from "react";
+import React, { useState, useCallback, useRef } from "react";
 
 import Button from "../components/Button";
 
@@ -24,8 +24,6 @@ type TextFieldProps = {
   areaClassName?: string;
   textareaClassName?: string;
   rows?: number;
-  onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
-  onPasteMarkdown?: (event: React.ClipboardEvent<HTMLTextAreaElement>) => string | null | undefined;
   onDragEnter?: React.DragEventHandler<HTMLDivElement>;
   onDragOver?: React.DragEventHandler<HTMLDivElement>;
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
@@ -46,8 +44,6 @@ const TextField = ({
   areaClassName = "",
   textareaClassName = "",
   rows = 3,
-  onPaste,
-  onPasteMarkdown,
   onDragEnter,
   onDragOver,
   onDragLeave,
@@ -69,42 +65,9 @@ const TextField = ({
     [isControlled, onValueChange],
   );
 
-  const resizeTextarea = useCallback(() => {
-    if (!textareaRef.current) {
-      return;
-    }
-
-    const textarea = textareaRef.current;
-    const computedMaxHeight = window.getComputedStyle(textarea).maxHeight;
-    const maxHeight = Number.parseFloat(computedMaxHeight);
-
-    textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(
-      textarea.scrollHeight,
-      Number.isFinite(maxHeight) ? maxHeight : textarea.scrollHeight,
-    )}px`;
-  }, []);
-
-  useEffect(() => {
-    resizeTextarea();
-  }, [value, resizeTextarea]);
-
   const onChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
     setCurrentValue(event.target.value);
   }, [setCurrentValue]);
-
-  const insertTextAtSelection = useCallback((text: string) => {
-    const textarea = textareaRef.current;
-    if (!textarea) {
-      setCurrentValue(`${value}${text}`);
-      return;
-    }
-
-    const start = textarea.selectionStart ?? textarea.value.length;
-    const end = textarea.selectionEnd ?? textarea.value.length;
-    textarea.setRangeText(text, start, end, "end");
-    setCurrentValue(textarea.value);
-  }, [setCurrentValue, value]);
 
   const getIndentationConfig = useCallback(() => {
     // Optional composer indentation preferences.
@@ -192,22 +155,6 @@ const TextField = ({
     return true;
   }, [getIndentationConfig, setCurrentValue]);
 
-  const handlePaste = useCallback(
-    (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-      onPaste?.(event);
-      if (event.defaultPrevented) {
-        return;
-      }
-
-      const transformedText = onPasteMarkdown?.(event);
-      if (typeof transformedText === "string") {
-        event.preventDefault();
-        insertTextAtSelection(transformedText);
-      }
-    },
-    [insertTextAtSelection, onPaste, onPasteMarkdown],
-  );
-
   const hasValue = value.trim() !== "";
 
   const onSubmitInput = useCallback(() => {
@@ -293,7 +240,6 @@ const TextField = ({
           onChange={onChange}
           value={value}
           onKeyDown={onKeyDown}
-          onPaste={handlePaste}
           disabled={disabled}
         />
 

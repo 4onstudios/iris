@@ -53,7 +53,6 @@ import {
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
 import { consumeAgentChatSse } from "./utils/chatSseStream";
 import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
@@ -1074,11 +1073,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const scrollRafRef = useRef<number | null>(null);
   const footerRelayoutRafRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
+  const programmaticScrollReleaseRafRef = useRef<number | null>(null);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
   const suppressAutoScrollRef = useRef(false);
   const lastFooterHeightRef = useRef<number>(0);
   const scrollLockRef = useRef(true);
-  const composerDragDepthRef = useRef(0);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
   const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -1604,6 +1603,55 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
   };
 
+  const beginProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = true;
+
+    if (programmaticScrollTimeoutRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimeoutRef.current);
+      programmaticScrollTimeoutRef.current = null;
+    }
+
+    if (programmaticScrollReleaseRafRef.current !== null) {
+      cancelAnimationFrame(programmaticScrollReleaseRafRef.current);
+    }
+
+    // Keep this guard only for the current paint cycle so user-driven
+    // wheel/trackpad input is not suppressed longer than necessary.
+    programmaticScrollReleaseRafRef.current = requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+      programmaticScrollReleaseRafRef.current = null;
+    });
+  }, []);
+
+  const adjustMessagesViewportForFooterResize = useCallback((heightDelta: number) => {
+    const container = messagesScrollContainerRef.current;
+    // Only compensate when footer grows; shrinking can feel like an
+    // unexpected upward jump while typing.
+    if (!container || heightDelta <= 0 || Math.abs(heightDelta) < 1) {
+      return;
+    }
+
+    const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (maxTop <= 0) {
+      return;
+    }
+
+    const nextTop = Math.max(0, Math.min(maxTop, container.scrollTop + heightDelta));
+    if (Math.abs(nextTop - container.scrollTop) < 1) {
+      return;
+    }
+
+    beginProgrammaticScroll();
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({
+        top: nextTop,
+        behavior: "auto",
+      });
+    } else {
+      container.scrollTop = nextTop;
+    }
+  }, [beginProgrammaticScroll]);
+
   const scrollToBottom = useCallback(() => {
     if (!scrollLockRef.current) {
       return;
@@ -1627,10 +1675,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return;
         }
 
-        programmaticScrollRef.current = true;
-        if (programmaticScrollTimeoutRef.current !== null) {
-          window.clearTimeout(programmaticScrollTimeoutRef.current);
-        }
+        beginProgrammaticScroll();
         if (typeof container.scrollTo === "function") {
           container.scrollTo({
             top: targetTop,
@@ -1639,25 +1684,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         } else {
           container.scrollTop = targetTop;
         }
-        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-          programmaticScrollRef.current = false;
-          programmaticScrollTimeoutRef.current = null;
-        }, 120);
       } else if (messagesEnd.current && scrollLockRef.current) {
         // Fallback for older layouts that still rely on the sentinel element.
-        programmaticScrollRef.current = true;
-        if (programmaticScrollTimeoutRef.current !== null) {
-          window.clearTimeout(programmaticScrollTimeoutRef.current);
-        }
+        beginProgrammaticScroll();
         messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
-        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-          programmaticScrollRef.current = false;
-          programmaticScrollTimeoutRef.current = null;
-        }, 120);
       }
       scrollRafRef.current = null;
     });
-  }, []);
+  }, [beginProgrammaticScroll]);
 
   const withPersistedAutoScroll = useCallback((fn: () => void) => {
     const container = messagesScrollContainerRef.current;
@@ -1667,7 +1701,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     fn();
     suppressAutoScrollRef.current = false;
 
-    if (wasAtBottom || wasScrollLocked) {
+    // If the user is actively interacting with the footer (e.g. typing),
+    // do not force-scroll the chat, as it causes jittery movement.
+    const activeElement = document.activeElement as HTMLElement | null;
+    const isFooterInteraction =
+      !!activeElement && !!footerRef.current?.contains(activeElement);
+
+    if ((wasAtBottom || wasScrollLocked) && !isFooterInteraction) {
       scrollLockRef.current = true;
       scrollToBottom();
     }
@@ -4289,38 +4329,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     };
   }, [handleAddFile]);
 
-  const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf("image") !== -1) {
-        const blob = items[i].getAsFile();
-        if (!blob) continue;
-
-        e.preventDefault();
-        const blobUrl = URL.createObjectURL(blob);
-        if (typeof window !== "undefined") {
-          if (!window.blobUrls) (window as any).blobUrls = new Set();
-          (window as any).blobUrls.add(blobUrl);
-        }
-
-        handleAddFile({
-          name: `pasted-image-${Date.now()}.png`,
-          path: blobUrl,
-          type: "image",
-          size: blob.size,
-        });
-      }
-    }
-  }, [handleAddFile]);
-
-  const handleComposerPasteMarkdown = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    return convertClipboardPasteToMarkdown(
-      e.clipboardData?.getData("text/html") || undefined,
-      e.clipboardData?.getData("text/plain") || undefined,
-    );
-  }, []);
 
   const handlePickFiles = useCallback(async () => {
     try {
@@ -4581,6 +4589,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const observer = new ResizeObserver(() => {
       const nextHeight = footer.getBoundingClientRect().height;
       const prevHeight = lastFooterHeightRef.current;
+      const heightDelta = nextHeight - prevHeight;
       lastFooterHeightRef.current = nextHeight;
 
       // Ignore noise-level dimension changes.
@@ -4599,6 +4608,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         if (!scrollLockRef.current || isGenerating) {
           return;
         }
+
+        // Typing in the composer can resize the footer (auto-grow textarea).
+        // Don't force-scroll the chat while the user is actively interacting
+        // with footer controls; this avoids jittery movement during typing.
+        // When the user is actively interacting with the footer (e.g.
+        // typing in the composer), skip all scroll compensation.  The
+        // auto-grow textarea triggers shrink→grow resize cycles that
+        // cause jittery upward scrolling of the chat.  The browser's
+        // own layout keeps the viewport stable without help.
+        const activeElement = document.activeElement as HTMLElement | null;
+        const isFooterInteraction =
+          !!activeElement && !!footerRef.current?.contains(activeElement);
+        if (isFooterInteraction) {
+          return;
+        }
+
         scrollToBottom();
       });
     });
@@ -4609,7 +4634,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       observer.disconnect();
     };
-  }, [scrollToBottom]);
+  }, [adjustMessagesViewportForFooterResize, scrollToBottom]);
 
   useEffect(() => {
     return () => {
@@ -4619,6 +4644,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       if (footerRelayoutRafRef.current !== null) {
         cancelAnimationFrame(footerRelayoutRafRef.current);
       }
+      if (programmaticScrollReleaseRafRef.current !== null) {
+        cancelAnimationFrame(programmaticScrollReleaseRafRef.current);
+      }
       if (programmaticScrollTimeoutRef.current !== null) {
         window.clearTimeout(programmaticScrollTimeoutRef.current);
       }
@@ -4627,10 +4655,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
-    isDraggingOver ? "chatbot-composer-area--drag-over" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -4765,187 +4791,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     ],
   );
 
-  const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
-    return (
-      types.includes("Files") ||
-      types.some((t) => t.startsWith("public.")) ||
-      types.includes("text/uri-list")
-    );
-  }, []);
-
-  const handleComposerDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types) {
-      return;
-    }
-
-    const types = Array.from(e.dataTransfer.types);
-    if (!hasSupportedDragPayload(types)) {
-      return;
-    }
-
-    e.preventDefault();
-    composerDragDepthRef.current += 1;
-    setIsDraggingOver(true);
-  }, [hasSupportedDragPayload]);
-
-  const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer?.types) {
-      const types = Array.from(e.dataTransfer.types);
-      // Accept OS drops (Files/public.*) and editor/explorer drops (uri/text payloads).
-      if (hasSupportedDragPayload(types)) {
-        e.preventDefault();
-        setIsDraggingOver(true);
-      }
-    }
-  }, [hasSupportedDragPayload]);
-
-  const handleComposerDragLeave = useCallback(() => {
-    if (composerDragDepthRef.current > 0) {
-      composerDragDepthRef.current -= 1;
-    }
-
-    if (composerDragDepthRef.current === 0) {
-      setIsDraggingOver(false);
-    }
-  }, []);
-
-  const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    composerDragDepthRef.current = 0;
-    setIsDraggingOver(false);
-
-    const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
-
-    // Add a file by native path (Tauri/editor drag payloads)
-    const addByNativePath = (filePath: string) => {
-      const name = filePath.split(/[\\/]/).pop() || filePath;
-      const ext = name.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = IMAGE_EXTS.has(ext);
-      handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
-    };
-
-    const processTextPathPayload = (payload: string) => {
-      let handledInPayload = 0;
-      const lines = payload
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .filter((line) => !line.startsWith("#"));
-      if (lines.length === 0) return handledInPayload;
-
-      const normalizeDroppedPath = (line: string): string | null => {
-        if (line.startsWith("file://")) {
-          try {
-            const uri = new URL(line);
-            const host = uri.host;
-            let pathname = decodeURIComponent(uri.pathname || "");
-
-            // file:///C:/path -> C:/path
-            if (/^\/[A-Za-z]:\//.test(pathname)) {
-              pathname = pathname.slice(1);
-            }
-
-            // file://C:/path -> C:/path
-            if (host && /^[A-Za-z]$/.test(host) && pathname.startsWith("/")) {
-              pathname = `${host.toUpperCase()}:${pathname}`;
-            }
-
-            // file://server/share/path -> \\server\share\path
-            if (host && !/^[A-Za-z]$/.test(host)) {
-              return `\\\\${host}${pathname.replace(/\//g, "\\")}`;
-            }
-
-            return pathname || null;
-          } catch {
-            return null;
-          }
-        }
-
-        // Unix absolute path
-        if (line.startsWith("/")) {
-          return line;
-        }
-
-        // Windows absolute paths: C:\path\file or C:/path/file
-        if (/^[A-Za-z]:[\\/]/.test(line)) {
-          return line;
-        }
-
-        // Windows UNC path: \\server\share\file
-        if (line.startsWith("\\\\")) {
-          return line;
-        }
-
-        return null;
-      };
-
-      lines.forEach((line) => {
-        const normalizedPath = normalizeDroppedPath(line);
-        if (normalizedPath) {
-          addByNativePath(normalizedPath);
-          handledInPayload++;
-        }
-      });
-
-      return handledInPayload;
-    };
-
-    // Add a file via a browser File object
-    const addFileObject = (file: File) => {
-      if (!file?.name) return;
-      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = file.type.startsWith("image/") || IMAGE_EXTS.has(ext);
-      if (isImage) {
-        const blobUrl = URL.createObjectURL(file);
-        if (typeof window !== "undefined") {
-          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
-          (window as any).blobUrls.add(blobUrl);
-        }
-        handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
-      } else {
-        const nativePath = (file as any).path as string | undefined;
-        const path = (isTauri() && nativePath) ? nativePath : (() => {
-          const u = URL.createObjectURL(file);
-          if (typeof window !== "undefined") {
-            if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
-            (window as any).blobUrls.add(u);
-          }
-          return u;
-        })();
-        handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
-      }
-    };
-
-    // 1. DataTransferItems — catches directories and standard file drops
-    const items = e.dataTransfer?.items;
-    let fileItemCount = 0;
-    if (items && items.length > 0) {
-      Array.from(items).forEach((item) => {
-        if (item.kind !== "file") return;
-        fileItemCount++;
-        const entry = item.webkitGetAsEntry?.();
-        if (entry?.isDirectory) {
-          const dirPath = (entry as any).fullPath || entry.name;
-          handleAddFile({ name: entry.name, path: dirPath, type: "folder" });
-        } else {
-          const file = item.getAsFile();
-          if (file) addFileObject(file);
-        }
-      });
-    }
-
-    // 2. URI/text payloads from Finder and editor/file-explorer drags.
-    const uriList = e.dataTransfer?.getData("text/uri-list") || "";
-    if (uriList) processTextPathPayload(uriList);
-
-    // 3. Last resort: files list
-    if (fileItemCount === 0) {
-      const files = e.dataTransfer?.files;
-      if (files) Array.from(files).forEach(addFileObject);
-    }
-
-  }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
@@ -5101,12 +4946,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
-          onPaste={handleComposerPaste}
-          onPasteMarkdown={handleComposerPasteMarkdown}
-          onDragEnter={handleComposerDragEnter}
-          onDragOver={handleComposerDragOver}
-          onDragLeave={handleComposerDragLeave}
-          onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
               {showSlashSuggestions ? (
