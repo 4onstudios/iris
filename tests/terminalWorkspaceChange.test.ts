@@ -3,8 +3,9 @@
  */
 
 import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import type { Root } from "react-dom/client";
 
 const mockFns = {
   invoke: jest.fn(),
@@ -122,10 +123,12 @@ const flushPromises = async () => {
 
 describe("TerminalPanel workspace changes", () => {
   let container: HTMLDivElement;
+  let root: Root;
 
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    root = createRoot(container);
 
     terminalInstances.length = 0;
     mockFns.invoke.mockReset();
@@ -135,6 +138,7 @@ describe("TerminalPanel workspace changes", () => {
     mockFns.fit.mockReset();
 
     localStorage.clear();
+    sessionStorage.clear();
     localStorage.setItem("tauriDirectoryPath", "/workspace/one");
     localStorage.setItem("terminalSecurityWarningDismissed", "true");
 
@@ -165,22 +169,24 @@ describe("TerminalPanel workspace changes", () => {
     });
   });
 
-  afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
     container.remove();
     localStorage.clear();
+    sessionStorage.clear();
   });
 
   it("creates a fresh terminal session for the new workspace when the folder changes while open", async () => {
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
 
@@ -216,14 +222,13 @@ describe("TerminalPanel workspace changes", () => {
   it("re-creates the terminal when toggled closed then reopened", async () => {
     // First open
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
@@ -235,28 +240,26 @@ describe("TerminalPanel workspace changes", () => {
 
     // Close (isOpen = false)
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: false,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
 
     // Re-open (isOpen = true again)
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
@@ -281,14 +284,13 @@ describe("TerminalPanel workspace changes", () => {
     mockFns.exists.mockResolvedValue(true);
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
@@ -330,19 +332,19 @@ describe("TerminalPanel workspace changes", () => {
 
   it("ignores non-absolute workspaceChanged paths", async () => {
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
 
     localStorage.removeItem("tauriDirectoryPath");
+    sessionStorage.clear();
 
     await act(async () => {
       window.dispatchEvent(
@@ -369,14 +371,13 @@ describe("TerminalPanel workspace changes", () => {
 
   it("hides the simulated terminal toggle in desktop mode", async () => {
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
 
@@ -389,14 +390,13 @@ describe("TerminalPanel workspace changes", () => {
 
   it("refreshes the live terminal prompt when clear is clicked", async () => {
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();
@@ -444,26 +444,24 @@ describe("TerminalPanel workspace changes", () => {
     });
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: false,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
 
@@ -473,14 +471,13 @@ describe("TerminalPanel workspace changes", () => {
     await flushPromises();
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(TerminalPanel, {
           isOpen: true,
           onClose: jest.fn(),
           onToggle: jest.fn(),
           uiZoom: 0,
         }),
-        container,
       );
     });
     await flushPromises();

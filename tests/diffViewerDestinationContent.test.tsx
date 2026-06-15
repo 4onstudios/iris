@@ -3,8 +3,8 @@
  */
 
 import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { createRoot } from "react-dom/client";
+import { act } from "react";
 
 jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
@@ -41,16 +41,20 @@ import DiffViewer from "../src/components/DiffViewer";
 
 describe("DiffViewer destination content", () => {
   let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
 
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    root = createRoot(container);
     mockDiffEditorSpy.mockClear();
     mockMonacoEditorSpy.mockClear();
   });
 
   afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    act(() => {
+      root.unmount();
+    });
     container.remove();
     jest.restoreAllMocks();
   });
@@ -60,7 +64,7 @@ describe("DiffViewer destination content", () => {
       "# Title\n\nA lightweight **Redis-backed task scheduler and HTTP worker** written in Rust.\n\nMore docs here.\n";
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(DiffViewer, {
           filePath: "README.md",
           originalContent:
@@ -71,7 +75,6 @@ describe("DiffViewer destination content", () => {
           hunks: [],
           readOnly: true,
         }),
-        container,
       );
     });
 
@@ -87,7 +90,7 @@ describe("DiffViewer destination content", () => {
       "# Title\n\nA lightweight **Redis-backed task scheduler and HTTP worker** written in Rust.\n\nMore docs here.\n";
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         React.createElement(DiffViewer, {
           filePath: "README.md",
           originalContent:
@@ -98,7 +101,6 @@ describe("DiffViewer destination content", () => {
           hunks: [],
           readOnly: true,
         }),
-        container,
       );
     });
 
