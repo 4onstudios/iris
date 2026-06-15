@@ -1584,13 +1584,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const handleSettingsChanged = (event: Event) => {
       const settingsEvent = event as CustomEvent<{ key?: string; value?: unknown }>;
       const key = settingsEvent?.detail?.key;
-      
-      // Listen for changes to composer-related settings
-      if (key === "composerTabSize" || key === "composerInsertSpaces") {
-        // Settings are automatically persisted to localStorage in Settings.tsx
-        // This effect ensures the UI is aware of changes
-        // The ChatBot component will use these settings via getSetting() as needed
+
+      // When slash-commands setting changes, reset the cached slash commands list
+      // so it will be re-fetched with the new enableSlashCommands value next time
+      // the user types "/" in the composer.
+      if (key === "enableSlashCommands") {
+        setSlashCommands(null);
       }
+
+      // composerTabSize / composerInsertSpaces are read directly from localStorage
+      // by TextField's getIndentationConfig() on every Tab keydown, so no state
+      // update is needed here — they are already live.
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
