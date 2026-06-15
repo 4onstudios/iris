@@ -106,6 +106,92 @@ const TextField = ({
     setCurrentValue(textarea.value);
   }, [setCurrentValue, value]);
 
+  const getIndentationConfig = useCallback(() => {
+    // Optional composer indentation preferences.
+    // Defaults to 2-space soft tabs for chat-friendly editing.
+    if (typeof window === "undefined") {
+      return { insertSpaces: true, tabSize: 2 };
+    }
+
+    try {
+      const storedInsertSpaces = window.localStorage.getItem("settings.composerInsertSpaces");
+      const storedTabSize = window.localStorage.getItem("settings.composerTabSize");
+
+      const insertSpaces =
+        storedInsertSpaces === null ? true : storedInsertSpaces !== "false";
+      const parsedTabSize = Number.parseInt(storedTabSize || "2", 10);
+      const tabSize = Number.isFinite(parsedTabSize)
+        ? Math.min(Math.max(parsedTabSize, 1), 8)
+        : 2;
+
+      return { insertSpaces, tabSize };
+    } catch {
+      return { insertSpaces: true, tabSize: 2 };
+    }
+  }, []);
+
+  const indentSelectedLines = useCallback((outdent = false) => {
+    const textarea = textareaRef.current;
+    if (!textarea) {
+      return false;
+    }
+
+    const { insertSpaces, tabSize } = getIndentationConfig();
+    const indentUnit = insertSpaces ? " ".repeat(tabSize) : "\t";
+    const currentValue = textarea.value;
+    const selectionStart = textarea.selectionStart ?? 0;
+    const selectionEnd = textarea.selectionEnd ?? 0;
+
+    // Collapsed cursor + indent -> insert tab at caret (editor-like)
+    if (!outdent && selectionStart === selectionEnd) {
+      textarea.setRangeText(indentUnit, selectionStart, selectionEnd, "end");
+      setCurrentValue(textarea.value);
+      return true;
+    }
+
+    const blockStart = currentValue.lastIndexOf("\n", Math.max(0, selectionStart - 1)) + 1;
+    const blockEndCandidate = currentValue.indexOf("\n", selectionEnd);
+    const blockEnd = blockEndCandidate === -1 ? currentValue.length : blockEndCandidate;
+    const blockText = currentValue.slice(blockStart, blockEnd);
+    const lines = blockText.split("\n");
+
+    const transformedLines = outdent
+      ? lines.map((line) => {
+          if (line.startsWith(indentUnit)) return line.slice(indentUnit.length);
+          if (line.startsWith("\t")) return line.slice(1);
+          if (insertSpaces) {
+            const leadingSpaces = line.match(/^ +/)?.[0].length ?? 0;
+            const spacesToRemove = Math.min(leadingSpaces, tabSize);
+            if (spacesToRemove > 0) return line.slice(spacesToRemove);
+          }
+          if (line.startsWith("  ")) return line.slice(2);
+          if (line.startsWith(" ")) return line.slice(1);
+          return line;
+        })
+      : lines.map((line) => `${indentUnit}${line}`);
+
+    const transformedBlock = transformedLines.join("\n");
+    const nextValue =
+      currentValue.slice(0, blockStart) +
+      transformedBlock +
+      currentValue.slice(blockEnd);
+
+    setCurrentValue(nextValue);
+
+    // Keep the transformed lines selected, like editors do.
+    const nextStart = blockStart;
+    const nextEnd = blockStart + transformedBlock.length;
+    requestAnimationFrame(() => {
+      if (!textareaRef.current) {
+        return;
+      }
+      textareaRef.current.selectionStart = nextStart;
+      textareaRef.current.selectionEnd = nextEnd;
+    });
+
+    return true;
+  }, [getIndentationConfig, setCurrentValue]);
+
   const handlePaste = useCallback(
     (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
       onPaste?.(event);
@@ -149,12 +235,18 @@ const TextField = ({
         return;
       }
 
+      if (event.key === "Tab") {
+        event.preventDefault();
+        indentSelectedLines(event.shiftKey);
+        return;
+      }
+
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         onSubmitInput();
       }
     },
-    [onCustomKeyDown, onSubmitInput],
+    [indentSelectedLines, onCustomKeyDown, onSubmitInput],
   );
 
   const resolvedFooterContent =

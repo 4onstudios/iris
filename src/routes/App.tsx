@@ -4755,7 +4755,27 @@ const App = (props: any) => {
   // Keyboard shortcuts
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
+    const isEditableTarget = (target: EventTarget | null): boolean => {
+      const element = target as HTMLElement | null;
+      if (!element) {
+        return false;
+      }
+
+      const tagName = element.tagName;
+      if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
+        return true;
+      }
+
+      return element.isContentEditable;
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
+      // Let native text-editing shortcuts work in focused editors/composer
+      // (Cmd/Ctrl+Z, X, C, V, A, arrow navigation, etc.)
+      if (isEditableTarget(e.target)) {
+        return;
+      }
+
       const isModifierPressed = e.metaKey || e.ctrlKey;
 
       const activeImageControls = (() => {
