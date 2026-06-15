@@ -1777,10 +1777,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
-      const settingsEvent = event as CustomEvent<{ key?: string; value?: string }>;
-      const changedThemeId = settingsEvent?.detail?.key === "editorTheme" ? normalizeEditorTheme(settingsEvent.detail.value) : getStoredEditorTheme();
-      setEditorThemeId(changedThemeId);
-      monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: unknown }>;
+      const key = settingsEvent?.detail?.key;
+      
+      // Handle editor theme changes
+      if (key === "editorTheme") {
+        const changedThemeId = normalizeEditorTheme(settingsEvent.detail.value as string);
+        setEditorThemeId(changedThemeId);
+        monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+      }
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);

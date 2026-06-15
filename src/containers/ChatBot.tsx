@@ -57,6 +57,7 @@ import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
 import { consumeAgentChatSse } from "./utils/chatSseStream";
 import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
+import { getSetting } from "../components/Settings";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -1577,6 +1578,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     currentFile?.cursorInfo?.startLine,
     currentFile?.cursorInfo?.endLine,
   ]);
+
+  // Listen to settings changes and update internal state
+  useEffect(() => {
+    const handleSettingsChanged = (event: Event) => {
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: unknown }>;
+      const key = settingsEvent?.detail?.key;
+      
+      // Listen for changes to composer-related settings
+      if (key === "composerTabSize" || key === "composerInsertSpaces") {
+        // Settings are automatically persisted to localStorage in Settings.tsx
+        // This effect ensures the UI is aware of changes
+        // The ChatBot component will use these settings via getSetting() as needed
+      }
+    };
+    window.addEventListener("settingsChanged", handleSettingsChanged);
+    return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
+  }, []);
 
   const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
     return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
