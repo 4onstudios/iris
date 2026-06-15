@@ -192,7 +192,7 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     const text = container.textContent || "";
-    expect(text).toContain("Thought through 2 steps");
+    expect(text).toContain("Thinking");
     expect(text).toContain("Searching");
   });
 

@@ -283,11 +283,24 @@ export const AgentTimeline = memo(({
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
     .filter((t) => t.length > 0);
-  const hasThinking = cleanThinking.length > 0;
-  // Thinking is "active" while streaming with no tool events yet.
-  const thinkingActive = isStreaming && events.length === 0;
+  // Keep thought steps expanded by default for readability.
+  const showThinkingDetail = true;
+  const thinkingEvents: TimelineEvent[] = cleanThinking.map((step, index) => ({
+    // Keep IDs stable while text streams; changing IDs causes remount jitter.
+    id: `thinking-${index}`,
+    kind: "thinking",
+    label:
+      isStreaming && index === cleanThinking.length - 1
+        ? "Thinking"
+        : `Thought ${index + 1}`,
+    detail: showThinkingDetail ? step : undefined,
+    status:
+      isStreaming && index === cleanThinking.length - 1 ? "running" : "done",
+  }));
 
-  if ((!events || events.length === 0) && !hasThinking) {
+  const mergedEvents: TimelineEvent[] = [...thinkingEvents, ...events];
+
+  if (mergedEvents.length === 0) {
     if (!isStreaming) return null;
     return (
       <div className="atl-root">
@@ -300,7 +313,7 @@ export const AgentTimeline = memo(({
 
   // Items include events + optional streaming tail
   const allItems: Array<TimelineEvent | "tail"> = [
-    ...events,
+    ...mergedEvents,
     ...(isStreaming ? (["tail"] as const) : []),
   ];
   // Only virtualize large, settled feeds. While streaming we always use the
@@ -308,7 +321,7 @@ export const AgentTimeline = memo(({
   // animations run smoothly in real time (Virtuoso absolutely-positions each
   // row, which breaks the connecting line and entrance animations).
   const useVirtual =
-    !isStreaming && virtualizeAfter > 0 && events.length >= virtualizeAfter;
+    !isStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
 
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
@@ -323,17 +336,10 @@ export const AgentTimeline = memo(({
 
   return (
     <div className="atl-root">
-      {hasThinking && (
-        <ThinkingRow
-          steps={cleanThinking}
-          active={thinkingActive}
-          hasFollowing={allItems.length > 0}
-        />
-      )}
       {useVirtual ? (
         <Virtuoso
           ref={virtuosoRef}
-          style={{ height: Math.min(events.length * 32 + 8, 320) }}
+          style={{ height: Math.min(mergedEvents.length * 32 + 8, 320) }}
           totalCount={allItems.length}
           itemContent={(index) => renderItem(index, allItems[index])}
           followOutput="smooth"

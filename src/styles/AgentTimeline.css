@@ -11,8 +11,9 @@
   flex-direction: column;
   margin: 8px 0 4px;
   font-family: var(--app-ui-font-family);
-  font-size: 12.5px;
+  font-size: 11px;
   contain: layout style;
+  overflow-anchor: none;
 }
 
 /* ── row ───────────────────────────────────────────────────────────────────── */
@@ -20,7 +21,7 @@
   display: flex;
   align-items: flex-start;
   min-height: 26px;
-  will-change: transform, opacity;
+  will-change: auto;
 }
 
 /* ── left rail ─────────────────────────────────────────────────────────────── */
@@ -102,6 +103,7 @@
   color: var(--color-text-secondary);
   line-height: 1.5;
   min-height: 22px;
+  contain: content;
 }
 
 .atl-row--running .atl-content  { color: var(--color-text-primary); }
@@ -109,19 +111,35 @@
 
 /* Text parts */
 .atl-verb {
-  font-size: 12.5px;
+  font-size: 11px;
   font-family: var(--app-ui-font-family);
   color: inherit;
 }
 
 .atl-detail {
   font-family: var(--app-mono-font-family);
-  font-size: 11.5px;
+  font-size: 10px;
   color: var(--color-text-primary);
-  max-width: 240px;
+  max-width: 420px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  display: inline-block;
+  overflow-wrap: anywhere;
+}
+
+/* Thinking rows should read like narrative steps, not truncated file paths. */
+.atl-row--thinking .atl-detail {
+  max-width: min(100%, 640px);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  font-family: var(--app-ui-font-family);
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 /* Diff badge */
