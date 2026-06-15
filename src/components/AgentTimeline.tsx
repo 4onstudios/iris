@@ -1,5 +1,6 @@
-import React, { memo, useState } from "react";
+import React, { memo, useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
 import "../styles/AgentTimeline.css";
 
@@ -263,8 +264,22 @@ export const AgentTimeline = memo(({
   events,
   isStreaming = false,
   thinking = [],
-  virtualizeAfter = 0,
+  virtualizeAfter = 30,
 }: AgentTimelineProps) => {
+  const virtuosoRef = useRef<any>(null);
+  const prevLen = useRef(events.length);
+
+  // Auto-scroll to bottom whenever a new event appears.
+  useEffect(() => {
+    if (events.length > prevLen.current && virtuosoRef.current) {
+      virtuosoRef.current.scrollToIndex({
+        index: events.length - 1,
+        behavior: "smooth",
+      });
+    }
+    prevLen.current = events.length;
+  }, [events.length]);
+
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
     .filter((t) => t.length > 0);
@@ -288,6 +303,12 @@ export const AgentTimeline = memo(({
     ...events,
     ...(isStreaming ? (["tail"] as const) : []),
   ];
+  // Only virtualize large, settled feeds. While streaming we always use the
+  // animated path so the connector "rail" links rows and Framer Motion layout
+  // animations run smoothly in real time (Virtuoso absolutely-positions each
+  // row, which breaks the connecting line and entrance animations).
+  const useVirtual =
+    !isStreaming && virtualizeAfter > 0 && events.length >= virtualizeAfter;
 
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
@@ -309,9 +330,19 @@ export const AgentTimeline = memo(({
           hasFollowing={allItems.length > 0}
         />
       )}
-      <AnimatePresence initial={false}>
-        {allItems.map((item, i) => renderItem(i, item))}
-      </AnimatePresence>
+      {useVirtual ? (
+        <Virtuoso
+          ref={virtuosoRef}
+          style={{ height: Math.min(events.length * 32 + 8, 320) }}
+          totalCount={allItems.length}
+          itemContent={(index) => renderItem(index, allItems[index])}
+          followOutput="smooth"
+        />
+      ) : (
+        <AnimatePresence initial={false}>
+          {allItems.map((item, i) => renderItem(i, item))}
+        </AnimatePresence>
+      )}
     </div>
   );
 });

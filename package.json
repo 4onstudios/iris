@@ -33,6 +33,7 @@
     "react-markdown": "^8.0.7",
     "react-router-dom": "^6.30.4",
     "react-select": "^5.7.0",
+    "react-virtuoso": "^4.18.7",
     "react-zoom-pan-pinch": "^4.0.3",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^3.0.1",
@@ -72,6 +73,10 @@
     "agent:dev": "tsx src/agent/run.ts"
   },
   "jest": {
+    "testEnvironment": "jsdom",
+    "setupFiles": [
+      "<rootDir>/tests/mocks/setupEnv.ts"
+    ],
     "testPathIgnorePatterns": [
       "<rootDir>/tests/dist/"
     ],

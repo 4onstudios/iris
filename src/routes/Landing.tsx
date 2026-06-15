@@ -107,6 +107,7 @@ import { withRouter } from "../library/utilities";
 import "../styles/Landing.css";
 import FaqSection from "../components/FaqSection";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
+import { isTauri } from "../library/tauri";
 
 type LandingAuthUser = {
   sub?: string;
@@ -170,6 +171,14 @@ class Landing extends Component<LandingProps, LandingState> {
   }
 
   componentDidMount() {
+    // In Tauri desktop mode, skip the marketing landing page and go straight
+    // to the IDE.  This prevents the production build from showing the
+    // download/landing page instead of the actual application.
+    if (isTauri()) {
+      this.props.router.navigate("/playground");
+      return;
+    }
+
     this.loadLatestDownloadUrls();
 
     this.heroCommentTimer = setInterval(() => {

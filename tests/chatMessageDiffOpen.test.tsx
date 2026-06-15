@@ -9,6 +9,7 @@ import { act } from "react-dom/test-utils";
 jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/AgentTimeline.css", () => ({}), { virtual: true });
 
 jest.mock("../src/components/RegexSearchResults", () => () => null);
 jest.mock("../src/components/ToolStatus", () => ({
@@ -24,6 +25,43 @@ jest.mock("../src/components/CommandConfirmation", () => ({
   CommandConfirmationMessage: () => null,
 }));
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
+
+// framer-motion and react-virtuoso are used by AgentTimeline (imported by ChatMessage)
+jest.mock("framer-motion", () => {
+  const React = require("react");
+  const passthrough = (tag: string) =>
+    React.forwardRef((props: any, ref: any) => {
+      const { children, className } = props;
+      return React.createElement(tag, { ref, className }, children);
+    });
+  const motion = new Proxy(
+    {},
+    {
+      get: (_target, key: string) => passthrough(String(key)),
+    },
+  );
+  return {
+    __esModule: true,
+    motion,
+    AnimatePresence: ({ children }: any) =>
+      React.createElement(React.Fragment, null, children),
+  };
+});
+
+jest.mock("react-virtuoso", () => {
+  const React = require("react");
+  return {
+    __esModule: true,
+    Virtuoso: ({ totalCount, itemContent }: any) =>
+      React.createElement(
+        "div",
+        null,
+        Array.from({ length: totalCount }).map((_, i) =>
+          React.createElement("div", { key: i }, itemContent(i)),
+        ),
+      ),
+  };
+});
 
 import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
 import { eventBus, Events } from "../src/library/eventBus";

@@ -2779,24 +2779,29 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result,
           });
 
-          // Paint each completed tool immediately to avoid end-of-loop summary jumps.
-          setMessages((prev: ChatMessagePayload[]) => {
-            const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-              return prev;
-            }
+          // Paint each completed tool immediately so the node resolves to its
+          // done/failed state in real time. flushSync forces React 18 to commit
+          // this update synchronously instead of batching it with later work,
+          // and the loop's next `await` lets the browser paint between tools.
+          flushSync(() => {
+            setMessages((prev: ChatMessagePayload[]) => {
+              const updated = [...prev];
+              const lastIdx = updated.length - 1;
+              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+                return prev;
+              }
 
-            updated[lastIdx] = {
-              ...updated[lastIdx],
-              message: aiResponse,
-              thoughtSteps: normalizedThoughtSteps,
-              isComplete: false,
-              isLoading: true,
-              isStreaming: false,
-              toolResults: [...toolResults],
-            };
-            return updated;
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                message: aiResponse,
+                thoughtSteps: normalizedThoughtSteps,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: false,
+                toolResults: [...toolResults],
+              };
+              return updated;
+            });
           });
 
           console.groupEnd();
