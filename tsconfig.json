@@ -13,6 +13,7 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "allowArbitraryExtensions": true,
+    "noUncheckedSideEffectImports": false,
     "skipLibCheck": true,
     "ignoreDeprecations": "5.0",
     "forceConsistentCasingInFileNames": true,
