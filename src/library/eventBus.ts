@@ -143,6 +143,7 @@ export const Events = {
   CHAT_MESSAGE: "chat:message",
   CHAT_RESPONSE: "chat:response",
   CHAT_ERROR: "chat:error",
+  CHAT_CLEAR: "chat:clear",
 
   // Knowledge Graph events
   CONTEXT_UPDATE: "kg:context:update",

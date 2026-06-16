@@ -4148,6 +4148,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, [activeChatSessionId]);
 
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CHAT_CLEAR, () => {
+      // Workspace switch should start a fresh agent chat session,
+      // not just wipe messages inside the currently selected session.
+      void handleCreateChatSession();
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [handleCreateChatSession]);
+
   const onContinueAction = useCallback(
     (action, data) => {
       console.log("Continue action:", action, data);
