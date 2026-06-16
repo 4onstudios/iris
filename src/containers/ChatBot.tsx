@@ -1713,6 +1713,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [scrollToBottom]);
 
+  const handleComposerValueChange = useCallback((nextValue: string) => {
+    const container = messagesScrollContainerRef.current;
+    const preservedTop = container?.scrollTop ?? 0;
+    const preservedLock = scrollLockRef.current;
+
+    setComposerValue(nextValue);
+
+    // Typing in the composer should never move the chat viewport.
+    // Restore scroll position on the next frame in case footer/content
+    // relayout nudges the messages container.
+    requestAnimationFrame(() => {
+      const currentContainer = messagesScrollContainerRef.current;
+      if (!currentContainer) {
+        return;
+      }
+
+      if (Math.abs(currentContainer.scrollTop - preservedTop) < 1) {
+        return;
+      }
+
+      beginProgrammaticScroll();
+      currentContainer.scrollTop = preservedTop;
+      scrollLockRef.current = preservedLock;
+    });
+  }, [beginProgrammaticScroll]);
+
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
       return;
@@ -4934,7 +4960,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <TextField
           onSubmit={onSendMessage}
           value={composerValue}
-          onValueChange={setComposerValue}
+          onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}
           placeholder={
             isGenerating
