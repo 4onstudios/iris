@@ -22,6 +22,7 @@ import type {
 class LSPClient extends EventEmitter {
   process: ChildProcessWithoutNullStreams;
   languageId: string;
+  rootPath: string | null;
   messageId: number;
   pendingRequests: Map<JsonRpcId, PendingRequestHandlers>;
   buffer: Buffer;
@@ -29,10 +30,15 @@ class LSPClient extends EventEmitter {
   semanticLegend: LspSemanticLegend | null;
   textDocumentSyncKind: 0 | 1 | 2;
 
-  constructor(serverProcess: ChildProcessWithoutNullStreams, languageId: string) {
+  constructor(
+    serverProcess: ChildProcessWithoutNullStreams,
+    languageId: string,
+    rootPath: string | null = null,
+  ) {
     super();
     this.process = serverProcess;
     this.languageId = languageId;
+    this.rootPath = rootPath;
     this.messageId = 0;
     this.pendingRequests = new Map();
     this.buffer = Buffer.alloc(0);
@@ -963,7 +969,7 @@ class CoreLsp extends EventEmitter {
         stdio: ["pipe", "pipe", "pipe"],
       });
 
-      const client = new LSPClient(serverProcess, languageId);
+      const client = new LSPClient(serverProcess, languageId, this.rootPath || process.cwd());
       const rootUri = pathToFileURL(this.rootPath || process.cwd()).toString();
       await client.initialize(rootUri);
       await serverManager.recordServerStarted(languageId, launchSpec.sha256);
