@@ -46,6 +46,10 @@
   font-size: 9px;
 }
 
+.atl-node[title] {
+  cursor: help;
+}
+
 .atl-node--pending,
 .atl-node--running {
   background: transparent;
@@ -78,8 +82,42 @@
 }
 
 .atl-node-icon {
-  font-size: 8px;
+  font-size: 9px;
+  font-weight: 600;
   line-height: 1;
+}
+
+/* Kind tinting for better at-a-glance scanning on the rail. */
+.atl-node--kind-read {
+  color: #5da9ff;
+}
+
+.atl-node--kind-edit {
+  color: #c792ea;
+}
+
+.atl-node--kind-create {
+  color: #63d297;
+}
+
+.atl-node--kind-delete {
+  color: #ff8b8b;
+}
+
+.atl-node--kind-search {
+  color: #5fd3e8;
+}
+
+.atl-node--kind-command {
+  color: #f0c674;
+}
+
+.atl-node--kind-diff {
+  color: #89d185;
+}
+
+.atl-node--kind-tool {
+  color: #9aa4ff;
 }
 
 /* Vertical connector */

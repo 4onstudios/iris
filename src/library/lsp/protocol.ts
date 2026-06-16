@@ -27,5 +27,6 @@ export type LspSemanticLegend = {
 };
 
 export type LspSemanticTokensResult = {
+  resultId?: string;
   data?: number[];
 };
