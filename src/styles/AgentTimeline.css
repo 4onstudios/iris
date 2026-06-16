@@ -3,10 +3,45 @@
  * Layout and color only. All motion (entrance, resolve pop, spin, dots)
  * is driven by Framer Motion.
  *
+ * All colors derive from theme tokens so the timeline retints with the
+ * active theme. The local --atl-* variables below are the single source
+ * of truth for accent / success / danger / kind hues.
+ *
  * ─────────────────────────────────────────────────────────────────────────── */
 
 /* ── root ──────────────────────────────────────────────────────────────────── */
 .atl-root {
+  /* Theme-derived semantic tokens (with sane fallbacks). */
+  --atl-accent:    var(--color-accent,  #0078D4);
+  --atl-success:   var(--color-success, #89D185);
+  --atl-danger:    var(--color-danger,  #E05A5A);
+  --atl-border:    var(--color-border,  #333);
+  --atl-muted:     var(--color-text-tertiary, #555);
+
+  /* Contrast-boosted variants for thin strokes and tiny glyphs. */
+  --atl-accent-strong:  color-mix(in srgb, var(--atl-accent) 68%, var(--color-text-primary, #fff) 32%);
+  --atl-success-strong: color-mix(in srgb, var(--atl-success) 70%, var(--color-text-primary, #fff) 30%);
+  --atl-danger-strong:  color-mix(in srgb, var(--atl-danger)  72%, var(--color-text-primary, #fff) 28%);
+
+  /* Translucent variants (mixed against the current accent / etc). */
+  --atl-accent-soft:    color-mix(in srgb, var(--atl-accent)  16%, transparent);
+  --atl-accent-softer:  color-mix(in srgb, var(--atl-accent)   6%, transparent);
+  --atl-accent-glow:    color-mix(in srgb, var(--atl-accent)  35%, transparent);
+  --atl-success-soft:   color-mix(in srgb, var(--atl-success) 18%, transparent);
+  --atl-success-glow:   color-mix(in srgb, var(--atl-success) 55%, transparent);
+  --atl-danger-soft:    color-mix(in srgb, var(--atl-danger)  15%, transparent);
+  --atl-danger-glow:    color-mix(in srgb, var(--atl-danger)  55%, transparent);
+
+  /* Kind hues — pulled from theme palette if present, otherwise tasteful defaults. */
+  --atl-kind-read:    var(--color-kind-read,    #5da9ff);
+  --atl-kind-edit:    var(--color-kind-edit,    #c792ea);
+  --atl-kind-create:  var(--color-kind-create,  var(--atl-success));
+  --atl-kind-delete:  var(--color-kind-delete,  var(--atl-danger));
+  --atl-kind-search:  var(--color-kind-search,  #5fd3e8);
+  --atl-kind-command: var(--color-kind-command, #f0c674);
+  --atl-kind-diff:    var(--color-kind-diff,    var(--atl-success));
+  --atl-kind-tool:    var(--color-kind-tool,    #9aa4ff);
+
   display: flex;
   flex-direction: column;
   margin: 8px 0 4px;
@@ -16,12 +51,136 @@
   overflow-anchor: none;
 }
 
+/* High-contrast preference: strengthen semantic hues and reduce low-contrast effects. */
+@media (prefers-contrast: more) {
+  .atl-root {
+    --atl-accent: var(--atl-accent-strong);
+    --atl-success: var(--atl-success-strong);
+    --atl-danger: var(--atl-danger-strong);
+    --atl-muted: var(--color-text-primary, #fff);
+
+    --atl-accent-soft: color-mix(in srgb, var(--atl-accent) 24%, transparent);
+    --atl-accent-softer: color-mix(in srgb, var(--atl-accent) 12%, transparent);
+  }
+
+  .atl-row--running::after {
+    /* decorative shimmer can reduce readability in HC; remove it */
+    display: none;
+  }
+
+  .atl-node,
+  .atl-connector {
+    /* increase visual weight of tiny status affordances */
+    border-width: 2px;
+  }
+}
+
+/* Windows/OS forced colors mode support. */
+@media (forced-colors: active) {
+  .atl-root {
+    --atl-accent: Highlight;
+    --atl-success: Highlight;
+    --atl-danger: Mark;
+    --atl-border: CanvasText;
+    --atl-muted: CanvasText;
+  }
+
+  .atl-row,
+  .atl-node,
+  .atl-badge,
+  .atl-connector {
+    forced-color-adjust: auto;
+  }
+}
+
 /* ── row ───────────────────────────────────────────────────────────────────── */
 .atl-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   min-height: 26px;
   will-change: auto;
+  border-radius: 6px;
+  transition: background-color 180ms ease;
+}
+
+/* Soft, low-contrast hover affordance (VS Code-style row highlight). */
+.atl-row:hover {
+  background: color-mix(in srgb, var(--color-text-primary, #fff) 3%, transparent);
+}
+
+/* Active row gets a subtle accent backdrop + left edge marker. */
+.atl-row--running {
+  background: linear-gradient(
+    90deg,
+    var(--atl-accent-soft) 0%,
+    var(--atl-accent-softer) 40%,
+    transparent 100%
+  );
+}
+
+.atl-row--running::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    var(--atl-accent) 50%,
+    transparent 100%
+  );
+  opacity: 0.55;
+  animation: atl-edge-pulse 1.8s ease-in-out infinite;
+}
+
+/* Sweeping highlight (shimmer) across the row content while running. */
+.atl-row--running::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    color-mix(in srgb, var(--atl-accent) 14%, transparent) 50%,
+    transparent 70%
+  );
+  background-size: 220% 100%;
+  background-position: 200% 0;
+  animation: atl-row-shimmer 2.6s linear infinite;
+}
+
+@keyframes atl-row-shimmer {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -120% 0; }
+}
+
+@keyframes atl-edge-pulse {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 0.75; }
+}
+
+/* When a row finishes, give it a one-shot "settle" flash. */
+@keyframes atl-row-resolve {
+  0%   { background-color: color-mix(in srgb, var(--atl-success) 14%, transparent); }
+  100% { background-color: transparent; }
+}
+
+.atl-row--done {
+  animation: atl-row-resolve 600ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atl-row--running::before,
+  .atl-row--running::after,
+  .atl-row--done {
+    animation: none;
+  }
 }
 
 /* ── left rail ─────────────────────────────────────────────────────────────── */
@@ -36,6 +195,7 @@
 
 /* The node circle */
 .atl-node {
+  position: relative;
   width: 16px;
   height: 16px;
   border-radius: 50%;
@@ -44,6 +204,58 @@
   justify-content: center;
   flex-shrink: 0;
   font-size: 9px;
+  transition: box-shadow 200ms ease, border-color 200ms ease;
+}
+
+/* Soft pulsing halo around the active node — mirrors the row glow. */
+.atl-node--running::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    var(--atl-accent-glow) 0%,
+    transparent 70%
+  );
+  animation: atl-node-halo 1.8s ease-in-out infinite;
+  pointer-events: none;
+  z-index: -1;
+}
+
+@keyframes atl-node-halo {
+  0%, 100% { transform: scale(0.85); opacity: 0.45; }
+  50%      { transform: scale(1.15); opacity: 0.95; }
+}
+
+/* Completed nodes get a faint success-tinted glow for one cycle, then settle. */
+.atl-node--done {
+  box-shadow: 0 0 0 0 transparent;
+  animation: atl-node-resolve 700ms ease-out;
+}
+
+@keyframes atl-node-resolve {
+  0%   { box-shadow: 0 0 0 0 var(--atl-success-glow); }
+  60%  { box-shadow: 0 0 0 6px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.atl-node--failed {
+  animation: atl-node-fail 700ms ease-out;
+}
+
+@keyframes atl-node-fail {
+  0%   { box-shadow: 0 0 0 0 var(--atl-danger-glow); }
+  60%  { box-shadow: 0 0 0 6px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atl-node--running::after,
+  .atl-node--done,
+  .atl-node--failed {
+    animation: none;
+  }
 }
 
 .atl-node[title] {
@@ -53,20 +265,25 @@
 .atl-node--pending,
 .atl-node--running {
   background: transparent;
-  border: 1.5px solid var(--color-text-tertiary, #555);
-  color: var(--color-text-tertiary, #555);
+  border: 1.5px solid var(--atl-muted);
+  color: var(--atl-muted);
+}
+
+.atl-node--running {
+  border-color: var(--atl-accent-strong);
+  color: var(--atl-accent-strong);
 }
 
 .atl-node--done {
-  background: rgba(137, 209, 133, 0.18);
-  border: 1.5px solid #89D185;
-  color: #89D185;
+  background: var(--atl-success-soft);
+  border: 1.5px solid var(--atl-success-strong);
+  color: var(--atl-success-strong);
 }
 
 .atl-node--failed {
-  background: rgba(224, 90, 90, 0.15);
-  border: 1.5px solid var(--color-danger, #E05A5A);
-  color: var(--color-danger, #E05A5A);
+  background: var(--atl-danger-soft);
+  border: 1.5px solid var(--atl-danger-strong);
+  color: var(--atl-danger-strong);
 }
 
 /* Spinner — a small arc rendered as a border-top trick with no keyframes */
@@ -76,8 +293,8 @@
   height: 8px;
   border-radius: 50%;
   border: 1.5px solid transparent;
-  border-top-color: var(--color-accent, #0078D4);
-  border-right-color: var(--color-accent, #0078D4);
+  border-top-color: var(--atl-accent-strong);
+  border-right-color: var(--atl-accent-strong);
   /* rotation is applied by Framer Motion */
 }
 
@@ -87,48 +304,75 @@
   line-height: 1;
 }
 
-/* Kind tinting for better at-a-glance scanning on the rail. */
-.atl-node--kind-read {
-  color: #5da9ff;
-}
-
-.atl-node--kind-edit {
-  color: #c792ea;
-}
-
-.atl-node--kind-create {
-  color: #63d297;
-}
-
-.atl-node--kind-delete {
-  color: #ff8b8b;
-}
-
-.atl-node--kind-search {
-  color: #5fd3e8;
-}
-
-.atl-node--kind-command {
-  color: #f0c674;
-}
-
-.atl-node--kind-diff {
-  color: #89d185;
-}
-
-.atl-node--kind-tool {
-  color: #9aa4ff;
-}
+/* Kind tinting for better at-a-glance scanning on the rail.
+   These only apply to *pending* idle nodes — running/done/failed states
+   keep their status color so the timeline reads first by status. */
+.atl-node--pending.atl-node--kind-read    { color: var(--atl-kind-read); }
+.atl-node--pending.atl-node--kind-edit    { color: var(--atl-kind-edit); }
+.atl-node--pending.atl-node--kind-create  { color: var(--atl-kind-create); }
+.atl-node--pending.atl-node--kind-delete  { color: var(--atl-kind-delete); }
+.atl-node--pending.atl-node--kind-search  { color: var(--atl-kind-search); }
+.atl-node--pending.atl-node--kind-command { color: var(--atl-kind-command); }
+.atl-node--pending.atl-node--kind-diff    { color: var(--atl-kind-diff); }
+.atl-node--pending.atl-node--kind-tool    { color: var(--atl-kind-tool); }
 
 /* Vertical connector */
 .atl-connector {
   width: 1.5px;
   flex: 1;
   min-height: 6px;
-  background: var(--color-border, #333);
-  opacity: 0.35;
+  background: linear-gradient(
+    180deg,
+    var(--atl-border) 0%,
+    color-mix(in srgb, var(--atl-border) 35%, transparent) 100%
+  );
+  opacity: 0.55;
   margin: 2px 0 0;
+  border-radius: 1px;
   /* scaleY entrance handled by Framer Motion */
+}
+
+/* Connector beneath a running node — animated flowing line. */
+.atl-row--running .atl-connector {
+  background: linear-gradient(
+    180deg,
+    var(--atl-accent) 0%,
+    color-mix(in srgb, var(--atl-accent) 15%, transparent) 100%
+  );
+  background-size: 100% 200%;
+  opacity: 0.7;
+  animation: atl-connector-flow 1.8s linear infinite;
+}
+
+@keyframes atl-connector-flow {
+  0%   { background-position: 0% 100%; }
+  100% { background-position: 0% -100%; }
+}
+
+/* Connector beneath a completed node — solid, satisfying. */
+.atl-row--done .atl-connector {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--atl-success) 50%, transparent) 0%,
+    color-mix(in srgb, var(--atl-success) 15%, transparent) 100%
+  );
+  opacity: 0.7;
+}
+
+/* Connector beneath a failed node — keep the visual chain. */
+.atl-row--failed .atl-connector {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--atl-danger) 50%, transparent) 0%,
+    color-mix(in srgb, var(--atl-danger) 15%, transparent) 100%
+  );
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atl-row--running .atl-connector {
+    animation: none;
+  }
 }
 
 /* ── content ───────────────────────────────────────────────────────────────── */
@@ -145,20 +389,20 @@
 }
 
 .atl-row--running .atl-content  { color: var(--color-text-primary); }
-.atl-row--failed  .atl-content  { color: var(--color-danger, #E05A5A); }
+.atl-row--failed  .atl-content  { color: var(--atl-danger-strong); }
 
 /* Subtle VS Code-like live glow while a step is actively running. */
 @keyframes atl-running-text-glow {
   0%,
   100% {
     text-shadow:
-      0 0 0 rgba(0, 120, 212, 0),
-      0 0 0 rgba(0, 120, 212, 0);
+      0 0 0 transparent,
+      0 0 0 transparent;
   }
   50% {
     text-shadow:
-      0 0 6px rgba(0, 120, 212, 0.35),
-      0 0 12px rgba(0, 120, 212, 0.18);
+      0 0 6px color-mix(in srgb, var(--atl-accent) 35%, transparent),
+      0 0 12px color-mix(in srgb, var(--atl-accent) 18%, transparent);
   }
 }
 
@@ -233,14 +477,14 @@
   font-size: 11px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(137, 209, 133, 0.14);
-  color: #89D185;
+  background: color-mix(in srgb, var(--atl-success) 14%, transparent);
+  color: var(--atl-success-strong);
   font-weight: 500;
 }
 
 .atl-badge--err {
-  background: rgba(224, 90, 90, 0.14);
-  color: var(--color-danger, #E05A5A);
+  background: color-mix(in srgb, var(--atl-danger) 14%, transparent);
+  color: var(--atl-danger-strong);
 }
 
 /* ── streaming dots (opacity is animated by Framer Motion) ─────────────────── */
@@ -255,19 +499,24 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: var(--color-text-tertiary, #555);
+  background: var(--atl-muted);
+}
+
+/* Tint streaming dots with the accent while a row is actively running. */
+.atl-row--running .atl-dots span {
+  background: var(--atl-accent-strong);
 }
 
 /* ── thinking row (collapsible agent reasoning, shown first) ───────────────── */
 .atl-row--thinking .atl-node--running {
-  border-color: var(--color-accent, #0078D4);
-  color: var(--color-accent, #0078D4);
+  border-color: var(--atl-accent-strong);
+  color: var(--atl-accent-strong);
 }
 
 .atl-row--thinking .atl-node--done {
-  background: rgba(120, 144, 224, 0.16);
-  border-color: var(--color-accent, #7890E0);
-  color: var(--color-accent, #7890E0);
+  background: color-mix(in srgb, var(--atl-accent) 16%, transparent);
+  border-color: var(--atl-accent-strong);
+  color: var(--atl-accent-strong);
 }
 
 .atl-content--thinking {
