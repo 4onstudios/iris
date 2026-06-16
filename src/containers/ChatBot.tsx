@@ -1,8 +1,14 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { flushSync } from "react-dom";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
-import ChatMessage, { globalOpenedDiffs } from "./ChatMessage";
+import ChatMessage, {
+  globalOpenedDiffs,
+  type ChatTurn,
+  type ChatTurnState,
+  type ChatTimelineEvent,
+} from "./ChatMessage";
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
@@ -47,10 +53,10 @@ import {
   type PendingFileChange,
 } from "../library/closeDiffTabUndo";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { convertClipboardPasteToMarkdown } from "./utils/pasteMarkdown";
 import { consumeAgentChatSse } from "./utils/chatSseStream";
 import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
+import { getSetting } from "../components/Settings";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -69,6 +75,68 @@ type ChatToolResult = {
   args?: AnyRecord;
   status?: string;
   result?: AnyRecord | null;
+};
+
+const normalizeToolName = (value: unknown): string => {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : "unknown";
+};
+
+const toToolStatus = (value: unknown): string => {
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim().toLowerCase();
+  }
+  return "pending";
+};
+
+const upsertToolProgress = (
+  existing: ChatToolResult[],
+  incoming: ChatToolResult,
+): ChatToolResult[] => {
+  const name = normalizeToolName(incoming.name || incoming.tool);
+  const argsSignature = JSON.stringify(incoming.args || {});
+  const incomingToolCallId =
+    typeof incoming.result?.toolCallId === "string"
+      ? incoming.result.toolCallId
+      : typeof incoming.args?.toolCallId === "string"
+        ? incoming.args.toolCallId
+        : null;
+
+  const existingIndex = existing.findIndex((item) => {
+    const itemName = normalizeToolName(item.name || item.tool);
+    if (itemName !== name) {
+      return false;
+    }
+
+    const itemToolCallId =
+      typeof item.result?.toolCallId === "string"
+        ? item.result.toolCallId
+        : typeof item.args?.toolCallId === "string"
+          ? item.args.toolCallId
+          : null;
+
+    if (incomingToolCallId && itemToolCallId) {
+      return incomingToolCallId === itemToolCallId;
+    }
+
+    return JSON.stringify(item.args || {}) === argsSignature;
+  });
+
+  const merged: ChatToolResult = {
+    ...(existingIndex >= 0 ? existing[existingIndex] : {}),
+    ...incoming,
+    name,
+    tool: name,
+  };
+
+  if (existingIndex >= 0) {
+    const next = [...existing];
+    next[existingIndex] = merged;
+    return next;
+  }
+
+  return [...existing, merged];
 };
 
 type GitSafetyPayload = {
@@ -99,6 +167,325 @@ type ChatMessagePayload = {
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
   [key: string]: any;
+};
+
+const mapStatusToTurnState = (
+  isLoading?: boolean,
+  isComplete?: boolean,
+  explicitStatus?: string,
+): ChatTurnState => {
+  const normalized = typeof explicitStatus === "string" ? explicitStatus.toLowerCase() : "";
+  if (normalized === "failed" || normalized === "error") {
+    return "failed";
+  }
+  if (normalized === "aborted" || normalized === "cancelled") {
+    return "aborted";
+  }
+  if (isLoading) {
+    return "streaming";
+  }
+  if (isComplete) {
+    return "complete";
+  }
+  return "pending";
+};
+
+const toTimelineEventStatus = (
+  status: unknown,
+  hasResult: boolean,
+): "pending" | "running" | "done" | "failed" => {
+  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  if (normalized === "failed" || normalized === "error") {
+    return "failed";
+  }
+  if (
+    normalized === "pending" ||
+    normalized === "running" ||
+    normalized === "in_progress" ||
+    normalized === "queued"
+  ) {
+    return "running";
+  }
+  if (hasResult) {
+    return "done";
+  }
+  return "pending";
+};
+
+const toolNameToKind = (name: string): ChatTimelineEvent["kind"] => {
+  switch (name) {
+    case "readFile":
+    case "read_file":
+      return "read";
+    case "writeFile":
+    case "create_file":
+      return "create";
+    case "editFile":
+    case "replace_string_in_file":
+      return "edit";
+    case "deleteFile":
+      return "delete";
+    case "searchFiles":
+    case "grep_search":
+    case "semantic_search":
+    case "grepSearch":
+    case "regexSearch":
+      return "search";
+    case "runTerminalCommand":
+    case "run_in_terminal":
+    case "executeCommand":
+    case "execute_command":
+      return "command";
+    case "applyDiff":
+      return "diff";
+    default:
+      return "tool";
+  }
+};
+
+const toolNameToLabel = (name: string): string => {
+  switch (name) {
+    case "readFile":
+    case "read_file":
+      return "Read";
+    case "writeFile":
+    case "create_file":
+      return "Created";
+    case "editFile":
+    case "replace_string_in_file":
+      return "Edited";
+    case "deleteFile":
+      return "Deleted";
+    case "searchFiles":
+    case "grep_search":
+    case "semantic_search":
+    case "grepSearch":
+    case "regexSearch":
+      return "Searched";
+    case "runTerminalCommand":
+    case "run_in_terminal":
+    case "executeCommand":
+    case "execute_command":
+      return "Ran";
+    case "applyDiff":
+      return "Applied diff";
+    default:
+      return "Executed";
+  }
+};
+
+const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
+  const filePath =
+    (typeof args?.filePath === "string" && args.filePath) ||
+    (typeof args?.path === "string" && args.path) ||
+    (typeof args?.dirPath === "string" && args.dirPath) ||
+    "";
+
+  if (
+    name === "runTerminalCommand" ||
+    name === "run_in_terminal" ||
+    name === "executeCommand" ||
+    name === "execute_command"
+  ) {
+    if (typeof args?.command === "string" && args.command.length > 0) {
+      return args.command;
+    }
+    if (typeof args?.action === "string" && typeof args?.target === "string") {
+      return `${args.action} ${args.target}`;
+    }
+    return undefined;
+  }
+
+  if (filePath) {
+    const base = filePath.split("/").pop();
+    return base || filePath;
+  }
+
+  if (typeof args?.query === "string") {
+    return args.query;
+  }
+
+  return undefined;
+};
+
+const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
+  const role: ChatTurn["role"] = messagePayload.isUserSubmitted
+    ? "user"
+    : messagePayload.type === "command_confirmation"
+      ? "system"
+      : "assistant";
+
+  const state = mapStatusToTurnState(
+    messagePayload.isLoading,
+    messagePayload.isComplete,
+    messagePayload.status,
+  );
+
+  const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
+    (toolResult, index) => {
+      const toolName = normalizeToolName(toolResult.name || toolResult.tool);
+      return {
+        id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
+        kind: toolNameToKind(toolName),
+        label: toolNameToLabel(toolName),
+        detail: toolDetailFromArgs(toolName, toolResult.args),
+        status: toTimelineEventStatus(toolResult.status, Boolean(toolResult.result)),
+      };
+    },
+  );
+
+  return {
+    id:
+      messagePayload.id ||
+      `turn-${role}-${(messagePayload.toolResults || []).length}-${
+        (messagePayload.message || "").slice(0, 32).replace(/\s+/g, "-") || "empty"
+      }`,
+    role,
+    state,
+    request:
+      role === "user"
+        ? {
+            message: messagePayload.message,
+          }
+        : undefined,
+    response:
+      role !== "user"
+        ? {
+            raw: messagePayload.message,
+            stream: state === "streaming" ? messagePayload.message : undefined,
+            final: state === "complete" ? messagePayload.message : undefined,
+          }
+        : undefined,
+    timeline:
+      timelineEvents.length > 0 || (messagePayload.thoughtSteps || []).length > 0
+        ? {
+            events: timelineEvents,
+            thinking: (messagePayload.thoughtSteps || []).filter(
+              (step): step is string => typeof step === "string" && step.trim().length > 0,
+            ),
+          }
+        : undefined,
+  };
+};
+
+type StreamReducerState = {
+  answerText: string;
+  thoughtText: string;
+  streamedToolResults: ChatToolResult[];
+};
+
+const createInitialStreamReducerState = (): StreamReducerState => ({
+  answerText: "",
+  thoughtText: "",
+  streamedToolResults: [],
+});
+
+const applyStreamEventToState = (
+  state: StreamReducerState,
+  event:
+    | { type: "thought_delta"; text: string }
+    | { type: "text_delta"; text: string }
+    | { type: "tool_call"; payload: AnyRecord }
+    | { type: "tool_result"; payload: AnyRecord },
+): StreamReducerState => {
+  if (event.type === "thought_delta") {
+    return {
+      ...state,
+      thoughtText: `${state.thoughtText}${event.text}`,
+    };
+  }
+
+  if (event.type === "text_delta") {
+    return {
+      ...state,
+      answerText: `${state.answerText}${event.text}`,
+    };
+  }
+
+  if (event.type === "tool_call") {
+    return {
+      ...state,
+      streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+        tool: normalizeToolName(event.payload?.name),
+        name: normalizeToolName(event.payload?.name),
+        args: (event.payload?.args as AnyRecord) || {},
+        status: toToolStatus(event.payload?.status || "pending"),
+        result: {
+          success: undefined,
+          toolCallId:
+            typeof event.payload?.toolCallId === "string"
+              ? event.payload.toolCallId
+              : undefined,
+        },
+      }),
+    };
+  }
+
+  const resultPayload =
+    event.payload?.result && typeof event.payload.result === "object"
+      ? event.payload.result
+      : event.payload?.result !== undefined
+        ? { value: event.payload.result }
+        : {};
+
+  return {
+    ...state,
+    streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+      tool: normalizeToolName(event.payload?.name),
+      name: normalizeToolName(event.payload?.name),
+      args: (event.payload?.args as AnyRecord) || {},
+      status: toToolStatus(event.payload?.status || "completed"),
+      result: {
+        ...resultPayload,
+        toolCallId:
+          typeof event.payload?.toolCallId === "string"
+            ? event.payload.toolCallId
+            : undefined,
+      },
+    }),
+  };
+};
+
+const applyStreamStateToMessageList = (
+  prev: ChatMessagePayload[],
+  state: StreamReducerState,
+): ChatMessagePayload[] => {
+  const updated = [...prev];
+  const lastIdx = updated.length - 1;
+  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+    return prev;
+  }
+
+  const nextThoughtSteps =
+    state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [];
+  const previous = updated[lastIdx];
+
+  const thoughtStepsUnchanged =
+    (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
+    (previous.thoughtSteps || []).every((step, index) => step === nextThoughtSteps[index]);
+
+  if (
+    previous.message === state.answerText &&
+    thoughtStepsUnchanged &&
+    previous.toolResults === state.streamedToolResults &&
+    previous.isLoading === true &&
+    previous.isStreaming === true &&
+    previous.isComplete === false
+  ) {
+    return prev;
+  }
+
+  updated[lastIdx] = {
+    ...previous,
+    message: state.answerText,
+    thoughtSteps: nextThoughtSteps,
+    toolResults: state.streamedToolResults,
+    isComplete: false,
+    isLoading: true,
+    isStreaming: true,
+  };
+
+  return updated;
 };
 
 type SlashCommandDescriptor = {
@@ -379,6 +766,14 @@ const hashString = (str: string): string => {
     hash |= 0;
   }
   return Math.abs(hash).toString(36);
+};
+
+const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
 const normalizeText = (value: unknown): string => {
@@ -671,13 +1066,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
-  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
-  const shouldAutoScrollRef = useRef(true);
-  const composerDragDepthRef = useRef(0);
+  const footerRelayoutRafRef = useRef<number | null>(null);
+  const programmaticScrollRef = useRef(false);
+  const programmaticScrollReleaseRafRef = useRef<number | null>(null);
+  const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const suppressAutoScrollRef = useRef(false);
+  const lastFooterHeightRef = useRef<number>(0);
+  const scrollLockRef = useRef(true);
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
   const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -1102,7 +1502,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [filesInContext]);
 
   // Auto-add current file to context when it changes
-  // Auto-add current file to context when it changes
   useEffect(() => {
     if (isDevelopment) {
       console.log("🤖 ChatBot useEffect triggered");
@@ -1179,60 +1578,198 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     currentFile?.cursorInfo?.endLine,
   ]);
 
+  // Listen to settings changes and update internal state
+  useEffect(() => {
+    const handleSettingsChanged = (event: Event) => {
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: unknown }>;
+      const key = settingsEvent?.detail?.key;
+
+      // When slash-commands setting changes, reset the cached slash commands list
+      // so it will be re-fetched with the new enableSlashCommands value next time
+      // the user types "/" in the composer.
+      if (key === "enableSlashCommands") {
+        setSlashCommands(null);
+      }
+
+      // composerTabSize / composerInsertSpaces are read directly from localStorage
+      // by TextField's getIndentationConfig() on every Tab keydown, so no state
+      // update is needed here — they are already live.
+    };
+    window.addEventListener("settingsChanged", handleSettingsChanged);
+    return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
+  }, []);
+
+  const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
+    return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
+  };
+
+  const beginProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = true;
+
+    if (programmaticScrollTimeoutRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimeoutRef.current);
+      programmaticScrollTimeoutRef.current = null;
+    }
+
+    if (programmaticScrollReleaseRafRef.current !== null) {
+      cancelAnimationFrame(programmaticScrollReleaseRafRef.current);
+    }
+
+    // Keep this guard only for the current paint cycle so user-driven
+    // wheel/trackpad input is not suppressed longer than necessary.
+    programmaticScrollReleaseRafRef.current = requestAnimationFrame(() => {
+      programmaticScrollRef.current = false;
+      programmaticScrollReleaseRafRef.current = null;
+    });
+  }, []);
+
+  const adjustMessagesViewportForFooterResize = useCallback((heightDelta: number) => {
+    const container = messagesScrollContainerRef.current;
+    // Only compensate when footer grows; shrinking can feel like an
+    // unexpected upward jump while typing.
+    if (!container || heightDelta <= 0 || Math.abs(heightDelta) < 1) {
+      return;
+    }
+
+    const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+    if (maxTop <= 0) {
+      return;
+    }
+
+    const nextTop = Math.max(0, Math.min(maxTop, container.scrollTop + heightDelta));
+    if (Math.abs(nextTop - container.scrollTop) < 1) {
+      return;
+    }
+
+    beginProgrammaticScroll();
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({
+        top: nextTop,
+        behavior: "auto",
+      });
+    } else {
+      container.scrollTop = nextTop;
+    }
+  }, [beginProgrammaticScroll]);
+
   const scrollToBottom = useCallback(() => {
+    if (!scrollLockRef.current) {
+      return;
+    }
+    if (suppressAutoScrollRef.current) {
+      return;
+    }
+
     if (scrollRafRef.current !== null) {
       cancelAnimationFrame(scrollRafRef.current);
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
       const container = messagesScrollContainerRef.current;
-      if (container && shouldAutoScrollRef.current) {
+      if (container && scrollLockRef.current) {
+        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+        const targetTop = maxTop;
+        const distance = Math.abs(targetTop - container.scrollTop);
+        if (distance < 2) {
+          scrollRafRef.current = null;
+          return;
+        }
+
+        beginProgrammaticScroll();
         if (typeof container.scrollTo === "function") {
           container.scrollTo({
-            top: container.scrollHeight,
+            top: targetTop,
             behavior: "auto",
           });
         } else {
-          container.scrollTop = container.scrollHeight;
+          container.scrollTop = targetTop;
         }
-        setShowJumpToLatest(false);
-      } else if (messagesEnd.current && shouldAutoScrollRef.current) {
+      } else if (messagesEnd.current && scrollLockRef.current) {
         // Fallback for older layouts that still rely on the sentinel element.
+        beginProgrammaticScroll();
         messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
-        setShowJumpToLatest(false);
       }
       scrollRafRef.current = null;
     });
-  }, []);
+  }, [beginProgrammaticScroll]);
 
-  const handleMessagesScroll = useCallback(() => {
+  const withPersistedAutoScroll = useCallback((fn: () => void) => {
+    const container = messagesScrollContainerRef.current;
+    const wasAtBottom = !!container && isAtBottom(container);
+    const wasScrollLocked = scrollLockRef.current;
+    suppressAutoScrollRef.current = true;
+    fn();
+    suppressAutoScrollRef.current = false;
+
+    // If the user is actively interacting with the footer (e.g. typing),
+    // do not force-scroll the chat, as it causes jittery movement.
+    const activeElement = document.activeElement as HTMLElement | null;
+    const isFooterInteraction =
+      !!activeElement && !!footerRef.current?.contains(activeElement);
+
+    if ((wasAtBottom || wasScrollLocked) && !isFooterInteraction) {
+      scrollLockRef.current = true;
+      scrollToBottom();
+    }
+  }, [scrollToBottom]);
+
+  const handleComposerValueChange = useCallback((nextValue: string) => {
+    const container = messagesScrollContainerRef.current;
+    const preservedTop = container?.scrollTop ?? 0;
+    const preservedLock = scrollLockRef.current;
+
+    setComposerValue(nextValue);
+
+    // Typing in the composer should never move the chat viewport.
+    // Restore scroll position on the next frame in case footer/content
+    // relayout nudges the messages container.
+    requestAnimationFrame(() => {
+      const currentContainer = messagesScrollContainerRef.current;
+      if (!currentContainer) {
+        return;
+      }
+
+      if (Math.abs(currentContainer.scrollTop - preservedTop) < 1) {
+        return;
+      }
+
+      beginProgrammaticScroll();
+      currentContainer.scrollTop = preservedTop;
+      scrollLockRef.current = preservedLock;
+    });
+  }, [beginProgrammaticScroll]);
+
+  const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
+    if (programmaticScrollRef.current) {
+      return;
+    }
+    if (suppressAutoScrollRef.current) {
+      return;
+    }
+
     const container = messagesScrollContainerRef.current;
     if (!container) {
       return;
     }
 
-    const distanceFromBottom =
-      container.scrollHeight - container.scrollTop - container.clientHeight;
-    const isNearBottom = distanceFromBottom < 48;
-    shouldAutoScrollRef.current = isNearBottom;
-    setShowJumpToLatest(!isNearBottom);
-  }, []);
-
-  const handleJumpToLatest = useCallback(() => {
-    const container = messagesScrollContainerRef.current;
-    shouldAutoScrollRef.current = true;
-    setShowJumpToLatest(false);
-
-    if (container) {
-      container.scrollTo({
-        top: container.scrollHeight,
-        behavior: "smooth",
-      });
+    const nativeEvent = event?.nativeEvent as Event | undefined;
+    const isTrusted = typeof nativeEvent?.isTrusted === "boolean" ? nativeEvent.isTrusted : true;
+    if (!isTrusted) {
       return;
     }
 
-    messagesEnd.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const atBottom = isAtBottom(container);
+    scrollLockRef.current = atBottom;
+    // no-op: we intentionally keep scroll lock internal without a jump button.
   }, []);
+
+  // When generation starts, just relock — the [messages] effect handles
+  // the actual scroll-to-bottom via withPersistedAutoScroll.
+  useEffect(() => {
+    if (isGenerating) {
+      scrollLockRef.current = true;
+    }
+  }, [isGenerating]);
 
   // Simulate streaming by progressively displaying text character by character
   const simulateStreaming = async (
@@ -1795,47 +2332,68 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (isSse && _agentRes.body) {
           usedLiveSseRendering = true;
-          let thoughtText = "";
-          let answerText = "";
+          let streamState = createInitialStreamReducerState();
           let streamRenderTimer: number | null = null;
+          let streamRenderRaf: number | null = null;
+          let firstQueuedAt = 0;
+
+          const STREAM_RENDER_INTERVAL_MS = 80;
+          const STREAM_RENDER_MAX_LATENCY_MS = 200;
 
           const renderStreamMessage = () => {
             streamRenderTimer = null;
-            setMessages([
-              ...newMessages.slice(0, newMessages.length - 1),
-              {
-                message: answerText,
-                thoughtSteps: thoughtText.trim().length > 0 ? [thoughtText.trim()] : [],
-                isUserSubmitted: false,
-                isComplete: false,
-                isLoading: true,
-                isStreaming: true,
-              },
-            ]);
+            streamRenderRaf = null;
+            firstQueuedAt = 0;
+            setMessages((prev: ChatMessagePayload[]) => {
+              return applyStreamStateToMessageList(prev, streamState);
+            });
           };
 
           const scheduleStreamRender = () => {
             if (streamRenderTimer !== null) {
+              if (
+                firstQueuedAt > 0 &&
+                Date.now() - firstQueuedAt >= STREAM_RENDER_MAX_LATENCY_MS
+              ) {
+                window.clearTimeout(streamRenderTimer);
+                streamRenderTimer = null;
+                if (streamRenderRaf !== null) {
+                  cancelAnimationFrame(streamRenderRaf);
+                  streamRenderRaf = null;
+                }
+                streamRenderRaf = requestAnimationFrame(renderStreamMessage);
+              }
               return;
             }
 
-            streamRenderTimer = window.setTimeout(renderStreamMessage, 40);
+            if (firstQueuedAt === 0) {
+              firstQueuedAt = Date.now();
+            }
+
+            streamRenderTimer = window.setTimeout(() => {
+              streamRenderTimer = null;
+              streamRenderRaf = requestAnimationFrame(renderStreamMessage);
+            }, STREAM_RENDER_INTERVAL_MS);
           };
 
           const flushStreamRender = () => {
             if (streamRenderTimer !== null) {
               window.clearTimeout(streamRenderTimer);
+              streamRenderTimer = null;
+            }
+            if (streamRenderRaf !== null) {
+              cancelAnimationFrame(streamRenderRaf);
+              streamRenderRaf = null;
             }
             renderStreamMessage();
           };
 
           // Coalesce token deltas so streaming text updates at a steadier visual cadence.
           const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            if (isThought) {
-              thoughtText += chunk;
-            } else {
-              answerText += chunk;
-            }
+            streamState = applyStreamEventToState(streamState, {
+              type: isThought ? "thought_delta" : "text_delta",
+              text: chunk,
+            });
 
             scheduleStreamRender();
           };
@@ -1847,7 +2405,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             onTextDelta: async (delta: string) => {
               await streamDeltaChunk(delta, false);
             },
+            onToolCall: async (payload: AnyRecord) => {
+              streamState = applyStreamEventToState(streamState, {
+                type: "tool_call",
+                payload,
+              });
+              scheduleStreamRender();
+            },
+            onToolResult: async (payload: AnyRecord) => {
+              streamState = applyStreamEventToState(streamState, {
+                type: "tool_result",
+                payload,
+              });
+              scheduleStreamRender();
+            },
           });
+
+          if (Array.isArray(responseData?.executedToolResults)) {
+            responseData.executedToolResults = responseData.executedToolResults.map(
+              (tool: AnyRecord) => ({
+                ...tool,
+                status: toToolStatus(tool?.status || "completed"),
+              }),
+            );
+          }
+
           flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
@@ -2154,21 +2736,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (usedLiveSseRendering) {
           // Final update without cursor after SSE streaming completes
-          setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
+          setMessages((prev: ChatMessagePayload[]) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+
+            updated[lastIdx] = {
+              ...updated[lastIdx],
               message: displayResponse,
               thoughtSteps: normalizedThoughtSteps,
               autoFixAttempted,
               autoFixFailureCount,
               reflectionAttemptCount,
               gitSafety,
-              isUserSubmitted: false,
               isComplete: false,
               isLoading: false,
               isStreaming: false,
-            },
-          ]);
+            };
+            return updated;
+          });
         }
 
         setMessages((prev: ChatMessagePayload[]) => {
@@ -2598,17 +3186,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result: null, // Not completed yet
           };
 
-          setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: aiResponse,
-              thoughtSteps: normalizedThoughtSteps,
-              isUserSubmitted: false,
-              isComplete: false,
-              isLoading: true,
-              toolResults: [...toolResults, currentToolStatus],
-            },
-          ]);
+          // Paint the running state immediately before awaiting tool execution.
+          flushSync(() => {
+            setMessages((prev: ChatMessagePayload[]) => {
+              const updated = [...prev];
+              const lastIdx = updated.length - 1;
+              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+                return prev;
+              }
+
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                message: aiResponse,
+                thoughtSteps: normalizedThoughtSteps,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: false,
+                toolResults: [...toolResults, currentToolStatus],
+              };
+              return updated;
+            });
+          });
 
           let result;
           const isMcpTool = name.startsWith("mcp_");
@@ -2755,22 +3353,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             result,
           });
 
+          // Paint each completed tool immediately so the node resolves to its
+          // done/failed state in real time. flushSync forces React 18 to commit
+          // this update synchronously instead of batching it with later work,
+          // and the loop's next `await` lets the browser paint between tools.
+          flushSync(() => {
+            setMessages((prev: ChatMessagePayload[]) => {
+              const updated = [...prev];
+              const lastIdx = updated.length - 1;
+              if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+                return prev;
+              }
+
+              updated[lastIdx] = {
+                ...updated[lastIdx],
+                message: aiResponse,
+                thoughtSteps: normalizedThoughtSteps,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: false,
+                toolResults: [...toolResults],
+              };
+              return updated;
+            });
+          });
+
           console.groupEnd();
         }
-
-        // Update UI to show tool execution
-        setMessages([
-          ...newMessages.slice(0, newMessages.length - 1),
-          {
-            message: `${displayResponse}\n\n_Executing ${toolResults.length} tool(s)..._`,
-            thoughtSteps: normalizedThoughtSteps,
-            isUserSubmitted: false,
-            isComplete: false,
-            isLoading: true,
-            isTemporary: true, // Don't persist loading indicators
-            toolResults,
-          },
-        ]);
 
         // Accumulate important context from tool results
         accumulateContext(toolResults);
@@ -2871,6 +3480,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return;
       }
 
+      // Explicitly relock auto-follow on user send, matching VS Code behavior.
+      scrollLockRef.current = true;
+
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
       eventBus.emit(Events.CLEAR_ALL_DIFFS);
@@ -2898,6 +3510,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ? [
             ...messages.slice(0, messages.length - 1),
             {
+              id: createMessageId("assistant"),
               message: "",
               isUserSubmitted: false,
               isComplete: false,
@@ -2906,8 +3519,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ]
         : [
             ...messages,
-            { message: normalizedMessage, isUserSubmitted: true, isComplete: false },
             {
+              id: createMessageId("user"),
+              message: normalizedMessage,
+              isUserSubmitted: true,
+              isComplete: false,
+            },
+            {
+              id: createMessageId("assistant"),
               message: "",
               isUserSubmitted: false,
               isComplete: false,
@@ -3584,6 +4203,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     );
 
     return messages.map((messagePayload, index) => {
+      const turn = buildTurnFromMessage(messagePayload);
       const {
         id,
         isUserSubmitted,
@@ -3611,11 +4231,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           command,
           onApprove,
           onSkip,
-        };
+        } as const;
 
         return (
           <ChatMessage
             key={id || `msg-${index}`}
+            turn={turn}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -3629,22 +4250,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return (
         <ChatMessage
           key={id || `msg-${index}`}
+          turn={turn}
           isUserSubmitted={isUserSubmitted}
-          onRegenerateResponse={onRegenerateResponse}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
           isLoading={isLoading}
-          isStreaming={isStreaming}
+          thoughtSteps={thoughtSteps}
           autoFixAttempted={autoFixAttempted}
           autoFixFailureCount={autoFixFailureCount}
           reflectionAttemptCount={reflectionAttemptCount}
           gitSafety={gitSafety}
-          thoughtSteps={thoughtSteps}
+          onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
           onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
-          suppressDiffAutoOpen={true}
+          isStreaming={isStreaming}
         >
           {message}
         </ChatMessage>
@@ -3734,38 +4355,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     };
   }, [handleAddFile]);
 
-  const handleComposerPaste = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf("image") !== -1) {
-        const blob = items[i].getAsFile();
-        if (!blob) continue;
-
-        e.preventDefault();
-        const blobUrl = URL.createObjectURL(blob);
-        if (typeof window !== "undefined") {
-          if (!window.blobUrls) (window as any).blobUrls = new Set();
-          (window as any).blobUrls.add(blobUrl);
-        }
-
-        handleAddFile({
-          name: `pasted-image-${Date.now()}.png`,
-          path: blobUrl,
-          type: "image",
-          size: blob.size,
-        });
-      }
-    }
-  }, [handleAddFile]);
-
-  const handleComposerPasteMarkdown = useCallback((e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    return convertClipboardPasteToMarkdown(
-      e.clipboardData?.getData("text/html") || undefined,
-      e.clipboardData?.getData("text/plain") || undefined,
-    );
-  }, []);
 
   const handlePickFiles = useCallback(async () => {
     try {
@@ -3794,30 +4383,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         typeof window !== "undefined" &&
         typeof window.showOpenFilePicker === "function"
       ) {
-        const handles = await window.showOpenFilePicker({
-          multiple: true,
-        });
-
-        filesToAdd = await Promise.all(
-          handles.map(async (handle) => {
-            const selectedFile = await handle.getFile();
-            const { path: resolvedPath, isWorkspaceRelative } =
-              await getContextFilePathFromHandle(handle, selectedFile);
-            const entry: AnyRecord = {
-              id: null,
-              name: selectedFile.name,
-              path: resolvedPath,
-              handle,
-              size: selectedFile.size,
-              lastModified: selectedFile.lastModified,
-              type: selectedFile.type,
-            };
-            entry.id = isWorkspaceRelative
-              ? resolvedPath
-              : getContextFileId(entry);
-            return entry;
-          }),
-        );
+        
       } else {
         const selected = await dialog.open({
           multiple: true,
@@ -4021,24 +4587,102 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [currentFileChanges],
   );
 
+  const prevMessageCountRef = useRef(0);
+
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    const newCount = messages.length;
+    const prevCount = prevMessageCountRef.current;
+    prevMessageCountRef.current = newCount;
+
+    // Only scroll when a new message is appended or the last message
+    // content changes (streaming updates). Avoid triggering on
+    // unrelated state updates that re-run this effect.
+    if (newCount === 0) {
+      return;
+    }
+
+    withPersistedAutoScroll(() => {
+      // messages changed; preserve follow behavior only if we were already pinned.
+    });
+  }, [messages, withPersistedAutoScroll]);
+
+  useEffect(() => {
+    const footer = footerRef.current;
+    if (!footer || typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      const nextHeight = footer.getBoundingClientRect().height;
+      const prevHeight = lastFooterHeightRef.current;
+      const heightDelta = nextHeight - prevHeight;
+      lastFooterHeightRef.current = nextHeight;
+
+      // Ignore noise-level dimension changes.
+      if (Math.abs(nextHeight - prevHeight) < 1) {
+        return;
+      }
+
+      if (footerRelayoutRafRef.current !== null) {
+        cancelAnimationFrame(footerRelayoutRafRef.current);
+      }
+
+      footerRelayoutRafRef.current = requestAnimationFrame(() => {
+        footerRelayoutRafRef.current = null;
+        // Only repin from footer resize when NOT actively streaming —
+        // during streaming the [messages] effect owns scroll-to-bottom.
+        if (!scrollLockRef.current || isGenerating) {
+          return;
+        }
+
+        // Typing in the composer can resize the footer (auto-grow textarea).
+        // Don't force-scroll the chat while the user is actively interacting
+        // with footer controls; this avoids jittery movement during typing.
+        // When the user is actively interacting with the footer (e.g.
+        // typing in the composer), skip all scroll compensation.  The
+        // auto-grow textarea triggers shrink→grow resize cycles that
+        // cause jittery upward scrolling of the chat.  The browser's
+        // own layout keeps the viewport stable without help.
+        const activeElement = document.activeElement as HTMLElement | null;
+        const isFooterInteraction =
+          !!activeElement && !!footerRef.current?.contains(activeElement);
+        if (isFooterInteraction) {
+          return;
+        }
+
+        scrollToBottom();
+      });
+    });
+
+    lastFooterHeightRef.current = footer.getBoundingClientRect().height;
+    observer.observe(footer);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [adjustMessagesViewportForFooterResize, scrollToBottom]);
 
   useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) {
         cancelAnimationFrame(scrollRafRef.current);
       }
+      if (footerRelayoutRafRef.current !== null) {
+        cancelAnimationFrame(footerRelayoutRafRef.current);
+      }
+      if (programmaticScrollReleaseRafRef.current !== null) {
+        cancelAnimationFrame(programmaticScrollReleaseRafRef.current);
+      }
+      if (programmaticScrollTimeoutRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimeoutRef.current);
+      }
     };
   }, []);
 
   const hasPendingComposerEdits =
     currentFileChanges.length > 0 && !areChangesAccepted;
-  const [isDraggingOver, setIsDraggingOver] = useState(false);
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
-    isDraggingOver ? "chatbot-composer-area--drag-over" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -4173,187 +4817,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     ],
   );
 
-  const hasSupportedDragPayload = useCallback((types: readonly string[]) => {
-    return (
-      types.includes("Files") ||
-      types.some((t) => t.startsWith("public.")) ||
-      types.includes("text/uri-list")
-    );
-  }, []);
-
-  const handleComposerDragEnter = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (!e.dataTransfer?.types) {
-      return;
-    }
-
-    const types = Array.from(e.dataTransfer.types);
-    if (!hasSupportedDragPayload(types)) {
-      return;
-    }
-
-    e.preventDefault();
-    composerDragDepthRef.current += 1;
-    setIsDraggingOver(true);
-  }, [hasSupportedDragPayload]);
-
-  const handleComposerDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    if (e.dataTransfer?.types) {
-      const types = Array.from(e.dataTransfer.types);
-      // Accept OS drops (Files/public.*) and editor/explorer drops (uri/text payloads).
-      if (hasSupportedDragPayload(types)) {
-        e.preventDefault();
-        setIsDraggingOver(true);
-      }
-    }
-  }, [hasSupportedDragPayload]);
-
-  const handleComposerDragLeave = useCallback(() => {
-    if (composerDragDepthRef.current > 0) {
-      composerDragDepthRef.current -= 1;
-    }
-
-    if (composerDragDepthRef.current === 0) {
-      setIsDraggingOver(false);
-    }
-  }, []);
-
-  const handleComposerDrop = useCallback((e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    composerDragDepthRef.current = 0;
-    setIsDraggingOver(false);
-
-    const IMAGE_EXTS = new Set(["png","jpg","jpeg","gif","webp","bmp","svg","ico","tiff","avif"]);
-
-    // Add a file by native path (Tauri/editor drag payloads)
-    const addByNativePath = (filePath: string) => {
-      const name = filePath.split(/[\\/]/).pop() || filePath;
-      const ext = name.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = IMAGE_EXTS.has(ext);
-      handleAddFile({ name, path: filePath, type: isImage ? "image" : ext || "file" });
-    };
-
-    const processTextPathPayload = (payload: string) => {
-      let handledInPayload = 0;
-      const lines = payload
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .filter((line) => !line.startsWith("#"));
-      if (lines.length === 0) return handledInPayload;
-
-      const normalizeDroppedPath = (line: string): string | null => {
-        if (line.startsWith("file://")) {
-          try {
-            const uri = new URL(line);
-            const host = uri.host;
-            let pathname = decodeURIComponent(uri.pathname || "");
-
-            // file:///C:/path -> C:/path
-            if (/^\/[A-Za-z]:\//.test(pathname)) {
-              pathname = pathname.slice(1);
-            }
-
-            // file://C:/path -> C:/path
-            if (host && /^[A-Za-z]$/.test(host) && pathname.startsWith("/")) {
-              pathname = `${host.toUpperCase()}:${pathname}`;
-            }
-
-            // file://server/share/path -> \\server\share\path
-            if (host && !/^[A-Za-z]$/.test(host)) {
-              return `\\\\${host}${pathname.replace(/\//g, "\\")}`;
-            }
-
-            return pathname || null;
-          } catch {
-            return null;
-          }
-        }
-
-        // Unix absolute path
-        if (line.startsWith("/")) {
-          return line;
-        }
-
-        // Windows absolute paths: C:\path\file or C:/path/file
-        if (/^[A-Za-z]:[\\/]/.test(line)) {
-          return line;
-        }
-
-        // Windows UNC path: \\server\share\file
-        if (line.startsWith("\\\\")) {
-          return line;
-        }
-
-        return null;
-      };
-
-      lines.forEach((line) => {
-        const normalizedPath = normalizeDroppedPath(line);
-        if (normalizedPath) {
-          addByNativePath(normalizedPath);
-          handledInPayload++;
-        }
-      });
-
-      return handledInPayload;
-    };
-
-    // Add a file via a browser File object
-    const addFileObject = (file: File) => {
-      if (!file?.name) return;
-      const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const isImage = file.type.startsWith("image/") || IMAGE_EXTS.has(ext);
-      if (isImage) {
-        const blobUrl = URL.createObjectURL(file);
-        if (typeof window !== "undefined") {
-          if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
-          (window as any).blobUrls.add(blobUrl);
-        }
-        handleAddFile({ name: file.name, path: blobUrl, type: "image", size: file.size, fileObject: file });
-      } else {
-        const nativePath = (file as any).path as string | undefined;
-        const path = (isTauri() && nativePath) ? nativePath : (() => {
-          const u = URL.createObjectURL(file);
-          if (typeof window !== "undefined") {
-            if (!(window as any).blobUrls) (window as any).blobUrls = new Set();
-            (window as any).blobUrls.add(u);
-          }
-          return u;
-        })();
-        handleAddFile({ name: file.name, path, type: file.type || "file", size: file.size, fileObject: file });
-      }
-    };
-
-    // 1. DataTransferItems — catches directories and standard file drops
-    const items = e.dataTransfer?.items;
-    let fileItemCount = 0;
-    if (items && items.length > 0) {
-      Array.from(items).forEach((item) => {
-        if (item.kind !== "file") return;
-        fileItemCount++;
-        const entry = item.webkitGetAsEntry?.();
-        if (entry?.isDirectory) {
-          const dirPath = (entry as any).fullPath || entry.name;
-          handleAddFile({ name: entry.name, path: dirPath, type: "folder" });
-        } else {
-          const file = item.getAsFile();
-          if (file) addFileObject(file);
-        }
-      });
-    }
-
-    // 2. URI/text payloads from Finder and editor/file-explorer drags.
-    const uriList = e.dataTransfer?.getData("text/uri-list") || "";
-    if (uriList) processTextPathPayload(uriList);
-
-    // 3. Last resort: files list
-    if (fileItemCount === 0) {
-      const files = e.dataTransfer?.files;
-      if (files) Array.from(files).forEach(addFileObject);
-    }
-
-  }, [handleAddFile, isTauri]);
   const totalComposerLinesAdded = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesAdded || 0),
     0,
@@ -4487,32 +4950,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {renderChatMessages()}
             <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
           </div>
-          {showJumpToLatest ? (
-            <button
-              type="button"
-              className="chatbot-jump-latest-button"
-              onClick={handleJumpToLatest}
-              aria-label="Jump to latest message"
-              title="Jump to latest message"
-            >
-              <ChevronRight
-                width={ICON_SIZE.compact}
-                height={ICON_SIZE.compact}
-                className="chatbot-jump-latest-icon"
-              />
-              <span>Latest</span>
-            </button>
-          ) : null}
         </div>
       )}
 
       <div
         className="chatbot-sticky-footer"
+        ref={footerRef}
       >
         <TextField
           onSubmit={onSendMessage}
           value={composerValue}
-          onValueChange={setComposerValue}
+          onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}
           placeholder={
             isGenerating
@@ -4524,12 +4972,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           containerClassName="chatbot-composer"
           areaClassName={composerAreaClassName}
           textareaClassName="chatbot-composer-textarea"
-          onPaste={handleComposerPaste}
-          onPasteMarkdown={handleComposerPasteMarkdown}
-          onDragEnter={handleComposerDragEnter}
-          onDragOver={handleComposerDragOver}
-          onDragLeave={handleComposerDragLeave}
-          onDrop={handleComposerDrop}
           topContent={
             <div className="chatbot-composer-top">
               {showSlashSuggestions ? (

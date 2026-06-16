@@ -179,19 +179,55 @@ export const shell = {
  */
 export const clipboard = {
   writeText: async (text) => {
-    if (!isTauri()) {
-      if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-        throw new Error(
-          "Clipboard write is unavailable in this browser context",
-        );
-      }
+    const value = typeof text === "string" ? text : String(text ?? "");
 
-      await navigator.clipboard.writeText(text);
-      return true;
+    // 1) Prefer native Tauri clipboard in desktop builds.
+    if (isTauri()) {
+      try {
+        const { writeText } = await tauriImport("@tauri-apps/api/clipboard");
+        await writeText(value);
+        return true;
+      } catch (error) {
+        console.warn("Tauri clipboard write failed, trying web fallback", error);
+      }
     }
-    const { writeText } = await tauriImport("@tauri-apps/api/clipboard");
-    await writeText(text);
-    return true;
+
+    // 2) Standard async clipboard API.
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        return true;
+      }
+    } catch (error) {
+      console.warn("navigator.clipboard.writeText failed, trying legacy fallback", error);
+    }
+
+    // 3) Legacy fallback for restricted browser contexts.
+    if (typeof document !== "undefined") {
+      const textArea = document.createElement("textarea");
+      textArea.value = value;
+      textArea.setAttribute("readonly", "");
+      textArea.style.position = "fixed";
+      textArea.style.top = "-1000px";
+      textArea.style.left = "-1000px";
+      textArea.style.opacity = "0";
+
+      document.body.appendChild(textArea);
+      textArea.focus();
+      textArea.select();
+
+      try {
+        const copied = document.execCommand("copy");
+        document.body.removeChild(textArea);
+        if (copied) {
+          return true;
+        }
+      } catch {
+        document.body.removeChild(textArea);
+      }
+    }
+
+    throw new Error("Clipboard write is unavailable in this environment");
   },
 
   readText: async () => {

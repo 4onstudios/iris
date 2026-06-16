@@ -10,12 +10,45 @@ import "../styles/CommandConfirmation.css";
 export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
   const [isProcessing, setIsProcessing] = useState(false);
   const isMountedRef = useRef(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return () => {
       isMountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isProcessing) {
+        return;
+      }
+
+      const activeElement = document.activeElement as HTMLElement | null;
+      const isInsideConfirmation =
+        !!activeElement && !!containerRef.current?.contains(activeElement);
+
+      if (!isInsideConfirmation) {
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+        event.preventDefault();
+        void handleApprove();
+        return;
+      }
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        void handleSkip();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isProcessing]);
 
   const handleApprove = async () => {
     setIsProcessing(true);
@@ -41,8 +74,15 @@ export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
     }
   };
 
+  const runLabel = isProcessing ? "Running..." : "Run";
+
   return (
-    <div className="command-confirmation">
+    <div
+      className="command-confirmation"
+      ref={containerRef}
+      tabIndex={-1}
+      aria-label="Command confirmation"
+    >
       <div className="confirmation-header">
         <Warning className="confirmation-icon" width={ICON_SIZE.section} height={ICON_SIZE.section} />
         <span className="confirmation-title">Command Confirmation</span>
@@ -58,8 +98,17 @@ export const CommandConfirmationMessage = ({ command, onApprove, onSkip }) => {
           onClick={handleApprove}
           disabled={isProcessing}
           title="Execute the command"
+          autoFocus
         >
-          {isProcessing ? "Running..." : "Run"}
+          {runLabel}
+        </button>
+        <button
+          className="btn-run"
+          onClick={handleApprove}
+          disabled={isProcessing}
+          title="Execute the command again"
+        >
+          Try Again
         </button>
         <button
           className="btn-skip"

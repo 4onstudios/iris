@@ -13,6 +13,7 @@ import {
   getStoredEditorTheme,
   normalizeEditorTheme,
 } from "../library/editorTheme";
+import { getSettings } from "../components/Settings";
 import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 import { toMonacoColor } from "../library/monacoColors";
 import { useTheme } from "../contexts/ThemeContext";
@@ -898,11 +899,17 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [currentDiffIndex, setCurrentDiffIndex] = useState(-1);
   const [wordWrap, setWordWrap] = useState<"on" | "off">("off");
   const [renderWhitespace, setRenderWhitespace] = useState<"none" | "selection" | "all">("none");
-  const [tabSize, setTabSize] = useState(2);
-  const [insertSpaces, setInsertSpaces] = useState(true);
+  const [tabSize, setTabSize] = useState(() => {
+    try { return Number(getSettings().composerTabSize) || 2; } catch { return 2; }
+  });
+  const [insertSpaces, setInsertSpaces] = useState(() => {
+    try { return Boolean(getSettings().composerInsertSpaces ?? true); } catch { return true; }
+  });
   const [overtypeMode, setOvertypeMode] = useState(false);
   const [formatOnSave, setFormatOnSave] = useState(false);
-  const [autoSave, setAutoSave] = useState(false);
+  const [autoSave, setAutoSave] = useState(() => {
+    try { return Boolean(getSettings().autoSave); } catch { return false; }
+  });
   const [columnSelection, setColumnSelection] = useState(false);
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
@@ -1777,10 +1784,34 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
-      const settingsEvent = event as CustomEvent<{ key?: string; value?: string }>;
-      const changedThemeId = settingsEvent?.detail?.key === "editorTheme" ? normalizeEditorTheme(settingsEvent.detail.value) : getStoredEditorTheme();
-      setEditorThemeId(changedThemeId);
-      monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: unknown }>;
+      const key = settingsEvent?.detail?.key;
+      const value = settingsEvent?.detail?.value;
+
+      // Handle editor theme changes
+      if (key === "editorTheme") {
+        const changedThemeId = normalizeEditorTheme(value as string);
+        setEditorThemeId(changedThemeId);
+        monacoRef.current?.editor.setTheme(getThemeName(resolveEditorTheme(changedThemeId, appThemeMode), appThemeMode));
+      }
+
+      // Handle auto-save toggle
+      if (key === "autoSave") {
+        setAutoSave(Boolean(value));
+      }
+
+      // Handle tab size changes (shared with composer)
+      if (key === "composerTabSize") {
+        const parsed = parseInt(String(value), 10);
+        if (Number.isFinite(parsed) && parsed > 0) {
+          setTabSize(parsed);
+        }
+      }
+
+      // Handle insert-spaces toggle
+      if (key === "composerInsertSpaces") {
+        setInsertSpaces(Boolean(value));
+      }
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
@@ -2623,9 +2654,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
           scheduleLspDiagnosticsRefresh(filePath);
         }, 250);
       }
-      // Auto-save with 1s debounce
+      // Auto-save with configurable debounce delay (default 2s, reads from settings)
       if (autoSaveRef.current && !suppressChangeRef.current) {
         if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+        const autoSaveDelay = (() => {
+          try {
+            const raw = localStorage.getItem("settings.autoSaveDelay");
+            const parsed = raw !== null ? parseInt(raw, 10) : 2000;
+            return Number.isFinite(parsed) && parsed > 0 ? parsed : 2000;
+          } catch { return 2000; }
+        })();
         autoSaveTimerRef.current = window.setTimeout(async () => {
           if (currentFileRef.current?.readOnly) {
             return;
@@ -2645,7 +2683,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
               setIsSaving(false);
             }
           }
-        }, 1000);
+        }, autoSaveDelay);
       }
     });
 

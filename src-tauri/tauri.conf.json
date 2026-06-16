@@ -16,12 +16,13 @@
       "fs": {
         "all": true,
         "scope": [
+          "$HOME",
           "$HOME/*",
-          "$HOME/*/**",
+          "$HOME/**",
           "$HOME/*/.*",
           "$HOME/*/.*/**",
-          "$HOME/*/**/.*",
-          "$HOME/*/**/.*/**"
+          "$HOME/**/.*",
+          "$HOME/**/.*/**"
         ]
       },
       "dialog": {
@@ -84,7 +85,7 @@
       ]
     },
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:; frame-src 'self' http: https:;"
+      "csp": "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:; frame-src 'self' http: https:; worker-src 'self' blob:;"
     },
     "windows": [
       {
@@ -97,7 +98,8 @@
         "height": 900,
         "minWidth": 1024,
         "minHeight": 680,
-        "fileDropEnabled": false
+        "fileDropEnabled": false,
+        "url": "/playground"
       }
     ]
   }

@@ -35,6 +35,8 @@ type AppSettings = {
   autoSaveDelay: number;
   agentMaxSteps: number;
   enableSlashCommands: boolean;
+  composerTabSize: number;
+  composerInsertSpaces: boolean;
 };
 
 type ThemeOption = { value: string; label: string };
@@ -84,6 +86,8 @@ const SETTINGS_KEYS = {
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
+  COMPOSER_TAB_SIZE: "settings.composerTabSize",
+  COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
 };
 
 // API key definitions
@@ -247,6 +251,8 @@ const DEFAULT_SETTINGS = {
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
   enableSlashCommands: true,
+  composerTabSize: 2,
+  composerInsertSpaces: true,
 };
 
 // Settings storage
@@ -257,6 +263,10 @@ const loadSettings = () => {
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+    );
+    const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
+    const composerInsertSpaces = localStorage.getItem(
+      SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
     );
 
     return {
@@ -274,6 +284,14 @@ const loadSettings = () => {
         enableSlashCommands !== null
           ? JSON.parse(enableSlashCommands)
           : DEFAULT_SETTINGS.enableSlashCommands,
+      composerTabSize:
+        composerTabSize !== null
+          ? parseInt(composerTabSize)
+          : DEFAULT_SETTINGS.composerTabSize,
+      composerInsertSpaces:
+        composerInsertSpaces !== null
+          ? JSON.parse(composerInsertSpaces)
+          : DEFAULT_SETTINGS.composerInsertSpaces,
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -298,6 +316,14 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
       JSON.stringify(settings.enableSlashCommands),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.COMPOSER_TAB_SIZE,
+      settings.composerTabSize.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
+      JSON.stringify(settings.composerInsertSpaces),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -736,6 +762,8 @@ const Settings = ({
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+        SETTINGS_KEYS.COMPOSER_TAB_SIZE,
+        SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
@@ -878,6 +906,26 @@ const Settings = ({
           "Allow /command input in the composer to run as terminal commands.",
         type: "toggle",
         value: settings.enableSlashCommands,
+      },
+      {
+        id: "composerInsertSpaces",
+        label: "Composer Insert Spaces",
+        description:
+          "Use spaces for Tab in the chat composer (off = real tab character).",
+        type: "toggle",
+        value: settings.composerInsertSpaces,
+      },
+      {
+        id: "composerTabSize",
+        label: "Composer Tab Size",
+        description:
+          "Number of spaces inserted when pressing Tab in the composer.",
+        type: "number",
+        value: settings.composerTabSize,
+        min: 1,
+        max: 8,
+        step: 1,
+        disabled: !settings.composerInsertSpaces,
       },
     ],
   };

@@ -1,0 +1,256 @@
+/* ─── AgentTimeline ─────────────────────────────────────────────────────────
+ *
+ * Layout and color only. All motion (entrance, resolve pop, spin, dots)
+ * is driven by Framer Motion.
+ *
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+/* ── root ──────────────────────────────────────────────────────────────────── */
+.atl-root {
+  display: flex;
+  flex-direction: column;
+  margin: 8px 0 4px;
+  font-family: var(--app-ui-font-family);
+  font-size: 11px;
+  contain: layout style;
+  overflow-anchor: none;
+}
+
+/* ── row ───────────────────────────────────────────────────────────────────── */
+.atl-row {
+  display: flex;
+  align-items: flex-start;
+  min-height: 26px;
+  will-change: auto;
+}
+
+/* ── left rail ─────────────────────────────────────────────────────────────── */
+.atl-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 24px;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+
+/* The node circle */
+.atl-node {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 9px;
+}
+
+.atl-node--pending,
+.atl-node--running {
+  background: transparent;
+  border: 1.5px solid var(--color-text-tertiary, #555);
+  color: var(--color-text-tertiary, #555);
+}
+
+.atl-node--done {
+  background: rgba(137, 209, 133, 0.18);
+  border: 1.5px solid #89D185;
+  color: #89D185;
+}
+
+.atl-node--failed {
+  background: rgba(224, 90, 90, 0.15);
+  border: 1.5px solid var(--color-danger, #E05A5A);
+  color: var(--color-danger, #E05A5A);
+}
+
+/* Spinner — a small arc rendered as a border-top trick with no keyframes */
+.atl-spinner {
+  display: block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-top-color: var(--color-accent, #0078D4);
+  border-right-color: var(--color-accent, #0078D4);
+  /* rotation is applied by Framer Motion */
+}
+
+.atl-node-icon {
+  font-size: 8px;
+  line-height: 1;
+}
+
+/* Vertical connector */
+.atl-connector {
+  width: 1.5px;
+  flex: 1;
+  min-height: 6px;
+  background: var(--color-border, #333);
+  opacity: 0.35;
+  margin: 2px 0 0;
+  /* scaleY entrance handled by Framer Motion */
+}
+
+/* ── content ───────────────────────────────────────────────────────────────── */
+.atl-content {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0 8px 10px;
+  flex-wrap: wrap;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  min-height: 22px;
+  contain: content;
+}
+
+.atl-row--running .atl-content  { color: var(--color-text-primary); }
+.atl-row--failed  .atl-content  { color: var(--color-danger, #E05A5A); }
+
+/* Text parts */
+.atl-verb {
+  font-size: 11px;
+  font-family: var(--app-ui-font-family);
+  color: inherit;
+}
+
+.atl-detail {
+  font-family: var(--app-mono-font-family);
+  font-size: 10px;
+  color: var(--color-text-primary);
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  overflow-wrap: anywhere;
+}
+
+/* Thinking rows should read like narrative steps, not truncated file paths. */
+.atl-row--thinking .atl-detail {
+  max-width: min(100%, 640px);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  font-family: var(--app-ui-font-family);
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.35;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Diff badge */
+.atl-badge {
+  font-family: var(--app-mono-font-family);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(137, 209, 133, 0.14);
+  color: #89D185;
+  font-weight: 500;
+}
+
+.atl-badge--err {
+  background: rgba(224, 90, 90, 0.14);
+  color: var(--color-danger, #E05A5A);
+}
+
+/* ── streaming dots (opacity is animated by Framer Motion) ─────────────────── */
+.atl-dots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+
+.atl-dots span {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--color-text-tertiary, #555);
+}
+
+/* ── thinking row (collapsible agent reasoning, shown first) ───────────────── */
+.atl-row--thinking .atl-node--running {
+  border-color: var(--color-accent, #0078D4);
+  color: var(--color-accent, #0078D4);
+}
+
+.atl-row--thinking .atl-node--done {
+  background: rgba(120, 144, 224, 0.16);
+  border-color: var(--color-accent, #7890E0);
+  color: var(--color-accent, #7890E0);
+}
+
+.atl-content--thinking {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding-bottom: 6px;
+}
+
+.atl-think-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  color: inherit;
+  font-family: var(--app-ui-font-family);
+  text-align: left;
+}
+
+.atl-think-toggle:hover .atl-verb {
+  color: var(--color-text-primary);
+}
+
+.atl-row--thinking .atl-verb {
+  font-style: italic;
+  color: var(--color-text-secondary);
+}
+
+.atl-chevron {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-text-tertiary, #777);
+  transition: transform 0.18s ease;
+}
+
+.atl-chevron--open {
+  transform: rotate(90deg);
+}
+
+.atl-think-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 6px 0 2px 2px;
+  border-left: 1.5px solid var(--color-border, #333);
+  overflow: hidden;
+}
+
+.atl-think-item {
+  position: relative;
+  padding: 3px 0 3px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  font-family: var(--app-ui-font-family);
+}
+
+.atl-think-item::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 11px;
+  width: 6px;
+  height: 1.5px;
+  background: var(--color-border, #444);
+}
+

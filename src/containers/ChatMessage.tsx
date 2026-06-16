@@ -9,7 +9,10 @@ import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import RegexSearchResults from "../components/RegexSearchResults";
-import { ToolStatusGroup } from "../components/ToolStatus";
+import {
+  AgentTimeline,
+  type TimelineEvent,
+} from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
@@ -92,6 +95,35 @@ type FileChangeSummary = {
   fileExisted: boolean;
 };
 
+export type ChatTurnId = string;
+
+export type ChatTurnState = "pending" | "streaming" | "complete" | "failed" | "aborted";
+
+export type ChatTimelineEvent = TimelineEvent;
+
+export type ChatTimeline = {
+  events: ChatTimelineEvent[];
+  thinking?: string[];
+};
+
+export type ChatTurn = {
+  id: ChatTurnId;
+  role: "user" | "assistant" | "system";
+  state: ChatTurnState;
+  request?: {
+    message?: string;
+    files?: unknown[];
+  };
+  response?: {
+    raw?: string;
+    stream?: string;
+    final?: string;
+  };
+  timeline?: ChatTimeline;
+  startedAt?: number;
+  completedAt?: number;
+};
+
 type ChatMessageProps = {
   isLoading?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
@@ -99,6 +131,7 @@ type ChatMessageProps = {
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
+  turn?: ChatTurn;
   autoFixAttempted?: boolean;
   autoFixFailureCount?: number;
   reflectionAttemptCount?: number;
@@ -488,6 +521,7 @@ const ChatMessage = ({
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
+  turn,
   autoFixAttempted = false,
   autoFixFailureCount = 0,
   reflectionAttemptCount = 0,
@@ -504,6 +538,7 @@ const ChatMessage = ({
   const [responseCopyStatus, setResponseCopyStatus] = useState<
     "idle" | "success" | "error"
   >("idle");
+  const [streamingA11yText, setStreamingA11yText] = useState("");
   const [codeBlockCopyStatus, setCodeBlockCopyStatus] = useState<
     Record<string, "success" | "error">
   >({});
@@ -556,6 +591,27 @@ const ChatMessage = ({
       window.clearTimeout(timeoutId);
     };
   }, [children, thoughtSteps, isLoading, isUserSubmitted]);
+
+  useEffect(() => {
+    if (isUserSubmitted || !isLoading) {
+      if (!isLoading && streamingA11yText !== "") {
+        setStreamingA11yText("");
+      }
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      const raw = typeof children === "string" ? children : "";
+      const normalized = raw.replace(/\s+/g, " ").trim();
+      if (normalized && normalized !== streamingA11yText) {
+        setStreamingA11yText(normalized);
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [children, isLoading, isUserSubmitted, streamingA11yText]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -776,11 +832,7 @@ const ChatMessage = ({
       );
     }
 
-    const visibleThoughtSteps = !isUserSubmitted
-      ? thoughtSteps
-          .map((step) => (typeof step === "string" ? step.trim() : ""))
-          .filter((step) => step.length > 0)
-      : [];
+    const visibleThoughtSteps = getVisibleThoughtSteps();
 
     const rawMessageContent = typeof children === "string" ? children : "";
     const hasMessageContent = rawMessageContent.trim().length > 0;
@@ -830,21 +882,6 @@ const ChatMessage = ({
           isFreshChunk ? "chunk-ease-in" : ""
         }`.trim()}
       >
-        {visibleThoughtSteps.length > 0 && (
-          <details className="assistant-thoughts" open>
-            <summary className="assistant-thoughts-summary">
-              Thought Process ({visibleThoughtSteps.length} step
-              {visibleThoughtSteps.length === 1 ? "" : "s"})
-            </summary>
-            <ol className="assistant-thoughts-list">
-              {visibleThoughtSteps.map((step, index) => (
-                <li key={`thought-${index}`} className="assistant-thoughts-item">
-                  {step}
-                </li>
-              ))}
-            </ol>
-          </details>
-        )}
         {shouldShowAutoFixMeta && (
           <div className="assistant-autofix-meta" role="status" aria-live="polite">
             {autoFixLabel}
@@ -1131,64 +1168,82 @@ const ChatMessage = ({
     return null;
   };
 
-  const renderToolStatus = () => {
-    if (!toolResults || toolResults.length === 0) return null;
+  const getVisibleThoughtSteps = (): string[] =>
+    !isUserSubmitted
+      ? thoughtSteps
+          .map((step) => (typeof step === "string" ? step.trim() : ""))
+          .filter((step) => step.length > 0)
+      : [];
 
-    // Filter out tools that have completed and have results to show (diff, regex, etc.)
-    // Only show status for in-progress tools or completed simple tools
-    const toolsToShow = toolResults.filter((toolResult: ToolResultItem) => {
-      const result = getToolResultValue(toolResult.result);
-      const name = toolResult.name || toolResult.tool;
+  const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
-      // Don't show status for tools that have rich UI components
-      if (name === "regexSearch" && result?.success && result.results) {
-        return false; // Will be shown by renderToolResults
-      }
-      if (isDiffPayloadResult(result)) {
-        return false; // Will be shown by renderToolResults
-      }
-      if (result?.files && Array.isArray(result.files)) {
-        return false; // Will be shown by renderToolResults
+  const renderTimeline = () => {
+    if (memoizedTurn?.timeline) {
+      const events = memoizedTurn.timeline.events;
+      const hasThinking = (memoizedTurn.timeline.thinking || []).length > 0;
+      if (events.length === 0 && !hasThinking) {
+        return null;
       }
 
-      return true; // Show status for this tool
-    });
-
-    if (toolsToShow.length === 0) return null;
-
-    // Show executing tools with status indicators
-    const executingTools = toolsToShow.map((toolResult) => {
-      const resultStatus = getToolResultValue(toolResult.result)?.status;
-      const normalizedStatus =
-        typeof toolResult.status === "string"
-          ? toolResult.status.toLowerCase()
-          : typeof resultStatus === "string"
-            ? resultStatus.toLowerCase()
-            : null;
-      const statusImpliesExecuting =
-        normalizedStatus === "pending" ||
-        normalizedStatus === "in_progress" ||
-        normalizedStatus === "running" ||
-        normalizedStatus === "queued";
-
-      return {
-        name: toolResult.name || toolResult.tool,
-        status: normalizedStatus || undefined,
-        args: toolResult.args,
-        isExecuting:
-          normalizedStatus !== null
-            ? statusImpliesExecuting ||
-              (isLoading && normalizedStatus !== "failed")
-            : !toolResult.result || isLoading,
-        result: toolResult.result,
+      const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
+        events,
+        isStreaming: memoizedTurn.state === "streaming",
+        thinking: memoizedTurn.timeline.thinking,
       };
-    });
 
-    return <ToolStatusGroup tools={executingTools} />;
+      return <AgentTimeline {...timelineProps} />;
+    }
+
+    const visibleThoughtSteps = getVisibleThoughtSteps();
+    if (visibleThoughtSteps.length === 0) {
+      return null;
+    }
+
+    return (
+      <AgentTimeline
+        events={[]}
+        isStreaming={isLoading}
+        thinking={visibleThoughtSteps}
+      />
+    );
   };
 
   const renderToolResults = () => {
     if (!toolResults || toolResults.length === 0) return null;
+
+    // Keep streaming progress and finalized rich results separate.
+    // While streaming, only render explicit finalized payloads (diff/files/regex/code refs).
+    // This avoids reflow churn from repeatedly rendering transient simple tool outputs.
+    const finalizedToolResults = toolResults.filter((toolResult: ToolResultItem) => {
+      const result = getToolResultValue(toolResult.result);
+      if (!result || typeof result !== "object") {
+        return false;
+      }
+
+      const hasFinalizedStatus =
+        typeof toolResult.status === "string" &&
+        ["completed", "done", "success", "failed", "error"].includes(
+          toolResult.status.toLowerCase(),
+        );
+
+      const hasRichPayload =
+        isDiffPayloadResult(result) ||
+        (Array.isArray(result.files) && result.files.length > 0) ||
+        (toolResult.name === "regexSearch" && Boolean(result.results)) ||
+        (Array.isArray(result.codeReferences) && result.codeReferences.length > 0) ||
+        ((toolResult.name === "readFile" || toolResult.tool === "readFile") &&
+          Boolean(result.content));
+
+      if (!isLoading) {
+        return true;
+      }
+
+      return hasFinalizedStatus || hasRichPayload;
+    });
+
+    if (finalizedToolResults.length === 0) {
+      return null;
+    }
 
     // Collect all file edits for the FileChangesSummary component.
     // For files edited multiple times, keep the earliest oldContent baseline
@@ -1200,7 +1255,7 @@ const ChatMessage = ({
       index: number;
     }> = [];
 
-    toolResults.forEach((toolResult: ToolResultItem, index: number) => {
+    finalizedToolResults.forEach((toolResult: ToolResultItem, index: number) => {
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
@@ -1417,9 +1472,14 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
+        {!isUserSubmitted && isLoading ? (
+          <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
+            {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
+          </span>
+        ) : null}
+        {renderTimeline()}
         {renderMessage()}
         {renderCodeReferences()}
-        {renderToolStatus()}
         {renderToolResults()}
         {renderMessageActions()}
       </div>

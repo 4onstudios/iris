@@ -986,14 +986,19 @@ if (process.env.NODE_ENV === "production" && !process.env.TAURI_BUNDLED) {
   });
 }
 
-// the __dirname is the current directory from where the script is running
-app.use(express.static(path.join(__dirname, "dist")));
+// Serve frontend static assets.
+// In Tauri desktop builds the webview handles the frontend directly, so the
+// dist/ folder won't exist alongside the bundled server.  Only register the
+// static middleware when the directory is actually present.
+const distDir = path.join(__dirname, "dist");
+if (fsNative.existsSync(distDir)) {
+  app.use(express.static(distDir));
 
-// send the user to index html page inspite of the url
-app.get("*", (_req: Request, res: Response) => {
-  const index = path.join(__dirname, "dist", "index.html");
-  res.sendFile(index);
-});
+  // SPA fallback – send index.html for any unmatched GET request
+  app.get("*", (_req: Request, res: Response) => {
+    res.sendFile(path.join(distDir, "index.html"));
+  });
+}
 
 if (process.env.NODE_ENV !== "test") {
   const server = app.listen(port, () => {

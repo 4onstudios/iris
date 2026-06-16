@@ -14,6 +14,10 @@ type SseHandlers = {
   // eslint-disable-next-line no-unused-vars
   onTextDelta?: (text: string) => void | Promise<void>;
   // eslint-disable-next-line no-unused-vars
+  onToolCall?: (payload: AnyRecord) => void | Promise<void>;
+  // eslint-disable-next-line no-unused-vars
+  onToolResult?: (payload: AnyRecord) => void | Promise<void>;
+  // eslint-disable-next-line no-unused-vars
   onToolSuspended?: (payload: AnyRecord) => void | Promise<void>;
 };
 
@@ -97,6 +101,20 @@ export const consumeAgentChatSse = async (
             ? payload.suspendedTools
             : suspendedTools,
       };
+      return;
+    }
+
+    if (event === "tool_call") {
+      if (handlers.onToolCall) {
+        await handlers.onToolCall(payload || {});
+      }
+      return;
+    }
+
+    if (event === "tool_result") {
+      if (handlers.onToolResult) {
+        await handlers.onToolResult(payload || {});
+      }
       return;
     }
 

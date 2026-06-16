@@ -1,0 +1,261 @@
+/**
+ * @jest-environment jsdom
+ */
+
+import React from "react";
+import ReactDOM from "react-dom";
+import { act } from "react-dom/test-utils";
+
+jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/CodeReference.css", () => ({}), { virtual: true });
+jest.mock("../src/styles/AgentTimeline.css", () => ({}), { virtual: true });
+
+jest.mock("../src/components/RegexSearchResults", () => () => null);
+jest.mock("../src/components/ToolStatus", () => ({
+  ToolStatusGroup: () => null,
+}));
+jest.mock("../src/components/CodeReference", () => ({
+  __esModule: true,
+  default: () => null,
+  CodeReferenceGroup: () => null,
+}));
+jest.mock("../src/components/FileChangesSummary", () => () => null);
+jest.mock("../src/components/CommandConfirmation", () => ({
+  CommandConfirmationMessage: () => null,
+}));
+jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
+
+// framer-motion ships ESM and uses browser APIs that are noisy under jsdom.
+// Replace motion.* elements and AnimatePresence with simple pass-through hosts
+// so the timeline still renders its text content for assertions.
+jest.mock("framer-motion", () => {
+  const React = require("react");
+  const passthrough = (tag: string) =>
+    React.forwardRef((props: any, ref: any) => {
+      const { children, className } = props;
+      return React.createElement(tag, { ref, className }, children);
+    });
+  const motion = new Proxy(
+    {},
+    {
+      get: (_target, key: string) => passthrough(String(key)),
+    },
+  );
+  return {
+    __esModule: true,
+    motion,
+    AnimatePresence: ({ children }: any) =>
+      React.createElement(React.Fragment, null, children),
+  };
+});
+
+// react-virtuoso is not exercised while streaming, but mock it defensively so
+// the import resolves cleanly in the test environment.
+jest.mock("react-virtuoso", () => {
+  const React = require("react");
+  return {
+    __esModule: true,
+    Virtuoso: ({ totalCount, itemContent }: any) =>
+      React.createElement(
+        "div",
+        null,
+        Array.from({ length: totalCount }).map((_, i) =>
+          React.createElement("div", { key: i }, itemContent(i)),
+        ),
+      ),
+  };
+});
+
+import ChatMessage, {
+  globalOpenedDiffs,
+  type ChatTurn,
+} from "../src/containers/ChatMessage";
+
+describe("ChatMessage tool activity timeline", () => {
+  let container: HTMLDivElement;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    globalOpenedDiffs.clear();
+  });
+
+  afterEach(() => {
+    ReactDOM.unmountComponentAtNode(container);
+    container.remove();
+    globalOpenedDiffs.clear();
+    jest.restoreAllMocks();
+  });
+
+  it("injects a 'Read' activity row with file + line detail into the chat", async () => {
+    const turn: ChatTurn = {
+      id: "t-read",
+      role: "assistant",
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-read",
+            kind: "read",
+            label: "Read",
+            detail: "ChatBot.tsx, lines 10 to 42",
+            status: "done",
+          },
+        ],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    const text = container.textContent || "";
+    expect(text).toContain("Read");
+    expect(text).toContain("ChatBot.tsx, lines 10 to 42");
+  });
+
+  it("shows an in-progress tool and the streaming 'Processing' tail", async () => {
+    const turn: ChatTurn = {
+      id: "t-run",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-run",
+            kind: "command",
+            label: "Running",
+            detail: "npm test",
+            status: "running",
+          },
+        ],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    const text = container.textContent || "";
+    // Verb for terminal commands + the live "Processing" tail while streaming.
+    expect(text).toContain("Running");
+    expect(text).toContain("npm test");
+    expect(text).toContain("Processing");
+  });
+
+  it("renders the agent thinking row before the tool activity", async () => {
+    const turn: ChatTurn = {
+      id: "t-think",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-search",
+            kind: "search",
+            label: "Searching",
+            detail: "renderToolStatus",
+            status: "running",
+          },
+        ],
+        thinking: ["Inspecting the failing test", "Planning the fix"],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    const text = container.textContent || "";
+    expect(text).toContain("Thinking");
+    expect(text).toContain("Searching");
+  });
+
+  it("updates timeline when tool status transitions from pending to completed", async () => {
+    const baseProps = {
+      children: "",
+      turn: {
+        id: "t-transition",
+        role: "assistant",
+        state: "streaming",
+        timeline: {
+          events: [
+            {
+              id: "e-read-pending",
+              kind: "read",
+              label: "Reading",
+              detail: "ChatBot.tsx, lines 1 to 12",
+              status: "running",
+            },
+          ],
+        },
+      } as ChatTurn,
+    };
+
+    await act(async () => {
+      ReactDOM.render(React.createElement(ChatMessage, baseProps), container);
+      await Promise.resolve();
+    });
+
+    let text = container.textContent || "";
+    expect(text).toContain("Reading");
+    expect(text).toContain("ChatBot.tsx, lines 1 to 12");
+    expect(text).toContain("Processing");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          ...baseProps,
+          turn: {
+            id: "t-transition",
+            role: "assistant",
+            state: "complete",
+            timeline: {
+              events: [
+                {
+                  id: "e-read-done",
+                  kind: "read",
+                  label: "Read",
+                  detail: "ChatBot.tsx, lines 1 to 12",
+                  status: "done",
+                },
+              ],
+            },
+          } as ChatTurn,
+        }),
+        container,
+      );
+      await Promise.resolve();
+    });
+
+    text = container.textContent || "";
+    expect(text).toContain("Read");
+    expect(text).toContain("ChatBot.tsx, lines 1 to 12");
+    expect(text).not.toContain("Processing");
+  });
+});

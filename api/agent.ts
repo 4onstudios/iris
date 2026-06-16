@@ -378,6 +378,10 @@ type ModelExecutionProfile = {
   reflectionMaxSteps: number;
   maxStepsCapDesktop: number;
   maxStepsCapWeb: number;
+  // Upper bound on completion tokens per model call. Leaving this unset makes
+  // providers (e.g. OpenRouter) default to the model's maximum context, which
+  // can exceed a low credit budget and trigger 402 errors.
+  maxOutputTokens: number;
 };
 
 type GitSafetyMetadata = {
@@ -984,6 +988,7 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     reflectionMaxSteps: 8,
     maxStepsCapDesktop: 25,
     maxStepsCapWeb: 3,
+    maxOutputTokens: 8192,
   };
 
   if (normalized.includes("gpt-5") || normalized.includes("o3") || normalized.includes("o4")) {
@@ -1020,6 +1025,12 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
     baseProfile.reflectionMaxSteps,
     1,
     20,
+  );
+  baseProfile.maxOutputTokens = asPositiveInt(
+    process.env.IRIS_AGENT_MAX_OUTPUT_TOKENS,
+    baseProfile.maxOutputTokens,
+    256,
+    65536,
   );
 
   return baseProfile;
@@ -1559,8 +1570,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),
     );
 
+    // Cap completion tokens so providers don't bill for the model's full max
+    // context window. Honors a per-request override, clamped to a safe range.
+    const requestedMaxOutputTokens = req.body.maxOutputTokens;
+    const maxOutputTokens = Math.max(
+      256,
+      Math.min(
+        65536,
+        typeof requestedMaxOutputTokens === "number" && Number.isFinite(requestedMaxOutputTokens)
+          ? requestedMaxOutputTokens
+          : modelProfile.maxOutputTokens,
+      ),
+    );
+
     const generateOptions = {
       maxSteps: maxSteps,
+      maxOutputTokens,
     };
 
     // If we have tool results, we want final text response without more tool calls
@@ -1681,6 +1706,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
                 typeof chunk.payload?.toolCallId === "string"
                   ? (chunk.payload.toolCallId as string)
                   : undefined,
+            });
+
+            writeEvent("tool_result", {
+              name: toolName,
+              args: (chunk.payload?.args as Record<string, unknown>) || {},
+              result: toolResult,
+              toolCallId:
+                typeof chunk.payload?.toolCallId === "string"
+                  ? (chunk.payload.toolCallId as string)
+                  : undefined,
+              status: resolveToolExecutionStatus(toolResult),
             });
 
             continue;
@@ -2082,6 +2118,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
         const autoFixOptions = {
           maxSteps: Math.max(1, Math.min(modelProfile.reflectionMaxSteps, maxSteps)),
+          maxOutputTokens,
         };
 
         const autoFixResult = await generateWithRetry(

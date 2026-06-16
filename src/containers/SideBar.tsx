@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import "../styles/SideBar.css";
-import { Files, PullRequest, Integrate } from "../components/icons";
+import { Files, PullRequest, Extensions } from "../components/icons";
 import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
 import SearchPanel from "../components/SearchPanel";
@@ -129,10 +129,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, []);
 
   const loadSourceControlStatus = useCallback(async (force = false) => {
-    if (!force && (activeTab !== "source" || !isExpanded)) {
-      return;
-    }
-
     const workspacePath = getWorkspacePath();
     if (!workspacePath) {
       if (!sourceFiles.length) {
@@ -181,17 +177,13 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       setSourceError("Unable to read git status for this workspace.");
       setSourceToast({ kind: "error", message: "Refresh failed" });
     }
-  }, [activeTab, getWorkspacePath, isExpanded, sourceFiles.length]);
+  }, [getWorkspacePath, sourceFiles.length]);
 
   useEffect(() => {
     void loadSourceControlStatus();
   }, [loadSourceControlStatus]);
 
   useEffect(() => {
-    if (activeTab !== "source" || !isExpanded) {
-      return;
-    }
-
     const refreshId = window.setInterval(() => {
       void loadSourceControlStatus();
     }, 5000);
@@ -204,7 +196,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       window.clearInterval(refreshId);
       unsubscribe();
     };
-  }, [activeTab, isExpanded, loadSourceControlStatus]);
+  }, [loadSourceControlStatus]);
 
   const runSourceControlAction = useCallback(async (
     action: "stage_git_file" | "unstage_git_file" | "discard_git_file",
@@ -626,7 +618,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     { id: "files", icon: Files, label: "Explorer" },
     { id: "search", icon: Search, label: "Search" },
     { id: "source", icon: PullRequest, label: "Source Control" },
-    { id: "extensions", icon: Integrate, label: "Extensions" },
+    { id: "extensions", icon: Extensions, label: "Extensions" },
   ];
 
   const handleTabClick = (tabId: SidebarTabId) => {
@@ -658,17 +650,33 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.id && isExpanded;
+            const changeCount =
+              tab.id === "source" ? sourceFiles.length : 0;
+            const badgeLabel = changeCount > 99 ? "99+" : String(changeCount);
 
             return (
               <button
                 key={tab.id}
                 onClick={() => handleTabClick(tab.id)}
                 className={`icon-button ${isActive ? "active" : ""}`}
-                title={tab.label}
-                aria-label={tab.label}
+                title={
+                  changeCount > 0
+                    ? `${tab.label} (${changeCount} change${changeCount === 1 ? "" : "s"})`
+                    : tab.label
+                }
+                aria-label={
+                  changeCount > 0
+                    ? `${tab.label}, ${changeCount} pending change${changeCount === 1 ? "" : "s"}`
+                    : tab.label
+                }
                 aria-pressed={isActive}
               >
                 <Icon className="icon-lg" />
+                {changeCount > 0 ? (
+                  <span className="icon-badge" aria-hidden="true">
+                    {badgeLabel}
+                  </span>
+                ) : null}
               </button>
             );
           })}

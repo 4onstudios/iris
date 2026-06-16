@@ -1,13 +1,21 @@
 import React from "react";
-import ReactDOM from "react-dom";
+import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import "./index.css";
+
+// Configure @monaco-editor/react to use the locally bundled Monaco instead of
+// the CDN.  The Tauri production CSP blocks external scripts (script-src 'self')
+// so the default CDN fetch would fail and leave the editor blank.
+import { loader } from "@monaco-editor/react";
+import * as monaco from "monaco-editor";
+loader.config({ monaco });
 
 import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { primeDesktopWorkspaceFromLaunch } from "./library/desktopWorkspace";
+import { applyInitialZoomCssVariables } from "./library/appZoom";
 import App from "./routes/App";
 import Landing from "./routes/Landing";
 
@@ -189,7 +197,17 @@ if (!rootElement) {
 
 primeDesktopWorkspaceFromLaunch();
 
-ReactDOM.render(
+// Apply app zoom CSS variables before mounting React to prevent layout shift
+// This must happen synchronously before React renders to avoid flickering
+try {
+  applyInitialZoomCssVariables(window.localStorage, document.documentElement.style);
+} catch (error) {
+  console.warn("Failed to apply initial zoom:", error);
+}
+
+const root = createRoot(rootElement);
+
+root.render(
   <ErrorBoundary>
     <React.StrictMode>
       <ThemeProvider>
@@ -206,5 +224,4 @@ ReactDOM.render(
       </ThemeProvider>
     </React.StrictMode>
   </ErrorBoundary>,
-  rootElement
 );

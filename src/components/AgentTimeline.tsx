@@ -1,0 +1,355 @@
+import React, { memo, useState, useRef, useEffect } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Virtuoso } from "react-virtuoso";
+import { CheckMark, Warning } from "./icons";
+import "../styles/AgentTimeline.css";
+
+// ─── Types ────────────────────────────────────────────────────────────────────
+
+export type TimelineEventKind =
+  | "thinking"
+  | "read"
+  | "edit"
+  | "create"
+  | "delete"
+  | "search"
+  | "command"
+  | "diff"
+  | "tool";
+
+export type TimelineEventStatus = "pending" | "running" | "done" | "failed";
+
+export interface TimelineEvent {
+  id: string;
+  kind: TimelineEventKind;
+  label: string;
+  detail?: string;
+  badge?: string;
+  status: TimelineEventStatus;
+}
+
+interface AgentTimelineProps {
+  events: TimelineEvent[];
+  isStreaming?: boolean;
+  /** Agent reasoning steps shown as a collapsible "Thinking" row first */
+  thinking?: string[];
+  /** Use virtual list once this many events are present (0 = never) */
+  virtualizeAfter?: number;
+}
+
+// ─── Icon / label maps ────────────────────────────────────────────────────────
+
+const KIND_ICON: Record<TimelineEventKind, string> = {
+  thinking: "◌",
+  read:     "□",
+  edit:     "✎",
+  create:   "✚",
+  delete:   "✕",
+  search:   "⌕",
+  command:  "❯",
+  diff:     "⊕",
+  tool:     "⚙",
+};
+
+// ─── Animation variants ───────────────────────────────────────────────────────
+
+const rowVariants = {
+  hidden:  { opacity: 0, x: -6 },
+  visible: { opacity: 1, x: 0,  transition: { duration: 0.18, ease: "easeOut" } },
+  exit:    { opacity: 0, x:  6, transition: { duration: 0.12 } },
+};
+
+// When a node transitions from running → done, give it a quick pop.
+const nodeVariants = {
+  running: { scale: 1,    opacity: 0.65 },
+  done:    { scale: [1, 1.35, 1], opacity: 1,   transition: { duration: 0.28 } },
+  failed:  { scale: 1,    opacity: 1 },
+  pending: { scale: 1,    opacity: 0.45 },
+};
+
+// ─── Spinner for running nodes ────────────────────────────────────────────────
+
+const Spinner = () => (
+  <motion.span
+    className="atl-spinner"
+    animate={{ rotate: 360 }}
+    transition={{ repeat: Infinity, duration: 1.1, ease: "linear" }}
+  />
+);
+
+// ─── Single animated row ──────────────────────────────────────────────────────
+
+const TimelineRow = memo(({
+  event,
+  isLast,
+}: {
+  event: TimelineEvent;
+  isLast: boolean;
+}) => {
+  const { kind, label, detail, badge, status } = event;
+  const isRunning = status === "running" || status === "pending";
+  const isFailed  = status === "failed";
+  const isDone    = status === "done";
+
+  return (
+    <motion.div
+      className={[
+        "atl-row",
+        isRunning ? "atl-row--running" : "",
+        isFailed  ? "atl-row--failed"  : "",
+        isDone    ? "atl-row--done"    : "",
+      ].filter(Boolean).join(" ")}
+      variants={rowVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      layout
+    >
+      {/* ── rail ── */}
+      <div className="atl-rail">
+        <motion.div
+          className={`atl-node atl-node--${status}`}
+          variants={nodeVariants}
+          animate={status}
+        >
+          {isFailed  ? <Warning  width={9}  height={9} /> :
+           isDone    ? <CheckMark width={9} height={9} /> :
+           isRunning ? <Spinner /> :
+           <span className="atl-node-icon">{KIND_ICON[kind]}</span>}
+        </motion.div>
+
+        {!isLast && (
+          <motion.div
+            className="atl-connector"
+            initial={{ scaleY: 0, originY: 0 }}
+            animate={{ scaleY: 1 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+          />
+        )}
+      </div>
+
+      {/* ── content ── */}
+      <div className="atl-content">
+        <span className="atl-verb">{label}</span>
+        {detail && <span className="atl-detail">{detail}</span>}
+        {badge && (
+          <motion.span
+            className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}
+            initial={{ opacity: 0, scale: 0.8 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.18 }}
+          >
+            {badge}
+          </motion.span>
+        )}
+      </div>
+    </motion.div>
+  );
+});
+
+// ─── Streaming tail ───────────────────────────────────────────────────────────
+
+const StreamingTail = () => (
+  <motion.div
+    className="atl-row atl-row--running"
+    variants={rowVariants}
+    initial="hidden"
+    animate="visible"
+    exit="exit"
+  >
+    <div className="atl-rail">
+      <div className="atl-node atl-node--running">
+        <Spinner />
+      </div>
+    </div>
+    <div className="atl-content">
+      <span className="atl-verb">Processing</span>
+      <span className="atl-dots" aria-hidden>
+        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
+        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
+        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
+      </span>
+    </div>
+  </motion.div>
+);
+
+// ─── Thinking row (collapsible reasoning, shown first) ────────────────────────
+
+const ThinkingRow = memo(({
+  steps,
+  active,
+  hasFollowing,
+}: {
+  steps: string[];
+  active: boolean;
+  hasFollowing: boolean;
+}) => {
+  const [open, setOpen] = useState(false);
+  const status: TimelineEventStatus = active ? "running" : "done";
+  const summary =
+    steps.length === 1
+      ? "Thought for a moment"
+      : `Thought through ${steps.length} steps`;
+
+  return (
+    <motion.div
+      className={`atl-row atl-row--thinking ${active ? "atl-row--running" : "atl-row--done"}`}
+      variants={rowVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      layout
+    >
+      <div className="atl-rail">
+        <motion.div
+          className={`atl-node atl-node--${status}`}
+          variants={nodeVariants}
+          animate={status}
+        >
+          {active ? <Spinner /> : <span className="atl-node-icon">✦</span>}
+        </motion.div>
+        {hasFollowing && (
+          <motion.div
+            className="atl-connector"
+            initial={{ scaleY: 0, originY: 0 }}
+            animate={{ scaleY: 1 }}
+            transition={{ duration: 0.22, ease: "easeOut" }}
+          />
+        )}
+      </div>
+
+      <div className="atl-content atl-content--thinking">
+        <button
+          type="button"
+          className="atl-think-toggle"
+          onClick={() => setOpen((p) => !p)}
+          aria-expanded={open}
+        >
+          <span className="atl-verb">{active ? "Thinking" : summary}</span>
+          {active && (
+            <span className="atl-dots" aria-hidden>
+              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
+              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
+              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
+            </span>
+          )}
+          {steps.length > 0 && (
+            <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
+          )}
+        </button>
+
+        <AnimatePresence initial={false}>
+          {open && steps.length > 0 && (
+            <motion.ol
+              className="atl-think-list"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+            >
+              {steps.map((s, i) => (
+                <li key={`think-${i}`} className="atl-think-item">{s}</li>
+              ))}
+            </motion.ol>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
+  );
+});
+
+// ─── Main component ───────────────────────────────────────────────────────────
+
+export const AgentTimeline = memo(({
+  events,
+  isStreaming = false,
+  thinking = [],
+  virtualizeAfter = 30,
+}: AgentTimelineProps) => {
+  const virtuosoRef = useRef<any>(null);
+  const prevLen = useRef(events.length);
+
+  // Auto-scroll to bottom whenever a new event appears.
+  useEffect(() => {
+    if (events.length > prevLen.current && virtuosoRef.current) {
+      virtuosoRef.current.scrollToIndex({
+        index: events.length - 1,
+        behavior: "smooth",
+      });
+    }
+    prevLen.current = events.length;
+  }, [events.length]);
+
+  const cleanThinking = thinking
+    .map((t) => (typeof t === "string" ? t.trim() : ""))
+    .filter((t) => t.length > 0);
+  // Keep thought steps expanded by default for readability.
+  const showThinkingDetail = true;
+  const thinkingEvents: TimelineEvent[] = cleanThinking.map((step, index) => ({
+    // Keep IDs stable while text streams; changing IDs causes remount jitter.
+    id: `thinking-${index}`,
+    kind: "thinking",
+    label:
+      isStreaming && index === cleanThinking.length - 1
+        ? "Thinking"
+        : `Thought ${index + 1}`,
+    detail: showThinkingDetail ? step : undefined,
+    status:
+      isStreaming && index === cleanThinking.length - 1 ? "running" : "done",
+  }));
+
+  const mergedEvents: TimelineEvent[] = [...thinkingEvents, ...events];
+
+  if (mergedEvents.length === 0) {
+    if (!isStreaming) return null;
+    return (
+      <div className="atl-root">
+        <AnimatePresence>
+          <StreamingTail key="tail" />
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  // Items include events + optional streaming tail
+  const allItems: Array<TimelineEvent | "tail"> = [
+    ...mergedEvents,
+    ...(isStreaming ? (["tail"] as const) : []),
+  ];
+  // Only virtualize large, settled feeds. While streaming we always use the
+  // animated path so the connector "rail" links rows and Framer Motion layout
+  // animations run smoothly in real time (Virtuoso absolutely-positions each
+  // row, which breaks the connecting line and entrance animations).
+  const useVirtual =
+    !isStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
+
+  const renderItem = (index: number, item: TimelineEvent | "tail") => {
+    if (item === "tail") return <StreamingTail key="tail" />;
+    return (
+      <TimelineRow
+        key={item.id}
+        event={item}
+        isLast={index === allItems.length - 1}
+      />
+    );
+  };
+
+  return (
+    <div className="atl-root">
+      {useVirtual ? (
+        <Virtuoso
+          ref={virtuosoRef}
+          style={{ height: Math.min(mergedEvents.length * 32 + 8, 320) }}
+          totalCount={allItems.length}
+          itemContent={(index) => renderItem(index, allItems[index])}
+          followOutput="smooth"
+        />
+      ) : (
+        <AnimatePresence initial={false}>
+          {allItems.map((item, i) => renderItem(i, item))}
+        </AnimatePresence>
+      )}
+    </div>
+  );
+});
+
