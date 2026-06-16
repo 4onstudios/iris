@@ -109,6 +109,26 @@
 .atl-row--running .atl-content  { color: var(--color-text-primary); }
 .atl-row--failed  .atl-content  { color: var(--color-danger, #E05A5A); }
 
+/* Allow completed timeline details to wrap when text is long. */
+.atl-row--done .atl-detail {
+  max-width: 100%;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Allow in-progress timeline details to wrap when text is long. */
+.atl-row--running .atl-detail {
+  max-width: 100%;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
 /* Text parts */
 .atl-verb {
   font-size: 11px;
