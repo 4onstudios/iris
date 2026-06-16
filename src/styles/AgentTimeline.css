@@ -147,6 +147,33 @@
 .atl-row--running .atl-content  { color: var(--color-text-primary); }
 .atl-row--failed  .atl-content  { color: var(--color-danger, #E05A5A); }
 
+/* Subtle VS Code-like live glow while a step is actively running. */
+@keyframes atl-running-text-glow {
+  0%,
+  100% {
+    text-shadow:
+      0 0 0 rgba(0, 120, 212, 0),
+      0 0 0 rgba(0, 120, 212, 0);
+  }
+  50% {
+    text-shadow:
+      0 0 6px rgba(0, 120, 212, 0.35),
+      0 0 12px rgba(0, 120, 212, 0.18);
+  }
+}
+
+.atl-row--running .atl-verb,
+.atl-row--running .atl-detail {
+  animation: atl-running-text-glow 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atl-row--running .atl-verb,
+  .atl-row--running .atl-detail {
+    animation: none;
+  }
+}
+
 /* Allow completed timeline details to wrap when text is long. */
 .atl-row--done .atl-detail {
   max-width: 100%;
