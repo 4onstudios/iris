@@ -802,8 +802,8 @@ const buildSyntheticDiff = (
   ].join("\n");
 };
 
-const TERMINAL_REF_TIMEOUT = 2000;
-const TERMINAL_READY_TIMEOUT = 5000;
+const TERMINAL_REF_TIMEOUT = 6000;
+const TERMINAL_READY_TIMEOUT = 15000;
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -823,17 +823,20 @@ const executeCommandConfirmation = async ({
   const isTauriMode = isTauri();
 
   if (isTauriMode) {
-    if (!terminalRef?.current && onOpenTerminal) {
+    // TerminalPanel stays mounted even when hidden, so ref can exist while
+    // the terminal is actually closed/not ready. Ensure we request opening
+    // whenever the terminal isn't ready yet.
+    if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
       onOpenTerminal();
+    }
 
-      const refAvailable = await waitForCondition(
-        () => !!terminalRef?.current,
-        TERMINAL_REF_TIMEOUT,
-      );
+    const refAvailable = await waitForCondition(
+      () => !!terminalRef?.current,
+      TERMINAL_REF_TIMEOUT,
+    );
 
-      if (!refAvailable) {
-        throw new Error("Terminal ref not available after timeout");
-      }
+    if (!refAvailable) {
+      throw new Error("Terminal ref not available after timeout");
     }
 
     if (!terminalRef?.current) {

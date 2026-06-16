@@ -200,7 +200,7 @@ const TerminalPanel = forwardRef(
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
-  const [useRealTerminal, setUseRealTerminal] = useState(true);
+  const [useRealTerminal, setUseRealTerminal] = useState(() => isTauri());
   const [workingDir, setWorkingDir] = useState<string | null>(null);
   const workingDirRef = useRef<string | null>(workingDir);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -535,7 +535,6 @@ const TerminalPanel = forwardRef(
             workingDir: currentWorkingDir,
           });
           term.writeln("✓ Terminal ready");
-          term.writeln("⚠️  Warning: Full shell access enabled");
         }
 
         setConnected(true);
@@ -1281,7 +1280,14 @@ const TerminalPanel = forwardRef(
         break;
 
       case "real":
-        setUseRealTerminal(true);
+        if (isTauri()) {
+          setUseRealTerminal(true);
+        } else {
+          addOutput(
+            "Real terminal is only available in the desktop app. Staying in simulated mode.",
+            "system",
+          );
+        }
         break;
 
       case "clear":
@@ -1443,7 +1449,7 @@ const TerminalPanel = forwardRef(
           </div>
         </div>
         <div className="terminal-controls">
-          {!useRealTerminal && (
+          {!useRealTerminal && isTauri() && (
             <button
               className="terminal-control-btn"
               title="Switch to Real Terminal"
