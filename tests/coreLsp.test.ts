@@ -6,19 +6,25 @@ describe("CoreLsp declaration fallback", () => {
   it("falls back to definition when declaration is unsupported", async () => {
     const coreLsp = new CoreLsp() as any;
 
-    coreLsp.ensureDocumentSynced = jest.fn().mockResolvedValue({
+    const getDeclaration = jest.fn(async () => {
+      throw new Error("Unhandled method textDocument/declaration");
+    });
+    const getDefinition = jest.fn(async () => [
+      {
+        uri: "file:///tmp/project/src/example.ts",
+        range: { start: { line: 4, character: 2 } },
+      },
+    ]);
+    const getTypeDefinition = jest.fn(async () => []);
+
+    coreLsp.ensureDocumentSynced = jest.fn(async () => ({
       uri: "file:///tmp/project/src/example.ts",
       client: {
-        getDeclaration: jest.fn().mockRejectedValue(new Error("Unhandled method textDocument/declaration")),
-        getDefinition: jest.fn().mockResolvedValue([
-          {
-            uri: "file:///tmp/project/src/example.ts",
-            range: { start: { line: 4, character: 2 } },
-          },
-        ]),
-        getTypeDefinition: jest.fn().mockResolvedValue([]),
+        getDeclaration,
+        getDefinition,
+        getTypeDefinition,
       },
-    });
+    }));
 
     const result = await coreLsp.getDeclaration("src/example.ts", 10, 3);
 
@@ -36,12 +42,12 @@ describe("CoreLsp definition sync", () => {
   it("uses live text when syncing a definition request", async () => {
     const coreLsp = new CoreLsp() as any;
 
-    const sync = jest.fn().mockResolvedValue({
+    const sync = jest.fn(async (..._args: any[]) => ({
       uri: "file:///tmp/project/src/example.ts",
       client: {
-        getDefinition: jest.fn().mockResolvedValue([]),
+        getDefinition: jest.fn(async () => []),
       },
-    });
+    }));
     coreLsp.ensureDocumentSynced = sync;
 
     await coreLsp.getDefinition("src/example.ts", 10, 3, "const value = 1;");
@@ -52,12 +58,12 @@ describe("CoreLsp definition sync", () => {
   it("uses live text when syncing a declaration request", async () => {
     const coreLsp = new CoreLsp() as any;
 
-    const sync = jest.fn().mockResolvedValue({
+    const sync = jest.fn(async (..._args: any[]) => ({
       uri: "file:///tmp/project/src/example.ts",
       client: {
-        getDeclaration: jest.fn().mockResolvedValue([]),
+        getDeclaration: jest.fn(async () => []),
       },
-    });
+    }));
     coreLsp.ensureDocumentSynced = sync;
 
     await coreLsp.getDeclaration("src/example.ts", 10, 3, "const value = 1;");

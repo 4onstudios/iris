@@ -40,15 +40,27 @@ interface AgentTimelineProps {
 // ─── Icon / label maps ────────────────────────────────────────────────────────
 
 const KIND_ICON: Record<TimelineEventKind, string> = {
-  thinking: "◌",
-  read:     "□",
+  thinking: "⋯",
+  read:     "◫",
   edit:     "✎",
-  create:   "✚",
-  delete:   "✕",
+  create:   "+",
+  delete:   "−",
   search:   "⌕",
-  command:  "❯",
-  diff:     "⊕",
+  command:  "⌘",
+  diff:     "⇄",
   tool:     "⚙",
+};
+
+const KIND_TITLE: Record<TimelineEventKind, string> = {
+  thinking: "Thinking step",
+  read: "Read operation",
+  edit: "Edit operation",
+  create: "Create operation",
+  delete: "Delete operation",
+  search: "Search operation",
+  command: "Command execution",
+  diff: "Diff operation",
+  tool: "Tool operation",
 };
 
 // ─── Animation variants ───────────────────────────────────────────────────────
@@ -108,14 +120,16 @@ const TimelineRow = memo(({
       {/* ── rail ── */}
       <div className="atl-rail">
         <motion.div
-          className={`atl-node atl-node--${status}`}
+          className={`atl-node atl-node--${status} atl-node--kind-${kind}`}
           variants={nodeVariants}
           animate={status}
+          title={KIND_TITLE[kind]}
+          aria-label={`${KIND_TITLE[kind]} (${status})`}
         >
           {isFailed  ? <Warning  width={9}  height={9} /> :
            isDone    ? <CheckMark width={9} height={9} /> :
            isRunning ? <Spinner /> :
-           <span className="atl-node-icon">{KIND_ICON[kind]}</span>}
+           <span className="atl-node-icon" aria-hidden="true">{KIND_ICON[kind]}</span>}
         </motion.div>
 
         {!isLast && (

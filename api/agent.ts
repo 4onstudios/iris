@@ -66,6 +66,7 @@ type AgentChatRequestBody = {
   isTauri?: boolean;
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
+  maxOutputTokens?: number;
   enabledSkills?: string[];
   enableSlashCommands?: boolean;
   mcpServers?: unknown;

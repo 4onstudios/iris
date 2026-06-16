@@ -42,6 +42,8 @@ import {
 import { withRouter, updateDirtyByPathForContent } from "../library/utilities";
 import {
   createDiffSession,
+  getNextActiveDiffHunkId,
+  resolveDiffHunk,
 } from "../library/diffSession";
 
 import { codeEditOpenAI } from "../api/chatgpt";
@@ -4715,6 +4717,63 @@ const App = (props: any) => {
     testDiffViewer();
   };
 
+  const resolveDiffViewerHunk = useCallback(
+    (
+      diffPath: string,
+      hunkId: string,
+      sessionVersion: number,
+      action: "accept" | "reject",
+    ) => {
+      if (!diffPath || !hunkId) {
+        return;
+      }
+
+      setDiffTabs((prev) => {
+        const existing = prev[diffPath];
+        if (!existing?.session) {
+          return prev;
+        }
+
+        const currentSession = existing.session;
+        if (currentSession.sessionVersion !== sessionVersion) {
+          return prev;
+        }
+
+        const nextSessionVersion =
+          (diffSessionVersionRef.current[existing.filePath] || currentSession.sessionVersion) + 1;
+        diffSessionVersionRef.current = {
+          ...diffSessionVersionRef.current,
+          [existing.filePath]: nextSessionVersion,
+        };
+
+        const nextSession = resolveDiffHunk(currentSession, hunkId, action, {
+          version: nextSessionVersion,
+        });
+        const nextActiveHunkId = getNextActiveDiffHunkId(
+          currentSession,
+          hunkId,
+          nextSession,
+        );
+
+        return {
+          ...prev,
+          [diffPath]: {
+            ...existing,
+            originalContent: nextSession.originalContent,
+            modifiedContent: nextSession.modifiedContent,
+            diffContent: nextSession.diffContent,
+            linesAdded: nextSession.linesAdded,
+            linesRemoved: nextSession.linesRemoved,
+            session: nextSession,
+            activeHunkId: nextActiveHunkId,
+            resolved: nextSession.hunks.length === 0,
+          },
+        };
+      });
+    },
+    [],
+  );
+
   const {
     language,
     code,
@@ -5392,6 +5451,54 @@ const App = (props: any) => {
                               ""
                             }
                             hunks={diffTabs[activeTab].session?.hunks || []}
+                            activeHunkId={diffTabs[activeTab].activeHunkId}
+                            onSelectHunk={(hunkId) => {
+                              setDiffTabs((prev) => {
+                                const existing = prev[activeTab];
+                                if (!existing) {
+                                  return prev;
+                                }
+
+                                return {
+                                  ...prev,
+                                  [activeTab]: {
+                                    ...existing,
+                                    activeHunkId: hunkId,
+                                  },
+                                };
+                              });
+                            }}
+                            onAcceptHunk={(hunkId, sessionVersion) =>
+                              resolveDiffViewerHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "accept",
+                              )
+                            }
+                            onRejectHunk={(hunkId, sessionVersion) =>
+                              resolveDiffViewerHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "reject",
+                              )
+                            }
+                            onAcceptAll={() => {
+                              const diffEntry = diffTabs[activeTab];
+                              if (!diffEntry?.filePath) {
+                                return;
+                              }
+
+                              eventBus.emit(Events.CLOSE_DIFF_TAB, {
+                                filePath: diffEntry.filePath,
+                                accept: true,
+                                newContent:
+                                  diffEntry.modifiedContent ??
+                                  diffEntry.session?.modifiedContent ??
+                                  "",
+                              });
+                            }}
                             readOnly={true}
                           />
                         ) : (

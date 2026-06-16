@@ -42,12 +42,11 @@ type DiffViewerProps = {
   activeHunkId?: string;
   // eslint-disable-next-line no-unused-vars
   onSelectHunk?: (...args: [string]) => void;
-  onAccept?: () => void;
-  onReject?: () => void;
   // eslint-disable-next-line no-unused-vars
   onAcceptHunk?: (...args: [string, number]) => void;
   // eslint-disable-next-line no-unused-vars
   onRejectHunk?: (...args: [string, number]) => void;
+  onAcceptAll?: () => void;
   readOnly?: boolean;
   isAccepted?: boolean;
 };
@@ -187,10 +186,9 @@ const DiffViewer = ({
   hunks = [],
   activeHunkId,
   onSelectHunk,
-  onAccept,
-  onReject,
   onAcceptHunk,
   onRejectHunk,
+  onAcceptAll,
   readOnly = true,
   isAccepted = false,
 }: DiffViewerProps) => {
@@ -714,6 +712,18 @@ const DiffViewer = ({
                     >
                       <span className="diff-float-btn-icon" aria-hidden="true">↺</span>
                       <span className="diff-float-btn-label">Undo</span>
+                    </button>
+                    <button
+                      className="diff-float-btn accept"
+                      onClick={onAcceptAll}
+                      title="Accept All Changes"
+                    >
+                      <CheckMark
+                        width={11}
+                        height={11}
+                        className="diff-float-btn-icon"
+                      />
+                      <span className="diff-float-btn-label">Accept All</span>
                     </button>
                   </>
                 )}

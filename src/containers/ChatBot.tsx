@@ -4310,7 +4310,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [revokeTrackedBlobUrl]);
 
-  const handleAddFile = useCallback((file) => {
+  const handleAddFile = useCallback((file: AnyRecord | null | undefined) => {
     if (!file?.path || !file?.name) {
       return;
     }

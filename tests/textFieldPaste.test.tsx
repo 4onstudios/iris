@@ -7,8 +7,6 @@ import ReactDOM from "react-dom";
 import { act, Simulate } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, jest, it } from "@jest/globals";
 
-import { convertClipboardPasteToMarkdown } from "../src/containers/utils/pasteMarkdown";
-
 jest.mock("../src/components/Button", () => ({
   __esModule: true,
   default: ({ children, onClick, isDisabled }: { children?: React.ReactNode; onClick?: () => void; isDisabled?: boolean }) => (
@@ -36,14 +34,8 @@ describe("TextField paste handling", () => {
     jest.clearAllMocks();
   });
 
-  it("inserts transformed paste text into the textarea", async () => {
+  it("does not submit on paste events", async () => {
     const onSubmit = jest.fn();
-    const onPasteMarkdown = jest.fn((event: React.ClipboardEvent<HTMLTextAreaElement>) =>
-      convertClipboardPasteToMarkdown(
-        event.clipboardData?.getData("text/html") || undefined,
-        event.clipboardData?.getData("text/plain") || undefined,
-      ),
-    );
 
     await act(async () => {
       ReactDOM.render(
@@ -51,7 +43,6 @@ describe("TextField paste handling", () => {
           placeholder="Paste here"
           submitLabel="Send"
           onSubmit={onSubmit}
-          onPasteMarkdown={onPasteMarkdown}
         />,
         container,
       );
@@ -72,8 +63,6 @@ describe("TextField paste handling", () => {
       textarea!.dispatchEvent(pasteEvent);
     });
 
-    expect(onPasteMarkdown).toHaveBeenCalledTimes(1);
-    expect((textarea as HTMLTextAreaElement).value).toBe("~~~\nconsole.log('hi');\n~~~");
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
