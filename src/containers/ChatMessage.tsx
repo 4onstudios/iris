@@ -35,6 +35,7 @@ type CommandConfirmationPayload = {
   command: string;
   onApprove: () => void;
   onSkip: () => void;
+  mode?: "command" | "question";
 };
 
 type ToolArgs = {
@@ -820,13 +821,14 @@ const ChatMessage = ({
   const renderMessage = () => {
     // Handle command confirmation messages
     if (isCommandConfirmationPayload(children)) {
-      const { command, onApprove, onSkip } = children;
+      const { command, onApprove, onSkip, mode } = children;
       return (
         <div className="messageContent">
           <CommandConfirmationMessage
             command={command}
             onApprove={onApprove}
             onSkip={onSkip}
+            mode={mode}
           />
         </div>
       );

@@ -87,6 +87,15 @@
   --color-button-primary-hover: #08C2E8;
   --color-button-secondary: #1E293B;
   --color-button-secondary-hover: #2A3A52;
+
+  /* Command confirmation surfaces */
+  --color-confirmation-bg-start: #0f1622;
+  --color-confirmation-bg-end: #111824;
+  --color-confirmation-border: #2b3a4f;
+  --color-confirmation-border-emphasis: #2f5876;
+  --color-confirmation-code-bg: #0f1825;
+  --color-confirmation-code-text: #d2dcea;
+  --color-confirmation-divider: #2a384c;
 }
 
 /* Light mode variables */
@@ -172,6 +181,15 @@
   --color-button-primary-hover: #006B89;
   --color-button-secondary: #F3F3F3;
   --color-button-secondary-hover: #EBEBEB;
+
+  /* Command confirmation surfaces */
+  --color-confirmation-bg-start: #ffffff;
+  --color-confirmation-bg-end: #f7f9fc;
+  --color-confirmation-border: #d7e0eb;
+  --color-confirmation-border-emphasis: #93bada;
+  --color-confirmation-code-bg: #ffffff;
+  --color-confirmation-code-text: #2b3e53;
+  --color-confirmation-divider: #dde5ef;
 }
 
 /* Apply theme colors to all elements */

@@ -166,6 +166,7 @@ type ChatMessagePayload = {
   command?: string;
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
+  confirmationMode?: "command" | "question";
   [key: string]: any;
 };
 
@@ -2496,9 +2497,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           };
         }
 
-        // Check if response requires user confirmation for commands
-        if (response.data.requiresConfirmation) {
-          const confirmations = response.data.pendingConfirmations || [];
+        const handlePendingConfirmations = async (confirmations: AnyRecord[]) => {
+          if (!Array.isArray(confirmations) || confirmations.length === 0) {
+            return null;
+          }
 
           // In non-default modes, automatically approve and execute pending commands.
           if (approvalMode !== "Default Approvals") {
@@ -2673,20 +2675,109 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Add all confirmation messages at once, removing the loading placeholder
           setMessages((prev: ChatMessagePayload[]) => {
-            // Remove the last loading message (empty message with isLoading: true)
+            // Remove any assistant loading placeholders before showing approval cards.
+            // This avoids leaving stale "Processing..." rows when a request
+            // transitions into confirmation mode.
             const withoutLoading = prev.filter(
-              (msg: ChatMessagePayload, index: number) =>
-                !(
-                  index === prev.length - 1 &&
-                  msg.isLoading &&
-                  msg.message === ""
-                ),
+              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
             );
             return [...withoutLoading, ...confirmationMessages];
           });
 
           // Stop here - don't continue processing
           return { success: true, requiresConfirmation: true };
+        };
+
+        const extractPendingConfirmationsFromExecutedTools = (
+          executed: AnyRecord[],
+        ): AnyRecord[] => {
+          if (!Array.isArray(executed) || executed.length === 0) {
+            return [];
+          }
+
+          return executed
+            .filter((toolResult: AnyRecord) => {
+              const directStatus =
+                typeof toolResult?.status === "string"
+                  ? toolResult.status.toLowerCase()
+                  : "";
+
+              const resultPayload =
+                toolResult?.result && typeof toolResult.result === "object"
+                  ? toolResult.result.value && typeof toolResult.result.value === "object"
+                    ? toolResult.result.value
+                    : toolResult.result
+                  : null;
+
+              const nestedStatus =
+                typeof resultPayload?.status === "string"
+                  ? resultPayload.status.toLowerCase()
+                  : "";
+
+              return (
+                directStatus === "pending_confirmation" ||
+                nestedStatus === "pending_confirmation"
+              );
+            })
+            .map((toolResult: AnyRecord) => {
+              const resultPayload =
+                toolResult?.result && typeof toolResult.result === "object"
+                  ? toolResult.result.value && typeof toolResult.result.value === "object"
+                    ? toolResult.result.value
+                    : toolResult.result
+                  : {};
+
+              return {
+                confirmationId:
+                  typeof resultPayload.confirmationId === "string"
+                    ? resultPayload.confirmationId
+                    : undefined,
+                command:
+                  typeof resultPayload.command === "string"
+                    ? resultPayload.command
+                    : undefined,
+                action:
+                  typeof resultPayload.action === "string"
+                    ? resultPayload.action
+                    : undefined,
+                target:
+                  typeof resultPayload.target === "string"
+                    ? resultPayload.target
+                    : undefined,
+                toolName:
+                  typeof toolResult?.name === "string" && toolResult.name.length > 0
+                    ? toolResult.name
+                    : "executeCommand",
+                toolArgs:
+                  toolResult?.args && typeof toolResult.args === "object"
+                    ? toolResult.args
+                    : {},
+              };
+            })
+            .filter((confirmation: AnyRecord) =>
+              typeof confirmation.command === "string" && confirmation.command.trim().length > 0,
+            );
+        };
+
+        // Check if response requires user confirmation for commands
+        if (response.data.requiresConfirmation) {
+          const confirmations = response.data.pendingConfirmations || [];
+          const handled = await handlePendingConfirmations(confirmations);
+          if (handled) {
+            return handled;
+          }
+        }
+
+        // Streaming fallback: command tools may arrive as executedToolResults with
+        // pending_confirmation status without top-level requiresConfirmation.
+        const pendingFromExecutedTools = extractPendingConfirmationsFromExecutedTools(
+          response.data.executedToolResults || [],
+        );
+        if (pendingFromExecutedTools.length > 0) {
+          const handled = await handlePendingConfirmations(pendingFromExecutedTools);
+          if (handled) {
+            return handled;
+          }
         }
 
         let aiResponse: string = response.data.response;
@@ -2811,6 +2902,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ? aiResponse
               : suspensionPrompt;
 
+          const selectableRunValue =
+            typeof suspendPayload.runValue === "string" &&
+            suspendPayload.runValue.trim().length > 0
+              ? suspendPayload.runValue.trim()
+              : typeof suspendPayload.defaultValue === "string" &&
+                  suspendPayload.defaultValue.trim().length > 0
+                ? suspendPayload.defaultValue.trim()
+                : "run";
+
+          const selectableSkipValue =
+            typeof suspendPayload.skipValue === "string" &&
+            suspendPayload.skipValue.trim().length > 0
+              ? suspendPayload.skipValue.trim()
+              : "skip";
+
           conversationMessages.push({
             role: "assistant",
             content: finalSuspensionResponse,
@@ -2825,6 +2931,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             response: finalSuspensionResponse,
             conversationHistory: conversationMessages,
             waitingForUserInput: true,
+            requiresQuestionConfirmation: true,
+            questionRunValue: selectableRunValue,
+            questionSkipValue: selectableSkipValue,
+            suspendedTools,
             toolResults: allExecutedToolResults,
           };
         }
@@ -3461,7 +3571,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   };
 
   const onSendMessage = useCallback(
-    async (message, isRegeneration = false) => {
+    async (
+      message: string,
+      isRegeneration = false,
+      options?: { preserveLastMessage?: boolean; continuationMessageId?: string },
+    ) => {
       console.group("🚀 onSendMessage Called");
       console.log("📝 Message:", message);
       console.log("🔄 Is Regeneration:", isRegeneration);
@@ -3509,17 +3623,46 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       console.log("✅ User authenticated - proceeding...");
 
+      const preserveLastMessage = options?.preserveLastMessage === true;
+      const continuationMessageId =
+        typeof options?.continuationMessageId === "string" &&
+        options.continuationMessageId.length > 0
+          ? options.continuationMessageId
+          : null;
+
       const newMessages = isRegeneration
-        ? [
-            ...messages.slice(0, messages.length - 1),
-            {
-              id: createMessageId("assistant"),
-              message: "",
-              isUserSubmitted: false,
-              isComplete: false,
-              isLoading: true,
-            },
-          ]
+        ? continuationMessageId
+          ? messages.map((msg: ChatMessagePayload) =>
+              msg.id === continuationMessageId
+                ? {
+                    ...msg,
+                    type: undefined,
+                    command: undefined,
+                    confirmationMode: undefined,
+                    onApprove: undefined,
+                    onSkip: undefined,
+                    isUserSubmitted: false,
+                    isComplete: false,
+                    isLoading: true,
+                    isStreaming: true,
+                    thoughtSteps: [],
+                    toolResults: [],
+                    timestamp: new Date().toISOString(),
+                  }
+                : msg,
+            )
+          : [
+              ...(preserveLastMessage
+                ? messages
+                : messages.slice(0, messages.length - 1)),
+              {
+                id: createMessageId("assistant"),
+                message: "",
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+              },
+            ]
         : [
             ...messages,
             {
@@ -3914,6 +4057,78 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return;
         }
 
+        const hasSuspendedTools =
+          Array.isArray(result.suspendedTools) && result.suspendedTools.length > 0;
+
+        if (
+          result.requiresQuestionConfirmation ||
+          (result.waitingForUserInput === true && hasSuspendedTools)
+        ) {
+          const firstSuspension = hasSuspendedTools ? result.suspendedTools[0] || {} : {};
+          const suspendPayload =
+            firstSuspension.suspendPayload &&
+            typeof firstSuspension.suspendPayload === "object"
+              ? firstSuspension.suspendPayload
+              : {};
+          const questionText =
+            typeof result.response === "string" && result.response.trim().length > 0
+              ? result.response.trim()
+              : "Additional input is required to continue.";
+          const runValue =
+            typeof result.questionRunValue === "string" &&
+            result.questionRunValue.trim().length > 0
+              ? result.questionRunValue.trim()
+              : typeof suspendPayload.runValue === "string" &&
+                  suspendPayload.runValue.trim().length > 0
+                ? suspendPayload.runValue.trim()
+                : typeof suspendPayload.defaultValue === "string" &&
+                    suspendPayload.defaultValue.trim().length > 0
+                  ? suspendPayload.defaultValue.trim()
+              : "run";
+          const skipValue =
+            typeof result.questionSkipValue === "string" &&
+            result.questionSkipValue.trim().length > 0
+              ? result.questionSkipValue.trim()
+              : typeof suspendPayload.skipValue === "string" &&
+                  suspendPayload.skipValue.trim().length > 0
+                ? suspendPayload.skipValue.trim()
+              : "skip";
+
+          const confirmationId = `question-confirm-${Date.now()}`;
+
+          setMessages((prev: ChatMessagePayload[]) => {
+            // Clear stale assistant loading rows before rendering question
+            // confirmation actions so the process tree stays single-threaded.
+            const withoutLoading = prev.filter(
+              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            );
+
+            return [
+              ...withoutLoading,
+              {
+                id: confirmationId,
+                type: "command_confirmation",
+                command: questionText,
+                confirmationMode: "question",
+                onApprove: async () => {
+                  await onSendMessage(runValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                onSkip: () => {
+                  void onSendMessage(skipValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                isUserSubmitted: false,
+                isComplete: true,
+              },
+            ];
+          });
+
+          return;
+        }
+
         if (result.success) {
           let responseText =
             typeof result.response === "string" ? result.response : "";
@@ -3947,14 +4162,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           );
 
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: responseText,
-              isUserSubmitted: false,
-              isComplete: !isWaitingForInput, // Keep interactive if waiting for input
-              isLoading: false,
-              toolResults: existingToolResults, // Preserve tool results from return value
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        message: responseText,
+                        isUserSubmitted: false,
+                        isComplete: !isWaitingForInput,
+                        isLoading: false,
+                        isStreaming: false,
+                        toolResults: existingToolResults,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: responseText,
+                    isUserSubmitted: false,
+                    isComplete: !isWaitingForInput, // Keep interactive if waiting for input
+                    isLoading: false,
+                    toolResults: existingToolResults, // Preserve tool results from return value
+                  },
+                ]),
           ]);
         } else {
           throw new Error(result.error);
@@ -3968,13 +4199,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         if (err.name === "AbortError" || err.name === "CanceledError") {
           console.warn("🛑 Request was cancelled by user");
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: "_Response cancelled by user._",
-              isUserSubmitted: false,
-              isComplete: true,
-              isLoading: false,
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        message: "_Response cancelled by user._",
+                        isUserSubmitted: false,
+                        isComplete: true,
+                        isLoading: false,
+                        isStreaming: false,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: "_Response cancelled by user._",
+                    isUserSubmitted: false,
+                    isComplete: true,
+                    isLoading: false,
+                  },
+                ]),
           ]);
         } else {
           console.error("💥 Unexpected error:", error);
@@ -3990,13 +4236,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             : `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: errorMessage,
-              isUserSubmitted: false,
-              isComplete: true,
-              isLoading: false,
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        message: errorMessage,
+                        isUserSubmitted: false,
+                        isComplete: true,
+                        isLoading: false,
+                        isStreaming: false,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: errorMessage,
+                    isUserSubmitted: false,
+                    isComplete: true,
+                    isLoading: false,
+                  },
+                ]),
           ]);
         }
         console.groupEnd();
@@ -4237,15 +4498,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         command,
         onApprove,
         onSkip,
+        confirmationMode,
       } = messagePayload;
 
       // Handle command confirmation messages
       if (type === "command_confirmation") {
+        const safeCommand = typeof command === "string" ? command : "";
+        const safeOnApprove =
+          typeof onApprove === "function" ? onApprove : async () => undefined;
+        const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
         const confirmationData = {
           type: "command_confirmation",
-          command,
-          onApprove,
-          onSkip,
+          command: safeCommand,
+          onApprove: safeOnApprove,
+          onSkip: safeOnSkip,
+          mode: confirmationMode,
         } as const;
 
         return (
