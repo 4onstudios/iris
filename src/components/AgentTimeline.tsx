@@ -254,17 +254,17 @@ const ThinkingRow = memo(({
 
         <AnimatePresence initial={false}>
           {open && steps.length > 0 && (
-            <motion.ol
-              className="atl-think-list"
+            <motion.div
+              className="atl-think-lines"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
               transition={{ duration: 0.2, ease: "easeOut" }}
             >
               {steps.map((s, i) => (
-                <li key={`think-${i}`} className="atl-think-item">{s}</li>
+                <div key={`think-${i}`} className="atl-think-line">{s}</div>
               ))}
-            </motion.ol>
+            </motion.div>
           )}
         </AnimatePresence>
       </div>

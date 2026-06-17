@@ -258,4 +258,74 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).toContain("ChatBot.tsx, lines 1 to 12");
     expect(text).not.toContain("Processing");
   });
+
+  it("stops thinking/processing indicators once the turn is complete", async () => {
+    const streamingTurn: ChatTurn = {
+      id: "t-loop-guard",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-read-live",
+            kind: "read",
+            label: "Reading",
+            detail: "README.md",
+            status: "running",
+          },
+        ],
+        thinking: ["Inspecting repository files"],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn: streamingTurn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    let text = container.textContent || "";
+    expect(text).toContain("Thinking");
+    expect(text).toContain("Processing");
+
+    const completedTurn: ChatTurn = {
+      ...streamingTurn,
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-read-live",
+            kind: "read",
+            label: "Read",
+            detail: "README.md",
+            status: "done",
+          },
+        ],
+        thinking: ["Inspecting repository files"],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn: completedTurn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    text = container.textContent || "";
+    expect(text).toContain("Thought 1");
+    expect(text).not.toContain("Thinking");
+    expect(text).not.toContain("Processing");
+  });
 });

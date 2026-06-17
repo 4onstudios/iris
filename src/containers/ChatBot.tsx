@@ -384,6 +384,19 @@ type StreamReducerState = {
   streamedToolResults: ChatToolResult[];
 };
 
+const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
+  if (typeof rawThoughtText !== "string" || rawThoughtText.trim().length === 0) {
+    return [];
+  }
+
+  return rawThoughtText
+    .replace(/\r\n/g, "\n")
+    .split(/\n+/)
+    .flatMap((line) => line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line])
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+};
+
 const createInitialStreamReducerState = (): StreamReducerState => ({
   answerText: "",
   thoughtText: "",
@@ -466,8 +479,7 @@ const applyStreamStateToMessageList = (
     return prev;
   }
 
-  const nextThoughtSteps =
-    state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [];
+  const nextThoughtSteps = splitStreamingThoughtText(state.thoughtText);
   const previous = updated[lastIdx];
 
   const thoughtStepsUnchanged =

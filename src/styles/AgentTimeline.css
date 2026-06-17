@@ -42,6 +42,28 @@
   --atl-kind-diff:    var(--color-kind-diff,    var(--atl-success));
   --atl-kind-tool:    var(--color-kind-tool,    #9aa4ff);
 
+  /* Running row treatment should be theme-subtle (not always accent blue). */
+  --atl-running-bg-start: color-mix(
+    in srgb,
+    var(--color-bg-selected, var(--color-bg-hover, var(--atl-accent-soft))) 38%,
+    transparent
+  );
+  --atl-running-bg-mid: color-mix(
+    in srgb,
+    var(--color-bg-hover, var(--atl-accent-softer)) 28%,
+    transparent
+  );
+  --atl-running-edge: color-mix(
+    in srgb,
+    var(--color-border, var(--atl-accent)) 68%,
+    var(--color-text-secondary, #888) 32%
+  );
+  --atl-running-shimmer: color-mix(
+    in srgb,
+    var(--color-bg-hover, var(--atl-accent)) 46%,
+    transparent
+  );
+
   display: flex;
   flex-direction: column;
   margin: 8px 0 4px;
@@ -113,8 +135,8 @@
 .atl-row--running {
   background: linear-gradient(
     90deg,
-    var(--atl-accent-soft) 0%,
-    var(--atl-accent-softer) 40%,
+    var(--atl-running-bg-start) 0%,
+    var(--atl-running-bg-mid) 40%,
     transparent 100%
   );
 }
@@ -130,7 +152,7 @@
   background: linear-gradient(
     180deg,
     transparent 0%,
-    var(--atl-accent) 50%,
+    var(--atl-running-edge) 50%,
     transparent 100%
   );
   opacity: 0.55;
@@ -147,7 +169,7 @@
   background: linear-gradient(
     100deg,
     transparent 30%,
-    color-mix(in srgb, var(--atl-accent) 14%, transparent) 50%,
+    var(--atl-running-shimmer) 50%,
     transparent 70%
   );
   background-size: 220% 100%;
@@ -561,24 +583,31 @@
   transform: rotate(90deg);
 }
 
-.atl-think-list {
-  list-style: none;
+.atl-think-lines {
   margin: 4px 0 0;
   padding: 6px 0 2px 2px;
   border-left: 1.5px solid var(--color-border, #333);
   overflow: hidden;
 }
 
-.atl-think-item {
+.atl-think-line {
   position: relative;
+  display: block;
   padding: 3px 0 3px 12px;
+  margin: 0 0 6px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text-secondary);
   font-family: var(--app-ui-font-family);
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
-.atl-think-item::before {
+.atl-think-line:last-child {
+  margin-bottom: 0;
+}
+
+.atl-think-line::before {
   content: "";
   position: absolute;
   left: -1px;
