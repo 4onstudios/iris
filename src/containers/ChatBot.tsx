@@ -167,7 +167,16 @@ type ChatMessagePayload = {
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
   confirmationMode?: "command" | "question";
+  waitingForUserInput?: boolean;
   [key: string]: any;
+};
+
+const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boolean => {
+  if (!message || message.role !== "user") {
+    return false;
+  }
+
+  return message.continuationType === "tool_results";
 };
 
 const mapStatusToTurnState = (
@@ -943,11 +952,6 @@ const buildQuestionKnowledgeGraphContext = ({
 }): Array<{ id: string; preview: string }> => {
   const normalizedQuestion = (question || "").trim();
   if (!normalizedQuestion || normalizedQuestion.length < 8) {
-    return [];
-  }
-
-  // Skip context injection on internal loop continuation payloads.
-  if (normalizedQuestion.startsWith("Tool execution results:")) {
     return [];
   }
 
@@ -1998,13 +2002,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           toolCalls: msg.toolCalls || [],
         });
 
-        // Check if this message was waiting for user input
-        // If isComplete is false and it's the last assistant message, it was waiting
-        if (
-          msg.isComplete === false &&
-          msg.toolResults &&
-          msg.toolResults.length > 0
-        ) {
+        // Check if this message was waiting for user input.
+        if (msg.waitingForUserInput === true) {
           previousWasWaitingForInput = true;
         }
       }
@@ -2044,6 +2043,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       conversationMessages.push({
         role: "user",
         content: `Tool execution results:\n\n${serializedToolResults}`,
+        continuationType: "tool_results",
       });
     };
 
@@ -2277,6 +2277,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         const currentQuestion =
           conversationMessages[conversationMessages.length - 1]?.content || "";
+        const currentMessageIsToolResultsContinuation =
+          isToolResultsContinuationMessage(
+            conversationMessages[conversationMessages.length - 1],
+          );
         const relatedFilePaths = (filesInContext || [])
           .map((file) => (typeof file?.path === "string" ? file.path : ""))
           .filter((filePath) => filePath.length > 0);
@@ -2286,11 +2290,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         const uniqueRelatedFilePaths = Array.from(new Set(relatedFilePaths));
-        const questionKnowledgeContext = buildQuestionKnowledgeGraphContext({
-          question: currentQuestion,
-          anchorId: currentFile?.path,
-          relatedFiles: uniqueRelatedFilePaths,
-        });
+        const questionKnowledgeContext = currentMessageIsToolResultsContinuation
+          ? []
+          : buildQuestionKnowledgeGraphContext({
+              question: currentQuestion,
+              anchorId: currentFile?.path,
+              relatedFiles: uniqueRelatedFilePaths,
+            });
 
         if (questionKnowledgeContext.length > 0) {
           eventBus.emit(Events.CONTEXT_QUERY, {
@@ -3125,45 +3131,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Add AI response if available
           if (aiResponse && aiResponse.trim().length > 0) {
-            // Update last message with AI response
-            setMessages((prev: ChatMessagePayload[]) => {
-              const updated = [...prev];
-              updated[updated.length - 1] = {
-                message: aiResponse,
-                isUserSubmitted: false,
-                isComplete: false,
-                timestamp: new Date().toISOString(),
-              };
-              return updated;
-            });
+            lastAIResponse = aiResponse;
           }
 
           // Prompt user to start a new turn from the current context.
           const continueMessage =
             "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
-          setMessages((prev: ChatMessagePayload[]) => [
-            ...prev,
-            {
-              message: continueMessage,
-              isUserSubmitted: false,
-              isComplete: false,
-              timestamp: new Date().toISOString(),
-              isMaxStepsPrompt: true, // Mark this as a special prompt
-            },
-          ]);
-
-          setIsGenerating(false);
-          return { success: true };
+          return {
+            success: true,
+            response:
+              lastAIResponse && lastAIResponse.trim().length > 0
+                ? `${lastAIResponse}\n\n${continueMessage}`
+                : continueMessage,
+            waitingForUserInput: true,
+            isMaxStepsPrompt: true,
+            conversationHistory: conversationMessages,
+            toolResults: allExecutedToolResults,
+          };
         }
 
         // Check if previous message contained tool results
         const previousMessage =
           conversationMessages[conversationMessages.length - 1];
-        const previousHadToolResults =
-          previousMessage &&
-          previousMessage.role === "user" &&
-          previousMessage.content.includes("Tool execution results:");
+        const previousHadToolResults = isToolResultsContinuationMessage(previousMessage);
 
         // Track if we're overriding to ask for clarification
         let needsUserClarification = false;
@@ -4302,9 +4293,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         ...msg,
                         message: responseText,
                         isUserSubmitted: false,
-                        isComplete: !isWaitingForInput,
+                        isComplete: true,
                         isLoading: false,
                         isStreaming: false,
+                        waitingForUserInput: isWaitingForInput,
+                        isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
                         toolResults: existingToolResults,
                       }
                     : msg,
@@ -4314,8 +4307,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   {
                     message: responseText,
                     isUserSubmitted: false,
-                    isComplete: !isWaitingForInput, // Keep interactive if waiting for input
+                    isComplete: true,
                     isLoading: false,
+                    waitingForUserInput: isWaitingForInput,
+                    isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
                     toolResults: existingToolResults, // Preserve tool results from return value
                   },
                 ]),
