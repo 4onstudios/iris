@@ -169,6 +169,7 @@ jest.mock("../src/addons/extensions", () => ({
 
 import ChatBot from "../src/containers/ChatBot";
 import { isTauri } from "../src/library/tauri";
+import { consumeAgentChatSse } from "../src/containers/utils/chatSseStream";
 
 type FetchJson = {
   ok: boolean;
@@ -416,5 +417,54 @@ describe("ChatBot approval modes", () => {
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");
     expect(calledUrls).not.toContain("/api/agent/command-confirmation");
+  });
+
+  it("shows confirmation prompt when streamed response returns pending_confirmation in executed tools", async () => {
+    (consumeAgentChatSse as jest.Mock).mockResolvedValueOnce({
+      success: true,
+      response: "Please approve to continue",
+      executedToolResults: [
+        {
+          name: "executeCommand",
+          args: { action: "run", target: "git status" },
+          status: "pending_confirmation",
+          result: {
+            status: "pending_confirmation",
+            confirmationId: "conf-stream-1",
+            command: "git status",
+            action: "run",
+            target: "git status",
+          },
+        },
+      ],
+      toolCalls: [],
+      suspendedTools: [],
+    });
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === "content-type" ? "text/event-stream" : null,
+      },
+      body: {
+        getReader: () => ({
+          read: async () => ({ done: true, value: undefined }),
+        }),
+      },
+      json: async () => ({}),
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "git status",
+    );
   });
 });
