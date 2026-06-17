@@ -168,6 +168,22 @@ impl TerminalManager {
             CommandBuilder::new("bash")
         };
 
+        // Ensure interactive tools (git pager/less/ncurses) get a fully capable terminal.
+        // Without TERM, some commands show: "WARNING: terminal is not fully functional".
+        if !cfg!(target_os = "windows") {
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            cmd.env("TERM_PROGRAM", "iris");
+            // Make pager behavior predictable in embedded terminal.
+            // -F: quit if one screen, -R: keep ANSI colors, -X: don't clear on exit
+            // This reduces confusing pager states where space no longer inserts.
+            cmd.env("PAGER", "less");
+            cmd.env("LESS", "-FRX");
+            // Disable git's pager in the embedded terminal to avoid mode switches
+            // where Space scrolls pages instead of inserting a literal space.
+            cmd.env("GIT_PAGER", "cat");
+        }
+
         // Set working directory with validation
         if let Some(dir) = working_dir {
             // Check for null bytes which could truncate the path
