@@ -191,11 +191,11 @@ const mapStatusToTurnState = (
   if (normalized === "aborted" || normalized === "cancelled") {
     return "aborted";
   }
-  if (isLoading) {
-    return "streaming";
-  }
   if (isComplete) {
     return "complete";
+  }
+  if (isLoading) {
+    return "streaming";
   }
   return "pending";
 };
