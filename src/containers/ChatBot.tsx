@@ -1912,6 +1912,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     abortSignal: AbortSignal,
     setMessages: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     newMessages: ChatMessagePayload[],
+    incomingToolResults?: ChatToolResult[],
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
@@ -2028,11 +2029,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       );
     }
 
-    // Add the current user message
-    conversationMessages.push({
-      role: "user",
-      content: initialMessage,
-    });
+    const appendToolResultsToConversation = (toolResults: ChatToolResult[]) => {
+      if (!Array.isArray(toolResults) || toolResults.length === 0) {
+        return;
+      }
+
+      const serializedToolResults = toolResults
+        .map((tr) => {
+          const toolName = tr.tool || tr.name || "unknown_tool";
+          return `Tool: ${toolName}\nResult: ${JSON.stringify(tr.result ?? {}, null, 2)}`;
+        })
+        .join("\n\n");
+
+      conversationMessages.push({
+        role: "user",
+        content: `Tool execution results:\n\n${serializedToolResults}`,
+      });
+    };
+
+    const normalizedInitialMessage =
+      typeof initialMessage === "string" ? initialMessage.trim() : "";
+
+    if (normalizedInitialMessage.length > 0) {
+      conversationMessages.push({
+        role: "user",
+        content: initialMessage,
+      });
+    }
 
     const isHuggingFaceModel = (candidateModelId: string): boolean => {
       const normalized = (candidateModelId || "").toLowerCase();
@@ -2173,6 +2196,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         console.log(`📦 Context store now has ${contextStore.size()} entries`);
       }
     };
+
+    if (Array.isArray(incomingToolResults) && incomingToolResults.length > 0) {
+      accumulateContext(incomingToolResults);
+      appendToolResultsToConversation(incomingToolResults);
+    }
 
     let continueLoop = true;
     let iterationCount = 0;
@@ -2558,6 +2586,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Default mode: show approval cards and wait for user action.
           // STRICT: only one command confirmation is shown at a time.
+          const resolvedConfirmationResults: ChatToolResult[] = [];
+
+          const resumeAfterConfirmations = async (continuationMessageId?: string) => {
+            if (resolvedConfirmationResults.length === 0) {
+              return;
+            }
+
+            await onSendMessage("", true, {
+              ...(continuationMessageId
+                ? { continuationMessageId }
+                : { preserveLastMessage: true }),
+              toolResults: resolvedConfirmationResults,
+            });
+          };
+
           const showConfirmationAtIndex = (index: number) => {
             const confirmation = confirmations[index];
             if (!confirmation) {
@@ -2571,11 +2614,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     .toString(36)
                     .slice(2, 11)}`;
 
-            const queueNext = () => {
+            const queueNext = async (continuationMessageId?: string) => {
               const nextIndex = index + 1;
               if (nextIndex < confirmations.length) {
                 showConfirmationAtIndex(nextIndex);
+                return;
               }
+
+              await resumeAfterConfirmations(continuationMessageId);
             };
 
             setMessages((prev: ChatMessagePayload[]) => [
@@ -2589,10 +2635,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 target: confirmation.target,
                 confirmationData: confirmation,
                 onApprove: async () => {
-                  // Remove the current confirmation card first.
+                  // Transition this step from interactive approval to running.
                   setMessages((messagesPrev: ChatMessagePayload[]) =>
-                    messagesPrev.filter(
-                      (msg: ChatMessagePayload) => msg.id !== confirmationId,
+                    messagesPrev.map((msg: ChatMessagePayload) =>
+                      msg.id === confirmationId
+                        ? {
+                            ...msg,
+                            type: undefined,
+                            command: undefined,
+                            confirmationMode: undefined,
+                            onApprove: undefined,
+                            onSkip: undefined,
+                            message: `Running command: \`${confirmation.command}\``,
+                            isLoading: true,
+                            isStreaming: false,
+                            isComplete: false,
+                          }
+                        : msg,
                     ),
                   );
 
@@ -2605,80 +2664,139 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     });
 
                     if (isTauriMode) {
-                      setMessages((messagesPrev: ChatMessagePayload[]) => [
-                        ...messagesPrev,
-                        {
-                          id: `result-${Date.now()}`,
-                          sender: "assistant",
-                          message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                          isComplete: true,
-                          toolResults: [
-                            {
-                              name: confirmation.toolName,
-                              args: confirmation.toolArgs,
-                              result: execData.result,
-                            },
-                          ],
-                        },
-                      ]);
+                      resolvedConfirmationResults.push({
+                        tool: confirmation.toolName,
+                        name: confirmation.toolName,
+                        args: confirmation.toolArgs,
+                        status: "completed",
+                        result: execData.result,
+                      });
+
+                      setMessages((messagesPrev: ChatMessagePayload[]) =>
+                        messagesPrev.map((msg: ChatMessagePayload) =>
+                          msg.id === confirmationId
+                            ? {
+                                ...msg,
+                                message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                                isLoading: false,
+                                isStreaming: false,
+                                isComplete: true,
+                                toolResults: [
+                                  {
+                                    name: confirmation.toolName,
+                                    args: confirmation.toolArgs,
+                                    result: execData.result,
+                                  },
+                                ],
+                              }
+                            : msg,
+                        ),
+                      );
                     } else {
                       const output =
                         execData.result?.output || "Command executed successfully";
                       const exitCode = execData.result?.exitCode;
 
-                      setMessages((messagesPrev: ChatMessagePayload[]) => [
-                        ...messagesPrev,
-                        {
-                          id: `result-${Date.now()}`,
-                          sender: "assistant",
-                          message: `**Command:** \`${
-                            confirmation.command
-                          }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
-                            exitCode !== undefined
-                              ? `\n\n**Exit code:** ${exitCode}`
-                              : ""
-                          }`,
-                          isComplete: true,
-                          toolResults: [
-                            {
-                              name: confirmation.toolName,
-                              args: confirmation.toolArgs,
-                              result: execData.result,
-                            },
-                          ],
-                        },
-                      ]);
+                      resolvedConfirmationResults.push({
+                        tool: confirmation.toolName,
+                        name: confirmation.toolName,
+                        args: confirmation.toolArgs,
+                        status: "completed",
+                        result: execData.result,
+                      });
+
+                      setMessages((messagesPrev: ChatMessagePayload[]) =>
+                        messagesPrev.map((msg: ChatMessagePayload) =>
+                          msg.id === confirmationId
+                            ? {
+                                ...msg,
+                                message: `**Command:** \`${
+                                  confirmation.command
+                                }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                                  exitCode !== undefined
+                                    ? `\n\n**Exit code:** ${exitCode}`
+                                    : ""
+                                }`,
+                                isLoading: false,
+                                isStreaming: false,
+                                isComplete: true,
+                                toolResults: [
+                                  {
+                                    name: confirmation.toolName,
+                                    args: confirmation.toolArgs,
+                                    result: execData.result,
+                                  },
+                                ],
+                              }
+                            : msg,
+                        ),
+                      );
                     }
                   } catch (error: unknown) {
                     console.error("❌ Command execution failed:", error);
                     const err = error as AnyRecord;
-                    setMessages((messagesPrev: ChatMessagePayload[]) => [
-                      ...messagesPrev,
-                      {
-                        id: `error-${Date.now()}`,
-                        sender: "assistant",
-                        message: `Command execution failed: ${err.message}`,
-                        isComplete: true,
+
+                    resolvedConfirmationResults.push({
+                      tool: confirmation.toolName,
+                      name: confirmation.toolName,
+                      args: confirmation.toolArgs,
+                      status: "failed",
+                      result: {
+                        success: false,
+                        error: err.message || "Command execution failed",
                       },
-                    ]);
+                    });
+
+                    setMessages((messagesPrev: ChatMessagePayload[]) =>
+                      messagesPrev.map((msg: ChatMessagePayload) =>
+                        msg.id === confirmationId
+                          ? {
+                              ...msg,
+                              message: `Command execution failed: ${err.message}`,
+                              isLoading: false,
+                              isStreaming: false,
+                              isComplete: true,
+                            }
+                          : msg,
+                      ),
+                    );
                   } finally {
-                    queueNext();
+                    await queueNext(confirmationId);
                   }
                 },
                 onSkip: () => {
-                  setMessages((messagesPrev: ChatMessagePayload[]) => [
-                    ...messagesPrev.filter(
-                      (msg: ChatMessagePayload) => msg.id !== confirmationId,
-                    ),
-                    {
-                      id: `skip-${Date.now()}`,
-                      sender: "assistant",
-                      message: "Command execution skipped",
-                      isComplete: true,
+                  resolvedConfirmationResults.push({
+                    tool: confirmation.toolName,
+                    name: confirmation.toolName,
+                    args: confirmation.toolArgs,
+                    status: "completed",
+                    result: {
+                      success: true,
+                      skipped: true,
+                      output: "Command execution skipped by user",
                     },
-                  ]);
+                  });
 
-                  queueNext();
+                  setMessages((messagesPrev: ChatMessagePayload[]) =>
+                    messagesPrev.map((msg: ChatMessagePayload) =>
+                      msg.id === confirmationId
+                        ? {
+                            ...msg,
+                            type: undefined,
+                            command: undefined,
+                            confirmationMode: undefined,
+                            onApprove: undefined,
+                            onSkip: undefined,
+                            message: "Command execution skipped",
+                            isLoading: false,
+                            isStreaming: false,
+                            isComplete: true,
+                          }
+                        : msg,
+                    ),
+                  );
+
+                  void queueNext(confirmationId);
                 },
                 isUserSubmitted: false,
                 isComplete: true,
@@ -3508,17 +3626,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         accumulateContext(toolResults);
 
         // Add tool results to conversation
-        const toolResultsMessage = toolResults
-          .map(
-            (tr) =>
-              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`,
-          )
-          .join("\n\n");
-
-        conversationMessages.push({
-          role: "user",
-          content: `Tool execution results:\n\n${toolResultsMessage}`,
-        });
+        appendToolResultsToConversation(toolResults);
 
         // Update the assistant message with tool results (for UI display)
         const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
@@ -3584,7 +3692,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     async (
       message: string,
       isRegeneration = false,
-      options?: { preserveLastMessage?: boolean; continuationMessageId?: string },
+      options?: {
+        preserveLastMessage?: boolean;
+        continuationMessageId?: string;
+        toolResults?: ChatToolResult[];
+      },
     ) => {
       console.group("🚀 onSendMessage Called");
       console.log("📝 Message:", message);
@@ -3593,7 +3705,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const normalizedMessage =
         typeof message === "string" ? message.trimEnd() : "";
-      if (!normalizedMessage.trim()) {
+      const incomingToolResults = Array.isArray(options?.toolResults)
+        ? options.toolResults
+        : [];
+      const hasIncomingToolResults = incomingToolResults.length > 0;
+
+      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
         console.groupEnd();
         return;
       }
@@ -3675,12 +3792,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ]
         : [
             ...messages,
-            {
-              id: createMessageId("user"),
-              message: normalizedMessage,
-              isUserSubmitted: true,
-              isComplete: false,
-            },
+            ...(!hasIncomingToolResults
+              ? [
+                  {
+                    id: createMessageId("user"),
+                    message: normalizedMessage,
+                    isUserSubmitted: true,
+                    isComplete: false,
+                  },
+                ]
+              : []),
             {
               id: createMessageId("assistant"),
               message: "",
@@ -4059,35 +4180,37 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           abortController.signal,
           setMessages,
           newMessages,
+          incomingToolResults,
         );
+        const resultData = result as AnyRecord;
 
         // If commands require confirmation, stop here and don't update messages
         // The confirmation handler already added the confirmation messages
-        if (result.requiresConfirmation) {
+        if (resultData.requiresConfirmation) {
           return;
         }
 
         const hasSuspendedTools =
-          Array.isArray(result.suspendedTools) && result.suspendedTools.length > 0;
+          Array.isArray(resultData.suspendedTools) && resultData.suspendedTools.length > 0;
 
         if (
-          result.requiresQuestionConfirmation ||
-          (result.waitingForUserInput === true && hasSuspendedTools)
+          resultData.requiresQuestionConfirmation ||
+          (resultData.waitingForUserInput === true && hasSuspendedTools)
         ) {
-          const firstSuspension = hasSuspendedTools ? result.suspendedTools[0] || {} : {};
+          const firstSuspension = hasSuspendedTools ? resultData.suspendedTools[0] || {} : {};
           const suspendPayload =
             firstSuspension.suspendPayload &&
             typeof firstSuspension.suspendPayload === "object"
               ? firstSuspension.suspendPayload
               : {};
           const questionText =
-            typeof result.response === "string" && result.response.trim().length > 0
-              ? result.response.trim()
+            typeof resultData.response === "string" && resultData.response.trim().length > 0
+              ? resultData.response.trim()
               : "Additional input is required to continue.";
           const runValue =
-            typeof result.questionRunValue === "string" &&
-            result.questionRunValue.trim().length > 0
-              ? result.questionRunValue.trim()
+            typeof resultData.questionRunValue === "string" &&
+            resultData.questionRunValue.trim().length > 0
+              ? resultData.questionRunValue.trim()
               : typeof suspendPayload.runValue === "string" &&
                   suspendPayload.runValue.trim().length > 0
                 ? suspendPayload.runValue.trim()
@@ -4096,9 +4219,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ? suspendPayload.defaultValue.trim()
               : "run";
           const skipValue =
-            typeof result.questionSkipValue === "string" &&
-            result.questionSkipValue.trim().length > 0
-              ? result.questionSkipValue.trim()
+            typeof resultData.questionSkipValue === "string" &&
+            resultData.questionSkipValue.trim().length > 0
+              ? resultData.questionSkipValue.trim()
               : typeof suspendPayload.skipValue === "string" &&
                   suspendPayload.skipValue.trim().length > 0
                 ? suspendPayload.skipValue.trim()
@@ -4139,15 +4262,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return;
         }
 
-        if (result.success) {
+        if (resultData.success) {
           let responseText =
-            typeof result.response === "string" ? result.response : "";
+            typeof resultData.response === "string" ? resultData.response : "";
 
           if (responseText.trim().length === 0) {
             const quotaLikeError =
-              typeof result.error === "string" &&
+              typeof resultData.error === "string" &&
               /insufficient_quota|exceeded your current quota|quota/i.test(
-                result.error,
+                resultData.error,
               );
 
             responseText = quotaLikeError
@@ -4159,10 +4282,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           // The AI response already incorporates the tool results naturally
 
           // If waiting for user input, keep message interactive (not complete)
-          const isWaitingForInput = result.waitingForUserInput === true;
+          const isWaitingForInput = resultData.waitingForUserInput === true;
 
           // Get tool results from the function return value
-          const existingToolResults = result.toolResults || [];
+          const existingToolResults = resultData.toolResults || [];
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -4198,7 +4321,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 ]),
           ]);
         } else {
-          throw new Error(result.error);
+          throw new Error(resultData.error);
         }
       } catch (error: unknown) {
         const err = error as AnyRecord;
@@ -4398,6 +4521,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
+    if (typeof lastQuery !== "string") {
+      return;
+    }
     onSendMessage(lastQuery, true);
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
@@ -4435,7 +4561,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [handleCreateChatSession]);
 
   const onContinueAction = useCallback(
-    (action, data) => {
+    (action: string, data?: unknown) => {
       console.log("Continue action:", action, data);
       // Send the action as a new message to the AI
       onSendMessage(action, false);
@@ -4444,7 +4570,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
 
   // Handle clicking on file references in chat messages
-  const handleFileClick = useCallback((filePath, lineInfo) => {
+  const handleFileClick = useCallback<
+    (filePath: string, lineInfo?: string | number | null) => void
+  >((filePath, lineInfo) => {
     console.log("📂 File clicked:", filePath, "line:", lineInfo);
 
     const parsedLine =
@@ -4577,7 +4705,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const handleRemoveFile = useCallback((index) => {
+  const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
@@ -4650,7 +4778,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handlePickFiles = useCallback(async () => {
     try {
-      let filesToAdd = [];
+      let filesToAdd: AnyRecord[] = [];
 
       if (isTauri()) {
         const selected = await dialog.open({
@@ -4766,7 +4894,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [currentFile, handlePickFiles]);
 
-  const handleComposerChangeClick = useCallback((file) => {
+  const handleComposerChangeClick = useCallback((file: AnyRecord) => {
     eventBus.emit(Events.OPEN_DIFF_TAB, {
       filePath: file.filePath,
       diffContent: file.diff,

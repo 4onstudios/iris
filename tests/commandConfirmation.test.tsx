@@ -11,6 +11,8 @@ jest.mock("../src/styles/CommandConfirmation.css", () => ({}), { virtual: true }
 jest.mock("../src/components/icons", () => ({
   __esModule: true,
   Warning: () => null,
+  CheckMark: () => null,
+  Close: () => null,
 }));
 
 jest.mock("../src/library/iconSizes", () => ({

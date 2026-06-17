@@ -49,7 +49,21 @@ jest.mock("../src/containers/ChatMessage", () => ({
   __esModule: true,
   default: ({ children }: { children?: any }) => {
     if (children && typeof children === "object" && children.type === "command_confirmation") {
-      return <div data-testid="confirmation-message">{children.command}</div>;
+      return (
+        <div data-testid="confirmation-message">
+          <div data-testid="confirmation-command">{children.command}</div>
+          {typeof children.onApprove === "function" ? (
+            <button data-testid="confirm-allow" onClick={() => void children.onApprove()}>
+              Allow
+            </button>
+          ) : null}
+          {typeof children.onSkip === "function" ? (
+            <button data-testid="confirm-skip" onClick={() => children.onSkip()}>
+              Skip
+            </button>
+          ) : null}
+        </div>
+      );
     }
 
     return <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>;
@@ -466,5 +480,98 @@ describe("ChatBot approval modes", () => {
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
       "git status",
     );
+  });
+
+  it("resumes after approval with structured tool results continuation", async () => {
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-test",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "approved",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-resume-1",
+                command: "echo approved",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "echo approved" },
+              },
+            ],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Continuation complete",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
+    expect(chatCalls).toHaveLength(2);
+
+    const continuationBody = JSON.parse(String(chatCalls[1][1]?.body || "{}"));
+    expect(String(continuationBody.message)).toContain("Tool execution results:");
+    expect(String(continuationBody.message)).toContain("runTerminalCommand");
+    expect(Array.isArray(continuationBody.conversationHistory)).toBe(true);
+    const lastHistoryEntry = continuationBody.conversationHistory[
+      continuationBody.conversationHistory.length - 1
+    ];
+    expect(lastHistoryEntry.role).toBe("user");
+    expect(String(lastHistoryEntry.content)).toContain("Tool execution results:");
+    expect(String(lastHistoryEntry.content)).toContain("runTerminalCommand");
+    expect(String(lastHistoryEntry.content)).toContain("approved");
   });
 });
