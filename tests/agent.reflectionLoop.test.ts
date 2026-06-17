@@ -168,4 +168,45 @@ describe("agent bounded reflection loop", () => {
       await stopServer(server);
     }
   });
+
+  it("accepts structured toolResults continuation without requiring message text", async () => {
+    mockGenerate.mockReset();
+    mockGenerate.mockResolvedValueOnce({
+      text: "continued from tool results",
+      steps: [],
+      toolCalls: [],
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "",
+        conversationHistory: [],
+        toolResults: [
+          {
+            tool: "runTerminalCommand",
+            args: { command: "echo approved" },
+            result: { success: true, output: "approved", exitCode: 0 },
+            status: "completed",
+          },
+        ],
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-loop",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.response).toBe("continued from tool results");
+      expect(mockGenerate).toHaveBeenCalledTimes(1);
+
+      const [promptArg] = mockGenerate.mock.calls[0] as [string, Record<string, unknown>];
+      expect(promptArg).toContain("Tool execution results:");
+      expect(promptArg).toContain("runTerminalCommand");
+      expect(promptArg).toContain("approved");
+    } finally {
+      await stopServer(server);
+    }
+  });
 });
