@@ -2557,19 +2557,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
 
           // Default mode: show approval cards and wait for user action.
+          // STRICT: only one command confirmation is shown at a time.
+          const showConfirmationAtIndex = (index: number) => {
+            const confirmation = confirmations[index];
+            if (!confirmation) {
+              return;
+            }
 
-          // Create all confirmation messages
-          const confirmationMessages = confirmations.map(
-            (confirmation: AnyRecord, index: number) => {
-              // Use crypto.randomUUID() if available, fallback to Date.now() + random + index
-              const confirmationId =
-                typeof crypto !== "undefined" && crypto.randomUUID
-                  ? `confirm-${crypto.randomUUID()}`
-                  : `confirm-${Date.now()}-${index}-${Math.random()
-                      .toString(36)
-                      .slice(2, 11)}`;
+            const confirmationId =
+              typeof crypto !== "undefined" && crypto.randomUUID
+                ? `confirm-${crypto.randomUUID()}`
+                : `confirm-${Date.now()}-${index}-${Math.random()
+                    .toString(36)
+                    .slice(2, 11)}`;
 
-              return {
+            const queueNext = () => {
+              const nextIndex = index + 1;
+              if (nextIndex < confirmations.length) {
+                showConfirmationAtIndex(nextIndex);
+              }
+            };
+
+            setMessages((prev: ChatMessagePayload[]) => [
+              ...prev,
+              {
                 id: confirmationId,
                 type: "command_confirmation",
                 sender: "system",
@@ -2578,9 +2589,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 target: confirmation.target,
                 confirmationData: confirmation,
                 onApprove: async () => {
-                  // Remove the confirmation message first
-                  setMessages((prev: ChatMessagePayload[]) =>
-                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
+                  // Remove the current confirmation card first.
+                  setMessages((messagesPrev: ChatMessagePayload[]) =>
+                    messagesPrev.filter(
+                      (msg: ChatMessagePayload) => msg.id !== confirmationId,
+                    ),
                   );
 
                   try {
@@ -2592,8 +2605,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     });
 
                     if (isTauriMode) {
-                      setMessages((prev: ChatMessagePayload[]) => [
-                        ...prev,
+                      setMessages((messagesPrev: ChatMessagePayload[]) => [
+                        ...messagesPrev,
                         {
                           id: `result-${Date.now()}`,
                           sender: "assistant",
@@ -2613,8 +2626,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         execData.result?.output || "Command executed successfully";
                       const exitCode = execData.result?.exitCode;
 
-                      setMessages((prev: ChatMessagePayload[]) => [
-                        ...prev,
+                      setMessages((messagesPrev: ChatMessagePayload[]) => [
+                        ...messagesPrev,
                         {
                           id: `result-${Date.now()}`,
                           sender: "assistant",
@@ -2639,8 +2652,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   } catch (error: unknown) {
                     console.error("❌ Command execution failed:", error);
                     const err = error as AnyRecord;
-                    setMessages((prev: ChatMessagePayload[]) => [
-                      ...prev,
+                    setMessages((messagesPrev: ChatMessagePayload[]) => [
+                      ...messagesPrev,
                       {
                         id: `error-${Date.now()}`,
                         sender: "assistant",
@@ -2648,17 +2661,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         isComplete: true,
                       },
                     ]);
+                  } finally {
+                    queueNext();
                   }
                 },
                 onSkip: () => {
-                  // Remove the confirmation message
-                  setMessages((prev: ChatMessagePayload[]) =>
-                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
-                  );
-
-                  // Add skip message
-                  setMessages((prev: ChatMessagePayload[]) => [
-                    ...prev,
+                  setMessages((messagesPrev: ChatMessagePayload[]) => [
+                    ...messagesPrev.filter(
+                      (msg: ChatMessagePayload) => msg.id !== confirmationId,
+                    ),
                     {
                       id: `skip-${Date.now()}`,
                       sender: "assistant",
@@ -2666,23 +2677,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       isComplete: true,
                     },
                   ]);
+
+                  queueNext();
                 },
                 isUserSubmitted: false,
                 isComplete: true,
-              };
-            },
-          );
+              },
+            ]);
+          };
 
-          // Add all confirmation messages at once, removing the loading placeholder
-          setMessages((prev: ChatMessagePayload[]) => {
-            // Remove any assistant loading placeholders before showing approval cards.
-            // This avoids leaving stale "Processing..." rows when a request
-            // transitions into confirmation mode.
-            const withoutLoading = prev.filter(
+          // Remove assistant loading placeholders before first confirmation.
+          setMessages((prev: ChatMessagePayload[]) =>
+            prev.filter(
               (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
-            );
-            return [...withoutLoading, ...confirmationMessages];
-          });
+            ),
+          );
+          showConfirmationAtIndex(0);
 
           // Stop here - don't continue processing
           return { success: true, requiresConfirmation: true };
