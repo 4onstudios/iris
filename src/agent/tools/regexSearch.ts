@@ -84,10 +84,11 @@ export async function regexSearch({
     try {
       const flags = `g${caseSensitive ? "" : "i"}${multiline ? "m" : ""}`;
       searchRegex = new RegExp(pattern, flags);
-    } catch (err) {
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
       return {
         success: false,
-        error: `Invalid regex pattern: ${err.message}`,
+        error: `Invalid regex pattern: ${message}`,
         pattern,
       };
     }
