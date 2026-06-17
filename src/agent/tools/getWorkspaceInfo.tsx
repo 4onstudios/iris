@@ -34,7 +34,7 @@ type TreeNode = {
   path: string;
   type: "directory" | "file";
   depth: number;
-  children?: TreeNode[];
+  children: TreeNode[];
 };
 
 type TreeStats = {
@@ -323,6 +323,8 @@ async function buildDirectoryTree(
           continue;
         }
 
+        const children = parentNode.children ?? (parentNode.children = []);
+
         const childPath = path.join(currentPath, entry.name);
 
         if (entry.isDirectory()) {
@@ -333,17 +335,18 @@ async function buildDirectoryTree(
             children: [],
             depth: currentDepth + 1,
           };
-          parentNode.children.push(dirNode);
+          children.push(dirNode);
 
           // Add to queue for further exploration
           queue.push([childPath, dirNode, currentDepth + 1]);
-        } else if (parentNode.children) {
+        } else {
           // Add file node
-          parentNode.children.push({
+          children.push({
             name: entry.name,
             path: childPath,
             type: "file",
             depth: currentDepth + 1,
+            children: [],
           });
         }
       }

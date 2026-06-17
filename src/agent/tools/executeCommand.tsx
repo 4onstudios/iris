@@ -282,7 +282,13 @@ export async function executeCommand({
       // Note: 2>&1 is safe and commonly used, not blocked
     ];
 
-    const commandToCheck = command || action;
+    const commandToCheck = command ?? action;
+    if (!commandToCheck) {
+      return {
+        success: false,
+        error: "Either 'command' or 'action' is required",
+      };
+    }
 
     // Check dangerous patterns
     for (const pattern of dangerousPatterns) {
@@ -365,6 +371,13 @@ export async function executeCommand({
         env,
         detached,
       });
+    }
+
+    if (!command) {
+      return {
+        success: false,
+        error: "Either 'command' or 'action' is required",
+      };
     }
 
     if (runInBackground) {
