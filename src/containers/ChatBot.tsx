@@ -49,6 +49,7 @@ import {
 import { handleAIConversationWithTools } from "../agent/chatService";
 import { isExtensionTabPath } from "../addons/extensions";
 import { getSetting } from "../components/Settings";
+import type { TerminalBridgeRef } from "../types/terminalBridge";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -529,7 +530,7 @@ type SlashCommandDescriptor = {
 type ChatBotProps = {
   auth: AnyRecord;
   isExpanded: boolean;
-  terminalRef?: any;
+  terminalRef?: TerminalBridgeRef;
   onOpenTerminal?: () => void;
   onHide?: () => void;
 };
@@ -847,7 +848,7 @@ const executeCommandConfirmation = async ({
   onCommand,
 }: {
   confirmation: AnyRecord;
-  terminalRef?: any;
+  terminalRef?: TerminalBridgeRef;
   onOpenTerminal?: () => void;
   abortSignal?: AbortSignal;
   onCommand?: (e: React.MouseEvent) => void;
@@ -876,8 +877,16 @@ const executeCommandConfirmation = async ({
     }
 
     if (!terminalRef.current?.isTerminalReady()) {
+      const isBridgeTerminalReady = (): boolean => {
+        const bridge = terminalRef.current;
+        if (!bridge) {
+          return false;
+        }
+        return bridge.isTerminalReady();
+      };
+
       const terminalReady = await waitForCondition(
-        () => terminalRef.current?.isTerminalReady(),
+        isBridgeTerminalReady,
         TERMINAL_READY_TIMEOUT,
       );
 
@@ -895,9 +904,31 @@ const executeCommandConfirmation = async ({
       );
     }
 
+    const markerId =
+      typeof terminalExecutionResult.commandMarkerId === "number"
+        ? terminalExecutionResult.commandMarkerId
+        : 0;
+
+    let polledOutput = "";
+    if (
+      markerId > 0
+      && typeof terminalRef.current?.waitForCommandOutput === "function"
+    ) {
+      try {
+        const polledResult = await terminalRef.current.waitForCommandOutput({
+          sinceChunkId: markerId,
+        });
+        if (polledResult?.success && typeof polledResult.output === "string") {
+          polledOutput = polledResult.output.trim();
+        }
+      } catch (pollError) {
+        console.warn("Failed to poll terminal output:", pollError);
+      }
+    }
+
     return {
       result: {
-        output: "Command sent to terminal",
+        output: polledOutput || "Command sent to terminal",
       },
     };
   }
@@ -1019,6 +1050,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesRef = useRef<ChatMessagePayload[]>([]);
   const streamReducerStateRef = useRef<StreamReducerState>(
     createInitialStreamReducerState(),
   );
@@ -1457,6 +1489,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [messages]);
 
   useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
     setFilesInContext((prev) => {
       const filtered = prev.filter((f) => !isExcludedContextEntry(f));
       return filtered.length === prev.length ? prev : filtered;
@@ -1873,6 +1909,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("📝 Message:", message);
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
+      const currentMessages = messagesRef.current;
 
       const normalizedMessage =
         typeof message === "string" ? message.trimEnd() : "";
@@ -1907,7 +1944,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       if (!isAuthenticated) {
         console.warn("⚠️ User not authenticated - showing login message");
         setMessages([
-          ...messages,
+          ...currentMessages,
           { message, isUserSubmitted: true, isComplete: true },
           {
             message: "You must be logged in to use the chatbot.",
@@ -1930,7 +1967,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const newMessages = isRegeneration
         ? continuationMessageId
-          ? messages.map((msg: ChatMessagePayload) =>
+          ? currentMessages.map((msg: ChatMessagePayload) =>
               msg.id === continuationMessageId
                 ? {
                     ...msg,
@@ -1951,8 +1988,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             )
           : [
               ...(preserveLastMessage
-                ? messages
-                : messages.slice(0, messages.length - 1)),
+                ? currentMessages
+                : currentMessages.slice(0, currentMessages.length - 1)),
               {
                 id: createMessageId("assistant"),
                 message: "",
@@ -1962,7 +1999,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               },
             ]
         : [
-            ...messages,
+            ...currentMessages,
             ...(!hasIncomingToolResults
               ? [
                   {
@@ -1985,6 +2022,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("📨 New messages array length:", newMessages.length);
 
       setMessages(newMessages);
+  messagesRef.current = newMessages;
       setIsGenerating(true);
       streamReducerStateRef.current = createInitialStreamReducerState();
 
@@ -2500,10 +2538,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 ? `confirm-${crypto.randomUUID()}`
                 : `confirm-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 11)}`;
 
-            const queueNext = async (continuationMessageId?: string) => {
+            const queueNext = async (
+              continuationMessageId?: string,
+              shouldResume = true,
+            ) => {
               const nextIndex = index + 1;
               if (nextIndex < confirmations.length) {
                 showConfirmationAtIndex(nextIndex);
+                return;
+              }
+
+              if (!shouldResume) {
                 return;
               }
 
@@ -2619,7 +2664,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       ),
                     );
                   } finally {
-                    await queueNext(confirmationId);
+                    await queueNext(confirmationId, true);
                   }
                 },
                 onSkip: () => {
@@ -2654,7 +2699,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     ),
                   );
 
-                  void queueNext(confirmationId);
+                  void queueNext(confirmationId, false);
                 },
                 isUserSubmitted: false,
                 isComplete: true,
@@ -2894,7 +2939,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      messages,
       auth,
       isGenerating,
       approvalMode,
@@ -3098,17 +3142,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const renderChatMessages = useCallback(() => {
-    console.log("🎬 renderChatMessages - Total messages:", messages.length);
-    console.log(
-      "📋 Message types:",
-      messages.map(
-        (m, i) =>
-          `${i}: type=${m.type}, isLoading=${
-            m.isLoading
-          }, hasCommand=${!!m.command}`,
-      ),
-    );
-
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);
       const {

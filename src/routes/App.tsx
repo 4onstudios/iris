@@ -115,6 +115,7 @@ import {
   saveWindowState,
 } from "../library/desktopWorkspace";
 import { ICON_SIZE } from "../library/iconSizes";
+import type { TerminalBridgeHandle } from "../types/terminalBridge";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -570,7 +571,7 @@ const App = (props: any) => {
   const [editorShowMarkdownPreview, setEditorShowMarkdownPreview] = useState(false);
   const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
   
-  const terminalRef = useRef<any>(null);
+  const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Split editor state
