@@ -181,6 +181,7 @@ const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boole
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
+  isStreaming?: boolean,
   isComplete?: boolean,
   explicitStatus?: string,
 ): ChatTurnState => {
@@ -194,7 +195,9 @@ const mapStatusToTurnState = (
   if (isComplete) {
     return "complete";
   }
-  if (isLoading) {
+  // Terminator guard: if a payload is still marked loading but streaming has
+  // already stopped, don't keep the turn in active streaming visuals.
+  if (isLoading && isStreaming !== false) {
     return "streaming";
   }
   return "pending";
@@ -203,11 +206,19 @@ const mapStatusToTurnState = (
 const toTimelineEventStatus = (
   status: unknown,
   hasResult: boolean,
+  isTurnStreaming: boolean,
 ): "pending" | "running" | "done" | "failed" => {
   const normalized = typeof status === "string" ? status.toLowerCase() : "";
   if (normalized === "failed" || normalized === "error") {
     return "failed";
   }
+
+  // Terminator guard: once a turn is no longer streaming, coerce non-terminal
+  // tool statuses to done so the timeline cannot spin forever.
+  if (!isTurnStreaming) {
+    return "done";
+  }
+
   if (
     normalized === "pending" ||
     normalized === "running" ||
@@ -327,6 +338,7 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
 
   const state = mapStatusToTurnState(
     messagePayload.isLoading,
+    messagePayload.isStreaming,
     messagePayload.isComplete,
     messagePayload.status,
   );
@@ -339,7 +351,11 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
         kind: toolNameToKind(toolName),
         label: toolNameToLabel(toolName),
         detail: toolDetailFromArgs(toolName, toolResult.args),
-        status: toTimelineEventStatus(toolResult.status, Boolean(toolResult.result)),
+        status: toTimelineEventStatus(
+          toolResult.status,
+          Boolean(toolResult.result),
+          state === "streaming",
+        ),
       };
     },
   );

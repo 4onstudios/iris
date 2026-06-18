@@ -2,6 +2,7 @@ type AnyRecord = Record<string, any>;
 
 export type SseReader = {
   read: () => Promise<{ value?: Uint8Array; done: boolean }>;
+  cancel?: () => Promise<void>;
 };
 
 export type SseResponseLike = {
@@ -19,6 +20,38 @@ type SseHandlers = {
   onToolResult?: (payload: AnyRecord) => void | Promise<void>;
   // eslint-disable-next-line no-unused-vars
   onToolSuspended?: (payload: AnyRecord) => void | Promise<void>;
+};
+
+type SseConsumeOptions = {
+  readTimeoutMs?: number;
+};
+
+const DEFAULT_SSE_READ_TIMEOUT_MS = 45_000;
+
+const readWithTimeout = async (
+  reader: SseReader,
+  timeoutMs: number,
+): Promise<{ value?: Uint8Array; done: boolean }> => {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return reader.read();
+  }
+
+  return new Promise((resolve, reject) => {
+    const timeoutHandle = setTimeout(() => {
+      reject(new Error(`Stream read timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    reader
+      .read()
+      .then((result) => {
+        clearTimeout(timeoutHandle);
+        resolve(result);
+      })
+      .catch((error) => {
+        clearTimeout(timeoutHandle);
+        reject(error);
+      });
+  });
 };
 
 const parseSseEvent = (rawEvent: string): { event: string; payload: AnyRecord } | null => {
@@ -57,12 +90,17 @@ const parseSseEvent = (rawEvent: string): { event: string; payload: AnyRecord } 
 export const consumeAgentChatSse = async (
   response: SseResponseLike,
   handlers: SseHandlers = {},
+  options: SseConsumeOptions = {},
 ): Promise<AnyRecord> => {
   if (!response.body) {
     return { success: false, error: "Missing stream body" };
   }
 
   const reader = response.body.getReader();
+  const readTimeoutMs =
+    typeof options.readTimeoutMs === "number"
+      ? options.readTimeoutMs
+      : DEFAULT_SSE_READ_TIMEOUT_MS;
   if (typeof TextDecoder === "undefined") {
     throw new Error("TextDecoder is not available in this environment");
   }
@@ -70,6 +108,8 @@ export const consumeAgentChatSse = async (
   let buffer = "";
   let finalPayload: AnyRecord | null = null;
   const suspendedTools: AnyRecord[] = [];
+  let streamedThought = "";
+  let streamedText = "";
 
   const consumeRawEvent = async (rawEvent: string) => {
     const parsed = parseSseEvent(rawEvent);
@@ -82,6 +122,9 @@ export const consumeAgentChatSse = async (
       if (delta && handlers.onThoughtDelta) {
         await handlers.onThoughtDelta(delta);
       }
+      if (delta) {
+        streamedThought += delta;
+      }
       return;
     }
 
@@ -89,6 +132,9 @@ export const consumeAgentChatSse = async (
       const delta = typeof payload?.text === "string" ? payload.text : "";
       if (delta && handlers.onTextDelta) {
         await handlers.onTextDelta(delta);
+      }
+      if (delta) {
+        streamedText += delta;
       }
       return;
     }
@@ -140,27 +186,59 @@ export const consumeAgentChatSse = async (
     }
   };
 
-  while (true) {
-    const { value, done } = await reader.read();
+  try {
+    while (true) {
+      const { value, done } = await readWithTimeout(reader, readTimeoutMs);
 
-    if (done) {
-      if (buffer.trim().length > 0) {
-        await consumeRawEvent(buffer);
+      if (done) {
+        if (buffer.trim().length > 0) {
+          await consumeRawEvent(buffer);
+        }
+        break;
       }
-      break;
+
+      if (!value) {
+        continue;
+      }
+
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() || "";
+
+      for (const rawEvent of events) {
+        await consumeRawEvent(rawEvent);
+      }
+    }
+  } catch (error) {
+    if (typeof reader.cancel === "function") {
+      try {
+        await reader.cancel();
+      } catch {
+        // Ignore cancellation errors while surfacing the original failure.
+      }
     }
 
-    if (!value) {
-      continue;
+    const message = error instanceof Error ? error.message : String(error);
+    const isTimeout = /timed out/i.test(message);
+    const hasPartialStreamData =
+      streamedText.trim().length > 0 ||
+      streamedThought.trim().length > 0 ||
+      suspendedTools.length > 0;
+
+    // Terminator/fallback: if we already streamed content but didn't receive a
+    // final done frame, return partial data as a completed payload so the UI
+    // can stop showing active Thinking/Processing indicators.
+    if (isTimeout && hasPartialStreamData) {
+      return {
+        success: true,
+        response: streamedText,
+        thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
+        suspendedTools,
+        streamTimeout: true,
+      };
     }
 
-    buffer += decoder.decode(value, { stream: true });
-    const events = buffer.split("\n\n");
-    buffer = events.pop() || "";
-
-    for (const rawEvent of events) {
-      await consumeRawEvent(rawEvent);
-    }
+    throw error;
   }
 
   return (
