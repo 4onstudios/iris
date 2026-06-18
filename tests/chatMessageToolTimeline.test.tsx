@@ -259,7 +259,7 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).not.toContain("Processing");
   });
 
-  it("stops thinking/processing indicators once the turn is complete", async () => {
+  it("collapses thinking summary once the turn is complete", async () => {
     const streamingTurn: ChatTurn = {
       id: "t-loop-guard",
       role: "assistant",
@@ -324,8 +324,9 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     text = container.textContent || "";
-    expect(text).toContain("Thought 1");
+    expect(text).toContain("Thought for a moment");
     expect(text).not.toContain("Thinking");
     expect(text).not.toContain("Processing");
   });
+
 });
