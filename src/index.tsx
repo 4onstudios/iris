@@ -16,6 +16,7 @@ import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
 import { primeDesktopWorkspaceFromLaunch } from "./library/desktopWorkspace";
 import { applyInitialZoomCssVariables } from "./library/appZoom";
+import { preloadTauriImports } from "./library/tauriImport";
 import App from "./routes/App";
 import Landing from "./routes/Landing";
 
@@ -207,21 +208,33 @@ try {
 
 const root = createRoot(rootElement);
 
-root.render(
-  <ErrorBoundary>
-    <React.StrictMode>
-      <ThemeProvider>
-        <WorkspaceProvider>
-          <BrowserRouter>
-            <AuthProviderWithHistory>
-              <Routes>
-                <Route path="/" element={<Landing />} />
-                <Route path="/playground" element={<App />} />
-              </Routes>
-            </AuthProviderWithHistory>
-          </BrowserRouter>
-        </WorkspaceProvider>
-      </ThemeProvider>
-    </React.StrictMode>
-  </ErrorBoundary>,
-);
+const renderApp = () => {
+  root.render(
+    <ErrorBoundary>
+      <React.StrictMode>
+        <ThemeProvider>
+          <WorkspaceProvider>
+            <BrowserRouter>
+              <AuthProviderWithHistory>
+                <Routes>
+                  <Route path="/" element={<Landing />} />
+                  <Route path="/playground" element={<App />} />
+                </Routes>
+              </AuthProviderWithHistory>
+            </BrowserRouter>
+          </WorkspaceProvider>
+        </ThemeProvider>
+      </React.StrictMode>
+    </ErrorBoundary>,
+  );
+};
+
+void preloadTauriImports()
+  .catch((error) => {
+    // Preload is best-effort. Individual callers still use tauriImport() which
+    // has retry/fallback logic.
+    console.warn("Tauri API preload failed:", error);
+  })
+  .finally(() => {
+    renderApp();
+  });
