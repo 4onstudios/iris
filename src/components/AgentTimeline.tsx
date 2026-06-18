@@ -2,6 +2,9 @@ import React, { memo, useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
+import {
+  maybePickFunWorkingMessage,
+} from "../library/chatWorkingPhrases";
 import "../styles/AgentTimeline.css";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -199,6 +202,25 @@ const ThinkingRow = memo(({
   hasFollowing: boolean;
 }) => {
   const [open, setOpen] = useState(active);
+  const [funLabel, setFunLabel] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!active) {
+      setFunLabel(undefined);
+      return;
+    }
+
+    setFunLabel(maybePickFunWorkingMessage());
+
+    const intervalId = window.setInterval(() => {
+      setFunLabel(maybePickFunWorkingMessage());
+    }, 2200);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [active, steps]);
+
   useEffect(() => {
     // VS Code-like behavior: expand while actively thinking, collapse when done.
     setOpen(active);
@@ -243,7 +265,13 @@ const ThinkingRow = memo(({
           onClick={() => setOpen((p) => !p)}
           aria-expanded={open}
         >
-          <span className="atl-verb">{active ? "Thinking" : summary}</span>
+          <span className="atl-verb">
+            {active
+              ? funLabel
+                ? `Thinking · ${funLabel}`
+                : "Thinking"
+              : summary}
+          </span>
           {active && (
             <span className="atl-dots" aria-hidden>
               <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />

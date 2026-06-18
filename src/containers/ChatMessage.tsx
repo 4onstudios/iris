@@ -20,6 +20,7 @@ import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { eventBus, Events } from "../library/eventBus";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
+import { maybePickFunWorkingMessage } from "../library/chatWorkingPhrases";
 
 import { Refresh, Files, Warning } from "../components/icons";
 import {
@@ -549,6 +550,7 @@ const ChatMessage = ({
   const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
+  const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -592,6 +594,23 @@ const ChatMessage = ({
       window.clearTimeout(timeoutId);
     };
   }, [children, thoughtSteps, isLoading, isUserSubmitted]);
+
+  useEffect(() => {
+    if (!isLoading || isUserSubmitted) {
+      setWorkingFunLabel(undefined);
+      return;
+    }
+
+    setWorkingFunLabel(maybePickFunWorkingMessage());
+
+    const intervalId = window.setInterval(() => {
+      setWorkingFunLabel(maybePickFunWorkingMessage());
+    }, 2200);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isLoading, isUserSubmitted]);
 
   useEffect(() => {
     if (isUserSubmitted || !isLoading) {
@@ -863,12 +882,15 @@ const ChatMessage = ({
             : ""
         }`
       : `Validation issues detected (${autoFixFailureCount})`;
+    const funThinkingLabel = workingFunLabel;
 
     // Show the generic thinking state only when there is no streamed content yet.
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
-          <span className="thinking-text">Thinking</span>
+          <span className="thinking-text">
+            {funThinkingLabel ? `Thinking · ${funThinkingLabel}` : "Thinking"}
+          </span>
           <span className="thinking-dots">
             <span className="dot">.</span>
             <span className="dot">.</span>
