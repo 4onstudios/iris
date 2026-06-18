@@ -15,7 +15,15 @@ export const tauriImport = (moduleName: string): Promise<any> => {
           ? error
           : "";
 
-    return message.includes("Loading chunk") || message.includes("ChunkLoadError");
+    const lower = message.toLowerCase();
+
+    return (
+      lower.includes("loading chunk") ||
+      lower.includes("chunkloaderror") ||
+      lower.includes("failed to fetch dynamically imported module") ||
+      lower.includes("importing a module script failed") ||
+      lower.includes("load failed")
+    );
   };
 
   const importWithChunkRetry = <T>(loader: () => Promise<T>): Promise<T> => {
@@ -34,9 +42,10 @@ export const tauriImport = (moduleName: string): Promise<any> => {
         ) {
           window.sessionStorage.setItem(CHUNK_RETRY_KEY, "1");
           window.location.reload();
-          return new Promise<T>(() => {
-            // Keep pending until reload tears down this context.
-          });
+          // Do not keep the promise pending forever. If reload is blocked or
+          // delayed, callers would remain stuck in loading states and the app
+          // can appear dead. Trigger reload and fail fast so callers can recover.
+          throw error;
         }
 
         if (typeof window !== "undefined") {
