@@ -198,7 +198,11 @@ const ThinkingRow = memo(({
   active: boolean;
   hasFollowing: boolean;
 }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(active);
+  useEffect(() => {
+    // VS Code-like behavior: expand while actively thinking, collapse when done.
+    setOpen(active);
+  }, [active]);
   const status: TimelineEventStatus = active ? "running" : "done";
   const summary =
     steps.length === 1
@@ -297,24 +301,10 @@ export const AgentTimeline = memo(({
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
     .filter((t) => t.length > 0);
-  // Keep thought steps expanded by default for readability.
-  const showThinkingDetail = true;
-  const thinkingEvents: TimelineEvent[] = cleanThinking.map((step, index) => ({
-    // Keep IDs stable while text streams; changing IDs causes remount jitter.
-    id: `thinking-${index}`,
-    kind: "thinking",
-    label:
-      isStreaming && index === cleanThinking.length - 1
-        ? "Thinking"
-        : `Thought ${index + 1}`,
-    detail: showThinkingDetail ? step : undefined,
-    status:
-      isStreaming && index === cleanThinking.length - 1 ? "running" : "done",
-  }));
+  const hasThinking = cleanThinking.length > 0;
+  const mergedEvents: TimelineEvent[] = [...events];
 
-  const mergedEvents: TimelineEvent[] = [...thinkingEvents, ...events];
-
-  if (mergedEvents.length === 0) {
+  if (mergedEvents.length === 0 && !hasThinking) {
     if (!isStreaming) return null;
     return (
       <div className="atl-root">
@@ -325,9 +315,10 @@ export const AgentTimeline = memo(({
     );
   }
 
-  // Items include events + optional streaming tail
+  // Items include tool events + optional streaming tail.
+  // Thinking is rendered as its own leading collapsible row.
   const allItems: Array<TimelineEvent | "tail"> = [
-    ...mergedEvents,
+    ...events,
     ...(isStreaming ? (["tail"] as const) : []),
   ];
   // Only virtualize large, settled feeds. While streaming we always use the
@@ -350,10 +341,17 @@ export const AgentTimeline = memo(({
 
   return (
     <div className="atl-root">
+      {hasThinking && (
+        <ThinkingRow
+          steps={cleanThinking}
+          active={isStreaming}
+          hasFollowing={allItems.length > 0}
+        />
+      )}
       {useVirtual ? (
         <Virtuoso
           ref={virtuosoRef}
-          style={{ height: Math.min(mergedEvents.length * 32 + 8, 320) }}
+          style={{ height: Math.min(events.length * 32 + 8, 320) }}
           totalCount={allItems.length}
           itemContent={(index) => renderItem(index, allItems[index])}
           followOutput="smooth"
