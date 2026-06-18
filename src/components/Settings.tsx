@@ -396,11 +396,20 @@ export const syncApiKeysToBackend = async () => {
     API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
   );
   try {
-    await fetch(resolveApiUrl("/api/agent/keys"), {
+    const response = await fetch(resolveApiUrl("/api/agent/keys"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...agentHeaders() },
       body: JSON.stringify({ keys: payload }),
     });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const message =
+        typeof body?.error === "string" && body.error.trim().length > 0
+          ? body.error
+          : `HTTP ${response.status}`;
+      throw new Error(`Failed to sync API keys: ${message}`);
+    }
   } catch (err) {
     console.warn("Failed to sync API keys to backend:", err);
   }
@@ -1112,14 +1121,32 @@ const Settings = ({
       const payload = Object.fromEntries(
         API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      await fetch(resolveApiUrl("/api/agent/keys"), {
+      const syncResponse = await fetch(resolveApiUrl("/api/agent/keys"), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...agentHeaders() },
         body: JSON.stringify({ keys: payload }),
       });
+
+      if (!syncResponse.ok) {
+        const body = await syncResponse.json().catch(() => ({}));
+        const message =
+          typeof body?.error === "string" && body.error.trim().length > 0
+            ? body.error
+            : `HTTP ${syncResponse.status}`;
+        throw new Error(`Key sync failed: ${message}`);
+      }
+
       setKeySyncStatus("saved");
       // Refresh backend status
       const res = await fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        const message =
+          typeof body?.error === "string" && body.error.trim().length > 0
+            ? body.error
+            : `HTTP ${res.status}`;
+        throw new Error(`Failed to refresh key status: ${message}`);
+      }
       const resData = await res.json();
       setBackendKeyStatus(resData?.keys || {});
       setTimeout(() => setKeySyncStatus("idle"), 2000);
