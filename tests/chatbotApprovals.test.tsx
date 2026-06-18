@@ -352,7 +352,7 @@ describe("ChatBot approval modes", () => {
     expect(calledUrls).toContain("/api/agent/command-confirmation");
   });
 
-  it("uses Tauri terminal execution for bypass auto-approval", async () => {
+  it("keeps explicit confirmation flow in Tauri mode", async () => {
     const executeInTerminal = jest.fn(async () => ({ success: true }));
     const terminalRef = {
       current: {
@@ -383,13 +383,8 @@ describe("ChatBot approval modes", () => {
       approvalsButton.click();
     });
 
-    const bypassOption = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Bypass Approvals"),
-    ) as HTMLButtonElement;
-
-    await act(async () => {
-      bypassOption.click();
-    });
+    expect(container.textContent).not.toContain("Bypass Approvals");
+    expect(container.textContent).not.toContain("Autopilot (Preview)");
 
     fetchMock.mockImplementation(async (url: string) => {
       const requestUrl = String(url);
@@ -425,8 +420,10 @@ describe("ChatBot approval modes", () => {
     });
     await flush(5);
 
-    expect(container.textContent).toContain("Bypass Approvals auto-approved 1 command");
-    expect(executeInTerminal).toHaveBeenCalledWith("echo tauri bypass");
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "echo tauri bypass",
+    );
+    expect(executeInTerminal).not.toHaveBeenCalled();
 
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");

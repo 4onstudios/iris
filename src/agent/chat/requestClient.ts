@@ -34,6 +34,9 @@ const isOpenRouterModel = (candidateModelId: string): boolean => {
   return true;
 };
 
+const SSE_READ_TIMEOUT_DESKTOP_MS = 180_000;
+const SSE_READ_TIMEOUT_WEB_MS = 45_000;
+
 export const ensureModelRuntimeReady = async (
   modelId: string,
 ): Promise<{ ok: true } | { ok: false; error: string }> => {
@@ -167,11 +170,17 @@ export const requestChatCompletion = async ({
 
   let responseData: AnyRecord = {};
   if (isSse && response.body) {
+    const readTimeoutMs = isTauri()
+      ? SSE_READ_TIMEOUT_DESKTOP_MS
+      : SSE_READ_TIMEOUT_WEB_MS;
+
     responseData = await consumeAgentChatSse(response as SseResponseLike, {
       onThoughtDelta: streamHandlers?.onThoughtDelta,
       onTextDelta: streamHandlers?.onTextDelta,
       onToolCall: streamHandlers?.onToolCall,
       onToolResult: streamHandlers?.onToolResult,
+    }, {
+      readTimeoutMs,
     });
   } else {
     responseData = await response.json().catch(() => ({}));

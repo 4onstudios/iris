@@ -243,11 +243,14 @@ export const consumeAgentChatSse = async (
 
   return (
     finalPayload || {
-      success: true,
+      success: streamedText.trim().length > 0 || streamedThought.trim().length > 0,
       response: streamedText,
       thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
       suspendedTools,
       streamEndedWithoutDone: true,
+      ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
+        ? {}
+        : { error: "Stream ended before final payload" }),
     }
   );
 };

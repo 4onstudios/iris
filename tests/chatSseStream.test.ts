@@ -188,4 +188,16 @@ describe("consumeAgentChatSse", () => {
     });
     expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
   });
+
+  it("returns failure when stream closes without done and without deltas", async () => {
+    const response = createMockSseResponse([]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload).toMatchObject({
+      success: false,
+      error: "Stream ended before final payload",
+      streamEndedWithoutDone: true,
+    });
+  });
 });

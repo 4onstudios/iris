@@ -70,6 +70,19 @@ type ChatToolResult = {
   result?: AnyRecord | null;
 };
 
+type ApprovalMode =
+  | "Default Approvals"
+  | "Bypass Approvals"
+  | "Autopilot (Preview)";
+
+const DEFAULT_APPROVAL_MODES = [
+  "Default Approvals",
+  "Bypass Approvals",
+  "Autopilot (Preview)",
+] as const;
+
+const TAURI_APPROVAL_MODES = ["Default Approvals"] as const;
+
 const normalizeToolName = (value: unknown): string => {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
@@ -1019,10 +1032,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [approvalMode, setApprovalMode] = useState<
-    "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
-  >("Default Approvals");
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>(
+    "Default Approvals",
+  );
   const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
+  const isTauriMode = isTauri();
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
   const contextUsageRatio = useMemo(() => {
@@ -1072,11 +1086,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     buttonId: `approval-mode-button-${Math.random().toString(36).slice(2, 10)}`,
     menuId: `approval-mode-menu-${Math.random().toString(36).slice(2, 10)}`,
   });
-  const approvalModes = [
-    "Default Approvals",
-    "Bypass Approvals",
-    "Autopilot (Preview)",
-  ] as const;
+  const approvalModes: readonly ApprovalMode[] = isTauriMode
+    ? TAURI_APPROVAL_MODES
+    : DEFAULT_APPROVAL_MODES;
+
+  useEffect(() => {
+    if (isTauriMode && approvalMode !== "Default Approvals") {
+      setApprovalMode("Default Approvals");
+    }
+  }, [isTauriMode, approvalMode]);
 
   const closeApprovalMenu = (restoreFocus = false) => {
     setIsApprovalMenuOpen(false);
@@ -1173,9 +1191,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [approvalMode, isApprovalMenuOpen]);
 
-  const handleApprovalModeChange = (
-    nextMode: (typeof approvalModes)[number],
-  ) => {
+  const handleApprovalModeChange = (nextMode: ApprovalMode) => {
+    if (!approvalModes.includes(nextMode)) {
+      return;
+    }
     setApprovalMode(nextMode);
     closeApprovalMenu(true);
   };
@@ -2453,7 +2472,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
 
           // Auto-approve for non-default modes
-          if (approvalMode !== "Default Approvals") {
+          if (!isTauriMode && approvalMode !== "Default Approvals") {
             const autoExecutedToolResults: ChatToolResult[] = [];
             let failedApprovals = 0;
 
@@ -4398,11 +4417,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 type="button"
                 aria-label="Approval mode"
                 id={approvalMenuIdsRef.current.buttonId}
-                aria-haspopup="dialog"
-                aria-expanded={isApprovalMenuOpen}
-                aria-controls={isApprovalMenuOpen ? approvalMenuIdsRef.current.menuId : undefined}
+                aria-haspopup={approvalModes.length > 1 ? "dialog" : undefined}
+                aria-expanded={approvalModes.length > 1 ? isApprovalMenuOpen : false}
+                aria-controls={
+                  approvalModes.length > 1 && isApprovalMenuOpen
+                    ? approvalMenuIdsRef.current.menuId
+                    : undefined
+                }
                 title={`Approval mode: ${approvalMode}`}
-                onClick={() => setIsApprovalMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  if (approvalModes.length <= 1) {
+                    return;
+                  }
+                  setIsApprovalMenuOpen((prev) => !prev);
+                }}
               >
                 <span>{approvalMode}</span>
                 <svg
@@ -4422,7 +4450,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   />
                 </svg>
               </button>
-              {isApprovalMenuOpen && (
+              {isApprovalMenuOpen && approvalModes.length > 1 && (
                 <div
                   className="chatbot-context-approvals-menu"
                   id={approvalMenuIdsRef.current.menuId}

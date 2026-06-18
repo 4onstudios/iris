@@ -77,6 +77,7 @@ type AgentChatRequestBody = {
   maxOutputTokens?: number;
   enabledSkills?: string[];
   enableSlashCommands?: boolean;
+  approvalMode?: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
   mcpServers?: unknown;
   stream?: boolean;
 };
@@ -1179,8 +1180,19 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       contextSummary, // Accumulated context from previous interactions
       enabledSkills,
       enableSlashCommands = true,
+      approvalMode,
       mcpServers: rawMcpServers,
     } = req.body;
+
+    if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
+      return res.status(400).json({
+        success: false,
+        error:
+          "Invalid approval mode for Tauri: only 'Default Approvals' is allowed",
+        toolCalls: [],
+        executedToolResults: [],
+      });
+    }
 
     const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));

@@ -7,6 +7,42 @@
 export const tauriImport = (moduleName: string): Promise<any> => {
   const CHUNK_RETRY_KEY = "iris:chunk-retry";
 
+  const getGlobalTauriModule = (name: string): any | null => {
+    if (typeof window === "undefined") {
+      return null;
+    }
+
+    const tauriGlobal = (window as any).__TAURI__;
+    if (!tauriGlobal || typeof tauriGlobal !== "object") {
+      return null;
+    }
+
+    switch (name) {
+      case "@tauri-apps/api/fs":
+        return tauriGlobal.fs || null;
+      case "@tauri-apps/api/dialog":
+        return tauriGlobal.dialog || null;
+      case "@tauri-apps/api/shell":
+        return tauriGlobal.shell || null;
+      case "@tauri-apps/api/clipboard":
+        return tauriGlobal.clipboard || null;
+      case "@tauri-apps/api/notification":
+        return tauriGlobal.notification || null;
+      case "@tauri-apps/api/path":
+        return tauriGlobal.path || null;
+      case "@tauri-apps/api/window":
+        return tauriGlobal.window || null;
+      case "@tauri-apps/api/app":
+        return tauriGlobal.app || null;
+      case "@tauri-apps/api/tauri": {
+        const invoke = tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        return typeof invoke === "function" ? { invoke } : null;
+      }
+      default:
+        return null;
+    }
+  };
+
   const isChunkLoadError = (error: unknown): boolean => {
     const message =
       error instanceof Error
@@ -57,6 +93,11 @@ export const tauriImport = (moduleName: string): Promise<any> => {
 
   // Check if we're in a Tauri environment
   if (typeof window !== "undefined" && window.__TAURI__) {
+    const globalModule = getGlobalTauriModule(moduleName);
+    if (globalModule) {
+      return Promise.resolve(globalModule);
+    }
+
     // In Tauri desktop app - use direct dynamic import for native modules
     switch (moduleName) {
       case "@tauri-apps/api/fs":
