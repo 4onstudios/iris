@@ -84,13 +84,62 @@ const nodeVariants = {
 
 // ─── Spinner for running nodes ────────────────────────────────────────────────
 
-const Spinner = () => (
+const Spinner = ({ reducedMotion = false }: { reducedMotion?: boolean }) => (
   <motion.span
     className="atl-spinner"
-    animate={{ rotate: 360 }}
-    transition={{ repeat: Infinity, duration: 1.1, ease: "linear" }}
+    animate={reducedMotion ? undefined : { rotate: 360 }}
+    transition={
+      reducedMotion
+        ? undefined
+        : { repeat: Infinity, duration: 1.1, ease: "linear" }
+    }
   />
 );
+
+const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) => {
+  if (reducedMotion) {
+    return (
+      <span className="atl-dots" aria-hidden>
+        <span />
+        <span />
+        <span />
+      </span>
+    );
+  }
+
+  return (
+    <span className="atl-dots" aria-hidden>
+      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
+      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
+      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
+    </span>
+  );
+};
+
+const usePrefersReducedMotion = (): boolean => {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setPrefersReducedMotion(mediaQuery.matches);
+
+    update();
+
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", update);
+      return () => mediaQuery.removeEventListener("change", update);
+    }
+
+    mediaQuery.addListener(update);
+    return () => mediaQuery.removeListener(update);
+  }, []);
+
+  return prefersReducedMotion;
+};
 
 // ─── Single animated row ──────────────────────────────────────────────────────
 
@@ -166,29 +215,29 @@ const TimelineRow = memo(({
 
 // ─── Streaming tail ───────────────────────────────────────────────────────────
 
-const StreamingTail = () => (
-  <motion.div
-    className="atl-row atl-row--running"
-    variants={rowVariants}
-    initial="hidden"
-    animate="visible"
-    exit="exit"
-  >
-    <div className="atl-rail">
-      <div className="atl-node atl-node--running">
-        <Spinner />
+const StreamingTail = () => {
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  return (
+    <motion.div
+      className="atl-row atl-row--running"
+      variants={rowVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+    >
+      <div className="atl-rail">
+        <div className="atl-node atl-node--running">
+          <Spinner reducedMotion={prefersReducedMotion} />
+        </div>
       </div>
-    </div>
-    <div className="atl-content">
-      <span className="atl-verb">Processing</span>
-      <span className="atl-dots" aria-hidden>
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
-      </span>
-    </div>
-  </motion.div>
-);
+      <div className="atl-content">
+        <span className="atl-verb">Processing</span>
+        <AnimatedDots reducedMotion={prefersReducedMotion} />
+      </div>
+    </motion.div>
+  );
+};
 
 // ─── Thinking row (collapsible reasoning, shown first) ────────────────────────
 
@@ -203,6 +252,65 @@ const ThinkingRow = memo(({
 }) => {
   const [open, setOpen] = useState(active);
   const [funLabel, setFunLabel] = useState<string | undefined>(undefined);
+  const [showTopFade, setShowTopFade] = useState(false);
+  const [showBottomFade, setShowBottomFade] = useState(false);
+  const thinkLinesRef = useRef<HTMLDivElement | null>(null);
+  const pendingFadeRafRef = useRef<number | null>(null);
+  const topFadeRef = useRef(false);
+  const bottomFadeRef = useRef(false);
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  const updateThinkScrollFades = () => {
+    const el = thinkLinesRef.current;
+    if (!el) {
+      if (topFadeRef.current) {
+        topFadeRef.current = false;
+        setShowTopFade(false);
+      }
+      if (bottomFadeRef.current) {
+        bottomFadeRef.current = false;
+        setShowBottomFade(false);
+      }
+      return;
+    }
+
+    const maxScrollTop = el.scrollHeight - el.clientHeight;
+    if (maxScrollTop <= 0) {
+      if (topFadeRef.current) {
+        topFadeRef.current = false;
+        setShowTopFade(false);
+      }
+      if (bottomFadeRef.current) {
+        bottomFadeRef.current = false;
+        setShowBottomFade(false);
+      }
+      return;
+    }
+
+    const threshold = 4;
+    const nextTopFade = el.scrollTop > threshold;
+    const nextBottomFade = el.scrollTop < maxScrollTop - threshold;
+
+    if (nextTopFade !== topFadeRef.current) {
+      topFadeRef.current = nextTopFade;
+      setShowTopFade(nextTopFade);
+    }
+    if (nextBottomFade !== bottomFadeRef.current) {
+      bottomFadeRef.current = nextBottomFade;
+      setShowBottomFade(nextBottomFade);
+    }
+  };
+
+  const scheduleThinkScrollFades = () => {
+    if (pendingFadeRafRef.current !== null) {
+      return;
+    }
+
+    pendingFadeRafRef.current = window.requestAnimationFrame(() => {
+      pendingFadeRafRef.current = null;
+      updateThinkScrollFades();
+    });
+  };
 
   useEffect(() => {
     if (!active) {
@@ -211,20 +319,51 @@ const ThinkingRow = memo(({
     }
 
     setFunLabel(maybePickFunWorkingMessage());
-
-    const intervalId = window.setInterval(() => {
-      setFunLabel(maybePickFunWorkingMessage());
-    }, 2200);
-
-    return () => {
-      window.clearInterval(intervalId);
-    };
-  }, [active, steps]);
+  }, [active]);
 
   useEffect(() => {
     // VS Code-like behavior: expand while actively thinking, collapse when done.
     setOpen(active);
   }, [active]);
+
+  useEffect(() => {
+    if (!open) {
+      if (pendingFadeRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingFadeRafRef.current);
+        pendingFadeRafRef.current = null;
+      }
+      topFadeRef.current = false;
+      bottomFadeRef.current = false;
+      setShowTopFade(false);
+      setShowBottomFade(false);
+      return;
+    }
+
+    scheduleThinkScrollFades();
+
+    const el = thinkLinesRef.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return () => {
+        if (pendingFadeRafRef.current !== null) {
+          window.cancelAnimationFrame(pendingFadeRafRef.current);
+          pendingFadeRafRef.current = null;
+        }
+      };
+    }
+
+    const observer = new ResizeObserver(() => {
+      scheduleThinkScrollFades();
+    });
+    observer.observe(el);
+
+    return () => {
+      if (pendingFadeRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingFadeRafRef.current);
+        pendingFadeRafRef.current = null;
+      }
+      observer.disconnect();
+    };
+  }, [open, active]);
   const status: TimelineEventStatus = active ? "running" : "done";
   const summary =
     steps.length === 1
@@ -238,7 +377,6 @@ const ThinkingRow = memo(({
       initial="hidden"
       animate="visible"
       exit="exit"
-      layout
     >
       <div className="atl-rail">
         <motion.div
@@ -246,7 +384,7 @@ const ThinkingRow = memo(({
           variants={nodeVariants}
           animate={status}
         >
-          {active ? <Spinner /> : <span className="atl-node-icon">✦</span>}
+          {active ? <Spinner reducedMotion={prefersReducedMotion} /> : <span className="atl-node-icon">✦</span>}
         </motion.div>
         {hasFollowing && (
           <motion.div
@@ -273,11 +411,7 @@ const ThinkingRow = memo(({
               : summary}
           </span>
           {active && (
-            <span className="atl-dots" aria-hidden>
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
-            </span>
+            <AnimatedDots reducedMotion={prefersReducedMotion} />
           )}
           {steps.length > 0 && (
             <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
@@ -287,7 +421,9 @@ const ThinkingRow = memo(({
         <AnimatePresence initial={false}>
           {open && steps.length > 0 && (
             <motion.div
-              className="atl-think-lines"
+              ref={thinkLinesRef}
+              className={`atl-think-lines${active ? " atl-think-lines--active" : ""}${showTopFade ? " atl-think-lines--fade-top" : ""}${showBottomFade ? " atl-think-lines--fade-bottom" : ""}`}
+              onScroll={scheduleThinkScrollFades}
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
