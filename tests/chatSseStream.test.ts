@@ -172,4 +172,20 @@ describe("consumeAgentChatSse", () => {
     });
     expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
   });
+
+  it("returns streamed payload when stream closes without done event", async () => {
+    const response = createMockSseResponse([
+      'event: thought_delta\ndata: {"text":"Plan"}\n\n',
+      'event: text_delta\ndata: {"text":"Hello"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Hello",
+      streamEndedWithoutDone: true,
+    });
+    expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
+  });
 });
