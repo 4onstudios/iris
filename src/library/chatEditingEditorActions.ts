@@ -8,6 +8,7 @@ import {
   createUndoCloseDiffPayload,
   type PendingFileChange,
 } from "./closeDiffTabUndo";
+import { closeDiffTab } from "./diffEventBridge";
 import { revealNextPendingChatEdit } from "./chatEditingCodeEditorIntegration";
 import type {
   ChatEditingComposerState,
@@ -49,8 +50,7 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
   }
 
   currentFileChanges.forEach((file) => {
-    eventBus.emit(
-      Events.CLOSE_DIFF_TAB,
+    closeDiffTab(
       createAcceptCloseDiffPayload(file, (result) => {
         if (!result?.success) {
           return;
@@ -102,8 +102,7 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
   }
 
   currentFileChanges.forEach((file) => {
-    eventBus.emit(
-      Events.CLOSE_DIFF_TAB,
+    closeDiffTab(
       createUndoCloseDiffPayload(file, (result) => {
         if (!result?.success) {
           return;
@@ -156,8 +155,7 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
     return;
   }
 
-  eventBus.emit(
-    Events.CLOSE_DIFF_TAB,
+  closeDiffTab(
     createUndoCloseDiffPayload(targetFile, (result) => {
       if (!result?.success) {
         return;
@@ -266,16 +264,7 @@ export const registerChatComposerEditorActions = ({
   keepAll: () => void;
   undoAll: () => void;
 }): (() => void) => {
-  const unsubscribeKeepAll = eventBus.subscribe(Events.CHAT_KEEP_ALL_CHANGES, () => {
-    keepAll();
-  });
-
-  const unsubscribeUndoAll = eventBus.subscribe(Events.CHAT_UNDO_ALL_CHANGES, () => {
-    undoAll();
-  });
-
-  return () => {
-    unsubscribeKeepAll();
-    unsubscribeUndoAll();
-  };
+  void keepAll;
+  void undoAll;
+  return () => {};
 };

@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import LazySyntaxHighlighter from "./LazySyntaxHighlighter";
-import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab } from "../library/diffEventBridge";
 import {
   createAcceptCloseDiffPayload,
   createUndoCloseDiffPayload,
@@ -120,7 +120,7 @@ const CodeReference = ({
   const handleFileClick = () => {
     if (hasDiff) {
       // Open diff tab for files with changes
-      eventBus.emit(Events.OPEN_DIFF_TAB, {
+      openDiffTab({
         filePath,
         diffContent,
         linesAdded: normalizedLinesAdded,
@@ -143,49 +143,17 @@ const CodeReference = ({
         diffContent,
       });
     }
-    // Close the diff tab after accepting
-    eventBus.emit(
-      Events.CLOSE_DIFF_TAB,
-      createAcceptCloseDiffPayload(
-        {
-          filePath,
-          newContent: typeof code === "string" ? code : "",
-        },
-        () => {},
-      ),
-    );
   };
 
   const handleReject = () => {
     if (onReject) {
       onReject({ filePath });
     }
-    // Close the diff tab after rejecting
-    eventBus.emit(
-      Events.CLOSE_DIFF_TAB,
-      createUndoCloseDiffPayload(
-        {
-          filePath,
-          oldContent: typeof code === "string" ? code : "",
-          fileExisted: true,
-        },
-        () => {},
-      ),
-    );
   };
 
   // Open diff in a separate tab (DiffViewer)
   const handleOpenDiffTab = (e: { stopPropagation: () => void; }) => {
     e.stopPropagation();
-    eventBus.emit(Events.OPEN_DIFF_TAB, {
-      filePath,
-      diffContent,
-      linesAdded: normalizedLinesAdded,
-      linesRemoved: normalizedLinesRemoved,
-      originalContent: code,
-      onAccept,
-      onReject,
-    });
   };
 
   const lineRange =

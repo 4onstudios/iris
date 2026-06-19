@@ -195,7 +195,9 @@ const DiffViewer = ({
 }: DiffViewerProps) => {
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
-  const displayedModifiedContent = defaultContent || modifiedContent || "";
+  // Preserve intentional empty-string states (e.g., hunk/file undo to empty file).
+  // Using nullish coalescing avoids falling back to defaultContent when modifiedContent === "".
+  const displayedModifiedContent = modifiedContent ?? defaultContent ?? "";
 
   const [viewMode, setViewMode] = useState<ViewMode>("split");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
@@ -217,7 +219,16 @@ const DiffViewer = ({
   const originalDecorationsRef = useRef<string[]>([]);
   const fileDecorationsRef = useRef<string[]>([]);
   const editorSubscriptionsRef = useRef<MonacoType.IDisposable[]>([]);
-  const hunkWidgetsRef = useRef<Map<string, MonacoType.editor.IContentWidget>>(new Map());
+  const hunkWidgetsRef = useRef<
+    Map<
+      string,
+      {
+        zoneId: string;
+        overlayWidget: MonacoType.editor.IOverlayWidget;
+        layoutDisposer: MonacoType.IDisposable;
+      }
+    >
+  >(new Map());
 
   const activeHunkIndex = useMemo(
     () => hunks.findIndex((hunk) => hunk.id === activeHunkId),
@@ -233,6 +244,8 @@ const DiffViewer = ({
     const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
     return getThemeName(resolvedTheme, appThemeMode);
   }, [appThemeMode, editorThemeId]);
+
+  const canResolveHunks = Boolean(onAcceptHunk || onRejectHunk || onAcceptAll);
 
   const stats = useMemo(() => {
     if (!hunks.length) return null;
@@ -285,7 +298,7 @@ const DiffViewer = ({
   };
 
   const resolveActiveHunk = (action: DiffAction): void => {
-    if (readOnly || !activeHunk) return;
+    if (!activeHunk) return;
 
     if (action === "accept") {
       onAcceptHunk?.(activeHunk.id, activeHunk.sessionVersion);
@@ -438,31 +451,45 @@ const DiffViewer = ({
   }, [activeHunkId, hunks]);
 
   const clearHunkWidgets = React.useCallback(() => {
-    const fileEditor = fileEditorRef.current;
-    const diffEditor = diffEditorRef.current;
-    const modifiedEditor = diffEditor?.getModifiedEditor() || null;
+    const editor =
+      viewMode === "file"
+        ? fileEditorRef.current
+        : diffEditorRef.current?.getModifiedEditor() || null;
+
+    if (!editor) {
+      hunkWidgetsRef.current.clear();
+      return;
+    }
 
     hunkWidgetsRef.current.forEach((widget) => {
       try {
-        fileEditor?.removeContentWidget(widget);
+        widget.layoutDisposer.dispose();
       } catch {
         // Ignore editor disposal races.
       }
 
       try {
-        modifiedEditor?.removeContentWidget(widget);
+        editor.removeOverlayWidget(widget.overlayWidget);
+      } catch {
+        // Ignore editor disposal races.
+      }
+
+      try {
+        editor.changeViewZones((accessor) => {
+          accessor.removeZone(widget.zoneId);
+        });
       } catch {
         // Ignore editor disposal races.
       }
     });
 
     hunkWidgetsRef.current.clear();
-  }, []);
+  }, [viewMode]);
 
   const applyHunkFloatingWidgets = React.useCallback(() => {
     clearHunkWidgets();
 
-    if (readOnly || isAccepted || hunks.length === 0 || !monacoRef.current) {
+    if (!canResolveHunks || isAccepted || hunks.length === 0 || !monacoRef.current) {
       return;
     }
 
@@ -479,21 +506,10 @@ const DiffViewer = ({
 
     hunks.forEach((hunk, index) => {
       const lineNumber = Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
-      const widgetId = `diff-hunk-widget-${filePath}-${hunk.id}`;
+      const widgetId = `diff-hunk-widget-${filePath}-${hunk.id}-${viewMode}`;
 
       const container = document.createElement("div");
       container.className = `diff-hunk-float-widget ${hunk.id === activeHunkId ? "active" : ""}`;
-
-      const label = document.createElement("button");
-      label.type = "button";
-      label.className = "diff-hunk-float-label";
-      label.title = `Focus change ${index + 1}`;
-      label.textContent = `#${index + 1}`;
-      label.onclick = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        onSelectHunk?.(hunk.id);
-      };
 
       const keepButton = document.createElement("button");
       keepButton.type = "button";
@@ -503,6 +519,7 @@ const DiffViewer = ({
       keepButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
+        onSelectHunk?.(hunk.id);
         onAcceptHunk?.(hunk.id, hunk.sessionVersion);
       };
 
@@ -514,38 +531,76 @@ const DiffViewer = ({
       undoButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
+        onSelectHunk?.(hunk.id);
         onRejectHunk?.(hunk.id, hunk.sessionVersion);
       };
 
-      container.appendChild(label);
       container.appendChild(keepButton);
       container.appendChild(undoButton);
 
-      const widget: MonacoType.editor.IContentWidget = {
+      if (onAcceptAll) {
+        const plusButton = document.createElement("button");
+        plusButton.type = "button";
+        plusButton.className = "diff-hunk-float-btn more";
+        plusButton.title = "Accept all changes";
+        plusButton.textContent = "＋";
+        plusButton.onclick = (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          onAcceptAll?.();
+        };
+        container.appendChild(plusButton);
+      }
+
+      const overlayWidget: MonacoType.editor.IOverlayWidget = {
         getId: () => widgetId,
         getDomNode: () => container,
-        getPosition: () => ({
-          position: {
-            lineNumber: Math.min(model.getLineCount(), lineNumber),
-            column: 1,
-          },
-          preference: [monacoNs.editor.ContentWidgetPositionPreference.EXACT],
-        }),
+        getPosition: () => null,
       };
 
-      editor.addContentWidget(widget);
-      hunkWidgetsRef.current.set(widgetId, widget);
+      const zoneDomNode = document.createElement("div");
+      zoneDomNode.className = "diff-hunk-float-zone-placeholder";
+      let zoneId = "";
+
+      editor.changeViewZones((accessor) => {
+        zoneId = accessor.addZone({
+          domNode: zoneDomNode,
+          afterLineNumber: Math.max(0, Math.min(model.getLineCount(), lineNumber) - 1),
+          heightInPx: 24,
+          ordinal: 50001,
+          onDomNodeTop: (top) => {
+            container.style.top = `${top}px`;
+          },
+        });
+      });
+
+      editor.addOverlayWidget(overlayWidget);
+
+      const applyHorizontalLayout = () => {
+        const layoutInfo = editor.getLayoutInfo();
+        container.style.left = `${layoutInfo.contentLeft + 12}px`;
+      };
+
+      applyHorizontalLayout();
+      const layoutDisposer = editor.onDidLayoutChange(() => applyHorizontalLayout());
+
+      hunkWidgetsRef.current.set(widgetId, {
+        zoneId,
+        overlayWidget,
+        layoutDisposer,
+      });
     });
   }, [
     activeHunkId,
+    canResolveHunks,
     clearHunkWidgets,
     filePath,
     hunks,
     isAccepted,
     onAcceptHunk,
+    onAcceptAll,
     onRejectHunk,
     onSelectHunk,
-    readOnly,
     viewMode,
   ]);
 
@@ -769,6 +824,7 @@ const DiffViewer = ({
 
     editorSubscriptionsRef.current.push(modifiedCursorSub, originalCursorSub);
     applyHunkDecorations();
+    applyHunkFloatingWidgets();
   };
 
   const handleFileMount = (
@@ -789,6 +845,7 @@ const DiffViewer = ({
 
     editorSubscriptionsRef.current.push(cursorSub);
     applyHunkDecorations();
+    applyHunkFloatingWidgets();
   };
 
   return (
@@ -878,7 +935,7 @@ const DiffViewer = ({
             ⧉
           </button>
         </div>
-        {!readOnly && (
+        {canResolveHunks && (
           <div className="diff-float-actions">
             {isAccepted ? (
               <span className="diff-float-accepted">

@@ -34,6 +34,7 @@ import { tauriImport } from "../library/tauriImport";
 import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab, clearAllDiffs } from "../library/diffEventBridge";
 import {
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
@@ -53,7 +54,6 @@ import {
   type ChatEditingModifiedDocumentEntry,
 } from "../library/chatEditingModifiedDocumentEntry";
 import {
-  registerChatComposerEditorActions,
   registerChatTimelineEditorActions,
   runChatKeepAllCommand,
   runChatUndoAllCommand,
@@ -388,6 +388,34 @@ const waitForAnimationFrames = async (count = 1): Promise<void> => {
       requestAnimationFrame(() => resolve());
     });
   }
+};
+
+/**
+ * Wait for the editor to settle after keep/undo navigation.
+ * Polls the active file content until it's non-empty, with a timeout fallback.
+ */
+const waitForNavigationSettle = async (
+  getActiveFileContent: () => string | undefined,
+  timeoutMs = 3000,
+): Promise<void> => {
+  const startTime = Date.now();
+  const pollIntervalMs = 50;
+
+  // Give React a frame to process state updates first
+  await waitForAnimationFrames(1);
+
+  while (Date.now() - startTime < timeoutMs) {
+    const content = getActiveFileContent();
+    if (typeof content === "string" && content.length > 0) {
+      // Content is loaded, give one more frame for Monaco to render
+      await waitForAnimationFrames(1);
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, pollIntervalMs));
+  }
+
+  // Timeout fallback — resume anyway
+  console.warn("[keep-undo] Navigation settle timed out, resuming without content check");
 };
 
 const shouldWaitForKeepUndoNavigation = (firstSuspension: AnyRecord | undefined): boolean => {
@@ -1149,6 +1177,8 @@ const buildQuestionKnowledgeGraphContext = ({
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
+  const activeTabPathRef = useRef<string | null>(null);
+  const fileContentForPathRef = useRef<((path: string) => string | undefined) | null>(null);
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // Context store instance (persists across renders and accumulates knowledge)
@@ -1607,7 +1637,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         changes.forEach((change) => {
           const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
           if (!globalOpenedDiffs.has(diffKey)) {
-            eventBus.emit(Events.OPEN_DIFF_TAB, {
+            openDiffTab({
               filePath: change.filePath,
               diffContent: change.diff,
               linesAdded: change.linesAdded,
@@ -3951,7 +3981,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
 
       const { isAuthenticated } = auth;
 
@@ -4685,7 +4715,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       setFileEntryStates({});
       setEditLifecycleModel(createEditLifecycleModel());
       setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
@@ -4708,7 +4738,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       setFileEntryStates({});
       setEditLifecycleModel(createEditLifecycleModel());
       setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
     } catch (error) {
       console.error("Failed to create chat session:", error);
     }
@@ -4745,7 +4775,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       setFileEntryStates({});
       setEditLifecycleModel(createEditLifecycleModel());
       setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }
@@ -4781,7 +4811,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     console.log("🗑️ Active conversation cleared");
 
     // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
-    eventBus.emit(Events.CLEAR_ALL_DIFFS);
+    clearAllDiffs();
     console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, [activeChatSessionId, restoreTimelineState]);
 
@@ -5134,7 +5164,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [currentFile, handlePickFiles]);
 
   const handleComposerChangeClick = useCallback((file: AnyRecord) => {
-    eventBus.emit(Events.OPEN_DIFF_TAB, {
+    openDiffTab({
       filePath: file.filePath,
       diffContent: file.diff,
       linesAdded: file.linesAdded,
@@ -5182,9 +5212,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    // Match VS Code behavior by relying on existing editor navigation and waiting
-    // for the active editor/view to settle before continuing the same request.
-    await waitForAnimationFrames(2);
+    // Wait for the editor to settle after navigation — the close-diff handler
+    // now recovers file content for source tabs, so a frame+microtask settle is enough.
+    await waitForAnimationFrames(3);
     await resumePendingKeepUndo("file-loaded");
   }, [resumePendingKeepUndo]);
 
@@ -5255,19 +5285,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerKeepAllCommand = useCallback(() => {
-    eventBus.emit(Events.CHAT_KEEP_ALL_CHANGES);
-  }, []);
+    handleComposerKeepAll();
+  }, [handleComposerKeepAll]);
 
   const handleComposerUndoAllCommand = useCallback(() => {
-    eventBus.emit(Events.CHAT_UNDO_ALL_CHANGES);
-  }, []);
-
-  useEffect(() => {
-    return registerChatComposerEditorActions({
-      keepAll: handleComposerKeepAll,
-      undoAll: handleComposerUndoAll,
-    });
-  }, [handleComposerKeepAll, handleComposerUndoAll]);
+    handleComposerUndoAll();
+  }, [handleComposerUndoAll]);
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {

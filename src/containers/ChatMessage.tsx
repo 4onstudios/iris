@@ -16,7 +16,7 @@ import {
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
-import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab, closeDiffTab } from "../library/diffEventBridge";
 import {
   createAcceptCloseDiffPayload,
   createUndoCloseDiffPayload,
@@ -554,12 +554,18 @@ const ChatMessage = ({
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
+  const stableToolResults = useMemo<ToolResultItem[]>(
+    () => (Array.isArray(toolResults) ? toolResults : []),
+    [toolResults],
+  );
+  const content = typeof children === "string" ? children : "";
+  const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
 
     return () => {
-      copyButtonTimeouts.forEach((timeoutId: number) => {
+      copyButtonTimeouts.forEach((timeoutId) => {
         window.clearTimeout(timeoutId);
       });
       copyButtonTimeouts.clear();
@@ -571,15 +577,7 @@ const ChatMessage = ({
     };
   }, []);
 
-  const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
-
   useEffect(() => {
-    if (isUserSubmitted || !isLoading) {
-      return;
-    }
-
-    const content = typeof children === "string" ? children : "";
-    const thoughts = Array.isArray(thoughtSteps) ? thoughtSteps.join("||") : "";
     const nextSignature = `${content}__${thoughts}`;
 
     if (nextSignature === streamedSignatureRef.current) {
@@ -738,7 +736,7 @@ const ChatMessage = ({
 
       // Only emit once per unique diff (within current session)
       if (!globalOpenedDiffs.has(diffKey)) {
-        eventBus.emit(Events.OPEN_DIFF_TAB, {
+        openDiffTab({
           filePath,
           diffContent: diff,
           linesAdded,
@@ -749,8 +747,7 @@ const ChatMessage = ({
           diffKey,
           onAccept: () => {
             console.log("Changes accepted for:", filePath);
-            eventBus.emit(
-              Events.CLOSE_DIFF_TAB,
+            closeDiffTab(
               createAcceptCloseDiffPayload(
                 {
                   filePath,
@@ -762,8 +759,7 @@ const ChatMessage = ({
           },
           onReject: () => {
             console.log("Changes rejected for:", filePath);
-            eventBus.emit(
-              Events.CLOSE_DIFF_TAB,
+            closeDiffTab(
               createUndoCloseDiffPayload(
                 {
                   filePath,

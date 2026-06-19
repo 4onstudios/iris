@@ -1,6 +1,6 @@
 // Tauri API functions - imported dynamically to avoid build errors in web mode
 import { tauriImport } from "./tauriImport";
-import { eventBus, Events } from "./eventBus";
+import { openDiffTab } from "./diffEventBridge";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let readTextFile: any, readDir: any, exists: any, writeTextFile: any, mkdir: any, remove: any, renameFile: any;
@@ -44,7 +44,7 @@ const emitFileWritten = ({
   if (!diff || oldContent === newContent) {
     return;
   }
-  eventBus.emit(Events.OPEN_DIFF_TAB, {
+  openDiffTab({
     filePath,
     diffContent: diff,
     linesAdded,
@@ -53,8 +53,6 @@ const emitFileWritten = ({
     modifiedContent: newContent,
     fileExisted: true,
     diffKey: `${filePath}-${hashString(diff)}`,
-    onAccept: null,
-    onReject: null,
   });
 };
 
