@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type { MonacoDiffEditor } from "@monaco-editor/react";
@@ -174,6 +181,10 @@ export default function GitDiffEditor({
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const diffEditorRef = useRef<MonacoDiffEditor | null>(null);
+  const modelInstanceIdRef = useRef(
+    `m${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  );
   const modifiedChangeListenerRef = useRef<{ dispose: () => void } | null>(null);
 
   const monacoThemeName = useMemo(() => {
@@ -187,17 +198,24 @@ export default function GitDiffEditor({
   );
 
   const originalModelPath = useMemo(
-    () => (filePath ? `${filePath}#original` : "inmemory://diff/original"),
+    () =>
+      filePath
+        ? `${filePath}#original:${modelInstanceIdRef.current}`
+        : `inmemory://diff/original:${modelInstanceIdRef.current}`,
     [filePath],
   );
 
   const modifiedModelPath = useMemo(
-    () => (filePath ? `${filePath}#modified` : "inmemory://diff/modified"),
+    () =>
+      filePath
+        ? `${filePath}#modified:${modelInstanceIdRef.current}`
+        : `inmemory://diff/modified:${modelInstanceIdRef.current}`,
     [filePath],
   );
 
   const handleDiffEditorMount = useCallback(
     (editor: MonacoDiffEditor) => {
+      diffEditorRef.current = editor;
       modifiedChangeListenerRef.current?.dispose();
       modifiedChangeListenerRef.current = null;
 
@@ -241,10 +259,47 @@ export default function GitDiffEditor({
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
 
-  useEffect(() => () => {
-    modifiedChangeListenerRef.current?.dispose();
-    modifiedChangeListenerRef.current = null;
-  }, []);
+  useLayoutEffect(
+    () => () => {
+      // Reset models before unmount to avoid Monaco race:
+      // "TextModel got disposed before DiffEditorWidget model got reset".
+      const diffEditor = diffEditorRef.current;
+
+      try {
+        if (diffEditor) {
+          const originalEditor = diffEditor.getOriginalEditor?.();
+          const modifiedEditor = diffEditor.getModifiedEditor?.();
+
+          if (originalEditor && typeof originalEditor.setModel === "function") {
+            try {
+              originalEditor.setModel(null);
+            } catch {
+              // Best effort.
+            }
+          }
+
+          if (modifiedEditor && typeof modifiedEditor.setModel === "function") {
+            try {
+              modifiedEditor.setModel(null);
+            } catch {
+              // Best effort.
+            }
+          }
+
+          if (typeof diffEditor.setModel === "function") {
+            diffEditor.setModel(null);
+          }
+        }
+      } catch {
+        // Best effort.
+      }
+
+      modifiedChangeListenerRef.current?.dispose();
+      modifiedChangeListenerRef.current = null;
+      diffEditorRef.current = null;
+    },
+    [],
+  );
 
   return (
     <DiffEditor

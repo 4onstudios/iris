@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
@@ -535,7 +535,7 @@ const DiffViewer = ({
     originalEditor.revealRangeInCenter(originalSelection);
   }, [activeHunkIndex, hunks, viewMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       // Reset model before unmount/dispose to avoid Monaco race:
       // "TextModel got disposed before DiffEditorWidget model got reset".

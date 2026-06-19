@@ -1,6 +1,10 @@
 import React, { useState } from "react";
 import LazySyntaxHighlighter from "./LazySyntaxHighlighter";
 import { eventBus, Events } from "../library/eventBus";
+import {
+  createAcceptCloseDiffPayload,
+  createUndoCloseDiffPayload,
+} from "../library/closeDiffTabUndo";
 import "../styles/CodeReference.css";
 
 type CodeReferenceData = {
@@ -140,7 +144,16 @@ const CodeReference = ({
       });
     }
     // Close the diff tab after accepting
-    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
+    eventBus.emit(
+      Events.CLOSE_DIFF_TAB,
+      createAcceptCloseDiffPayload(
+        {
+          filePath,
+          newContent: typeof code === "string" ? code : "",
+        },
+        () => {},
+      ),
+    );
   };
 
   const handleReject = () => {
@@ -148,7 +161,17 @@ const CodeReference = ({
       onReject({ filePath });
     }
     // Close the diff tab after rejecting
-    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
+    eventBus.emit(
+      Events.CLOSE_DIFF_TAB,
+      createUndoCloseDiffPayload(
+        {
+          filePath,
+          oldContent: typeof code === "string" ? code : "",
+          fileExisted: true,
+        },
+        () => {},
+      ),
+    );
   };
 
   // Open diff in a separate tab (DiffViewer)
