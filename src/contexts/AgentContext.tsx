@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState } from "react";
 import { eventBus, Events } from "../library/eventBus";
+import { clearAllDiffs } from "../library/diffEventBridge";
 
 /**
  * Agent Context
@@ -43,7 +44,7 @@ export const AgentProvider = ({ children }) => {
 
       // Clear previous diffs before starting new agent task
       // Only keep the latest output's diffs
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
 
       // Clear the global opened diffs tracker so new agent tasks can show diffs
       if (window._globalOpenedDiffs) {

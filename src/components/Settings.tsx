@@ -15,6 +15,7 @@ import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../lib
 import { isTauri, dialog } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import { clearAllDiffs } from "../library/diffEventBridge";
 import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,
@@ -816,7 +817,7 @@ const Settings = ({
       clearWindowState(); // Clear all window states for all windows
 
       eventBus.emit(Events.CLEAR_ALL_TABS);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
 
       window.location.reload();
     } catch (err) {

@@ -6,6 +6,7 @@ import FileExplorer from "../components/FileExplorer";
 import SearchPanel from "../components/SearchPanel";
 import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab } from "../library/diffEventBridge";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl } from "../library/agentApi";
@@ -508,7 +509,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       const hunks = await fetchSourceDiffHunks(resolvedPath);
       const { originalContent, modifiedContent } = buildDiffContentsFromHunks(hunks);
 
-      eventBus.emit(Events.OPEN_DIFF_TAB, {
+      openDiffTab({
         filePath: resolvedPath,
         originalContent,
         modifiedContent,
