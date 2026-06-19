@@ -17,6 +17,10 @@ import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { eventBus, Events } from "../library/eventBus";
+import {
+  createAcceptCloseDiffPayload,
+  createUndoCloseDiffPayload,
+} from "../library/closeDiffTabUndo";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
 import { maybePickFunWorkingMessage } from "../library/chatWorkingPhrases";
@@ -745,20 +749,30 @@ const ChatMessage = ({
           diffKey,
           onAccept: () => {
             console.log("Changes accepted for:", filePath);
-            eventBus.emit(Events.CLOSE_DIFF_TAB, {
-              filePath,
-              accept: true,
-              newContent: newContent ?? "",
-            });
+            eventBus.emit(
+              Events.CLOSE_DIFF_TAB,
+              createAcceptCloseDiffPayload(
+                {
+                  filePath,
+                  newContent: newContent ?? "",
+                },
+                () => {},
+              ),
+            );
           },
           onReject: () => {
             console.log("Changes rejected for:", filePath);
-            eventBus.emit(Events.CLOSE_DIFF_TAB, {
-              filePath,
-              revert: true,
-              oldContent,
-              fileExisted,
-            });
+            eventBus.emit(
+              Events.CLOSE_DIFF_TAB,
+              createUndoCloseDiffPayload(
+                {
+                  filePath,
+                  oldContent,
+                  fileExisted,
+                },
+                () => {},
+              ),
+            );
           },
         });
       }

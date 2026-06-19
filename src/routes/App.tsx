@@ -1493,7 +1493,9 @@ const App = (props: any) => {
             activeTab: activeTabRef.current,
             filePath: targetFilePath,
             isNewFileRevert: Boolean(isNewFileRevert),
-            preferSourceFile: true,
+            // Review workflow: after Keep/Undo, move to the next unresolved edit
+            // (which may be in another file) before falling back to source file.
+            preferSourceFile: false,
             isUnresolvedDiffTab,
           });
 
