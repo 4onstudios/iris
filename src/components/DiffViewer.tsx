@@ -16,6 +16,7 @@ import type { DiffSessionHunk } from "../library/diffSession";
 import { useTheme } from "../contexts/ThemeContext";
 import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
 import { toMonacoColor } from "../library/monacoColors";
+import MonacoTabEditor from "./MonacoTabEditor";
 
 const LIGHT_MONACO_THEMES: Set<string> = new Set([
   THEME_MODES.light,
@@ -818,8 +819,8 @@ const DiffViewer = ({
 
       <div className="diff-viewer-content monaco-diff-content">
         {viewMode === "file" ? (
-          <MonacoEditor
-            path={`diff-file://${filePath}`}
+          <MonacoTabEditor 
+            tabPath={`diff-file://${filePath}`}
             language={mapLanguageFromPath(filePath)}
             theme={monacoThemeName}
             value={displayedModifiedContent}

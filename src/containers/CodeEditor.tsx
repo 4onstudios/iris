@@ -29,6 +29,7 @@ import { tauriImport } from "../library/tauriImport";
 import { isTauri } from "../library/tauri";
 import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
+import MonacoTabEditor from "../components/MonacoTabEditor";
 
 type LanguageOption = {
   label: string;
@@ -1180,7 +1181,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     lspNavigationProvidersRef.current.forEach((provider) => provider.dispose());
 
     const definitionProvider = monacoNs.languages.registerDefinitionProvider(monacoLanguage, {
-      provideDefinition: async (model, position) => {
+      provideDefinition: async (
+        model: MonacoType.editor.ITextModel,
+        position: MonacoType.Position,
+      ) => {
         const filePath = currentFileRef.current?.path;
         if (!filePath || !isLspTrackablePath(filePath)) {
           return [];
@@ -1203,7 +1207,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }).registerDeclarationProvider;
 
     const declarationProvider = declarationProviderRegistration?.call(monacoNs.languages, monacoLanguage, {
-      provideDeclaration: async (model, position) => {
+      provideDeclaration: async (
+        model: MonacoType.editor.ITextModel,
+        position: MonacoType.Position,
+      ) => {
         const filePath = currentFileRef.current?.path;
         if (!filePath || !isLspTrackablePath(filePath)) {
           return [];
@@ -3021,8 +3028,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                   />
                 ) : (
                   <>
-                    <MonacoEditor
-                      path={currentFile?.path || "untitled://editor"}
+                    <MonacoTabEditor
+                      tabPath={currentFile?.path || "untitled://editor"}
                       language={mapLanguageToMonaco(language.value)}
                       theme={activeMonacoTheme}
                       beforeMount={handleEditorBeforeMount}
