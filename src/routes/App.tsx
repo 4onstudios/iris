@@ -1246,6 +1246,8 @@ const App = (props: any) => {
             success: boolean;
             filePath: string;
             reason?: string;
+            activeFilePath?: string;
+            navigatedToNextPending?: boolean;
           }) => void;
         };
         if (!filePath) {
@@ -1481,6 +1483,13 @@ const App = (props: any) => {
           };
         });
 
+        let closeDiffNavigationMeta: {
+          resolutionKind?: string;
+          unresolvedDiffCount: number;
+        } = {
+          unresolvedDiffCount: 0,
+        };
+
         // Close the specific diff tab and keep activeTab valid.
         setOpenTabs((prev) => {
           const isUnresolvedDiffTab = (tab: AppTab) =>
@@ -1500,6 +1509,11 @@ const App = (props: any) => {
           });
 
           let nextTabs = navigation.nextTabs;
+
+          closeDiffNavigationMeta = {
+            resolutionKind: navigation.resolutionKind,
+            unresolvedDiffCount: nextTabs.filter(isUnresolvedDiffTab).length,
+          };
 
           if (navigation.shouldUpdateActiveTab) {
             let nextActivePath = navigation.nextActivePath;
@@ -1577,7 +1591,16 @@ const App = (props: any) => {
         setDiffStatus((prev) => removeFileDiffStateEntry(prev, targetFilePath));
 
         console.log("✅ Diff tab closed for:", targetFilePath);
-        onComplete?.({ success: true, filePath: requestedFilePath });
+        const navigatedToNextPending =
+          closeDiffNavigationMeta.resolutionKind === "next-unresolved-diff" &&
+          closeDiffNavigationMeta.unresolvedDiffCount > 0;
+
+        onComplete?.({
+          success: true,
+          filePath: requestedFilePath,
+          activeFilePath: activeTabRef.current || undefined,
+          navigatedToNextPending,
+        });
         } catch (error) {
           console.error(`❌ Error while closing diff tab for ${requestedFilePath}:`, error);
           onComplete?.({ success: false, filePath: requestedFilePath, reason: "exception" });

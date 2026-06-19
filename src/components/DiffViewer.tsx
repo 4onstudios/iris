@@ -217,6 +217,7 @@ const DiffViewer = ({
   const originalDecorationsRef = useRef<string[]>([]);
   const fileDecorationsRef = useRef<string[]>([]);
   const editorSubscriptionsRef = useRef<MonacoType.IDisposable[]>([]);
+  const hunkWidgetsRef = useRef<Map<string, MonacoType.editor.IContentWidget>>(new Map());
 
   const activeHunkIndex = useMemo(
     () => hunks.findIndex((hunk) => hunk.id === activeHunkId),
@@ -436,6 +437,118 @@ const DiffViewer = ({
     );
   }, [activeHunkId, hunks]);
 
+  const clearHunkWidgets = React.useCallback(() => {
+    const fileEditor = fileEditorRef.current;
+    const diffEditor = diffEditorRef.current;
+    const modifiedEditor = diffEditor?.getModifiedEditor() || null;
+
+    hunkWidgetsRef.current.forEach((widget) => {
+      try {
+        fileEditor?.removeContentWidget(widget);
+      } catch {
+        // Ignore editor disposal races.
+      }
+
+      try {
+        modifiedEditor?.removeContentWidget(widget);
+      } catch {
+        // Ignore editor disposal races.
+      }
+    });
+
+    hunkWidgetsRef.current.clear();
+  }, []);
+
+  const applyHunkFloatingWidgets = React.useCallback(() => {
+    clearHunkWidgets();
+
+    if (readOnly || isAccepted || hunks.length === 0 || !monacoRef.current) {
+      return;
+    }
+
+    const editor =
+      viewMode === "file"
+        ? fileEditorRef.current
+        : diffEditorRef.current?.getModifiedEditor() || null;
+
+    const model = editor?.getModel();
+    const monacoNs = monacoRef.current;
+    if (!editor || !model) {
+      return;
+    }
+
+    hunks.forEach((hunk, index) => {
+      const lineNumber = Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
+      const widgetId = `diff-hunk-widget-${filePath}-${hunk.id}`;
+
+      const container = document.createElement("div");
+      container.className = `diff-hunk-float-widget ${hunk.id === activeHunkId ? "active" : ""}`;
+
+      const label = document.createElement("button");
+      label.type = "button";
+      label.className = "diff-hunk-float-label";
+      label.title = `Focus change ${index + 1}`;
+      label.textContent = `#${index + 1}`;
+      label.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onSelectHunk?.(hunk.id);
+      };
+
+      const keepButton = document.createElement("button");
+      keepButton.type = "button";
+      keepButton.className = "diff-hunk-float-btn accept";
+      keepButton.title = `Keep change ${index + 1}`;
+      keepButton.textContent = "Keep";
+      keepButton.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onAcceptHunk?.(hunk.id, hunk.sessionVersion);
+      };
+
+      const undoButton = document.createElement("button");
+      undoButton.type = "button";
+      undoButton.className = "diff-hunk-float-btn reject";
+      undoButton.title = `Undo change ${index + 1}`;
+      undoButton.textContent = "Undo";
+      undoButton.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onRejectHunk?.(hunk.id, hunk.sessionVersion);
+      };
+
+      container.appendChild(label);
+      container.appendChild(keepButton);
+      container.appendChild(undoButton);
+
+      const widget: MonacoType.editor.IContentWidget = {
+        getId: () => widgetId,
+        getDomNode: () => container,
+        getPosition: () => ({
+          position: {
+            lineNumber: Math.min(model.getLineCount(), lineNumber),
+            column: 1,
+          },
+          preference: [monacoNs.editor.ContentWidgetPositionPreference.EXACT],
+        }),
+      };
+
+      editor.addContentWidget(widget);
+      hunkWidgetsRef.current.set(widgetId, widget);
+    });
+  }, [
+    activeHunkId,
+    clearHunkWidgets,
+    filePath,
+    hunks,
+    isAccepted,
+    onAcceptHunk,
+    onRejectHunk,
+    onSelectHunk,
+    readOnly,
+    viewMode,
+  ]);
+
   useEffect(() => {
     if (!monaco) return;
 
@@ -482,6 +595,10 @@ const DiffViewer = ({
   useEffect(() => {
     applyHunkDecorations();
   }, [applyHunkDecorations]);
+
+  useEffect(() => {
+    applyHunkFloatingWidgets();
+  }, [applyHunkFloatingWidgets]);
 
   useEffect(() => {
     if (!hunks.length) return;
@@ -584,6 +701,7 @@ const DiffViewer = ({
 
       editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
       editorSubscriptionsRef.current = [];
+      clearHunkWidgets();
       modifiedDecorationsRef.current = [];
       originalDecorationsRef.current = [];
       fileDecorationsRef.current = [];
@@ -591,7 +709,7 @@ const DiffViewer = ({
       fileEditorRef.current = null;
       monacoRef.current = null;
     };
-  }, []);
+  }, [clearHunkWidgets]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (!hunks.length) return;

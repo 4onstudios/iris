@@ -11,6 +11,8 @@ export type CloseDiffTabCompletion = {
   success: boolean;
   filePath: string;
   reason?: string;
+  activeFilePath?: string;
+  navigatedToNextPending?: boolean;
 };
 
 export type CloseDiffTabUndoPayload = {
