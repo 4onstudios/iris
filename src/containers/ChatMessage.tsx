@@ -14,7 +14,6 @@ import {
   type TimelineEvent,
 } from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
-import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { eventBus, Events } from "../library/eventBus";
@@ -1269,10 +1268,6 @@ const ChatMessage = ({
       return null;
     }
 
-    // Collect all file edits for the FileChangesSummary component.
-    // For files edited multiple times, keep the earliest oldContent baseline
-    // and latest newContent so Undo truly restores the pre-change file.
-    const fileChangesMap = new Map<string, FileChangeSummary>();
     const otherResults: Array<{
       toolResult: ToolResultItem;
       result: ToolResultValue;
@@ -1283,86 +1278,18 @@ const ChatMessage = ({
       const rawResult = toolResult.result;
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
-      // Check for file edit/write results with diff information
+      // File-edit tool results are represented in the timeline stream.
+      // Keep this section focused on non-file rich payload rendering.
       if (isDiffPayloadResult(result)) {
-        const diffContent = result.diff;
-        // Use linesAdded/linesRemoved from result if available, otherwise calculate from diff
-        const linesAdded =
-          result.linesAdded ?? (diffContent.match(/^\+[^+]/gm) || []).length;
-        const linesRemoved =
-          result.linesRemoved ?? (diffContent.match(/^-[^-]/gm) || []).length;
-        const filePath =
-          result.filePath || toolResult.args?.filePath || "unknown";
-
-        const existing = fileChangesMap.get(filePath);
-        fileChangesMap.set(filePath, {
-          filePath,
-          diff: diffContent,
-          linesAdded,
-          linesRemoved,
-          oldContent:
-            existing?.oldContent !== undefined
-              ? existing.oldContent
-              : result.oldContent ?? "",
-          newContent: result.newContent ?? result.content ?? "",
-          fileExisted:
-            existing?.fileExisted === false
-              ? false
-              : result.fileExisted !== false,
-        });
-      } else {
-        // Non-file-edit results - collect for separate rendering
-        otherResults.push({ toolResult, result, index });
+        return;
       }
-    });
 
-    // Convert map to array - one entry per file with preserved baseline
-    const fileChanges = Array.from(fileChangesMap.values());
+      // Non-file-edit results - collect for separate rendering
+      otherResults.push({ toolResult, result, index });
+    });
 
     return (
       <>
-        {/* Render FileChangesSummary if there are any file edits */}
-        {fileChanges.length > 0 && (
-          <FileChangesSummary
-            fileChanges={fileChanges}
-            showActions={false}
-            onKeepAll={() => {
-              for (const file of fileChanges) {
-                eventBus.emit(Events.OPEN_DIFF_TAB, {
-                  filePath: file.filePath,
-                  originalContent: file.oldContent || "",
-                  modifiedContent: file.newContent || "",
-                  diffContent: file.diff,
-                  linesAdded: file.linesAdded,
-                  linesRemoved: file.linesRemoved,
-                  fileExisted: file.fileExisted !== false,
-                });
-              }
-
-              eventBus.emit(Events.EDITOR_ALERT, {
-                message: "Review the opened diff tabs and accept or reject each hunk.",
-              });
-            }}
-            onUndoAll={async () => {
-              for (const file of fileChanges) {
-                eventBus.emit(Events.OPEN_DIFF_TAB, {
-                  filePath: file.filePath,
-                  originalContent: file.oldContent || "",
-                  modifiedContent: file.newContent || "",
-                  diffContent: file.diff,
-                  linesAdded: file.linesAdded,
-                  linesRemoved: file.linesRemoved,
-                  fileExisted: file.fileExisted !== false,
-                });
-              }
-
-              eventBus.emit(Events.EDITOR_ALERT, {
-                message: "Use the diff tabs to reject hunks instead of bulk undo.",
-              });
-            }}
-          />
-        )}
-
         {/* Render other tool results */}
         {otherResults.map(({ toolResult, result, index }) => {
           // Check for regex search results

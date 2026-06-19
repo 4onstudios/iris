@@ -198,6 +198,14 @@ const DiffViewer = ({
 
   const [viewMode, setViewMode] = useState<ViewMode>("split");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem("settings.diffCollapseUnchangedRegions");
+      return stored !== null ? JSON.parse(stored) === true : false;
+    } catch {
+      return false;
+    }
+  });
 
   const diffEditorRef = useRef<MonacoType.editor.IStandaloneDiffEditor | null>(
     null,
@@ -254,6 +262,12 @@ const DiffViewer = ({
     automaticLayout: true,
     renderOverviewRuler: true,
     semanticHighlighting: { enabled: true },
+    hideUnchangedRegions: {
+      enabled: hideUnchangedRegions,
+      contextLineCount: 3,
+      minimumLineCount: 3,
+      revealLineCount: 12,
+    },
   };
 
   const selectHunkAtIndex = (index: number): void => {
@@ -432,12 +446,20 @@ const DiffViewer = ({
     const handleSettingsChanged = (event: Event) => {
       const settingsEvent = event as CustomEvent<{
         key?: string;
-        value?: string;
+        value?: string | boolean;
       }>;
       const nextThemeId =
         settingsEvent?.detail?.key === "editorTheme"
-          ? normalizeEditorTheme(settingsEvent.detail.value)
+          ? normalizeEditorTheme(
+              typeof settingsEvent.detail.value === "string"
+                ? settingsEvent.detail.value
+                : undefined,
+            )
           : getStoredEditorTheme();
+
+      if (settingsEvent?.detail?.key === "diffCollapseUnchangedRegions") {
+        setHideUnchangedRegions(settingsEvent.detail.value === true);
+      }
 
       setEditorThemeId(nextThemeId);
 
@@ -517,12 +539,46 @@ const DiffViewer = ({
     return () => {
       // Reset model before unmount/dispose to avoid Monaco race:
       // "TextModel got disposed before DiffEditorWidget model got reset".
+      // We need to clear models synchronously BEFORE React unmounts the DOM,
+      // using both direct setModel(null) and checking if editor is disposed.
+      const diffEditor = diffEditorRef.current;
+      const fileEditor = fileEditorRef.current;
+
       try {
-        diffEditorRef.current?.setModel(null);
-        fileEditorRef.current?.setModel(null);
+        // Check if diff editor exists and isn't already disposed
+        if (diffEditor) {
+          // Attempt to check if the editor instance is still valid
+          const originalEditor = diffEditor.getOriginalEditor?.();
+          const modifiedEditor = diffEditor.getModifiedEditor?.();
+
+          // Clear models from inner editors first if accessible
+          if (originalEditor && typeof originalEditor.setModel === "function") {
+            try {
+              originalEditor.setModel(null);
+            } catch {
+              // Editor may already be disposed
+            }
+          }
+          if (modifiedEditor && typeof modifiedEditor.setModel === "function") {
+            try {
+              modifiedEditor.setModel(null);
+            } catch {
+              // Editor may already be disposed
+            }
+          }
+
+          // Then clear the diff editor model
+          if (typeof diffEditor.setModel === "function") {
+            diffEditor.setModel(null);
+          }
+        }
+
+        if (fileEditor && typeof fileEditor.setModel === "function") {
+          fileEditor.setModel(null);
+        }
       } catch (error) {
         // Best-effort cleanup; ignore if editor is already disposed.
-        console.warn("DiffViewer cleanup setModel(null) failed", error);
+        // This error is expected in race conditions and is safe to ignore.
       }
 
       editorSubscriptionsRef.current.forEach((sub) => sub.dispose());
@@ -554,6 +610,17 @@ const DiffViewer = ({
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
       event.preventDefault();
       resolveActiveHunk("reject");
+      return;
+    }
+
+    if ((event.metaKey || event.ctrlKey) && event.altKey && event.key.toLowerCase() === "u") {
+      event.preventDefault();
+      if (event.shiftKey) {
+        setHideUnchangedRegions(false);
+        return;
+      }
+
+      setHideUnchangedRegions((prev) => !prev);
     }
   };
 
@@ -648,6 +715,22 @@ const DiffViewer = ({
           </div>
         )}
         <div className="diff-float-view-toggle">
+          <button
+            className={`diff-float-mode-btn ${
+              hideUnchangedRegions ? "active" : ""
+            }`}
+            onClick={() => setHideUnchangedRegions((prev) => !prev)}
+            title="Toggle Collapse Unchanged Regions (Cmd/Ctrl+Alt+U)"
+          >
+            ⇅
+          </button>
+          <button
+            className="diff-float-mode-btn"
+            onClick={() => setHideUnchangedRegions(false)}
+            title="Show All Unchanged Regions (Cmd/Ctrl+Alt+Shift+U)"
+          >
+            ⤢
+          </button>
           <button
             className={`diff-float-mode-btn ${
               viewMode === "file" ? "active" : ""
@@ -745,6 +828,7 @@ const DiffViewer = ({
             options={{
               ...diffEditorOptions,
               renderSideBySide: false,
+              hideUnchangedRegions: undefined,
               minimap: {
                 enabled: true,
                 renderCharacters: false,

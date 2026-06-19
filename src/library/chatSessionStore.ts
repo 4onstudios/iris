@@ -1,3 +1,5 @@
+import type { TimelineState } from "./chatEditingTimeline";
+
 export const LEGACY_CHAT_HISTORY_KEY = "iris_conversation_history";
 export const CHAT_SESSION_INDEX_KEY = "iris_chat_sessions_index_v1";
 export const CHAT_SESSION_ACTIVE_KEY = "iris_chat_sessions_active_v1";
@@ -24,6 +26,7 @@ type ChatSessionDocument = {
   createdAt: number;
   updatedAt: number;
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
   remoteSyncedAt?: number;
 };
 
@@ -36,12 +39,14 @@ type BootstrapResult = {
   activeSessionId: string;
   sessions: ChatSessionSummary[];
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
 };
 
 type OpenResult = {
   activeSessionId: string;
   sessions: ChatSessionSummary[];
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
 };
 
 type PersistResult = {
@@ -66,7 +71,11 @@ export type ChatSessionStore = {
   bootstrap: () => Promise<BootstrapResult>;
   createSession: () => Promise<OpenResult>;
   openSession: (sessionId: string, options?: { preferRemote?: boolean }) => Promise<OpenResult>;
-  persistSession: (sessionId: string, messages: StoredChatMessage[]) => Promise<PersistResult>;
+  persistSession: (
+    sessionId: string,
+    messages: StoredChatMessage[],
+    options?: { timelineState?: TimelineState },
+  ) => Promise<PersistResult>;
   deleteSession: (sessionId: string) => Promise<OpenResult>;
   clearAllLocal: () => void;
 };
@@ -426,6 +435,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         activeSessionId: doc.id,
         sessions,
         messages: [],
+        timelineState: undefined,
       };
     },
 
@@ -470,10 +480,11 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         activeSessionId: localDoc.id,
         sessions,
         messages: localDoc.messages,
+        timelineState: localDoc.timelineState,
       };
     },
 
-    async persistSession(sessionId, messages) {
+    async persistSession(sessionId, messages, options) {
       const existing = loadSessionDocument(sessionId);
       const current = existing || {
         ...createEmptySessionDocument(),
@@ -486,6 +497,10 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         title: deriveSessionTitle(normalizedMessages),
         updatedAt: now(),
         messages: normalizedMessages,
+        timelineState:
+          options && Object.prototype.hasOwnProperty.call(options, "timelineState")
+            ? options.timelineState
+            : current.timelineState,
       };
 
       const sessions = await persistDocument(updatedDoc);

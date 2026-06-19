@@ -555,6 +555,16 @@ const Header = ({
             document.body,
           )}
         </div>
+        {isDesktopShell && onToggleChatBot && (
+          <button
+            className="code-agent-btn"
+            onClick={onToggleChatBot}
+            title="Toggle AI Assistant (⌘J / Ctrl+J)"
+            aria-label="Toggle AI Assistant"
+          >
+            <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
+          </button>
+        )}
       </div>
 
       <div className="buttons">
@@ -590,16 +600,6 @@ const Header = ({
               aria-label="Open latest AIRIS release"
             >
               Update
-            </button>
-          )}
-          {isDesktopShell && onToggleChatBot && (
-            <button
-              className="code-agent-btn"
-              onClick={onToggleChatBot}
-              title="Toggle AI Assistant (⌘J / Ctrl+J)"
-              aria-label="Toggle AI Assistant"
-            >
-              <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
           {isDesktopShell && isAuthenticated && (

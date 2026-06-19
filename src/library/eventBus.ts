@@ -144,6 +144,8 @@ export const Events = {
   CHAT_RESPONSE: "chat:response",
   CHAT_ERROR: "chat:error",
   CHAT_CLEAR: "chat:clear",
+  CHAT_KEEP_ALL_CHANGES: "chat:changes:keep_all",
+  CHAT_UNDO_ALL_CHANGES: "chat:changes:undo_all",
 
   // Knowledge Graph events
   CONTEXT_UPDATE: "kg:context:update",
@@ -188,6 +190,13 @@ export const Events = {
   SESSION_DELETED: "session:deleted",
   SESSION_MESSAGE: "session:message",
   TOOL_CALL: "session:tool_call",
+  TIMELINE_CHECKPOINT_CREATED: "session:timeline:checkpoint_created",
+  TIMELINE_UNDO: "session:timeline:undo",
+  TIMELINE_REDO: "session:timeline:redo",
+  TIMELINE_NAVIGATE: "session:timeline:navigate",
+  TIMELINE_ACTION_UNDO: "session:timeline:action:undo",
+  TIMELINE_ACTION_REDO: "session:timeline:action:redo",
+  TIMELINE_ACTION_NAVIGATE: "session:timeline:action:navigate",
 };
 
 export default EventBus;
