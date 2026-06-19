@@ -3,10 +3,12 @@ import type { Dispatch, SetStateAction } from "react";
 import {
   applyKeepCloseDiffCompletion,
   applyUndoCloseDiffCompletion,
+  type CloseDiffTabCompletion,
   createAcceptCloseDiffPayload,
   createUndoCloseDiffPayload,
   type PendingFileChange,
 } from "./closeDiffTabUndo";
+import { revealNextPendingChatEdit } from "./chatEditingCodeEditorIntegration";
 import type {
   ChatEditingComposerState,
   ChatEditingSession,
@@ -26,6 +28,12 @@ export type ChatEditingComposerCommandDeps<T extends PendingFileChange> = {
   setFileEntryStates: FileEntryStateSetter;
   setCurrentFileChanges: FileChangesSetter<T>;
   setAreChangesAccepted: BooleanSetter;
+  session?: ChatEditingSession;
+  onResolvedEdit?: (payload: {
+    filePath: string;
+    completion: CloseDiffTabCompletion;
+    allResolved: boolean;
+  }) => void;
 };
 
 export const runChatKeepAllCommand = <T extends PendingFileChange>({
@@ -33,14 +41,12 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
   setFileEntryStates,
   setCurrentFileChanges,
   setAreChangesAccepted,
+  session,
+  onResolvedEdit,
 }: ChatEditingComposerCommandDeps<T>): void => {
   if (currentFileChanges.length === 0) {
     return;
   }
-
-  // Guard against duplicate emissions from React concurrent rendering.
-  // The setState callback can be invoked multiple times; only emit once.
-  let hasEmittedAccepted = false;
 
   currentFileChanges.forEach((file) => {
     eventBus.emit(
@@ -61,11 +67,21 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
             file.filePath,
             result,
           );
-          if (allUndone && !hasEmittedAccepted) {
-            hasEmittedAccepted = true;
-            setAreChangesAccepted(true);
-            eventBus.emit(Events.CHANGES_ACCEPTED);
+          if (!allUndone) {
+            revealNextPendingChatEdit({
+              session,
+              pendingChanges: nextChanges,
+              resolvedFilePath: file.filePath,
+            });
           }
+          if (allUndone) {
+            setAreChangesAccepted(true);
+          }
+          onResolvedEdit?.({
+            filePath: file.filePath,
+            completion: result,
+            allResolved: allUndone,
+          });
           return nextChanges;
         });
       }),
@@ -78,14 +94,12 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
   setFileEntryStates,
   setCurrentFileChanges,
   setAreChangesAccepted,
+  session,
+  onResolvedEdit,
 }: ChatEditingComposerCommandDeps<T>): void => {
   if (currentFileChanges.length === 0) {
     return;
   }
-
-  // Guard against duplicate emissions from React concurrent rendering.
-  // The setState callback can be invoked multiple times; only emit once.
-  let hasEmittedUndone = false;
 
   currentFileChanges.forEach((file) => {
     eventBus.emit(
@@ -106,11 +120,21 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
             file.filePath,
             result,
           );
-          if (allUndone && !hasEmittedUndone) {
-            hasEmittedUndone = true;
-            setAreChangesAccepted(true);
-            eventBus.emit(Events.CHANGES_UNDONE);
+          if (!allUndone) {
+            revealNextPendingChatEdit({
+              session,
+              pendingChanges: nextChanges,
+              resolvedFilePath: file.filePath,
+            });
           }
+          if (allUndone) {
+            setAreChangesAccepted(true);
+          }
+          onResolvedEdit?.({
+            filePath: file.filePath,
+            completion: result,
+            allResolved: allUndone,
+          });
           return nextChanges;
         });
       }),
@@ -124,14 +148,13 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
   setFileEntryStates,
   setCurrentFileChanges,
   setAreChangesAccepted,
+  session,
+  onResolvedEdit,
 }: ChatEditingComposerCommandDeps<T> & { filePath: string }): void => {
   const targetFile = currentFileChanges.find((file) => file.filePath === filePath);
   if (!targetFile) {
     return;
   }
-
-  // Guard against duplicate emissions from React concurrent rendering.
-  let hasEmittedUndone = false;
 
   eventBus.emit(
     Events.CLOSE_DIFF_TAB,
@@ -147,11 +170,21 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
 
       setCurrentFileChanges((prev) => {
         const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(prev, filePath, result);
-        if (allUndone && !hasEmittedUndone) {
-          hasEmittedUndone = true;
-          setAreChangesAccepted(true);
-          eventBus.emit(Events.CHANGES_UNDONE);
+        if (!allUndone) {
+          revealNextPendingChatEdit({
+            session,
+            pendingChanges: nextChanges,
+            resolvedFilePath: filePath,
+          });
         }
+        if (allUndone) {
+          setAreChangesAccepted(true);
+        }
+        onResolvedEdit?.({
+          filePath,
+          completion: result,
+          allResolved: allUndone,
+        });
         return nextChanges;
       });
     }),

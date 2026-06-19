@@ -80,7 +80,6 @@ import { knowledgeGraph } from "../library/knowledgeGraph";
 import { consumeAgentChatSse } from "./utils/chatSseStream";
 import type { SseResponseLike } from "./utils/chatSseStream";
 import { isExtensionTabPath } from "../addons/extensions";
-import { getSetting } from "../components/Settings";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -188,6 +187,13 @@ type ChatMessagePayload = {
   confirmationMode?: "command" | "question";
   waitingForUserInput?: boolean;
   [key: string]: any;
+};
+
+type PendingKeepUndoResumeState = {
+  active: boolean;
+  requestId: string;
+  pendingToolResults: ChatToolResult[];
+  shouldWaitForNavigation: boolean;
 };
 
 const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boolean => {
@@ -346,6 +352,81 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   }
 
   return undefined;
+};
+
+const isLikelyKeepUndoSuspension = (firstSuspension: AnyRecord | undefined): boolean => {
+  if (!firstSuspension || typeof firstSuspension !== "object") {
+    return false;
+  }
+
+  const toolName =
+    typeof firstSuspension.name === "string" ? firstSuspension.name.toLowerCase() : "";
+
+  const suspendPayload =
+    firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
+      ? (firstSuspension.suspendPayload as AnyRecord)
+      : {};
+
+  const payloadText = [
+    typeof suspendPayload.question === "string" ? suspendPayload.question : "",
+    typeof suspendPayload.prompt === "string" ? suspendPayload.prompt : "",
+    typeof suspendPayload.title === "string" ? suspendPayload.title : "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (toolName.includes("keep") || toolName.includes("undo") || toolName.includes("edit")) {
+    return true;
+  }
+
+  return /keep|undo|pending edit|review edit|chat editing/.test(payloadText);
+};
+
+const waitForAnimationFrames = async (count = 1): Promise<void> => {
+  for (let index = 0; index < count; index += 1) {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+};
+
+const shouldWaitForKeepUndoNavigation = (firstSuspension: AnyRecord | undefined): boolean => {
+  const rawSetting = localStorage.getItem(
+    "settings.chat.editing.revealNextChangeOnResolve",
+  );
+  const settingEnabled =
+    rawSetting === null
+      ? true
+      : (() => {
+          try {
+            return Boolean(JSON.parse(rawSetting));
+          } catch {
+            return true;
+          }
+        })();
+
+  if (!settingEnabled) {
+    return false;
+  }
+
+  if (!firstSuspension || typeof firstSuspension !== "object") {
+    return true;
+  }
+
+  const suspendPayload =
+    firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
+      ? (firstSuspension.suspendPayload as AnyRecord)
+      : {};
+
+  if (typeof suspendPayload.revealNextChangeOnResolve === "boolean") {
+    return suspendPayload.revealNextChangeOnResolve;
+  }
+
+  if (typeof suspendPayload.waitForNavigation === "boolean") {
+    return suspendPayload.waitForNavigation;
+  }
+
+  return true;
 };
 
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
@@ -1077,6 +1158,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
   const chatEditingSessionRef = useRef(createChatEditingSession());
   const appliedTimelineEditKeysRef = useRef(new Set<string>());
+  const pendingKeepUndoResumeRef = useRef<PendingKeepUndoResumeState | null>(null);
 
   const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
@@ -1554,38 +1636,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       }
     }
   }, [messages, recordTimelineToolEdits]);
-
-  // Listen for changes accepted/undone events from inline Keep/Undo buttons.
-  // Edit acceptance is intentionally decoupled from chat request lifecycle:
-  // Keep/Undo should only update pending edit state and must never mutate
-  // assistant request state (loading/streaming/completion).
-  useEffect(() => {
-    const unsubscribeAccepted = eventBus.subscribe(
-      Events.CHANGES_ACCEPTED,
-      () => {
-        console.log("📢 Changes accepted from inline button");
-        setEditLifecycleModel((prev) =>
-          applyEditLifecycleTransition(prev, { type: "accepted" }),
-        );
-        // CRITICAL: Also clear currentFileChanges so footer disappears
-        setCurrentFileChanges([]);
-      },
-    );
-
-    const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
-      console.log("📢 Changes undone from inline button");
-      setEditLifecycleModel((prev) =>
-        applyEditLifecycleTransition(prev, { type: "discarded" }),
-      );
-      // CRITICAL: Also clear currentFileChanges so footer disappears
-      setCurrentFileChanges([]);
-    });
-
-    return () => {
-      unsubscribeAccepted();
-      unsubscribeUndone();
-    };
-  }, []);
 
   // Save conversation history to localStorage whenever messages change (like VS Code)
   useEffect(() => {
@@ -3195,6 +3245,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             typeof aiResponse === "string" && aiResponse.trim().length > 0
               ? aiResponse
               : suspensionPrompt;
+
+          const isKeepUndoSuspension = isLikelyKeepUndoSuspension(firstSuspension);
+          if (isKeepUndoSuspension) {
+            pendingKeepUndoResumeRef.current = {
+              active: true,
+              requestId:
+                typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
+                  ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+                  : `assistant-${Date.now()}`,
+              pendingToolResults: allExecutedToolResults,
+              shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
+            };
+
+            return {
+              success: true,
+              response: finalSuspensionResponse,
+              conversationHistory: conversationMessages,
+              waitingForUserInput: false,
+              isMaxStepsPrompt: false,
+              suspendedTools,
+              toolResults: allExecutedToolResults,
+              deferredKeepUndoResume: true,
+            };
+          }
 
           const selectableRunValue =
             typeof suspendPayload.runValue === "string" &&
@@ -5076,8 +5150,49 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, []);
 
+  const resumePendingKeepUndo = useCallback(async (reason: "immediate" | "file-loaded" | "timeout") => {
+    const pending = pendingKeepUndoResumeRef.current;
+    if (!pending || !pending.active) {
+      return;
+    }
+
+    pendingKeepUndoResumeRef.current = null;
+
+    console.log("▶️ Resuming keep/undo continuation", {
+      reason,
+      requestId: pending.requestId,
+      toolResults: pending.pendingToolResults.length,
+    });
+
+    await onSendMessage("", true, {
+      preserveLastMessage: true,
+      continuationMessageId: pending.requestId,
+      toolResults: pending.pendingToolResults,
+    });
+  }, [onSendMessage]);
+
+  const waitForKeepUndoNavigationAndResume = useCallback(async () => {
+    const pending = pendingKeepUndoResumeRef.current;
+    if (!pending || !pending.active) {
+      return;
+    }
+
+    if (!pending.shouldWaitForNavigation) {
+      await resumePendingKeepUndo("immediate");
+      return;
+    }
+
+    // Match VS Code behavior by relying on existing editor navigation and waiting
+    // for the active editor/view to settle before continuing the same request.
+    await waitForAnimationFrames(2);
+    await resumePendingKeepUndo("file-loaded");
+  }, [resumePendingKeepUndo]);
+
   const handleComposerKeepAll = useCallback(() => {
+    const pendingResume = pendingKeepUndoResumeRef.current;
+
     runChatKeepAllCommand({
+      session: chatEditingSessionRef.current,
       currentFileChanges,
       setFileEntryStates,
       setCurrentFileChanges,
@@ -5090,11 +5205,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ),
         );
       },
+      onResolvedEdit: ({ completion, allResolved }) => {
+        if (!completion?.success || !allResolved || !pendingResume?.active) {
+          return;
+        }
+
+        pendingKeepUndoResumeRef.current = {
+          ...pendingResume,
+          shouldWaitForNavigation:
+            pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
+        };
+
+        void waitForKeepUndoNavigationAndResume();
+      },
     });
-  }, [currentFileChanges]);
+  }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerUndoAll = useCallback(() => {
+    const pendingResume = pendingKeepUndoResumeRef.current;
+
     runChatUndoAllCommand({
+      session: chatEditingSessionRef.current,
       currentFileChanges,
       setFileEntryStates,
       setCurrentFileChanges,
@@ -5107,8 +5238,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ),
         );
       },
+      onResolvedEdit: ({ completion, allResolved }) => {
+        if (!completion?.success || !allResolved || !pendingResume?.active) {
+          return;
+        }
+
+        pendingKeepUndoResumeRef.current = {
+          ...pendingResume,
+          shouldWaitForNavigation:
+            pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
+        };
+
+        void waitForKeepUndoNavigationAndResume();
+      },
     });
-  }, [currentFileChanges]);
+  }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerKeepAllCommand = useCallback(() => {
     eventBus.emit(Events.CHAT_KEEP_ALL_CHANGES);
@@ -5127,8 +5271,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {
+      const pendingResume = pendingKeepUndoResumeRef.current;
+
       runChatUndoFileCommand({
         filePath,
+        session: chatEditingSessionRef.current,
         currentFileChanges,
         setFileEntryStates,
         setCurrentFileChanges,
@@ -5141,10 +5288,29 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ),
           );
         },
+        onResolvedEdit: ({ completion, allResolved }) => {
+          if (!completion?.success || !allResolved || !pendingResume?.active) {
+            return;
+          }
+
+          pendingKeepUndoResumeRef.current = {
+            ...pendingResume,
+            shouldWaitForNavigation:
+              pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
+          };
+
+          void waitForKeepUndoNavigationAndResume();
+        },
       });
     },
-    [currentFileChanges],
+    [currentFileChanges, waitForKeepUndoNavigationAndResume],
   );
+
+  useEffect(() => {
+    return () => {
+      pendingKeepUndoResumeRef.current = null;
+    };
+  }, []);
 
   const prevMessageCountRef = useRef(0);
 

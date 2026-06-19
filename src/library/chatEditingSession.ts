@@ -19,6 +19,30 @@ export type ChatEditingComposerState = {
 export class ChatEditingSession {
   private timeline = createChatEditingTimeline();
 
+  public getNextPendingChange<T extends PendingFileChange>(
+    changes: T[],
+    resolvedFilePath: string,
+  ): T | null {
+    if (!Array.isArray(changes) || changes.length === 0) {
+      return null;
+    }
+
+    const currentIndex = changes.findIndex(
+      (change) => change.filePath === resolvedFilePath,
+    );
+
+    if (currentIndex === -1) {
+      return changes[0] || null;
+    }
+
+    const nextIndex = currentIndex + 1;
+    if (nextIndex < changes.length) {
+      return changes[nextIndex] || null;
+    }
+
+    return changes[0] || null;
+  }
+
   public restoreTimelineState(timelineState?: TimelineState): void {
     const nextTimeline = createChatEditingTimeline();
 
