@@ -37,6 +37,7 @@ type AppSettings = {
   enableSlashCommands: boolean;
   composerTabSize: number;
   composerInsertSpaces: boolean;
+  diffCollapseUnchangedRegions: boolean;
 };
 
 type ThemeOption = { value: string; label: string };
@@ -88,6 +89,7 @@ const SETTINGS_KEYS = {
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
+  DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
 };
 
 // API key definitions
@@ -253,6 +255,7 @@ const DEFAULT_SETTINGS = {
   enableSlashCommands: true,
   composerTabSize: 2,
   composerInsertSpaces: true,
+  diffCollapseUnchangedRegions: false,
 };
 
 // Settings storage
@@ -267,6 +270,9 @@ const loadSettings = () => {
     const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
     const composerInsertSpaces = localStorage.getItem(
       SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
+    );
+    const diffCollapseUnchangedRegions = localStorage.getItem(
+      SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
     );
 
     return {
@@ -292,6 +298,10 @@ const loadSettings = () => {
         composerInsertSpaces !== null
           ? JSON.parse(composerInsertSpaces)
           : DEFAULT_SETTINGS.composerInsertSpaces,
+      diffCollapseUnchangedRegions:
+        diffCollapseUnchangedRegions !== null
+          ? JSON.parse(diffCollapseUnchangedRegions)
+          : DEFAULT_SETTINGS.diffCollapseUnchangedRegions,
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -324,6 +334,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
       JSON.stringify(settings.composerInsertSpaces),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+      JSON.stringify(settings.diffCollapseUnchangedRegions),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -773,6 +787,7 @@ const Settings = ({
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
+        SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
@@ -894,6 +909,14 @@ const Settings = ({
         max: 10000,
         step: 500,
         disabled: !settings.autoSave,
+      },
+      {
+        id: "diffCollapseUnchangedRegions",
+        label: "Diff: Collapse Unchanged Regions",
+        description:
+          "Collapse unchanged regions by default in read-only diff views.",
+        type: "toggle",
+        value: settings.diffCollapseUnchangedRegions,
       },
     ],
     agent: [

@@ -12,6 +12,7 @@ jest.mock("../src/styles/App.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ImagePreview.css", () => ({}), { virtual: true });
 
 const mockGitDiffEditorSpy = jest.fn();
+const mockTabBarSpy = jest.fn();
 
 jest.mock("../src/components/GitDiffEditor", () => ({
   __esModule: true,
@@ -44,7 +45,13 @@ jest.mock("../src/containers/CodeEditor", () => ({
   detectLanguageFromFilename: () => ({ label: "TypeScript", value: "typescript", compilerId: null, mode: null }),
 }));
 jest.mock("../src/containers/ChatBot", () => ({ __esModule: true, default: () => null }));
-jest.mock("../src/components/TabBar", () => ({ __esModule: true, default: () => null }));
+jest.mock("../src/components/TabBar", () => ({
+  __esModule: true,
+  default: (props: unknown) => {
+    mockTabBarSpy(props);
+    return null;
+  },
+}));
 jest.mock("../src/components/ResizablePanel", () => ({
   __esModule: true,
   default: ({ children }: { children?: React.ReactNode }) => children || null,
@@ -221,6 +228,7 @@ describe("App diff accept flow", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     mockGitDiffEditorSpy.mockClear();
+    mockTabBarSpy.mockClear();
 
     (window as any).workspaceStructure = {
       type: "folder",
@@ -298,6 +306,53 @@ describe("App diff accept flow", () => {
     // Baseline (original side) should now reflect the live in-diff edited content,
     // not the stale newContent payload from CLOSE_DIFF_TAB.
     expect(latestProps.oldCode).toBe(PARTIAL_ACCEPTED);
+  });
+
+  it("restores source file tab+focus after closing diff when source tab was missing", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(App, {
+          auth: {
+            isAuthenticated: false,
+            loginWithRedirect: jest.fn(),
+          },
+        }),
+        container,
+      );
+    });
+
+    const filePath = `${WORKSPACE_ROOT}/src/recover.ts`;
+
+    await act(async () => {
+      eventBus.emit(Events.OPEN_DIFF_TAB, {
+        filePath,
+        originalContent: "const a = 1;\n",
+        modifiedContent: "const a = 2;\n",
+        diffContent: "@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
+      });
+    });
+
+    await act(async () => {
+      eventBus.emit(Events.CLOSE_DIFF_TAB, {
+        filePath,
+        accept: true,
+        newContent: "const a = 2;\n",
+      });
+    });
+
+    await act(async () => {
+      eventBus.emit(Events.TAB_SWITCH, filePath);
+    });
+
+    const latestTabBarProps =
+      mockTabBarSpy.mock.calls[mockTabBarSpy.mock.calls.length - 1][0] as {
+        openTabs: Array<{ path: string }>;
+        activeTab: string | null;
+      };
+
+    expect(latestTabBarProps.activeTab).toBe(filePath);
+    expect(latestTabBarProps.openTabs.some((tab) => tab.path === filePath)).toBe(true);
+    expect(latestTabBarProps.openTabs.some((tab) => tab.path === `diff://${filePath}`)).toBe(false);
   });
 
   it("complete deletion+addition flow: multi-hunk diff → partial accept → second pass → reversed (stale open file)", async () => {
