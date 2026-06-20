@@ -103,6 +103,7 @@ const IrisDiffEditor = ({
   const [viewMode, setViewMode] = useState<ViewMode>("split");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
   const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [reviewMode, setReviewMode] = useState(false);
   const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem("settings.diffCollapseUnchangedRegions");
@@ -171,10 +172,13 @@ const IrisDiffEditor = ({
     );
   }, [hunks]);
 
+  // Review mode: show file view instead of diff
+  const effectiveViewMode = reviewMode ? "file" : viewMode;
+
   const diffEditorOptions: any = {
     ...getSharedMonacoEditorOptions(),
     readOnly: true,
-    renderSideBySide: viewMode === "split",
+    renderSideBySide: effectiveViewMode === "split",
     useInlineViewWhenSpaceIsLimited: false,
     renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
     originalEditable: false,
@@ -364,7 +368,7 @@ const IrisDiffEditor = ({
 
   const clearHunkWidgets = React.useCallback(() => {
     const editor =
-      viewMode === "file"
+      effectiveViewMode === "file"
         ? fileEditorRef.current
         : diffEditorRef.current?.getModifiedEditor() || null;
 
@@ -396,7 +400,7 @@ const IrisDiffEditor = ({
     });
 
     hunkWidgetsRef.current.clear();
-  }, [viewMode]);
+  }, [effectiveViewMode]);
 
   const applyHunkFloatingWidgets = React.useCallback(() => {
     clearHunkWidgets();
@@ -406,7 +410,7 @@ const IrisDiffEditor = ({
     }
 
     const editor =
-      viewMode === "file"
+      effectiveViewMode === "file"
         ? fileEditorRef.current
         : diffEditorRef.current?.getModifiedEditor() || null;
 
@@ -418,7 +422,7 @@ const IrisDiffEditor = ({
 
     hunks.forEach((hunk, index) => {
       const lineNumber = Math.max(1, hunk.modifiedRangeStart || hunk.newStart || 1);
-      const widgetId = `diff-hunk-widget-${filePath}-${hunk.id}-${viewMode}`;
+      const widgetId = `diff-hunk-widget-${filePath}-${hunk.id}-${effectiveViewMode}`;
 
       const container = document.createElement("div");
       container.className = `diff-hunk-float-widget ${hunk.id === activeHunkId ? "active" : ""}`;
@@ -499,7 +503,7 @@ const IrisDiffEditor = ({
     onAcceptAll,
     onRejectHunk,
     onSelectHunk,
-    viewMode,
+    effectiveViewMode,
   ]);
 
   useEffect(() => {
@@ -571,12 +575,104 @@ const IrisDiffEditor = ({
     applyHunkFloatingWidgets();
   }, [applyHunkFloatingWidgets]);
 
+  // Keyboard shortcuts matching VS Code chat editing actions
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      const shift = e.shiftKey;
+      const alt = e.altKey;
+
+      // Cmd/Ctrl+Y — Accept current hunk (AcceptHunkAction)
+      if (mod && !shift && !alt && e.key === 'y') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (canResolveHunks && activeHunk) {
+          onAcceptHunk?.(activeHunk.id, activeHunk.sessionVersion);
+        }
+        return;
+      }
+
+      // Cmd/Ctrl+N — Reject current hunk (RejectHunkAction)
+      if (mod && !shift && !alt && e.key === 'n') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (canResolveHunks && activeHunk) {
+          onRejectHunk?.(activeHunk.id, activeHunk.sessionVersion);
+        }
+        return;
+      }
+
+      // Cmd/Ctrl+Shift+Y — Accept all (AcceptAction)
+      if (mod && shift && !alt && e.key === 'Y') {
+        e.preventDefault();
+        e.stopPropagation();
+        onAcceptAll?.();
+        return;
+      }
+
+      // Cmd/Ctrl+Shift+N — Reject all (RejectAction)
+      if (mod && shift && !alt && e.key === 'N') {
+        e.preventDefault();
+        e.stopPropagation();
+        onUndoAll?.();
+        return;
+      }
+
+      // Alt+F5 — Next change (NavigateAction)
+      if (!mod && !shift && alt && e.key === 'F5') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHunks(1);
+        return;
+      }
+
+      // Alt+Shift+F5 — Previous change
+      if (!mod && shift && alt && e.key === 'F5') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHunks(-1);
+        return;
+      }
+
+      // Alt+Shift+F7 — Toggle diff view (ToggleDiffAction)
+      if (!mod && shift && alt && e.key === 'F7') {
+        e.preventDefault();
+        e.stopPropagation();
+        setViewMode((prev) => {
+          if (prev === 'split') return 'inline';
+          if (prev === 'inline') return 'split';
+          return 'split';
+        });
+        return;
+      }
+
+      // F7 — Next change
+      if (!mod && !shift && !alt && e.key === 'F7') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHunks(1);
+        return;
+      }
+
+      // Shift+F7 — Previous change
+      if (!mod && shift && !alt && e.key === 'F7') {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHunks(-1);
+        return;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [canResolveHunks, activeHunk, onAcceptHunk, onRejectHunk, onAcceptAll, onUndoAll, navigateHunks]);
+
   useEffect(() => {
     if (!hunks.length) return;
     const targetHunk = activeHunkIndex >= 0 ? hunks[activeHunkIndex] : hunks[0];
     if (!targetHunk) return;
 
-    if (viewMode === "file") {
+    if (effectiveViewMode === "file") {
       const fileEditor = fileEditorRef.current;
       const fileModel = fileEditor?.getModel();
       if (!fileEditor || !fileModel) return;
@@ -816,6 +912,22 @@ const IrisDiffEditor = ({
                 >
                   ⧉
                 </button>
+                <button
+                  className="diff-nav-btn"
+                  onClick={() => setViewMode((prev) => prev === "split" ? "inline" : "split")}
+                  title="Toggle Diff View (Alt+Shift+F7)"
+                >
+                  ⇔
+                </button>
+                {canResolveHunks && (
+                  <button
+                    className={`diff-nav-btn ${reviewMode ? "active" : ""}`}
+                    onClick={() => setReviewMode((prev) => !prev)}
+                    title="Review Changes"
+                  >
+                    👁
+                  </button>
+                )}
                 {canResolveHunks && (
                   <>
                     {isAccepted ? (
@@ -867,7 +979,7 @@ const IrisDiffEditor = ({
               data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)}
               style={{ height: "100%", width: "100%", position: "relative" }}
             >
-              {viewMode === "file" ? (
+              {effectiveViewMode === "file" ? (
                 <MonacoTabEditor
                   key={`diff-file-${filePath}-${contentVersionRef.current}`}
                   tabPath={`diff-file://${filePath}`}
