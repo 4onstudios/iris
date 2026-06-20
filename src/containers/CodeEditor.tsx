@@ -8,14 +8,16 @@ import remarkGfm from "remark-gfm";
 import { type DiffSessionHunk } from "../library/diffSession";
 import {
   type EditorThemeId,
-  EDITOR_THEMES,
   resolveEditorTheme,
   getStoredEditorTheme,
   normalizeEditorTheme,
 } from "../library/editorTheme";
 import { getSettings } from "../components/Settings";
-import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
-import { toMonacoColor } from "../library/monacoColors";
+import { getTheme, normalizeThemeMode } from "../library/theme";
+import {
+  getThemeName,
+  defineMonacoThemes,
+} from "../library/monacoTheme";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
@@ -397,18 +399,6 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const LIGHT_MONACO_THEMES: Set<string> = new Set([
-  THEME_MODES.light,
-  THEME_MODES.quietLight,
-  THEME_MODES.prismLight,
-  THEME_MODES.coy,
-  THEME_MODES.solarizedLight,
-  THEME_MODES.tomorrow,
-]);
-
-const getMonacoThemeId = (themeMode: string) =>
-  `iris-${normalizeThemeMode(themeMode)}`;
-
 const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
 
 const getCodeFontSizeBasePx = (): number => {
@@ -487,7 +477,6 @@ export const getScrollThumbLine = (
 };
 
 const LANGUAGES: LanguageOption[] = [
-  { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
   { label: "GDScript", value: "gdscript", compilerId: null, mode: null },
   { label: "Generic Code", value: "genericcode", compilerId: null, mode: null },
@@ -633,196 +622,6 @@ const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
 const LSP_MARKER_OWNER = "lsp-diagnostics";
 const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
-
-const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
-  if (resolvedTheme === EDITOR_THEMES.iris) {
-    return getMonacoThemeId(appThemeMode);
-  }
-
-  return getMonacoThemeId(resolvedTheme);
-};
-
-const defineGenericMonacoLanguage = (monaco: Monaco) => {
-  if (!monaco.languages.getLanguages().some((language: { id: string; }) => language.id === GENERIC_MONACO_LANGUAGE_ID)) {
-    monaco.languages.register({ id: GENERIC_MONACO_LANGUAGE_ID });
-  }
-
-  monaco.languages.setLanguageConfiguration(GENERIC_MONACO_LANGUAGE_ID, {
-    comments: {
-      lineComment: "//",
-      blockComment: ["/*", "*/"],
-    },
-    autoClosingPairs: [
-      { open: "{", close: "}" },
-      { open: "[", close: "]" },
-      { open: "(", close: ")" },
-      { open: '"', close: '"' },
-      { open: "'", close: "'" },
-      { open: "`", close: "`" },
-    ],
-    surroundingPairs: [
-      { open: "{", close: "}" },
-      { open: "[", close: "]" },
-      { open: "(", close: ")" },
-      { open: '"', close: '"' },
-      { open: "'", close: "'" },
-      { open: "`", close: "`" },
-    ],
-  });
-
-  monaco.languages.setMonarchTokensProvider(GENERIC_MONACO_LANGUAGE_ID, {
-    defaultToken: "",
-    tokenPostfix: ".generic",
-    keywords: [
-      "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
-      "func", "function", "fn", "def", "class", "struct", "enum", "interface", "trait", "extends", "implements",
-      "var", "let", "const", "static", "public", "private", "protected", "internal", "export", "import", "from",
-      "async", "await", "yield", "try", "catch", "finally", "throw", "new", "true", "false", "null", "nil", "void",
-    ],
-    operators: [
-      "=", ">", "<", "!", "~", "?", ":", "==", "<=", ">=", "!=", "&&", "||", "++", "--", "+", "-", "*", "/", "&", "|", "^", "%", "<<", ">>", ">>>", "+=", "-=", "*=", "/=", "%=",
-    ],
-    symbols: /[=><!~?:&|+\-*\/\^%]+/,
-    escapes: /\\(?:[abfnrtv\\"'`]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
-    tokenizer: {
-      root: [
-        [/#[^\n]*/, "comment"],
-        [/\/\/.*$/, "comment"],
-        [/\/\*/, "comment", "@comment"],
-        [/[{}()[\]]/, "delimiter.bracket"],
-        [/[;,\.]/, "delimiter"],
-        [/\b(@?[A-Z][\w$]*)\b/, "type"],
-        [/\b(@?[a-zA-Z_][\w$]*)\b(?=\s*\()/, "function"],
-        [/[a-zA-Z_$][\w$]*/, {
-          cases: {
-            "@keywords": "keyword",
-            "@default": "variable",
-          },
-        }],
-        [/[0-9]+(?:\.[0-9]+)?/, "number"],
-        [/"([^"\\]|\\.)*$/, "string.invalid"],
-        [/'([^'\\]|\\.)*$/, "string.invalid"],
-        [/"/, "string", "@stringDouble"],
-        [/'/, "string", "@stringSingle"],
-        [/`/, "string", "@stringBacktick"],
-        [/@symbols/, {
-          cases: {
-            "@operators": "operator",
-            "@default": "delimiter",
-          },
-        }],
-      ],
-      comment: [
-        [/[^/*]+/, "comment"],
-        [/\*\//, "comment", "@pop"],
-        [/[/*]/, "comment"],
-      ],
-      stringDouble: [
-        [/[^\\"]+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/"/, "string", "@pop"],
-      ],
-      stringSingle: [
-        [/[^\\']+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/'/, "string", "@pop"],
-      ],
-      stringBacktick: [
-        [/[^\\`]+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/`/, "string", "@pop"],
-      ],
-    },
-  } as any);
-};
-
-const defineMonacoThemes = (monaco: Monaco) => {
-  defineGenericMonacoLanguage(monaco);
-  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
-    const normalizedThemeMode = normalizeThemeMode(themeMode);
-    const theme = getTheme(normalizedThemeMode);
-    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
-    const functionColor = toMonacoColor(theme.syntax.function);
-    const keywordColor = toMonacoColor(theme.syntax.keyword);
-    const variableColor = toMonacoColor(theme.syntax.variable);
-    const propertyColor = toMonacoColor(theme.syntax.property);
-    const stringColor = toMonacoColor(theme.syntax.string);
-    const numberColor = toMonacoColor(theme.syntax.number);
-
-    const monacoTheme: any = {
-      base: isLightTheme ? "vs" : "vs-dark",
-      inherit: true,
-      semanticHighlighting: true,
-      rules: [
-        { token: "keyword", foreground: keywordColor },
-        { token: "storage", foreground: keywordColor },
-        { token: "function", foreground: functionColor },
-        { token: "type", foreground: functionColor },
-        { token: "class", foreground: functionColor },
-        { token: "interface", foreground: functionColor },
-        { token: "enum", foreground: functionColor },
-        { token: "enumMember", foreground: numberColor },
-        { token: "parameter", foreground: variableColor },
-        { token: "variable", foreground: variableColor },
-        { token: "property", foreground: propertyColor },
-        { token: "string", foreground: stringColor },
-        { token: "number", foreground: numberColor },
-        { token: "regexp", foreground: stringColor },
-        { token: "delimiter", foreground: variableColor },
-      ],
-      semanticTokenColors: {
-        function: { foreground: functionColor },
-        method: { foreground: functionColor },
-        class: { foreground: functionColor },
-        interface: { foreground: functionColor },
-        type: { foreground: functionColor },
-        enum: { foreground: functionColor },
-        enumMember: { foreground: numberColor },
-        parameter: { foreground: variableColor },
-        property: { foreground: propertyColor },
-        variable: { foreground: variableColor },
-        string: { foreground: stringColor },
-        number: { foreground: numberColor },
-        keyword: { foreground: keywordColor },
-        namespace: { foreground: functionColor },
-        operator: { foreground: variableColor },
-      },
-      colors: {
-        "editor.background": theme.bg.primary,
-        "editor.foreground": theme.text.primary,
-        "editorGutter.background": theme.bg.secondary,
-        "editorGutter.addedBackground": theme.git.added,
-        "editorGutter.deletedBackground": theme.git.deleted,
-        "editorGutter.modifiedBackground": theme.git.modified,
-        "diffEditor.insertedLineBackground": theme.diff.addedBg,
-        "diffEditor.removedLineBackground": theme.diff.removedBg,
-        "minimap.background": theme.bg.primary,
-        "scrollbar.shadow": "#00000000",
-        "scrollbarSlider.background": `${theme.text.tertiary}b3`,
-        "scrollbarSlider.hoverBackground": `${theme.text.secondary}d9`,
-        "scrollbarSlider.activeBackground": `${theme.text.primary}f0`,
-        "editorHoverWidget.background": theme.bg.secondary,
-        "editorHoverWidget.foreground": theme.text.primary,
-        "editorHoverWidget.border": theme.border,
-        "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
-        "menu.background": theme.bg.secondary,
-        "menu.foreground": theme.text.primary,
-        "menu.border": theme.border,
-        "menu.selectionBackground": theme.bg.hover ?? theme.bg.tertiary,
-        "menu.selectionForeground": theme.text.primary,
-        "menu.separatorBackground": theme.border,
-        "editorWidget.background": theme.bg.secondary,
-        "editorWidget.foreground": theme.text.primary,
-        "editorWidget.border": theme.border,
-      },
-    };
-
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), monacoTheme);
-  });
-};
 
 const createInlineWidget = (
   hunk: DiffSessionHunk,
