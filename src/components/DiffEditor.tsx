@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
+import * as MonacoReact from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { Edit, CheckMark } from "./icons";
@@ -23,7 +23,7 @@ type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
 type ViewMode = "inline" | "split" | "file";
 
-type DiffViewerProps = {
+type DiffEditorProps = {
   filePath: string;
   originalContent?: string;
   modifiedContent?: string;
@@ -77,7 +77,7 @@ const mapLanguageFromPath = (filePath = "") => {
   return map[extension] || "plaintext";
 };
 
-const DiffViewer = ({
+const IrisDiffEditor = ({
   filePath,
   originalContent = "",
   modifiedContent = "",
@@ -90,9 +90,9 @@ const DiffViewer = ({
   onAcceptAll,
   readOnly = true,
   isAccepted = false,
-}: DiffViewerProps) => {
+}: DiffEditorProps) => {
   const { mode: appThemeMode } = useTheme();
-  const monaco = useMonaco();
+  const monaco = MonacoReact.useMonaco();
   // Preserve intentional empty-string states (e.g., hunk/file undo to empty file).
   // Using nullish coalescing avoids falling back to defaultContent when modifiedContent === "".
   const displayedModifiedContent = modifiedContent ?? defaultContent ?? "";
@@ -912,7 +912,7 @@ const DiffViewer = ({
             }}
           />
         ) : (
-          <DiffEditor
+          <MonacoReact.DiffEditor
             key={`diff-editor-${filePath}-${viewMode}`}
             original={originalContent || ""}
             modified={displayedModifiedContent}
@@ -928,4 +928,4 @@ const DiffViewer = ({
   );
 };
 
-export default DiffViewer;
+export default IrisDiffEditor;

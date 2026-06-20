@@ -20,7 +20,7 @@ import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
 import GitDiffEditor from "../components/GitDiffEditor";
-import DiffViewer from "../components/DiffViewer";
+import DiffEditor from "../components/DiffEditor";
 import {
   saveOpenTabs,
   loadOpenTabs,
@@ -4897,7 +4897,7 @@ const App = (props: any) => {
   };
 
   // Test function to show diff viewer - VS Code style
-  const testDiffViewer = () => {
+  const testDiffEditor = () => {
     if (!activeTab || !currentFile) {
       alert("Please open a file first");
       return;
@@ -5023,10 +5023,10 @@ const App = (props: any) => {
   // Quick diff viewer function
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewCurrentDiff = () => {
-    testDiffViewer();
+    testDiffEditor();
   };
 
-  const resolveDiffViewerHunk = useCallback(
+  const resolveDiffEditorHunk = useCallback(
     (
       diffPath: string,
       hunkId: string,
@@ -5738,13 +5738,13 @@ const App = (props: any) => {
                       isSplitActive={isSplitView}
                       isFocused={isSplitView && focusedPane === "left"}
                     />
-                    {/* Render DiffViewer for read-only source-control diffs; otherwise editable GitDiffEditor */}
+                    {/* Render DiffEditor for read-only source-control diffs; otherwise editable GitDiffEditor */}
                     {activeTab &&
                     activeTab.startsWith("diff://") &&
                     diffTabs[activeTab] ? (
                       <>
                         {diffTabs[activeTab].readOnly ? (
-                          <DiffViewer
+                          <DiffEditor
                             key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
                             filePath={diffTabs[activeTab].filePath}
                             originalContent={
@@ -5778,7 +5778,7 @@ const App = (props: any) => {
                               });
                             }}
                             onAcceptHunk={(hunkId, sessionVersion) =>
-                              resolveDiffViewerHunk(
+                              resolveDiffEditorHunk(
                                 activeTab,
                                 hunkId,
                                 sessionVersion,
@@ -5786,7 +5786,7 @@ const App = (props: any) => {
                               )
                             }
                             onRejectHunk={(hunkId, sessionVersion) =>
-                              resolveDiffViewerHunk(
+                              resolveDiffEditorHunk(
                                 activeTab,
                                 hunkId,
                                 sessionVersion,

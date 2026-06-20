@@ -53,7 +53,7 @@ jest.mock("../src/components/ResizablePanel", () => ({
   default: ({ children }: { children?: React.ReactNode }) => children || null,
 }));
 
-jest.mock("../src/components/DiffViewer", () => ({
+jest.mock("../src/components/DiffEditor", () => ({
   __esModule: true,
   default: () => null,
 }));
