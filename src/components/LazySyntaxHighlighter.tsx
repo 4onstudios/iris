@@ -9,8 +9,11 @@ import {
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
-import { toMonacoColor } from "../library/monacoColors";
-import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
+import {
+  getThemeName,
+  defineMonacoThemes,
+} from "../library/monacoTheme";
+import { getTheme, normalizeThemeMode } from "../library/theme";
 import { codeToHtml } from "shiki";
 import {
   agentHeaders,
@@ -56,79 +59,6 @@ const getShikiThemeForEditorTheme = (themeId: string): string => {
     [EDITOR_THEMES.tomorrow]: "light-plus",
   };
   return themeMap[themeId] || "dark-plus";
-};
-
-const LIGHT_MONACO_THEMES: Set<string> = new Set([
-  THEME_MODES.light,
-  THEME_MODES.quietLight,
-  THEME_MODES.prismLight,
-  THEME_MODES.coy,
-  THEME_MODES.solarizedLight,
-  THEME_MODES.tomorrow,
-]);
-
-const getMonacoThemeId = (themeMode: string) =>
-  `iris-${normalizeThemeMode(themeMode)}`;
-
-const getMonacoThemeForEditorTheme = (
-  resolvedTheme: string,
-  appThemeMode: string,
-) => {
-  if (resolvedTheme === EDITOR_THEMES.iris) {
-    return getMonacoThemeId(appThemeMode);
-  }
-
-  return getMonacoThemeId(resolvedTheme);
-};
-
-let monacoThemesDefined = false;
-
-const defineMonacoThemes = (monaco: Monaco) => {
-  if (monacoThemesDefined) {
-    return;
-  }
-
-  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
-    const normalizedThemeMode = normalizeThemeMode(themeMode);
-    const theme = getTheme(normalizedThemeMode);
-    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
-    const functionColor = toMonacoColor(theme.syntax.function);
-    const keywordColor = toMonacoColor(theme.syntax.keyword);
-    const variableColor = toMonacoColor(theme.syntax.variable);
-    const propertyColor = toMonacoColor(theme.syntax.property);
-    const stringColor = toMonacoColor(theme.syntax.string);
-    const numberColor = toMonacoColor(theme.syntax.number);
-
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), {
-      base: isLightTheme ? "vs" : "vs-dark",
-      inherit: true,
-      rules: [
-        { token: "keyword", foreground: keywordColor },
-        { token: "storage", foreground: keywordColor },
-        { token: "function", foreground: functionColor },
-        { token: "type", foreground: functionColor },
-        { token: "class", foreground: functionColor },
-        { token: "interface", foreground: functionColor },
-        { token: "enum", foreground: functionColor },
-        { token: "enumMember", foreground: numberColor },
-        { token: "parameter", foreground: variableColor },
-        { token: "variable", foreground: variableColor },
-        { token: "property", foreground: propertyColor },
-        { token: "string", foreground: stringColor },
-        { token: "number", foreground: numberColor },
-        { token: "regexp", foreground: stringColor },
-        { token: "delimiter", foreground: variableColor },
-      ],
-      colors: {
-        "editor.background": theme.bg.primary,
-        "editor.foreground": theme.text.primary,
-        "editorGutter.background": theme.bg.secondary,
-        "minimap.background": theme.bg.primary,
-      },
-    });
-  });
-
-  monacoThemesDefined = true;
 };
 
 const addLineNumbersToShikiHtml = (inputHtml: string, startingLineNumber: number) => {
@@ -242,7 +172,7 @@ const normalizeLanguageForMonaco = (lang: string): string => {
 };
 
 const canUseMonacoColorizer = (monaco: Monaco, languageId: string) => {
-  return monaco.languages.getLanguages().some((language) => language.id === languageId);
+  return monaco.languages.getLanguages().some((language: { id: string }) => language.id === languageId);
 };
 
 const getWorkspaceRootForSemanticTokens = (): string | undefined => {
@@ -499,7 +429,7 @@ const LazySyntaxHighlighter = ({
 
   const resolvedEditorTheme = resolveEditorTheme(editorThemeId, mode);
   const shikiTheme = getShikiThemeForEditorTheme(resolvedEditorTheme);
-  const monacoTheme = getMonacoThemeForEditorTheme(resolvedEditorTheme, mode);
+  const monacoTheme = getThemeName(resolvedEditorTheme, mode);
   const code = Array.isArray(children) ? children.join("\n") : children || "";
   const normalizedStartingLineNumber = Number.isFinite(startingLineNumber)
     ? Math.max(1, Math.floor(startingLineNumber))
