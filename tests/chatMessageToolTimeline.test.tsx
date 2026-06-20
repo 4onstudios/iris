@@ -20,7 +20,7 @@ jest.mock("../src/components/CodeReference", () => ({
   default: () => null,
   CodeReferenceGroup: () => null,
 }));
-jest.mock("../src/components/FileChangesSummary", () => () => null);
+jest.mock("../src/components/FileChangesSummary", () => () => null, { virtual: true });
 jest.mock("../src/components/CommandConfirmation", () => ({
   CommandConfirmationMessage: () => null,
 }));
