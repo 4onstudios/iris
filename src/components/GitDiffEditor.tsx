@@ -82,6 +82,48 @@ export default function GitDiffEditor({
   );
   const modifiedChangeListenerRef = useRef<{ dispose: () => void } | null>(null);
 
+  const diffStats = useMemo(() => {
+    if (!oldCode && !newCode) return null;
+    const oldLines = oldCode.split("\n");
+    const newLines = newCode.split("\n");
+
+    // Simple line-based diff stats
+    let added = 0;
+    let removed = 0;
+
+    // Use LCS-based diff for accurate counts
+    const m = oldLines.length;
+    const n = newLines.length;
+    const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        if (oldLines[i - 1] === newLines[j - 1]) {
+          dp[i][j] = dp[i - 1][j - 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+        }
+      }
+    }
+
+    // Backtrack to count added/removed
+    let i = m;
+    let j = n;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
+        i--;
+        j--;
+      } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+        added++;
+        j--;
+      } else {
+        removed++;
+        i--;
+      }
+    }
+
+    return { added, removed };
+  }, [oldCode, newCode]);
+
   const monacoThemeName = useMemo(() => {
     const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
     return getThemeName(resolvedTheme, appThemeMode);
@@ -209,41 +251,83 @@ export default function GitDiffEditor({
   );
 
   return (
-    <DiffEditor
-      height="100%"
-      language={editorLanguage}
-      theme={monacoThemeName}
-      original={oldCode}
-      modified={newCode}
-      originalModelPath={originalModelPath}
-      modifiedModelPath={modifiedModelPath}
-      onMount={handleDiffEditorMount}
-      options={{
-        ...getSharedMonacoEditorOptions(),
-        renderSideBySide: true,
-        renderIndicators: true,
-        renderMarginRevertIcon: true,
-        enableSplitViewResizing: true,
-        useInlineViewWhenSpaceIsLimited: false,
-        renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-        hideUnchangedRegions: { enabled: false },
-        ignoreTrimWhitespace: true,
-        diffWordWrap: "on",
-        originalAriaLabel: "Original file content",
-        modifiedAriaLabel: "Modified file content",
-        readOnly: false,
-        originalEditable: false,
-        wordWrap: "on",
-        lineNumbers: "on",
-        automaticLayout: true,
-        scrollBeyondLastLine: true,
-        minimap: {
-          enabled: true,
-          renderCharacters: false,
-          showSlider: "mouseover",
-          size: "proportional",
-        },
-      }}
-    />
+    <div className="codeEditorContainer">
+      <div id="codeEditorContainerWithAlert">
+        <div id="codeEditorSubContainer">
+          {filePath && (
+            <div className="codeEditorHeader">
+              <div className="editor-breadcrumb">
+                {(() => {
+                  const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
+                  return parts.map((part: string, i: number) => (
+                    <span key={i} className="breadcrumb-segment">
+                      {i < parts.length - 1 ? (
+                        <span className="breadcrumb-dir">{part}</span>
+                      ) : (
+                        <span className="breadcrumb-file">
+                          {part}
+                          {diffStats && (
+                            <span className="breadcrumb-diff-stats">
+                              {diffStats.added > 0 && <span className="stat-added">+{diffStats.added}</span>}
+                              {diffStats.removed > 0 && <span className="stat-removed">-{diffStats.removed}</span>}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {i < parts.length - 1 && <span className="breadcrumb-sep">&gt;</span>}
+                    </span>
+                  ));
+                })()}
+              </div>
+            </div>
+          )}
+          <div id="codeMirrorContainer">
+            <div
+              className="codeEditor cm6-editor monaco-editor-host"
+              style={{ height: "100%", width: "100%", position: "relative" }}
+            >
+              <DiffEditor
+                height="100%"
+                language={editorLanguage}
+                theme={monacoThemeName}
+                original={oldCode}
+                modified={newCode}
+                originalModelPath={originalModelPath}
+                modifiedModelPath={modifiedModelPath}
+                onMount={handleDiffEditorMount}
+                options={{
+                  ...getSharedMonacoEditorOptions(),
+                  renderSideBySide: true,
+                  renderIndicators: true,
+                  renderMarginRevertIcon: true,
+                  enableSplitViewResizing: true,
+                  useInlineViewWhenSpaceIsLimited: false,
+                  renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
+                  hideUnchangedRegions: { enabled: false },
+                  ignoreTrimWhitespace: true,
+                  diffWordWrap: "on",
+                  diffAlgorithm: "advanced",
+                  renderOverviewRuler: true,
+                  originalAriaLabel: "Original file content",
+                  modifiedAriaLabel: "Modified file content",
+                  readOnly: true,
+                  originalEditable: false,
+                  wordWrap: "on",
+                  lineNumbers: "on",
+                  automaticLayout: true,
+                  scrollBeyondLastLine: true,
+                  minimap: {
+                    enabled: true,
+                    renderCharacters: false,
+                    showSlider: "mouseover",
+                    size: "proportional",
+                  },
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
