@@ -3,6 +3,7 @@ import * as MonacoReact from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import { CheckMark } from "./icons";
+import "../styles/DiffEditor.css";
 import {
   type EditorThemeId,
   getStoredEditorTheme,
@@ -37,6 +38,7 @@ type DiffEditorProps = {
   // eslint-disable-next-line no-unused-vars
   onRejectHunk?: (...args: [string, number]) => void;
   onAcceptAll?: () => void;
+  onUndoAll?: () => void;
   readOnly?: boolean;
   isAccepted?: boolean;
 };
@@ -88,6 +90,7 @@ const IrisDiffEditor = ({
   onAcceptHunk,
   onRejectHunk,
   onAcceptAll,
+  onUndoAll,
   readOnly = true,
   isAccepted = false,
 }: DiffEditorProps) => {
@@ -424,7 +427,7 @@ const IrisDiffEditor = ({
       keepButton.type = "button";
       keepButton.className = "diff-hunk-float-btn accept";
       keepButton.title = `Keep change ${index + 1}`;
-      keepButton.textContent = "Keep";
+      keepButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>`;
       keepButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -436,7 +439,7 @@ const IrisDiffEditor = ({
       undoButton.type = "button";
       undoButton.className = "diff-hunk-float-btn reject";
       undoButton.title = `Undo change ${index + 1}`;
-      undoButton.textContent = "Undo";
+      undoButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06z"/></svg>`;
       undoButton.onclick = (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -446,20 +449,6 @@ const IrisDiffEditor = ({
 
       container.appendChild(keepButton);
       container.appendChild(undoButton);
-
-      if (onAcceptAll) {
-        const plusButton = document.createElement("button");
-        plusButton.type = "button";
-        plusButton.className = "diff-hunk-float-btn more";
-        plusButton.title = "Accept all changes";
-        plusButton.textContent = "＋";
-        plusButton.onclick = (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          onAcceptAll?.();
-        };
-        container.appendChild(plusButton);
-      }
 
       const overlayWidget: MonacoType.editor.IOverlayWidget = {
         getId: () => widgetId,
@@ -910,6 +899,34 @@ const IrisDiffEditor = ({
                   onMount={handleMount}
                   options={diffEditorOptions}
                 />
+              )}
+              {canResolveHunks && !isAccepted && hunks.length > 0 && (
+                <div className="diff-float-toolbar">
+                  <div className="diff-float-actions">
+                    <button
+                      className="diff-float-btn accept"
+                      onClick={onAcceptAll}
+                      title="Accept all changes"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className="diff-float-btn-icon">
+                        <path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/>
+                      </svg>
+                      <span className="diff-float-btn-label">Accept All</span>
+                    </button>
+                    {onUndoAll && (
+                      <button
+                        className="diff-float-btn reject"
+                        onClick={onUndoAll}
+                        title="Undo all changes"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" className="diff-float-btn-icon">
+                          <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06z"/>
+                        </svg>
+                        <span className="diff-float-btn-label">Undo All</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           </div>
