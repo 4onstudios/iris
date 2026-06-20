@@ -5738,12 +5738,29 @@ const App = (props: any) => {
                       isSplitActive={isSplitView}
                       isFocused={isSplitView && focusedPane === "left"}
                     />
-                    {/* Render DiffEditor for read-only source-control diffs; otherwise editable GitDiffEditor */}
+                    {/* Render GitDiffEditor for read-only source-control diffs; otherwise DiffEditor with hunk Keep/Undo */}
                     {activeTab &&
                     activeTab.startsWith("diff://") &&
                     diffTabs[activeTab] ? (
                       <>
                         {diffTabs[activeTab].readOnly ? (
+                            <GitDiffEditor
+                              key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                              filePath={diffTabs[activeTab].filePath}
+                              oldCode={
+                                diffTabs[activeTab].originalContent ??
+                                diffTabs[activeTab].session?.originalContent ??
+                                originalContents[diffTabs[activeTab].filePath]?.content ??
+                                ""
+                              }
+                              newCode={
+                                diffTabs[activeTab].modifiedContent ??
+                                diffTabs[activeTab].session?.modifiedContent ??
+                                diffTabs[activeTab].defaultContent ??
+                                ""
+                              }
+                            />
+                        ) : (
                           <DiffEditor
                             key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
                             filePath={diffTabs[activeTab].filePath}
@@ -5812,136 +5829,28 @@ const App = (props: any) => {
                                 ),
                               );
                             }}
+                            onUndoAll={() => {
+                              const diffEntry = diffTabs[activeTab];
+                              if (!diffEntry?.filePath) {
+                                return;
+                              }
+
+                              void closeDiffTabHandlerRef.current(
+                                createUndoCloseDiffPayload(
+                                  {
+                                    filePath: diffEntry.filePath,
+                                    oldContent:
+                                      diffEntry.originalContent ??
+                                      diffEntry.session?.originalContent ??
+                                      "",
+                                    fileExisted: diffEntry.fileExisted !== false,
+                                  },
+                                  () => {},
+                                ),
+                              );
+                            }}
                             readOnly={true}
                           />
-                        ) : (
-                          <>
-                            <div className="diff-editor-hint" role="note" aria-live="polite">
-                              Tip: Use gutter revert arrows to keep or reject individual hunks before accepting.
-                            </div>
-                            <div className="diff-float-toolbar" style={{ margin: "6px 8px" }}>
-                              <div className="diff-float-actions">
-                                <button
-                                  className="diff-float-btn accept"
-                                  onClick={() => {
-                                    const diffEntry = diffTabs[activeTab];
-                                    if (!diffEntry?.filePath) {
-                                      return;
-                                    }
-
-                                    void closeDiffTabHandlerRef.current(
-                                      createAcceptCloseDiffPayload(
-                                        {
-                                          filePath: diffEntry.filePath,
-                                          newContent:
-                                            diffEntry.modifiedContent ??
-                                            diffEntry.session?.modifiedContent ??
-                                            "",
-                                        },
-                                        () => {},
-                                      ),
-                                    );
-                                  }}
-                                  title="Keep all current changes"
-                                >
-                                  Keep
-                                </button>
-                                <button
-                                  className="diff-float-btn reject"
-                                  onClick={() => {
-                                    const diffEntry = diffTabs[activeTab];
-                                    if (!diffEntry?.filePath) {
-                                      return;
-                                    }
-
-                                    void closeDiffTabHandlerRef.current(
-                                      createUndoCloseDiffPayload(
-                                        {
-                                          filePath: diffEntry.filePath,
-                                          oldContent:
-                                            diffEntry.originalContent ??
-                                            diffEntry.session?.originalContent ??
-                                            "",
-                                          fileExisted: diffEntry.fileExisted !== false,
-                                        },
-                                        () => {},
-                                      ),
-                                    );
-                                  }}
-                                  title="Undo all current changes"
-                                >
-                                  Undo
-                                </button>
-                              </div>
-                            </div>
-                            <GitDiffEditor
-                              key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
-                              filePath={diffTabs[activeTab].filePath}
-                              oldCode={
-                                diffTabs[activeTab].originalContent ??
-                                diffTabs[activeTab].session?.originalContent ??
-                                originalContents[diffTabs[activeTab].filePath]?.content ??
-                                ""
-                              }
-                              newCode={
-                                diffTabs[activeTab].modifiedContent ??
-                                diffTabs[activeTab].session?.modifiedContent ??
-                                diffTabs[activeTab].defaultContent ??
-                                ""
-                              }
-                              onModifiedCodeChange={(updatedContent) => {
-                                const activeDiffPath = activeTab;
-                                if (!activeDiffPath || !activeDiffPath.startsWith("diff://")) {
-                                  return;
-                                }
-
-                                setDiffTabs((prev) => {
-                                  const existing = prev[activeDiffPath];
-                                  if (!existing) {
-                                    return prev;
-                                  }
-
-                                  const currentModified =
-                                    existing.modifiedContent ??
-                                    existing.session?.modifiedContent ??
-                                    existing.defaultContent ??
-                                    "";
-
-                                  if (currentModified === updatedContent) {
-                                    return prev;
-                                  }
-
-                                  const originalForSession =
-                                    existing.originalContent ??
-                                    existing.session?.originalContent ??
-                                    originalContentsRef.current[existing.filePath]?.content ??
-                                    "";
-
-                                  const nextSession = createDiffSession(
-                                    existing.filePath,
-                                    originalForSession,
-                                    updatedContent,
-                                    {
-                                      version: (existing.session?.sessionVersion || 0) + 1,
-                                    },
-                                  );
-
-                                  return {
-                                    ...prev,
-                                    [activeDiffPath]: {
-                                      ...existing,
-                                      modifiedContent: updatedContent,
-                                      diffContent: nextSession.diffContent,
-                                      linesAdded: nextSession.linesAdded,
-                                      linesRemoved: nextSession.linesRemoved,
-                                      session: nextSession,
-                                      resolved: false,
-                                    },
-                                  };
-                                });
-                              }}
-                            />
-                          </>
                         )}
                       </>
                     ) : currentFile &&
