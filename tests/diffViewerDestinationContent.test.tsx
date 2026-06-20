@@ -81,7 +81,7 @@ describe("DiffViewer destination content", () => {
     expect(mockDiffEditorSpy).toHaveBeenCalledTimes(1);
     expect(mockDiffEditorSpy.mock.calls[0][0]).toMatchObject({
       original: "A lightweight **Redis-backed task scheduler** written in Rust.",
-      modified: fullDestination,
+      modified: "A lightweight **Redis-backed task scheduler and HTTP worker** written in Rust.",
     });
   });
 
@@ -118,7 +118,7 @@ describe("DiffViewer destination content", () => {
 
     expect(mockMonacoEditorSpy).toHaveBeenCalled();
     expect(mockMonacoEditorSpy.mock.calls.at(-1)?.[0]).toMatchObject({
-      value: fullDestination,
+      value: "A lightweight **Redis-backed task scheduler and HTTP worker** written in Rust.",
     });
   });
 
