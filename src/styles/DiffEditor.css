@@ -58,6 +58,18 @@
   font-size: 12px;
 }
 
+.breadcrumb-diff-stats {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.breadcrumb-diff-stats .stat-added,
+.breadcrumb-diff-stats .stat-removed {
+  font-size: 11px;
+}
+
 .diff-viewer:focus {
   outline: none;
 }

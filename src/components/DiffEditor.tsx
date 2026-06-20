@@ -2,8 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import * as MonacoReact from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { Edit, CheckMark } from "./icons";
-import { ICON_SIZE } from "../library/iconSizes";
+import { CheckMark } from "./icons";
 import {
   type EditorThemeId,
   getStoredEditorTheme,
@@ -664,38 +663,6 @@ const IrisDiffEditor = ({
     };
   }, [clearHunkWidgets]);
 
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    if (!hunks.length) return;
-
-    if (event.key === "F7") {
-      event.preventDefault();
-      navigateHunks(event.shiftKey ? -1 : 1);
-      return;
-    }
-
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "y") {
-      event.preventDefault();
-      resolveActiveHunk("accept");
-      return;
-    }
-
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "n") {
-      event.preventDefault();
-      resolveActiveHunk("reject");
-      return;
-    }
-
-    if ((event.metaKey || event.ctrlKey) && event.altKey && event.key.toLowerCase() === "u") {
-      event.preventDefault();
-      if (event.shiftKey) {
-        setHideUnchangedRegions(false);
-        return;
-      }
-
-      setHideUnchangedRegions((prev) => !prev);
-    }
-  };
-
   const handleBeforeMount = (monacoNs: Monaco): void => {
     defineMonacoThemes(monacoNs);
   };
@@ -747,182 +714,175 @@ const IrisDiffEditor = ({
   };
 
   return (
-    <div className="diff-viewer" tabIndex={0} onKeyDown={handleKeyDown}>
-      <div className="diff-viewer-header">
-        <div className="diff-viewer-title">
-          <Edit className="diff-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
-          <span className="diff-file-path">{filePath}</span>
-        </div>
-        {stats && (
-          <div className="diff-viewer-stats">
-            {stats.added > 0 && <span className="stat-added">+{stats.added}</span>}
-            {stats.removed > 0 && <span className="stat-removed">-{stats.removed}</span>}
-          </div>
-        )}
-      </div>
-
-      <div className="diff-float-toolbar">
-        {hunks.length > 0 && (
-          <span className="diff-float-badge">
-            {hunks.length} {hunks.length === 1 ? "change" : "changes"}
-          </span>
-        )}
-        {hunks.length > 0 && (
-          <div className="diff-float-nav">
-            <button
-              className="diff-float-nav-btn"
-              onClick={() => navigateHunks(-1)}
-              title="Previous Change (Shift+F7)"
-            >
-              Prev
-            </button>
-            <span className="diff-float-nav-pos">
-              {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
-            </span>
-            <button
-              className="diff-float-nav-btn"
-              onClick={() => navigateHunks(1)}
-              title="Next Change (F7)"
-            >
-              Next
-            </button>
-          </div>
-        )}
-        <div className="diff-float-view-toggle">
-          <button
-            className={`diff-float-mode-btn ${
-              hideUnchangedRegions ? "active" : ""
-            }`}
-            onClick={() => setHideUnchangedRegions((prev) => !prev)}
-            title="Toggle Collapse Unchanged Regions (Cmd/Ctrl+Alt+U)"
-          >
-            ⇅
-          </button>
-          <button
-            className="diff-float-mode-btn"
-            onClick={() => setHideUnchangedRegions(false)}
-            title="Show All Unchanged Regions (Cmd/Ctrl+Alt+Shift+U)"
-          >
-            ⤢
-          </button>
-          <button
-            className={`diff-float-mode-btn ${
-              viewMode === "file" ? "active" : ""
-            }`}
-            onClick={() => setViewMode("file")}
-            title="File View"
-          >
-            ◫
-          </button>
-          <button
-            className={`diff-float-mode-btn ${
-              viewMode === "inline" ? "active" : ""
-            }`}
-            onClick={() => setViewMode("inline")}
-            title="Inline View"
-          >
-            ≡
-          </button>
-          <button
-            className={`diff-float-mode-btn ${
-              viewMode === "split" ? "active" : ""
-            }`}
-            onClick={() => setViewMode("split")}
-            title="Split View"
-          >
-            ⧉
-          </button>
-        </div>
-        {canResolveHunks && (
-          <div className="diff-float-actions">
-            {isAccepted ? (
-              <span className="diff-float-accepted">
-                <CheckMark
-                  width={12}
-                  height={12}
-                  style={{ verticalAlign: "middle", marginRight: 3 }}
-                />
-                Accepted
-              </span>
-            ) : hunks.length === 0 ? (
-              <span className="diff-float-accepted">All resolved</span>
-            ) : (
-              <>
-                {activeHunk && (
+    <div className="codeEditorContainer">
+      <div id="codeEditorContainerWithAlert">
+        <div id="codeEditorSubContainer">
+          <div className="codeEditorHeader">
+            <div className="editor-breadcrumb">
+              {(() => {
+                const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
+                return parts.map((part: string, i: number) => (
+                  <span key={i} className="breadcrumb-segment">
+                    {i < parts.length - 1 ? (
+                      <span className="breadcrumb-dir">{part}</span>
+                    ) : (
+                      <span className="breadcrumb-file">
+                        {part}
+                        {stats && (
+                          <span className="breadcrumb-diff-stats">
+                            {stats.added > 0 && <span className="stat-added">+{stats.added}</span>}
+                            {stats.removed > 0 && <span className="stat-removed">-{stats.removed}</span>}
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    {i < parts.length - 1 && <span className="breadcrumb-sep">&gt;</span>}
+                  </span>
+                ));
+              })()}
+            </div>
+            {hunks.length > 0 && (
+              <div id="diffOptions">
+                <button
+                  className="diff-nav-btn"
+                  onClick={() => navigateHunks(-1)}
+                  title="Previous Change (Shift+F7)"
+                  aria-label="Previous Change (Shift+F7)"
+                >
+                  ^
+                </button>
+                <span className="diff-nav-pos">
+                  {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
+                </span>
+                <button
+                  className="diff-nav-btn"
+                  onClick={() => navigateHunks(1)}
+                  title="Next Change (F7)"
+                  aria-label="Next Change (F7)"
+                >
+                  v
+                </button>
+                <button
+                  className={`diff-nav-btn ${hideUnchangedRegions ? "active" : ""}`}
+                  onClick={() => setHideUnchangedRegions((prev) => !prev)}
+                  title="Toggle Collapse Unchanged Regions (Cmd/Ctrl+Alt+U)"
+                >
+                  ⇅
+                </button>
+                <button
+                  className="diff-nav-btn"
+                  onClick={() => setHideUnchangedRegions(false)}
+                  title="Show All Unchanged Regions (Cmd/Ctrl+Alt+Shift+U)"
+                >
+                  ⤢
+                </button>
+                <button
+                  className={`diff-nav-btn ${viewMode === "file" ? "active" : ""}`}
+                  onClick={() => setViewMode("file")}
+                  title="File View"
+                >
+                  ◫
+                </button>
+                <button
+                  className={`diff-nav-btn ${viewMode === "inline" ? "active" : ""}`}
+                  onClick={() => setViewMode("inline")}
+                  title="Inline View"
+                >
+                  ≡
+                </button>
+                <button
+                  className={`diff-nav-btn ${viewMode === "split" ? "active" : ""}`}
+                  onClick={() => setViewMode("split")}
+                  title="Split View"
+                >
+                  ⧉
+                </button>
+                {canResolveHunks && (
                   <>
-                    <button
-                      className="diff-float-btn accept"
-                      onClick={() => resolveActiveHunk("accept")}
-                      title="Accept Current Change (Cmd/Ctrl+Y)"
-                    >
-                      <CheckMark
-                        width={11}
-                        height={11}
-                        className="diff-float-btn-icon"
-                      />
-                      <span className="diff-float-btn-label">Keep</span>
-                    </button>
-                    <button
-                      className="diff-float-btn reject"
-                      onClick={() => resolveActiveHunk("reject")}
-                      title="Discard Current Change (Cmd/Ctrl+N)"
-                    >
-                      <span className="diff-float-btn-icon" aria-hidden="true">↺</span>
-                      <span className="diff-float-btn-label">Undo</span>
-                    </button>
-                    <button
-                      className="diff-float-btn accept"
-                      onClick={onAcceptAll}
-                      title="Accept All Changes"
-                    >
-                      <CheckMark
-                        width={11}
-                        height={11}
-                        className="diff-float-btn-icon"
-                      />
-                      <span className="diff-float-btn-label">Accept All</span>
-                    </button>
+                    {isAccepted ? (
+                      <span className="diff-nav-accepted">
+                        <CheckMark
+                          width={12}
+                          height={12}
+                          style={{ verticalAlign: "middle", marginRight: 3 }}
+                        />
+                        Accepted
+                      </span>
+                    ) : hunks.length === 0 ? (
+                      <span className="diff-nav-accepted">All resolved</span>
+                    ) : (
+                      activeHunk && (
+                        <>
+                          <button
+                            className="diff-nav-btn accept"
+                            onClick={() => resolveActiveHunk("accept")}
+                            title="Accept Current Change (Cmd/Ctrl+Y)"
+                          >
+                            Accept Current Change
+                          </button>
+                          <button
+                            className="diff-nav-btn reject"
+                            onClick={() => resolveActiveHunk("reject")}
+                            title="Discard Current Change (Cmd/Ctrl+N)"
+                          >
+                            Discard Current Change
+                          </button>
+                          <button
+                            className="diff-nav-btn accept"
+                            onClick={onAcceptAll}
+                            title="Accept All Changes"
+                          >
+                            Accept All Changes
+                          </button>
+                        </>
+                      )
+                    )}
                   </>
                 )}
-              </>
+              </div>
             )}
           </div>
-        )}
-      </div>
-
-      <div className="diff-viewer-content monaco-diff-content">
-        {viewMode === "file" ? (
-          <MonacoTabEditor 
-            tabPath={`diff-file://${filePath}`}
-            language={mapLanguageFromPath(filePath)}
-            theme={monacoThemeName}
-            value={displayedModifiedContent}
-            beforeMount={handleBeforeMount}
-            onMount={handleFileMount}
-            options={{
-              ...diffEditorOptions,
-              renderSideBySide: false,
-              hideUnchangedRegions: undefined,
-              minimap: {
-                enabled: true,
-                renderCharacters: false,
-                showSlider: "mouseover",
-                size: "proportional",
-              },
-            }}
-          />
-        ) : (
-          <MonacoReact.DiffEditor
-            key={`diff-editor-${filePath}-${viewMode}`}
-            original={originalContent || ""}
-            modified={displayedModifiedContent}
-            language={mapLanguageFromPath(filePath)}
-            theme={monacoThemeName}
-            beforeMount={handleBeforeMount}
-            onMount={handleMount}
-            options={diffEditorOptions}
-          />
-        )}
+          <div id="codeMirrorContainer">
+            <div
+              className="codeEditor cm6-editor monaco-editor-host"
+              data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)}
+              style={{ height: "100%", width: "100%", position: "relative" }}
+            >
+              {viewMode === "file" ? (
+                <MonacoTabEditor
+                  tabPath={`diff-file://${filePath}`}
+                  language={mapLanguageFromPath(filePath)}
+                  theme={monacoThemeName}
+                  value={displayedModifiedContent}
+                  beforeMount={handleBeforeMount}
+                  onMount={handleFileMount}
+                  options={{
+                    ...diffEditorOptions,
+                    renderSideBySide: false,
+                    hideUnchangedRegions: undefined,
+                    minimap: {
+                      enabled: true,
+                      renderCharacters: false,
+                      showSlider: "mouseover",
+                      size: "proportional",
+                    },
+                  }}
+                />
+              ) : (
+                <MonacoReact.DiffEditor
+                  key={`diff-editor-${filePath}-${viewMode}`}
+                  original={originalContent || ""}
+                  modified={displayedModifiedContent}
+                  language={mapLanguageFromPath(filePath)}
+                  theme={monacoThemeName}
+                  beforeMount={handleBeforeMount}
+                  onMount={handleMount}
+                  options={diffEditorOptions}
+                />
+              )}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );
