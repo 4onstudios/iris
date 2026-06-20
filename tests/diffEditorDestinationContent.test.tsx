@@ -37,9 +37,9 @@ jest.mock("@monaco-editor/react", () => ({
   useMonaco: () => null,
 }));
 
-import DiffViewer from "../src/components/DiffViewer";
+import DiffEditor from "../src/components/DiffEditor";
 
-describe("DiffViewer destination content", () => {
+describe("DiffEditor destination content", () => {
   let container: HTMLDivElement;
   let root: ReturnType<typeof createRoot>;
 
@@ -65,7 +65,7 @@ describe("DiffViewer destination content", () => {
 
     await act(async () => {
       root.render(
-        React.createElement(DiffViewer, {
+        React.createElement(DiffEditor, {
           filePath: "README.md",
           originalContent:
             "A lightweight **Redis-backed task scheduler** written in Rust.",
@@ -91,7 +91,7 @@ describe("DiffViewer destination content", () => {
 
     await act(async () => {
       root.render(
-        React.createElement(DiffViewer, {
+        React.createElement(DiffEditor, {
           filePath: "README.md",
           originalContent:
             "A lightweight **Redis-backed task scheduler** written in Rust.",
@@ -127,7 +127,7 @@ describe("DiffViewer destination content", () => {
 
     await act(async () => {
       root.render(
-        React.createElement(DiffViewer, {
+        React.createElement(DiffEditor, {
           filePath: "src/example.ts",
           originalContent: "const a = 1;\n",
           modifiedContent: "const a = 2;\n",
@@ -234,7 +234,7 @@ describe("DiffViewer destination content", () => {
 
     const Harness = () => {
       const [activeId, setActiveId] = React.useState<string | undefined>(hunks[0].id);
-      return React.createElement(DiffViewer, {
+      return React.createElement(DiffEditor, {
         filePath: "src/example.ts",
         originalContent: "const a = 1;\nconst b = 1;\nconst c = 1;\n",
         modifiedContent: "const a = 2;\nconst b = 2;\nconst c = 2;\n",

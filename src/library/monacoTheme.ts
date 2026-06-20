@@ -139,7 +139,7 @@ export const defineGenericMonacoLanguage = (monaco: Monaco): void => {
 };
 
 // ── Unified Monaco theme registration ─────────────────────────────────────
-// All three editor surfaces (CodeEditor, DiffViewer, GitDiffEditor) share
+// All three editor surfaces (CodeEditor, DiffEditor, GitDiffEditor) share
 // this single definition so colors, gutters, scrollbars, and diff highlights
 // are visually consistent everywhere.
 export const defineMonacoThemes = (monaco: Monaco): void => {

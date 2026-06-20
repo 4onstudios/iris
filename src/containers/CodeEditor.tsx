@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
+import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";
@@ -477,6 +477,7 @@ export const getScrollThumbLine = (
 };
 
 const LANGUAGES: LanguageOption[] = [
+  { label: "Python", value: "python", compilerId: 116, mode: null },
   { label: "JavaScript", value: "javascript", compilerId: 112, mode: null },
   { label: "GDScript", value: "gdscript", compilerId: null, mode: null },
   { label: "Generic Code", value: "genericcode", compilerId: null, mode: null },

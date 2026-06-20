@@ -336,7 +336,7 @@ body > .context-view {
 
 /* fixedOverflowWidgets:true — Monaco wraps the hover in a .monaco-editor
    scoping div appended directly to <body>. Target both that path and the
-   in-editor path (.overflowingContentWidgets) for fallback / DiffViewer. */
+  in-editor path (.overflowingContentWidgets) for fallback / DiffEditor. */
 .monaco-editor.overflowingContentWidgets-root,
 .overflowingContentWidgets {
   z-index: 2147483200 !important;

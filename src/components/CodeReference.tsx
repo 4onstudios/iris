@@ -151,7 +151,7 @@ const CodeReference = ({
     }
   };
 
-  // Open diff in a separate tab (DiffViewer)
+  // Open diff in a separate tab (DiffEditor)
   const handleOpenDiffTab = (e: { stopPropagation: () => void; }) => {
     e.stopPropagation();
   };
