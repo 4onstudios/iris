@@ -14,6 +14,7 @@ import {
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
+import { getSharedMonacoEditorOptions, getCodeEditorFontSizePx } from "../containers/CodeEditor";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   getThemeName,
@@ -74,6 +75,7 @@ export default function GitDiffEditor({
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
   const diffEditorRef = useRef<MonacoDiffEditor | null>(null);
   const modelInstanceIdRef = useRef(
     `m${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -146,11 +148,23 @@ export default function GitDiffEditor({
           : getStoredEditorTheme();
 
       setEditorThemeId(nextThemeId);
+
+      // Re-read font size from the CSS variable on every settings change.
+      const nextFontSize = getCodeEditorFontSizePx();
+      setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
+
+  // Push font-size updates to the live editor when settings change.
+  useEffect(() => {
+    const diffEditor = diffEditorRef.current;
+    if (!diffEditor) return;
+    diffEditor.getModifiedEditor().updateOptions({ fontSize });
+    diffEditor.getOriginalEditor().updateOptions({ fontSize });
+  }, [fontSize]);
 
   useLayoutEffect(
     () => () => {
@@ -205,6 +219,7 @@ export default function GitDiffEditor({
       modifiedModelPath={modifiedModelPath}
       onMount={handleDiffEditorMount}
       options={{
+        ...getSharedMonacoEditorOptions(),
         renderSideBySide: true,
         renderIndicators: true,
         renderMarginRevertIcon: true,

@@ -9,6 +9,7 @@ import {
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
+import { getSharedMonacoEditorOptions, getCodeEditorFontSizePx } from "../containers/CodeEditor";
 
 import type { DiffSessionHunk } from "../library/diffSession";
 import { useTheme } from "../contexts/ThemeContext";
@@ -98,6 +99,7 @@ const IrisDiffEditor = ({
 
   const [viewMode, setViewMode] = useState<ViewMode>("split");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
   const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() => {
     try {
       const stored = localStorage.getItem("settings.diffCollapseUnchangedRegions");
@@ -167,6 +169,7 @@ const IrisDiffEditor = ({
   }, [hunks]);
 
   const diffEditorOptions: any = {
+    ...getSharedMonacoEditorOptions(),
     readOnly: true,
     renderSideBySide: viewMode === "split",
     useInlineViewWhenSpaceIsLimited: false,
@@ -183,7 +186,6 @@ const IrisDiffEditor = ({
     scrollBeyondLastLine: true,
     automaticLayout: true,
     renderOverviewRuler: true,
-    semanticHighlighting: { enabled: true },
     hideUnchangedRegions: {
       enabled: hideUnchangedRegions,
       contextLineCount: 3,
@@ -543,6 +545,11 @@ const IrisDiffEditor = ({
         const resolvedTheme = resolveEditorTheme(nextThemeId, appThemeMode);
         monacoRef.current.editor.setTheme(getThemeName(resolvedTheme, appThemeMode));
       }
+
+      // Re-read font size from the CSS variable on every settings change
+      // so fontSize updates immediately when the user changes it in settings.
+      const nextFontSize = getCodeEditorFontSizePx();
+      setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
@@ -553,6 +560,19 @@ const IrisDiffEditor = ({
     if (!monacoRef.current) return;
     monacoRef.current.editor.setTheme(monacoThemeName);
   }, [monacoThemeName]);
+
+  // Push font-size updates to the live editor when settings change.
+  useEffect(() => {
+    const diffEditor = diffEditorRef.current;
+    const fileEditor = fileEditorRef.current;
+    if (diffEditor) {
+      diffEditor.getModifiedEditor().updateOptions({ fontSize });
+      diffEditor.getOriginalEditor().updateOptions({ fontSize });
+    }
+    if (fileEditor) {
+      fileEditor.updateOptions({ fontSize });
+    }
+  }, [fontSize]);
 
   useEffect(() => {
     applyHunkDecorations();

@@ -575,6 +575,36 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
 
 export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
 
+/**
+ * Shared Monaco editor options used across CodeEditor, DiffEditor, and
+ * GitDiffEditor so font, scrollbar, padding, and rendering features are
+ * visually consistent everywhere.
+ */
+export const getSharedMonacoEditorOptions = (editorZoom = 0): Record<string, unknown> => ({
+  fontFamily: "monospace",
+  fontSize: getCodeEditorFontSizePx(editorZoom),
+  scrollbar: {
+    vertical: "auto",
+    horizontal: "auto",
+    verticalScrollbarSize: 8,
+    horizontalScrollbarSize: 8,
+    useShadows: false,
+    alwaysConsumeMouseWheel: false,
+  },
+  padding: { top: 10, bottom: 10 },
+  renderLineHighlight: "all",
+  bracketPairColorization: { enabled: true },
+  folding: true,
+  guides: { indentation: true, bracketPairs: true },
+  stickyScroll: { enabled: true, defaultModel: "outlineModel" },
+  smoothScrolling: true,
+  cursorBlinking: "blink",
+  cursorSmoothCaretAnimation: "on",
+  fontLigatures: true,
+  renderFinalNewline: "on",
+  semanticHighlighting: { enabled: true },
+});
+
 export const getMonacoOverflowWidgetOptions = (): {
   fixedOverflowWidgets: boolean;
   overflowWidgetsDomNode?: HTMLElement;
@@ -2566,40 +2596,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const overflowWidgetOptions = getMonacoOverflowWidgetOptions();
 
   const editorOptions: any = {
+    ...getSharedMonacoEditorOptions(editorZoom ?? 0),
     automaticLayout: true,
-    fontFamily: "monospace",
-    fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
-    scrollbar: {
-      vertical: "auto",
-      horizontal: "auto",
-      verticalScrollbarSize: 8,
-      horizontalScrollbarSize: 8,
-      useShadows: false,
-      alwaysConsumeMouseWheel: false,
-    },
     overviewRulerLanes: 3,
     scrollBeyondLastLine: true,
-    padding: { top: 10, bottom: 10 },
-    renderLineHighlight: "all",
     wordWrap,
     contextmenu: true,
-    bracketPairColorization: { enabled: true },
-    folding: true,
-    guides: { indentation: true, bracketPairs: true },
     rulers: showRuler ? [80] : [],
     readOnly: Boolean(isRateLimited || currentFile?.readOnly),
-    stickyScroll: { enabled: true, defaultModel: "outlineModel" },
-    smoothScrolling: true,
     linkedEditing: true,
     dragAndDrop: true,
     lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode },
     ...overflowWidgetOptions,
-    cursorBlinking: "blink",
-    cursorSmoothCaretAnimation: "on",
-    fontLigatures: true,
     formatOnPaste: true,
     snippetSuggestions: "top",
     tabCompletion: "on",
@@ -2607,7 +2618,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     inlayHints: { enabled: "on" },
     autoIndent: "full",
     accessibilitySupport: "auto",
-    renderFinalNewline: "on",
     occurrencesHighlight: "singleFile",
     selectionHighlight: true,
     matchBrackets: "always",
@@ -2618,7 +2628,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     cursorStyle: overtypeMode ? "block" : "line",
     tabSize,
     insertSpaces,
-    semanticHighlighting: { enabled: true },
   };
 
   const previewSrc =
