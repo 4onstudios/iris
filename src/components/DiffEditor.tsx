@@ -116,6 +116,16 @@ const IrisDiffEditor = ({
   const originalDecorationsRef = useRef<string[]>([]);
   const fileDecorationsRef = useRef<string[]>([]);
   const editorSubscriptionsRef = useRef<MonacoType.IDisposable[]>([]);
+  const contentVersionRef = useRef(0);
+  const prevOriginalRef = useRef(originalContent);
+  const prevModifiedRef = useRef(displayedModifiedContent);
+
+  // Bump content version when props change so Monaco re-mounts with fresh models.
+  if (prevOriginalRef.current !== originalContent || prevModifiedRef.current !== displayedModifiedContent) {
+    prevOriginalRef.current = originalContent;
+    prevModifiedRef.current = displayedModifiedContent;
+    contentVersionRef.current += 1;
+  }
   const hunkWidgetsRef = useRef<
     Map<
       string,
@@ -850,6 +860,7 @@ const IrisDiffEditor = ({
             >
               {viewMode === "file" ? (
                 <MonacoTabEditor
+                  key={`diff-file-${filePath}-${contentVersionRef.current}`}
                   tabPath={`diff-file://${filePath}`}
                   language={mapLanguageFromPath(filePath)}
                   theme={monacoThemeName}
@@ -870,7 +881,7 @@ const IrisDiffEditor = ({
                 />
               ) : (
                 <MonacoReact.DiffEditor
-                  key={`diff-editor-${filePath}-${viewMode}`}
+                  key={`diff-editor-${filePath}-${viewMode}-${contentVersionRef.current}`}
                   original={originalContent || ""}
                   modified={displayedModifiedContent}
                   language={mapLanguageFromPath(filePath)}
