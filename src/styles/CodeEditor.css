@@ -227,6 +227,26 @@
   background: rgba(255, 255, 255, 0.06);
 }
 
+.diff-nav-btn.active {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.active:hover {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-accepted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-git-added);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 4px;
+}
+
 .diff-nav-pos {
   min-width: 30px;
   text-align: center;
