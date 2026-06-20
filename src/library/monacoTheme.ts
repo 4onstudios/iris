@@ -142,6 +142,22 @@ export const defineGenericMonacoLanguage = (monaco: Monaco): void => {
 // All three editor surfaces (CodeEditor, DiffEditor, GitDiffEditor) share
 // this single definition so colors, gutters, scrollbars, and diff highlights
 // are visually consistent everywhere.
+
+/**
+ * Convert an rgba() string to #RRGGBBAA hex — Monaco's defineTheme only
+ * accepts hex colors, not rgba().
+ */
+const rgbaToHex = (rgba: string): string => {
+  const match = rgba.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
+  if (!match) return rgba;
+  const r = parseInt(match[1], 10);
+  const g = parseInt(match[2], 10);
+  const b = parseInt(match[3], 10);
+  const a = match[4] !== undefined ? Math.round(parseFloat(match[4]) * 255) : 255;
+  const hex = (n: number) => n.toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}${hex(a)}`;
+};
+
 export const defineMonacoThemes = (monaco: Monaco): void => {
   defineGenericMonacoLanguage(monaco);
 
@@ -159,11 +175,10 @@ export const defineMonacoThemes = (monaco: Monaco): void => {
     const numberColor = toMonacoColor(theme.syntax.number);
 
     // ── Diff colors ───────────────────────────────────────────────────
-    // Line backgrounds use theme-derived values for consistency.
-    // Inline text highlights use slightly stronger alpha so changed
-    // characters within a modified line are distinguishable.
-    const diffAddedLine = theme.diff.addedBg;
-    const diffRemovedLine = theme.diff.removedBg;
+    // theme.diff.*Bg values are rgba() strings from hexToRgba().
+    // Monaco's defineTheme only accepts hex, so convert to #RRGGBBAA.
+    const diffAddedLine = rgbaToHex(theme.diff.addedBg);
+    const diffRemovedLine = rgbaToHex(theme.diff.removedBg);
     const diffAddedText = isLightTheme ? "#16A34A66" : "#22C55E88";
     const diffRemovedText = isLightTheme ? "#DC262666" : "#F8717188";
     const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";

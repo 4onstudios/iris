@@ -215,16 +215,29 @@
 }
 
 .diff-nav-btn.accept {
-  color: #4f7fd6;
+  background: var(--color-git-added);
+  color: var(--color-text-inverse);
 }
 
 .diff-nav-btn.accept:hover {
-  background: rgba(79, 127, 214, 0.15);
-  color: #5f90ea;
+  background: color-mix(in srgb, var(--color-git-added) 82%, black 18%);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.reject {
+  background: var(--color-git-deleted);
+  color: var(--color-text-inverse);
 }
 
 .diff-nav-btn.reject:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--color-git-deleted) 82%, black 18%);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.accept:focus-visible,
+.diff-nav-btn.reject:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
 }
 
 .diff-nav-btn.active {
@@ -959,7 +972,7 @@ body {
 .cm-inline-diff-line-added {
   background-color: var(
     --iris-diffEditor-insertedLineBackground,
-    var(--color-diff-added-bg, rgba(46, 160, 67, 0.12))
+    var(--color-diff-added-bg)
   );
 }
 

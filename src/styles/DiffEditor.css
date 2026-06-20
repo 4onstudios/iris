@@ -125,22 +125,29 @@
 }
 
 .diff-hunk-float-btn.accept {
-  background: color-mix(in srgb, var(--color-primary) 90%, #228be6 10%);
+  background: var(--color-git-added);
   color: var(--color-text-inverse);
 }
 
 .diff-hunk-float-btn.accept:hover {
-  background: var(--color-button-primary-hover);
+  background: color-mix(in srgb, var(--color-git-added) 82%, black 18%);
+  color: var(--color-text-inverse);
 }
 
 .diff-hunk-float-btn.reject {
-  background: transparent;
-  color: color-mix(in srgb, #f3f3f3 88%, transparent);
+  background: var(--color-git-deleted);
+  color: var(--color-text-inverse);
 }
 
 .diff-hunk-float-btn.reject:hover {
-  background: color-mix(in srgb, var(--color-bg-hover) 82%, transparent);
-  color: var(--color-text-primary);
+  background: color-mix(in srgb, var(--color-git-deleted) 82%, black 18%);
+  color: var(--color-text-inverse);
+}
+
+.diff-hunk-float-btn.accept:focus-visible,
+.diff-hunk-float-btn.reject:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
 }
 
 .diff-hunk-float-btn.more {
@@ -403,13 +410,15 @@
 }
 
 .gutter-line.added .line-number.new {
-  background-color: var(--color-diff-addedBg);
+  background-color: var(--color-diff-added-bg);
   color: var(--color-git-added);
+  border-left: 2px solid var(--color-git-added);
 }
 
 .gutter-line.removed .line-number.old {
-  background-color: var(--color-diff-removedBg);
+  background-color: var(--color-diff-removed-bg);
   color: var(--color-git-deleted);
+  border-left: 2px solid var(--color-git-deleted);
 }
 
 .gutter-line.collapsed .line-number {
@@ -431,11 +440,13 @@
 }
 
 .diff-line.added {
-  background-color: var(--color-diff-addedBg);
+  background-color: var(--color-diff-added-bg);
+  box-shadow: inset 2px 0 0 var(--color-git-added);
 }
 
 .diff-line.removed {
-  background-color: var(--color-diff-removedBg);
+  background-color: var(--color-diff-removed-bg);
+  box-shadow: inset 2px 0 0 var(--color-git-deleted);
 }
 
 .diff-line.header {
@@ -569,11 +580,13 @@
 }
 
 .split-line.added {
-  background-color: var(--color-diff-addedBg);
+  background-color: var(--color-diff-added-bg);
+  box-shadow: inset 2px 0 0 var(--color-git-added);
 }
 
 .split-line.removed {
-  background-color: var(--color-diff-removedBg);
+  background-color: var(--color-diff-removed-bg);
+  box-shadow: inset 2px 0 0 var(--color-git-deleted);
 }
 
 .split-line.empty {
@@ -591,12 +604,12 @@
 }
 
 .split-line.added .line-number {
-  background-color: var(--color-diff-addedBg);
+  background-color: var(--color-diff-added-bg);
   color: var(--color-git-added);
 }
 
 .split-line.removed .line-number {
-  background-color: var(--color-diff-removedBg);
+  background-color: var(--color-diff-removed-bg);
   color: var(--color-git-deleted);
 }
 
