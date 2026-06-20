@@ -392,29 +392,52 @@ const waitForAnimationFrames = async (count = 1): Promise<void> => {
 
 /**
  * Wait for the editor to settle after keep/undo navigation.
- * Polls the active file content until it's non-empty, with a timeout fallback.
+ * Polls until the active code editor has non-empty content, with a timeout fallback.
+ *
+ * Uses a DOM query to check the Monaco editor directly so we don't need to thread
+ * refs through the React tree. Also monitors fileContents (injected by openFile)
+ * as a signal that navigation has completed.
  */
 const waitForNavigationSettle = async (
-  getActiveFileContent: () => string | undefined,
-  timeoutMs = 3000,
+  getFileContent: (path: string) => string | undefined,
+  timeoutMs = 5000,
 ): Promise<void> => {
   const startTime = Date.now();
-  const pollIntervalMs = 50;
+  const pollIntervalMs = 80;
 
   // Give React a frame to process state updates first
   await waitForAnimationFrames(1);
 
   while (Date.now() - startTime < timeoutMs) {
-    const content = getActiveFileContent();
-    if (typeof content === "string" && content.length > 0) {
-      // Content is loaded, give one more frame for Monaco to render
-      await waitForAnimationFrames(1);
-      return;
+    // Check if a non-diff tab is active in the editor area
+    const activeTabEl = document.querySelector('[data-active-tab]') as HTMLElement | null;
+    const activeEditor = document.querySelector('.monaco-editor .view-lines') as HTMLElement | null;
+
+    if (activeEditor) {
+      const viewLines = activeEditor.textContent || "";
+      if (viewLines.trim().length > 0) {
+        // Content is rendered. Give Monaco one more frame to paint.
+        await waitForAnimationFrames(1);
+        return;
+      }
     }
+
+    // Also check the active tab title from TabBar as confirmation
+    if (activeTabEl) {
+      const tabPath = activeTabEl.getAttribute('data-active-tab');
+      if (tabPath && !tabPath.startsWith('diff://')) {
+        const fileContent = getFileContent(tabPath);
+        if (typeof fileContent === "string" && fileContent.length > 0) {
+          await waitForAnimationFrames(1);
+          return;
+        }
+      }
+    }
+
     await new Promise<void>((resolve) => setTimeout(resolve, pollIntervalMs));
   }
 
-  // Timeout fallback — resume anyway
+  // Timeout fallback — resume anyway so the agent doesn't hang
   console.warn("[keep-undo] Navigation settle timed out, resuming without content check");
 };
 
@@ -5212,11 +5235,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    // Wait for the editor to settle after navigation — the close-diff handler
-    // now recovers file content for source tabs, so a frame+microtask settle is enough.
-    await waitForAnimationFrames(3);
+    // Wait for the editor to settle after navigation. The close-diff handler
+    // fires OPEN_FILE_BY_PATH which triggers openFile() for missing source tabs.
+    // We poll the Monaco editor DOM + data-active-tab until content is rendered.
+    await waitForNavigationSettle((tabPath: string) => currentFile?.path === tabPath ? (currentFile?.content as string) : undefined);
     await resumePendingKeepUndo("file-loaded");
-  }, [resumePendingKeepUndo]);
+  }, [resumePendingKeepUndo, currentFile]);
 
   const handleComposerKeepAll = useCallback(() => {
     const pendingResume = pendingKeepUndoResumeRef.current;
