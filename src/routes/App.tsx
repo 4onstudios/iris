@@ -5745,7 +5745,7 @@ const App = (props: any) => {
                       <>
                         {diffTabs[activeTab].readOnly ? (
                             <GitDiffEditor
-                              key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                              key={`${activeTab}-readonly`}
                               filePath={diffTabs[activeTab].filePath}
                               oldCode={
                                 diffTabs[activeTab].originalContent ??
@@ -5762,7 +5762,7 @@ const App = (props: any) => {
                             />
                         ) : (
                           <DiffEditor
-                            key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                            key={`${activeTab}-editable`}
                             filePath={diffTabs[activeTab].filePath}
                             originalContent={
                               diffTabs[activeTab].originalContent ??

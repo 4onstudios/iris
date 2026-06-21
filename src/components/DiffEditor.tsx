@@ -129,10 +129,15 @@ const IrisDiffEditor = ({
   const prevHunkIdsRef = useRef(hunks.map((h) => h.id).join(","));
 
   // Bump content version when props change so Monaco re-mounts with fresh models.
+  // Skip the bump when all hunks are resolved (original === modified) —
+  // remounting in that case causes a jarring scroll reset with no visual benefit.
   if (prevOriginalRef.current !== originalContent || prevModifiedRef.current !== displayedModifiedContent) {
+    const isFullyResolved = originalContent === displayedModifiedContent;
     prevOriginalRef.current = originalContent;
     prevModifiedRef.current = displayedModifiedContent;
-    contentVersionRef.current += 1;
+    if (!isFullyResolved) {
+      contentVersionRef.current += 1;
+    }
   }
   const hunkWidgetsRef = useRef<
     Map<
@@ -918,30 +923,32 @@ const IrisDiffEditor = ({
                 ));
               })()}
             </div>
-            {hunks.length > 0 && (
+            {(canResolveHunks || hunks.length > 0) && (
               <div id="diffOptions" className="diff-review-toolbar">
-                {/* ── Navigation group ── */}
-                <div className="diff-toolbar-group">
-                  <button
-                    className="diff-nav-btn"
-                    onClick={() => navigateHunks(-1)}
-                    title="Previous Change (Shift+F7)"
-                    aria-label="Previous Change (Shift+F7)"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12L3 7l1.06-1.06L8 9.88l3.94-3.94L13 7z"/></svg>
-                  </button>
-                  <span className="diff-nav-pos">
-                    {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0} / {hunks.length}
-                  </span>
-                  <button
-                    className="diff-nav-btn"
-                    onClick={() => navigateHunks(1)}
-                    title="Next Change (F7)"
-                    aria-label="Next Change (F7)"
-                  >
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4l5 5-1.06 1.06L8 6.12l-3.94 3.94L3 9z"/></svg>
-                  </button>
-                </div>
+                {/* ── Navigation group (only when hunks exist) ── */}
+                {hunks.length > 0 && (
+                  <div className="diff-toolbar-group">
+                    <button
+                      className="diff-nav-btn"
+                      onClick={() => navigateHunks(-1)}
+                      title="Previous Change (Shift+F7)"
+                      aria-label="Previous Change (Shift+F7)"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12L3 7l1.06-1.06L8 9.88l3.94-3.94L13 7z"/></svg>
+                    </button>
+                    <span className="diff-nav-pos">
+                      {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0} / {hunks.length}
+                    </span>
+                    <button
+                      className="diff-nav-btn"
+                      onClick={() => navigateHunks(1)}
+                      title="Next Change (F7)"
+                      aria-label="Next Change (F7)"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4l5 5-1.06 1.06L8 6.12l-3.94 3.94L3 9z"/></svg>
+                    </button>
+                  </div>
+                )}
 
                 {/* ── View options group ── */}
                 <div className="diff-toolbar-group">
