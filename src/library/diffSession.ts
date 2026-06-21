@@ -81,7 +81,13 @@ function splitLines(text: string): string[] {
   if (text.length === 0) {
     return [];
   }
-  return text.split(/\r\n|\r|\n/);
+  // When text ends with a newline, split() produces a trailing empty string.
+  // Strip it so joinLines + hasTrailingNewline doesn't double-add the EOL.
+  const lines = text.split(/\r\n|\r|\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === "" && hasTrailingNewline(text)) {
+    lines.pop();
+  }
+  return lines;
 }
 
 function joinLines(lines: string[], eol: string, trailingNewline: boolean): string {

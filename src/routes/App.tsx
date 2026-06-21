@@ -5064,6 +5064,35 @@ const App = (props: any) => {
           nextSession,
         );
 
+        const allResolved = nextSession.hunks.length === 0;
+
+        // Auto-close the diff tab when all hunks are resolved.
+        // Accept → persist the modified content; Reject → revert to original.
+        if (allResolved) {
+          const closePayload =
+            action === "accept"
+              ? createAcceptCloseDiffPayload(
+                  {
+                    filePath: existing.filePath,
+                    newContent: nextSession.modifiedContent,
+                  },
+                  () => {},
+                )
+              : createUndoCloseDiffPayload(
+                  {
+                    filePath: existing.filePath,
+                    oldContent: nextSession.originalContent,
+                    fileExisted: existing.fileExisted !== false,
+                  },
+                  () => {},
+                );
+
+          // Defer the close so React can flush the resolved state first.
+          queueMicrotask(() => {
+            void closeDiffTabHandlerRef.current(closePayload);
+          });
+        }
+
         return {
           ...prev,
           [diffPath]: {
@@ -5075,7 +5104,7 @@ const App = (props: any) => {
             linesRemoved: nextSession.linesRemoved,
             session: nextSession,
             activeHunkId: nextActiveHunkId,
-            resolved: nextSession.hunks.length === 0,
+            resolved: allResolved,
           },
         };
       });
