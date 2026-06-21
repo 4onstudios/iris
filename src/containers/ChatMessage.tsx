@@ -23,7 +23,11 @@ import {
 } from "../library/closeDiffTabUndo";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
-import { maybePickFunWorkingMessage } from "../library/chatWorkingPhrases";
+import {
+  WorkingMessagePool,
+  pickWorkingLabelWithDwell,
+  type WorkingMessageCategory,
+} from "../library/chatWorkingPhrases";
 
 import { Refresh, Files, Warning } from "../components/icons";
 import {
@@ -554,10 +558,31 @@ const ChatMessage = ({
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
+  const workingPoolRef = useRef<WorkingMessagePool | null>(null);
+  const workingLabelStateRef = useRef<{ label: string; pickedAt: number } | undefined>(undefined);
   const stableToolResults = useMemo<ToolResultItem[]>(
     () => (Array.isArray(toolResults) ? toolResults : []),
     [toolResults],
   );
+
+  // Determine the working message category based on active tool results.
+  // Terminal tools (executeCommand) get terminal labels; other tools get tool
+  // labels; pure reasoning gets thinking labels.
+  const workingCategory: WorkingMessageCategory = useMemo(() => {
+    if (!stableToolResults || stableToolResults.length === 0) {
+      return "thinking";
+    }
+    const hasTerminal = stableToolResults.some(
+      (r) => r?.tool === "executeCommand" || r?.name === "executeCommand",
+    );
+    if (hasTerminal) {
+      return "terminal";
+    }
+    const hasActiveTool = stableToolResults.some(
+      (r) => r?.status === "pending" || r?.status === "running",
+    );
+    return hasActiveTool ? "tool" : "thinking";
+  }, [stableToolResults]);
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
 
@@ -599,19 +624,33 @@ const ChatMessage = ({
   useEffect(() => {
     if (!isLoading || isUserSubmitted) {
       setWorkingFunLabel(undefined);
+      workingLabelStateRef.current = undefined;
       return;
     }
 
-    setWorkingFunLabel(maybePickFunWorkingMessage());
+    // Lazily create the pool (per-component instance).
+    if (!workingPoolRef.current) {
+      workingPoolRef.current = new WorkingMessagePool();
+    }
 
-    const intervalId = window.setInterval(() => {
-      setWorkingFunLabel(maybePickFunWorkingMessage());
-    }, 2200);
+    const pickLabel = () => {
+      const next = pickWorkingLabelWithDwell(
+        workingPoolRef.current!,
+        workingCategory,
+        workingLabelStateRef.current,
+      );
+      workingLabelStateRef.current = next;
+      setWorkingFunLabel(next.label);
+    };
+
+    pickLabel();
+
+    const intervalId = window.setInterval(pickLabel, 2200);
 
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [isLoading, isUserSubmitted]);
+  }, [isLoading, isUserSubmitted, workingCategory]);
 
   useEffect(() => {
     if (isUserSubmitted || !isLoading) {
@@ -897,7 +936,7 @@ const ChatMessage = ({
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
-          <span className="thinking-text">
+          <span className={`thinking-text shimmer-progress`}>
             {funThinkingLabel ? `Thinking · ${funThinkingLabel}` : "Thinking"}
           </span>
           <span className="thinking-dots">

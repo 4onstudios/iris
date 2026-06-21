@@ -22,6 +22,11 @@ jest.mock("../src/components/GitDiffEditor", () => ({
   },
 }));
 
+jest.mock("../src/components/DiffEditor", () => ({
+  __esModule: true,
+  default: () => null,
+}));
+
 jest.mock("../src/auth/withAuth", () => ({
   __esModule: true,
   default:
@@ -156,6 +161,7 @@ jest.mock("../src/library/eventBus", () => ({
     FILE_SELECT: "FILE_SELECT",
     FOCUS_FILE_QUICK_OPEN: "FOCUS_FILE_QUICK_OPEN",
     OPEN_FILE_BY_PATH: "OPEN_FILE_BY_PATH",
+    CHAT_FILE_RESOLVED: "CHAT_FILE_RESOLVED",
   },
 }));
 
