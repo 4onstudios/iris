@@ -1,0 +1,139 @@
+/**
+ * CollapsibleToolResults — styles matching AgentTimeline's ThinkingRow.
+ * Uses the same rail + node + connector + chevron pattern.
+ */
+
+.ctr-root {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  margin: 4px 0;
+  font-family: var(--app-ui-font-family);
+  font-size: var(--app-chat-terminal-font-size, 13px);
+}
+
+.ctr-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  width: 16px;
+  padding-top: 2px;
+}
+
+.ctr-node {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ctr-node--running {
+  background: color-mix(in srgb, var(--color-primary, #007acc) 20%, transparent);
+}
+
+.ctr-node--done {
+  background: color-mix(in srgb, var(--color-git-added, #2ea043) 18%, transparent);
+  color: var(--color-git-added, #2ea043);
+}
+
+.ctr-spinner {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid color-mix(in srgb, var(--color-primary, #007acc) 40%, transparent);
+  border-top-color: var(--color-primary, #007acc);
+  border-radius: 50%;
+}
+
+.ctr-connector {
+  width: 1.5px;
+  flex: 1;
+  min-height: 4px;
+  background: var(--color-border, #333);
+  margin-top: 2px;
+  transform-origin: top;
+}
+
+.ctr-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 6px;
+}
+
+.ctr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+  color: inherit;
+  font-family: var(--app-ui-font-family);
+  text-align: left;
+}
+
+.ctr-toggle:hover .ctr-summary {
+  color: var(--color-text-primary);
+}
+
+.ctr-summary {
+  font-style: italic;
+  color: var(--color-text-secondary);
+  transition: color 0.15s ease;
+}
+
+.ctr-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-primary, #007acc) 15%, transparent);
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  font-style: normal;
+  line-height: 16px;
+}
+
+.ctr-chevron {
+  display: inline-block;
+  font-size: 13px;
+  line-height: 1;
+  color: var(--color-text-tertiary, #777);
+  transition: transform 0.18s ease;
+}
+
+.ctr-chevron--open {
+  transform: rotate(90deg);
+}
+
+.ctr-body {
+  overflow: hidden;
+  margin-top: 4px;
+  padding-left: 2px;
+  border-left: 1.5px solid var(--color-border, #333);
+  padding-left: 10px;
+  max-height: 400px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.ctr-body > * + * {
+  margin-top: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ctr-spinner {
+    animation: none;
+    border-top-color: var(--color-primary, #007acc);
+  }
+}
