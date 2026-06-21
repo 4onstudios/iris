@@ -15,6 +15,7 @@ import {
 } from "../components/AgentTimeline";
 import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
+import { CollapsibleToolResults } from "../components/CollapsibleToolResults";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { openDiffTab, closeDiffTab } from "../library/diffEventBridge";
 import {
@@ -36,6 +37,7 @@ import {
 } from "./utils/chatLinkification";
 
 import "../styles/ChatMessage.css";
+import "../styles/CollapsibleToolResults.css";
 import "../styles/CodeReference.css";
 
 type CommandConfirmationPayload = {
@@ -1337,8 +1339,18 @@ const ChatMessage = ({
       otherResults.push({ toolResult, result, index });
     });
 
+    const actionCount = otherResults.length;
+    const summary =
+      actionCount === 1
+        ? "1 action completed"
+        : `${actionCount} actions completed`;
+
     return (
-      <>
+      <CollapsibleToolResults
+        summary={summary}
+        isActive={isLoading}
+        badge={actionCount > 0 ? String(actionCount) : undefined}
+      >
         {/* Render other tool results */}
         {otherResults.map(({ toolResult, result, index }) => {
           // Check for regex search results
@@ -1450,7 +1462,7 @@ const ChatMessage = ({
 
           return null;
         })}
-      </>
+      </CollapsibleToolResults>
     );
   };
 
@@ -1458,12 +1470,24 @@ const ChatMessage = ({
   const renderCodeReferences = () => {
     if (!codeReferences || codeReferences.length === 0) return null;
 
+    const refCount = codeReferences.length;
+    const summary =
+      refCount === 1
+        ? "1 reference"
+        : `${refCount} references`;
+
     return (
-      <CodeReferenceGroup
-        references={codeReferences as any}
-        title="Referenced Code"
-        onFileClick={onFileClick}
-      />
+      <CollapsibleToolResults
+        summary={summary}
+        isActive={isLoading}
+        badge={String(refCount)}
+      >
+        <CodeReferenceGroup
+          references={codeReferences as any}
+          title="Referenced Code"
+          onFileClick={onFileClick}
+        />
+      </CollapsibleToolResults>
     );
   };
 
