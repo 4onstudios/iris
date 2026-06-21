@@ -1,5 +1,4 @@
 import React, { useState, useCallback } from "react";
-import { motion } from "framer-motion";
 
 import Button from "../components/Button";
 import { Send } from "../components/icons";
@@ -53,20 +52,15 @@ const InputField = ({
       {suggestedMessages.length !== 0 ? (
         <div id="suggestedMessages">
           {suggestedMessages.map((suggestedMessage, index) => (
-            <motion.div
+            <div
               key={index}
-              initial={{
-                translateY: 50 * (suggestedMessages.length - index),
-                opacity: 0.0,
-              }}
-              animate={{ translateY: 0, opacity: 1.0 }}
-              transition={{ duration: 0.5, delay: 0.5 * index }}
-              className="suggestedMessage"
+              className="suggestedMessage suggested-message-enter"
+              style={{ animationDelay: `${0.5 * index}s` }}
               onClick={() => onSubmitSuggested(suggestedMessage)}
             >
               <span>{suggestedMessage.preview}</span>
               <Send className="sendMessageIcon" width={ICON_SIZE.metric} height={ICON_SIZE.metric} />
-            </motion.div>
+            </div>
           ))}
         </div>
       ) : null}
