@@ -68,7 +68,13 @@ import {
 } from "../library/chatEditLifecycle";
 import {
   type PendingFileChange,
+  applyKeepCloseDiffCompletion,
+  applyUndoCloseDiffCompletion,
+  createAcceptCloseDiffPayload,
+  createUndoCloseDiffPayload,
 } from "../library/closeDiffTabUndo";
+import { closeDiffTab } from "../library/diffEventBridge";
+import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
   checkLocalRuntimeConnectionCached,
@@ -5241,6 +5247,98 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     await waitForNavigationSettle((tabPath: string) => currentFile?.path === tabPath ? (currentFile?.content as string) : undefined);
     await resumePendingKeepUndo("file-loaded");
   }, [resumePendingKeepUndo, currentFile]);
+
+  // Listen for per-hunk resolution that completes all hunks in a file.
+  // When the DiffEditor resolves the last hunk, it emits CHAT_FILE_RESOLVED
+  // so the composer can update currentFileChanges and close the edit session.
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.CHAT_FILE_RESOLVED,
+      (payload: any) => {
+        if (!payload?.filePath) return;
+
+        const { filePath, action, newContent, oldContent, fileExisted } = payload;
+
+        // Build the close payload and run it through the same flow as
+        // handleComposerKeepAll / handleComposerUndoAll so that
+        // currentFileChanges, fileEntryStates, and editLifecycleModel
+        // all update correctly.
+        const isAccept = action === "accept";
+        const fileChange: PendingFileChange = {
+          filePath,
+          newContent: newContent ?? "",
+          oldContent: oldContent ?? "",
+          fileExisted: fileExisted !== false,
+        };
+
+        closeDiffTab(
+          isAccept
+            ? createAcceptCloseDiffPayload(fileChange, (result) => {
+                if (!result?.success) return;
+
+                setFileEntryStates((prev) => ({
+                  ...prev,
+                  [filePath]: "accepted",
+                }));
+
+                setCurrentFileChanges((prev) => {
+                  const { nextChanges, allUndone } = applyKeepCloseDiffCompletion(
+                    prev,
+                    filePath,
+                    result,
+                  );
+                  if (!allUndone) {
+                    revealNextPendingChatEdit({
+                      session: chatEditingSessionRef.current,
+                      pendingChanges: nextChanges,
+                      resolvedFilePath: filePath,
+                    });
+                  }
+                  if (allUndone) {
+                    setEditLifecycleModel((prev) =>
+                      applyEditLifecycleTransition(prev, { type: "accepted" }),
+                    );
+                  }
+                  return nextChanges;
+                });
+              })
+            : createUndoCloseDiffPayload(fileChange, (result) => {
+                if (!result?.success) return;
+
+                setFileEntryStates((prev) => ({
+                  ...prev,
+                  [filePath]: "rejected",
+                }));
+
+                setCurrentFileChanges((prev) => {
+                  const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(
+                    prev,
+                    filePath,
+                    result,
+                  );
+                  if (!allUndone) {
+                    revealNextPendingChatEdit({
+                      session: chatEditingSessionRef.current,
+                      pendingChanges: nextChanges,
+                      resolvedFilePath: filePath,
+                    });
+                  }
+                  if (allUndone) {
+                    setEditLifecycleModel((prev) =>
+                      applyEditLifecycleTransition(prev, { type: "discarded" }),
+                    );
+                  }
+                  return nextChanges;
+                });
+              }),
+        );
+      },
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   const handleComposerKeepAll = useCallback(() => {
     const pendingResume = pendingKeepUndoResumeRef.current;
