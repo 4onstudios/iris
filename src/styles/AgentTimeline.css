@@ -218,8 +218,8 @@
 /* The node circle */
 .atl-node {
   position: relative;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   display: flex;
   align-items: center;
@@ -312,8 +312,8 @@
 .atl-spinner {
   position: absolute;
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   border: 1.5px solid transparent;
   border-top-color: var(--atl-accent-strong);
@@ -346,8 +346,9 @@
 }
 
 .atl-node-icon {
-  font-size: 9px;
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
 }
 
