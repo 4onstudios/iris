@@ -5066,30 +5066,25 @@ const App = (props: any) => {
 
         const allResolved = nextSession.hunks.length === 0;
 
-        // Auto-close the diff tab when all hunks are resolved.
-        // Accept → persist the modified content; Reject → revert to original.
+        // When all hunks are resolved, emit an event so the ChatBot can
+        // update its composer state (currentFileChanges) and close the
+        // edit session. The ChatBot's handler runs the proper keep/undo
+        // flow which calls closeDiffTab with the right onComplete callbacks.
         if (allResolved) {
-          const closePayload =
-            action === "accept"
-              ? createAcceptCloseDiffPayload(
-                  {
-                    filePath: existing.filePath,
-                    newContent: nextSession.modifiedContent,
-                  },
-                  () => {},
-                )
-              : createUndoCloseDiffPayload(
-                  {
-                    filePath: existing.filePath,
-                    oldContent: nextSession.originalContent,
-                    fileExisted: existing.fileExisted !== false,
-                  },
-                  () => {},
-                );
+          const resolvedFilePath = existing.filePath;
+          const resolvedAction = action;
+          const resolvedNewContent = nextSession.modifiedContent;
+          const resolvedOldContent = nextSession.originalContent;
+          const resolvedFileExisted = existing.fileExisted !== false;
 
-          // Defer the close so React can flush the resolved state first.
           queueMicrotask(() => {
-            void closeDiffTabHandlerRef.current(closePayload);
+            eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+              filePath: resolvedFilePath,
+              action: resolvedAction,
+              newContent: resolvedNewContent,
+              oldContent: resolvedOldContent,
+              fileExisted: resolvedFileExisted,
+            });
           });
         }
 
