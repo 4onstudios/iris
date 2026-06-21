@@ -243,3 +243,58 @@ describe("Expected fix behavior", () => {
     expect(resolvedMessageReachable).toBe(true);
   });
 });
+
+describe("phantom hunk — trailing newline corruption", () => {
+  /**
+   * Bug: resolveDiffHunk used splitLines which produced a trailing empty
+   * string when the content ended with a newline. joinLines then re-added
+   * the trailing newline, resulting in originalContent getting an extra
+   * blank line appended. This caused createDiffSession to find a phantom
+   * hunk (a single removed blank line) after the last real hunk was
+   * resolved.
+   */
+
+  it("does not produce a phantom hunk when content has a trailing newline (accept)", () => {
+    const original = "line 1\nline 2 old\nline 3\n";
+    const modified = "line 1\nline 2 NEW\nline 3\n";
+
+    const session = createDiffSession("test.ts", original, modified);
+    expect(session.hunks.length).toBe(1);
+
+    const resolved = resolveDiffHunk(session, session.hunks[0].id, "accept");
+
+    // No phantom hunk should remain
+    expect(resolved.hunks).toHaveLength(0);
+    // Content should be identical
+    expect(resolved.originalContent).toBe(resolved.modifiedContent);
+    // No extra trailing newline
+    expect(resolved.originalContent).toBe(modified);
+  });
+
+  it("does not produce a phantom hunk when content has a trailing newline (reject)", () => {
+    const original = "line 1\nline 2 old\nline 3\n";
+    const modified = "line 1\nline 2 NEW\nline 3\n";
+
+    const session = createDiffSession("test.ts", original, modified);
+    const resolved = resolveDiffHunk(session, session.hunks[0].id, "reject");
+
+    expect(resolved.hunks).toHaveLength(0);
+    expect(resolved.originalContent).toBe(resolved.modifiedContent);
+    expect(resolved.modifiedContent).toBe(original);
+  });
+
+  it("does not produce a phantom hunk with realistic file content", () => {
+    const original =
+      "import React from 'react';\n\nconst App = () => {\n  return <div>old</div>;\n};\n\nexport default App;\n";
+    const modified =
+      "import React from 'react';\n\nconst App = () => {\n  return <div>NEW</div>;\n};\n\nexport default App;\n";
+
+    const session = createDiffSession("App.tsx", original, modified);
+    expect(session.hunks.length).toBe(1);
+
+    const resolved = resolveDiffHunk(session, session.hunks[0].id, "accept");
+
+    expect(resolved.hunks).toHaveLength(0);
+    expect(resolved.originalContent).toBe(modified);
+  });
+});
