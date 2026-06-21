@@ -1276,7 +1276,7 @@ const ChatMessage = ({
     return (
       <AgentTimeline
         events={[]}
-        isStreaming={isLoading}
+        isStreaming={isLoading && !isComplete}
         thinking={visibleThoughtSteps}
       />
     );
