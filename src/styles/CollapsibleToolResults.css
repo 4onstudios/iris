@@ -47,15 +47,27 @@
   border: 1.5px solid color-mix(in srgb, var(--color-primary, #007acc) 40%, transparent);
   border-top-color: var(--color-primary, #007acc);
   border-radius: 50%;
+  animation: ctr-spin 1.1s linear infinite;
+}
+
+@keyframes ctr-spin {
+  to { transform: rotate(360deg); }
 }
 
 .ctr-connector {
   width: 1.5px;
   flex: 1;
-  min-height: 4px;
+  min-height: 0;
   background: var(--color-border, #333);
   margin-top: 2px;
+  transform: scaleY(0);
   transform-origin: top;
+  transition: transform 0.18s ease;
+}
+
+.ctr-connector--open {
+  transform: scaleY(1);
+  min-height: 4px;
 }
 
 .ctr-content {
@@ -116,18 +128,31 @@
 }
 
 .ctr-body {
-  overflow: hidden;
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.2s ease;
+  margin-top: 0;
+}
+
+.ctr-body--open {
+  grid-template-rows: 1fr;
   margin-top: 4px;
-  padding-left: 2px;
-  border-left: 1.5px solid var(--color-border, #333);
+}
+
+.ctr-body-inner {
+  overflow: hidden;
   padding-left: 10px;
+  border-left: 1.5px solid var(--color-border, #333);
+}
+
+.ctr-body--open .ctr-body-inner {
   max-height: 400px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
-.ctr-body > * + * {
+.ctr-body-inner > * + * {
   margin-top: 8px;
 }
 
@@ -135,5 +160,14 @@
   .ctr-spinner {
     animation: none;
     border-top-color: var(--color-primary, #007acc);
+  }
+  .ctr-body {
+    transition: none;
+  }
+  .ctr-connector {
+    transition: none;
+  }
+  .ctr-chevron {
+    transition: none;
   }
 }
