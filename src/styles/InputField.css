@@ -100,6 +100,21 @@
     opacity: 0.75 !important;
 }
 
+.suggested-message-enter {
+    animation: suggested-message-slide-up 0.5s ease-out both;
+}
+
+@keyframes suggested-message-slide-up {
+    from {
+        transform: translateY(50px);
+        opacity: 0;
+    }
+    to {
+        transform: translateY(0);
+        opacity: 1;
+    }
+}
+
 .suggestedMessage > span {
     width: 95%;
 }
