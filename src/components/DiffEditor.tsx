@@ -125,6 +125,8 @@ const IrisDiffEditor = ({
   const contentVersionRef = useRef(0);
   const prevOriginalRef = useRef(originalContent);
   const prevModifiedRef = useRef(displayedModifiedContent);
+  const navigateHunksRef = useRef<(direction: number) => void>(() => {});
+  const prevHunkIdsRef = useRef(hunks.map((h) => h.id).join(","));
 
   // Bump content version when props change so Monaco re-mounts with fresh models.
   if (prevOriginalRef.current !== originalContent || prevModifiedRef.current !== displayedModifiedContent) {
@@ -201,17 +203,15 @@ const IrisDiffEditor = ({
     },
   };
 
-  const selectHunkAtIndex = (index: number): void => {
-    if (!hunks.length) return;
-    const normalizedIndex = ((index % hunks.length) + hunks.length) % hunks.length;
-    onSelectHunk?.(hunks[normalizedIndex].id);
-  };
-
-  const navigateHunks = (direction: number): void => {
+  const navigateHunks = React.useCallback((direction: number): void => {
     if (!hunks.length) return;
     const baseIndex = activeHunkIndex >= 0 ? activeHunkIndex : direction > 0 ? -1 : 0;
-    selectHunkAtIndex(baseIndex + direction);
-  };
+    const normalizedIndex = ((baseIndex + direction) % hunks.length + hunks.length) % hunks.length;
+    onSelectHunk?.(hunks[normalizedIndex].id);
+  }, [hunks, activeHunkIndex, onSelectHunk]);
+
+  // Keep a stable ref for overlay widget click handlers (avoids stale closures)
+  navigateHunksRef.current = navigateHunks;
 
   const resolveActiveHunk = (action: DiffAction): void => {
     if (!activeHunk) return;
@@ -427,10 +427,23 @@ const IrisDiffEditor = ({
       const container = document.createElement("div");
       container.className = `diff-hunk-float-widget ${hunk.id === activeHunkId ? "active" : ""}`;
 
+      // ── Previous hunk button ──
+      const prevButton = document.createElement("button");
+      prevButton.type = "button";
+      prevButton.className = "diff-hunk-float-btn nav";
+      prevButton.title = `Previous Change (Shift+F7)`;
+      prevButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.5 10.5a.75.75 0 0 1-1.5 0v-5a.75.75 0 0 1 .75-.75h5a.75.75 0 0 1 0 1.5H4.56l6.22 6.22a.75.75 0 1 1-1.06 1.06L3.5 7.56v2.94z"/></svg>`;
+      prevButton.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        navigateHunksRef.current(-1);
+      };
+
+      // ── Keep button ──
       const keepButton = document.createElement("button");
       keepButton.type = "button";
       keepButton.className = "diff-hunk-float-btn accept";
-      keepButton.title = `Keep change ${index + 1}`;
+      keepButton.title = `Keep change ${index + 1} (Cmd/Ctrl+Y)`;
       keepButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.75.75 0 0 1 1.06-1.06L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0z"/></svg>`;
       keepButton.onclick = (event) => {
         event.preventDefault();
@@ -439,10 +452,11 @@ const IrisDiffEditor = ({
         onAcceptHunk?.(hunk.id, hunk.sessionVersion);
       };
 
+      // ── Undo button ──
       const undoButton = document.createElement("button");
       undoButton.type = "button";
       undoButton.className = "diff-hunk-float-btn reject";
-      undoButton.title = `Undo change ${index + 1}`;
+      undoButton.title = `Undo change ${index + 1} (Cmd/Ctrl+N)`;
       undoButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06z"/></svg>`;
       undoButton.onclick = (event) => {
         event.preventDefault();
@@ -451,8 +465,22 @@ const IrisDiffEditor = ({
         onRejectHunk?.(hunk.id, hunk.sessionVersion);
       };
 
+      // ── Next hunk button ──
+      const nextButton = document.createElement("button");
+      nextButton.type = "button";
+      nextButton.className = "diff-hunk-float-btn nav";
+      nextButton.title = `Next Change (F7)`;
+      nextButton.innerHTML = `<svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M12.5 5.5a.75.75 0 0 1 1.5 0v5a.75.75 0 0 1-.75.75h-5a.75.75 0 0 1 0-1.5h2.94L5.47 3.53a.75.75 0 0 1 1.06-1.06l6.22 6.22V5.5z"/></svg>`;
+      nextButton.onclick = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        navigateHunksRef.current(1);
+      };
+
+      container.appendChild(prevButton);
       container.appendChild(keepButton);
       container.appendChild(undoButton);
+      container.appendChild(nextButton);
 
       const overlayWidget: MonacoType.editor.IOverlayWidget = {
         getId: () => widgetId,
@@ -574,6 +602,40 @@ const IrisDiffEditor = ({
   useEffect(() => {
     applyHunkFloatingWidgets();
   }, [applyHunkFloatingWidgets]);
+
+  // Auto-advance to the next hunk after accepting/rejecting the current one.
+  // When a hunk is resolved, it disappears from the hunks array. We detect this
+  // by comparing the previous hunk IDs with the current ones.
+  useEffect(() => {
+    const prevIds = prevHunkIdsRef.current;
+    const currentIds = hunks.map((h) => h.id).join(",");
+
+    // Skip initial render and cases where hunks were fully replaced (e.g., new diff)
+    if (prevIds === currentIds) return;
+
+    const prevIdSet = new Set(prevIds.split(",").filter(Boolean));
+    const currentIdSet = new Set(currentIds.split(",").filter(Boolean));
+
+    // Find which hunk was resolved (present in prev but not in current)
+    const resolvedIds = [...prevIdSet].filter((id) => !currentIdSet.has(id));
+
+    if (resolvedIds.length > 0 && hunks.length > 0) {
+      // The active hunk was resolved — auto-advance to the next one
+      if (resolvedIds.includes(activeHunkId || "")) {
+        // Use a microtask to let React finish rendering the new hunks first
+        queueMicrotask(() => {
+          // Try to stay at the same index (the next hunk slid into this position)
+          const nextIndex = Math.min(activeHunkIndex, hunks.length - 1);
+          const nextHunk = hunks[nextIndex];
+          if (nextHunk) {
+            onSelectHunk?.(nextHunk.id);
+          }
+        });
+      }
+    }
+
+    prevHunkIdsRef.current = currentIds;
+  }, [hunks, activeHunkId, activeHunkIndex, onSelectHunk]);
 
   // Keyboard shortcuts matching VS Code chat editing actions
   useEffect(() => {
@@ -857,79 +919,74 @@ const IrisDiffEditor = ({
               })()}
             </div>
             {hunks.length > 0 && (
-              <div id="diffOptions">
-                <button
-                  className="diff-nav-btn"
-                  onClick={() => navigateHunks(-1)}
-                  title="Previous Change (Shift+F7)"
-                  aria-label="Previous Change (Shift+F7)"
-                >
-                  ^
-                </button>
-                <span className="diff-nav-pos">
-                  {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
-                </span>
-                <button
-                  className="diff-nav-btn"
-                  onClick={() => navigateHunks(1)}
-                  title="Next Change (F7)"
-                  aria-label="Next Change (F7)"
-                >
-                  v
-                </button>
-                <button
-                  className={`diff-nav-btn ${hideUnchangedRegions ? "active" : ""}`}
-                  onClick={() => setHideUnchangedRegions((prev) => !prev)}
-                  title="Toggle Collapse Unchanged Regions (Cmd/Ctrl+Alt+U)"
-                >
-                  ⇅
-                </button>
-                <button
-                  className="diff-nav-btn"
-                  onClick={() => setHideUnchangedRegions(false)}
-                  title="Show All Unchanged Regions (Cmd/Ctrl+Alt+Shift+U)"
-                >
-                  ⤢
-                </button>
-                <button
-                  className={`diff-nav-btn ${viewMode === "file" ? "active" : ""}`}
-                  onClick={() => setViewMode("file")}
-                  title="File View"
-                >
-                  ◫
-                </button>
-                <button
-                  className={`diff-nav-btn ${viewMode === "inline" ? "active" : ""}`}
-                  onClick={() => setViewMode("inline")}
-                  title="Inline View"
-                >
-                  ≡
-                </button>
-                <button
-                  className={`diff-nav-btn ${viewMode === "split" ? "active" : ""}`}
-                  onClick={() => setViewMode("split")}
-                  title="Split View"
-                >
-                  ⧉
-                </button>
-                <button
-                  className="diff-nav-btn"
-                  onClick={() => setViewMode((prev) => prev === "split" ? "inline" : "split")}
-                  title="Toggle Diff View (Alt+Shift+F7)"
-                >
-                  ⇔
-                </button>
-                {canResolveHunks && (
+              <div id="diffOptions" className="diff-review-toolbar">
+                {/* ── Navigation group ── */}
+                <div className="diff-toolbar-group">
                   <button
-                    className={`diff-nav-btn ${reviewMode ? "active" : ""}`}
-                    onClick={() => setReviewMode((prev) => !prev)}
-                    title="Review Changes"
+                    className="diff-nav-btn"
+                    onClick={() => navigateHunks(-1)}
+                    title="Previous Change (Shift+F7)"
+                    aria-label="Previous Change (Shift+F7)"
                   >
-                    👁
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12L3 7l1.06-1.06L8 9.88l3.94-3.94L13 7z"/></svg>
                   </button>
-                )}
+                  <span className="diff-nav-pos">
+                    {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0} / {hunks.length}
+                  </span>
+                  <button
+                    className="diff-nav-btn"
+                    onClick={() => navigateHunks(1)}
+                    title="Next Change (F7)"
+                    aria-label="Next Change (F7)"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 4l5 5-1.06 1.06L8 6.12l-3.94 3.94L3 9z"/></svg>
+                  </button>
+                </div>
+
+                {/* ── View options group ── */}
+                <div className="diff-toolbar-group">
+                  <button
+                    className={`diff-nav-btn ${hideUnchangedRegions ? "active" : ""}`}
+                    onClick={() => setHideUnchangedRegions((prev) => !prev)}
+                    title="Toggle Collapse Unchanged Regions"
+                  >
+                    ⇅
+                  </button>
+                  <button
+                    className={`diff-nav-btn ${viewMode === "split" ? "active" : ""}`}
+                    onClick={() => setViewMode("split")}
+                    title="Split View"
+                  >
+                    ⧉
+                  </button>
+                  <button
+                    className={`diff-nav-btn ${viewMode === "inline" ? "active" : ""}`}
+                    onClick={() => setViewMode("inline")}
+                    title="Inline View"
+                  >
+                    ≡
+                  </button>
+                  <button
+                    className={`diff-nav-btn ${viewMode === "file" ? "active" : ""}`}
+                    onClick={() => setViewMode("file")}
+                    title="File View"
+                  >
+                    ◫
+                  </button>
+                  {canResolveHunks && (
+                    <button
+                      className={`diff-nav-btn ${reviewMode ? "active" : ""}`}
+                      onClick={() => setReviewMode((prev) => !prev)}
+                      title="Review Changes"
+                    >
+                      👁
+                    </button>
+                  )}
+                </div>
+
+                {/* ── Resolve actions group ── */}
                 {canResolveHunks && (
-                  <>
+                  <div className="diff-toolbar-group diff-toolbar-actions">
                     {isAccepted ? (
                       <span className="diff-nav-accepted">
                         <CheckMark
@@ -942,33 +999,41 @@ const IrisDiffEditor = ({
                     ) : hunks.length === 0 ? (
                       <span className="diff-nav-accepted">All resolved</span>
                     ) : (
-                      activeHunk && (
-                        <>
+                      <>
+                        <button
+                          className="diff-nav-btn accept"
+                          onClick={() => resolveActiveHunk("accept")}
+                          title="Accept Current Change (Cmd/Ctrl+Y)"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          className="diff-nav-btn reject"
+                          onClick={() => resolveActiveHunk("reject")}
+                          title="Discard Current Change (Cmd/Ctrl+N)"
+                        >
+                          Discard
+                        </button>
+                        <span className="diff-toolbar-sep" />
+                        <button
+                          className="diff-nav-btn accept-all"
+                          onClick={onAcceptAll}
+                          title="Accept All Changes (Cmd/Ctrl+Shift+Y)"
+                        >
+                          Accept All
+                        </button>
+                        {onUndoAll && (
                           <button
-                            className="diff-nav-btn accept"
-                            onClick={() => resolveActiveHunk("accept")}
-                            title="Accept Current Change (Cmd/Ctrl+Y)"
+                            className="diff-nav-btn reject-all"
+                            onClick={onUndoAll}
+                            title="Undo All Changes (Cmd/Ctrl+Shift+N)"
                           >
-                            Accept Current Change
+                            Undo All
                           </button>
-                          <button
-                            className="diff-nav-btn reject"
-                            onClick={() => resolveActiveHunk("reject")}
-                            title="Discard Current Change (Cmd/Ctrl+N)"
-                          >
-                            Discard Current Change
-                          </button>
-                          <button
-                            className="diff-nav-btn accept"
-                            onClick={onAcceptAll}
-                            title="Accept All Changes"
-                          >
-                            Accept All Changes
-                          </button>
-                        </>
-                      )
+                        )}
+                      </>
                     )}
-                  </>
+                  </div>
                 )}
               </div>
             )}

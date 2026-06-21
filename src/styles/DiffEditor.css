@@ -152,8 +152,18 @@
   color: var(--color-git-deleted);
 }
 
+.diff-hunk-float-btn.nav {
+  color: var(--color-text-tertiary);
+}
+
+.diff-hunk-float-btn.nav:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
 .diff-hunk-float-btn.accept:focus-visible,
-.diff-hunk-float-btn.reject:focus-visible {
+.diff-hunk-float-btn.reject:focus-visible,
+.diff-hunk-float-btn.nav:focus-visible {
   outline: 2px solid var(--color-text-primary);
   outline-offset: 1px;
 }
