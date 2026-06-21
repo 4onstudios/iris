@@ -308,16 +308,41 @@
   color: var(--atl-danger-strong);
 }
 
-/* Spinner — a small arc rendered as a border-top trick with no keyframes */
+/* Spinner — overlaid on top of the kind icon while running */
 .atl-spinner {
+  position: absolute;
   display: block;
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   border: 1.5px solid transparent;
   border-top-color: var(--atl-accent-strong);
   border-right-color: var(--atl-accent-strong);
   /* rotation is applied by Framer Motion */
+}
+
+/* Checkmark badge — small overlay in the bottom-right when done */
+.atl-node-check {
+  position: absolute;
+  bottom: -3px;
+  right: -3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--atl-success-strong);
+  color: white;
+  border: 1px solid var(--color-bg-primary, #1e1e1e);
+}
+
+/* Warning badge — replaces icon when failed */
+.atl-node-warn {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .atl-node-icon {
@@ -326,17 +351,27 @@
   line-height: 1;
 }
 
-/* Kind tinting for better at-a-glance scanning on the rail.
-   These only apply to *pending* idle nodes — running/done/failed states
-   keep their status color so the timeline reads first by status. */
-.atl-node--pending.atl-node--kind-read    { color: var(--atl-kind-read); }
-.atl-node--pending.atl-node--kind-edit    { color: var(--atl-kind-edit); }
-.atl-node--pending.atl-node--kind-create  { color: var(--atl-kind-create); }
-.atl-node--pending.atl-node--kind-delete  { color: var(--atl-kind-delete); }
-.atl-node--pending.atl-node--kind-search  { color: var(--atl-kind-search); }
-.atl-node--pending.atl-node--kind-command { color: var(--atl-kind-command); }
-.atl-node--pending.atl-node--kind-diff    { color: var(--atl-kind-diff); }
-.atl-node--pending.atl-node--kind-tool    { color: var(--atl-kind-tool); }
+/* Dim the kind icon while running so the spinner overlay stands out */
+.atl-node--running .atl-node-icon {
+  opacity: 0.3;
+}
+
+/* Hide the kind icon when failed (warning takes over) */
+.atl-node--failed .atl-node-icon {
+  opacity: 0;
+}
+
+/* Kind tinting — applies to ALL states now (not just pending) so the
+   icon color always reflects the tool type. Status is conveyed by the
+   border/background/checkmark badge instead. */
+.atl-node--kind-read    { color: var(--atl-kind-read); }
+.atl-node--kind-edit    { color: var(--atl-kind-edit); }
+.atl-node--kind-create  { color: var(--atl-kind-create); }
+.atl-node--kind-delete  { color: var(--atl-kind-delete); }
+.atl-node--kind-search  { color: var(--atl-kind-search); }
+.atl-node--kind-command { color: var(--atl-kind-command); }
+.atl-node--kind-diff    { color: var(--atl-kind-diff); }
+.atl-node--kind-tool    { color: var(--atl-kind-tool); }
 
 /* Vertical connector */
 .atl-connector {
