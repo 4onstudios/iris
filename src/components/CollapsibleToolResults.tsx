@@ -10,8 +10,7 @@
  * just like thinking steps are contained in a collapsible section.
  */
 
-import React, { useState, useEffect, memo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useState, useEffect, memo, useRef } from "react";
 import { CheckMark } from "./icons";
 
 interface CollapsibleToolResultsProps {
@@ -35,6 +34,7 @@ function CollapsibleToolResultsImpl({
   badge,
 }: CollapsibleToolResultsProps) {
   const [open, setOpen] = useState(isActive);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   // VS Code-like behavior: expand while active (streaming), collapse when done.
   useEffect(() => {
@@ -46,23 +46,14 @@ function CollapsibleToolResultsImpl({
       <div className="ctr-rail">
         <div className={`ctr-node ${isActive ? "ctr-node--running" : "ctr-node--done"}`}>
           {isActive ? (
-            <motion.span
-              className="ctr-spinner"
-              animate={{ rotate: 360 }}
-              transition={{ repeat: Infinity, duration: 1.1, ease: "linear" }}
-            />
+            <span className="ctr-spinner" />
           ) : icon ? (
             icon
           ) : (
             <CheckMark width={9} height={9} />
           )}
         </div>
-        <motion.div
-          className="ctr-connector"
-          initial={{ scaleY: 0, originY: 0 }}
-          animate={{ scaleY: open ? 1 : 0 }}
-          transition={{ duration: 0.22, ease: "easeOut" }}
-        />
+        <div className={`ctr-connector ${open ? "ctr-connector--open" : ""}`} />
       </div>
 
       <div className="ctr-content">
@@ -77,19 +68,14 @@ function CollapsibleToolResultsImpl({
           <span className={`ctr-chevron${open ? " ctr-chevron--open" : ""}`}>›</span>
         </button>
 
-        <AnimatePresence initial={false}>
-          {open && (
-            <motion.div
-              className="ctr-body"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-            >
-              {children}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        <div
+          ref={bodyRef}
+          className={`ctr-body ${open ? "ctr-body--open" : ""}`}
+        >
+          <div className="ctr-body-inner">
+            {children}
+          </div>
+        </div>
       </div>
     </div>
   );
