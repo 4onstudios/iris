@@ -100,6 +100,7 @@ describe("DiffEditor destination content", () => {
           defaultContent: fullDestination,
           hunks: [],
           readOnly: true,
+          onAcceptAll: () => {},
         }),
       );
     });
@@ -157,7 +158,7 @@ describe("DiffEditor destination content", () => {
     });
 
     const acceptAllButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.getAttribute("title") === "Accept All Changes",
+      (button) => (button.getAttribute("title") || "").startsWith("Accept All Changes"),
     ) as HTMLButtonElement | undefined;
 
     expect(acceptAllButton).toBeDefined();

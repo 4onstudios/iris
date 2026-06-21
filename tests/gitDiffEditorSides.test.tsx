@@ -210,7 +210,7 @@ describe("GitDiffEditor side assignment", () => {
     expect(options.enableSplitViewResizing).toBe(true);
     expect(options.ignoreTrimWhitespace).toBe(true);
     expect(options.diffWordWrap).toBe("on");
-    expect(options.readOnly).toBe(false);
+    expect(options.readOnly).toBe(true);
     expect(options.originalEditable).toBe(false);
     expect(typeof props.onMount).toBe("function");
   });

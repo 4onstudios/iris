@@ -313,6 +313,31 @@
     font-style: italic;
 }
 
+/* Shimmer effect on the thinking label while streaming, inspired by
+   VS Code's shimmer-progress class in chatProgressContentPart.ts */
+.thinking-text.shimmer-progress {
+    background: linear-gradient(
+        90deg,
+        var(--color-text-tertiary) 0%,
+        var(--color-text-secondary) 50%,
+        var(--color-text-tertiary) 100%
+    );
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: shimmer-slide 2s linear infinite;
+}
+
+@keyframes shimmer-slide {
+    0% {
+        background-position: 200% 0;
+    }
+    100% {
+        background-position: -200% 0;
+    }
+}
+
 .thinking-dots {
     display: inline-flex;
     gap: 1px;
