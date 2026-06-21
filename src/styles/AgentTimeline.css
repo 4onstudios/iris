@@ -124,6 +124,12 @@
   will-change: auto;
   border-radius: 6px;
   transition: background-color 180ms ease;
+  animation: atl-row-enter 0.18s ease-out;
+}
+
+@keyframes atl-row-enter {
+  from { opacity: 0; transform: translateX(-6px); }
+  to   { opacity: 1; transform: translateX(0); }
 }
 
 /* Soft, low-contrast hover affordance (VS Code-style row highlight). */
@@ -300,6 +306,13 @@
   background: var(--atl-success-soft);
   border: 1.5px solid var(--atl-success-strong);
   color: var(--atl-success-strong);
+  animation: atl-node-pop 0.28s ease-out;
+}
+
+@keyframes atl-node-pop {
+  0%   { transform: scale(1); }
+  50%  { transform: scale(1.35); }
+  100% { transform: scale(1); }
 }
 
 .atl-node--failed {
@@ -318,7 +331,15 @@
   border: 1.5px solid transparent;
   border-top-color: var(--atl-accent-strong);
   border-right-color: var(--atl-accent-strong);
-  /* rotation is applied by Framer Motion */
+  animation: atl-spin 1.1s linear infinite;
+}
+
+.atl-spinner--static {
+  animation: none;
+}
+
+@keyframes atl-spin {
+  to { transform: rotate(360deg); }
 }
 
 /* Checkmark badge — small overlay in the bottom-right when done */
@@ -384,10 +405,17 @@
     var(--atl-border) 0%,
     color-mix(in srgb, var(--atl-border) 35%, transparent) 100%
   );
-  opacity: 0.55;
+  opacity: 0;
   margin: 2px 0 0;
   border-radius: 1px;
-  /* scaleY entrance handled by Framer Motion */
+  transform: scaleY(0);
+  transform-origin: top;
+  transition: transform 0.22s ease, opacity 0.22s ease;
+}
+
+.atl-connector--visible {
+  opacity: 0.55;
+  transform: scaleY(1);
 }
 
 /* Connector beneath a running node — animated flowing line. */
@@ -538,6 +566,12 @@
   background: color-mix(in srgb, var(--atl-success) 14%, transparent);
   color: var(--atl-success-strong);
   font-weight: 500;
+  animation: atl-badge-enter 0.18s ease-out;
+}
+
+@keyframes atl-badge-enter {
+  from { opacity: 0; transform: scale(0.8); }
+  to   { opacity: 1; transform: scale(1); }
 }
 
 .atl-badge--err {
@@ -558,6 +592,19 @@
   height: 4px;
   border-radius: 50%;
   background: var(--atl-muted);
+  animation: atl-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.atl-dots span:nth-child(2) { animation-delay: 0.2s; }
+.atl-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+.atl-dots--static span {
+  animation: none;
+}
+
+@keyframes atl-dot-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
 }
 
 /* Tint streaming dots with the accent while a row is actively running. */

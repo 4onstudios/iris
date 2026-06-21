@@ -1,5 +1,4 @@
 import React, { memo, useState, useRef, useEffect } from "react";
-import { motion } from "framer-motion";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
 import { TimelineKindIcon } from "./icons/TimelineKindIcon";
@@ -56,55 +55,19 @@ const KIND_TITLE: Record<TimelineEventKind, string> = {
   tool: "Tool operation",
 };
 
-// ─── Animation variants ───────────────────────────────────────────────────────
-
-const rowVariants = {
-  hidden:  { opacity: 0, x: -6 },
-  visible: { opacity: 1, x: 0,  transition: { duration: 0.18, ease: "easeOut" } },
-  exit:    { opacity: 0, x:  6, transition: { duration: 0.12 } },
-};
-
-// When a node transitions from running → done, give it a quick pop.
-const nodeVariants = {
-  running: { scale: 1,    opacity: 0.65 },
-  done:    { scale: [1, 1.35, 1], opacity: 1,   transition: { duration: 0.28 } },
-  failed:  { scale: 1,    opacity: 1 },
-  pending: { scale: 1,    opacity: 0.45 },
-};
-
 // ─── Spinner for running nodes ────────────────────────────────────────────────
 
 const Spinner = ({ reducedMotion = false }: { reducedMotion?: boolean }) => (
-  <motion.span
-    className="atl-spinner"
-    animate={reducedMotion ? undefined : { rotate: 360 }}
-    transition={
-      reducedMotion
-        ? undefined
-        : { repeat: Infinity, duration: 1.1, ease: "linear" }
-    }
-  />
+  <span className={`atl-spinner${reducedMotion ? " atl-spinner--static" : ""}`} />
 );
 
-const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) => {
-  if (reducedMotion) {
-    return (
-      <span className="atl-dots" aria-hidden>
-        <span />
-        <span />
-        <span />
-      </span>
-    );
-  }
-
-  return (
-    <span className="atl-dots" aria-hidden>
-      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
-      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
-      <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
-    </span>
-  );
-};
+const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) => (
+  <span className={`atl-dots${reducedMotion ? " atl-dots--static" : ""}`} aria-hidden>
+    <span />
+    <span />
+    <span />
+  </span>
+);
 
 const usePrefersReducedMotion = (): boolean => {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -146,25 +109,18 @@ const TimelineRow = memo(({
   const isDone    = status === "done";
 
   return (
-    <motion.div
+    <div
       className={[
         "atl-row",
         isRunning ? "atl-row--running" : "",
         isFailed  ? "atl-row--failed"  : "",
         isDone    ? "atl-row--done"    : "",
       ].filter(Boolean).join(" ")}
-      variants={rowVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
-      layout
     >
       {/* ── rail ── */}
       <div className="atl-rail">
-        <motion.div
+        <div
           className={`atl-node atl-node--${status} atl-node--kind-${kind}`}
-          variants={nodeVariants}
-          animate={status}
           title={KIND_TITLE[kind]}
           aria-label={`${KIND_TITLE[kind]} (${status})`}
         >
@@ -186,15 +142,10 @@ const TimelineRow = memo(({
               <Warning width={9} height={9} />
             </span>
           )}
-        </motion.div>
+        </div>
 
         {!isLast && (
-          <motion.div
-            className="atl-connector"
-            initial={{ scaleY: 0, originY: 0 }}
-            animate={{ scaleY: 1 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-          />
+          <div className="atl-connector atl-connector--visible" />
         )}
       </div>
 
@@ -203,17 +154,12 @@ const TimelineRow = memo(({
         <span className="atl-verb">{label}</span>
         {detail && <span className="atl-detail">{detail}</span>}
         {badge && (
-          <motion.span
-            className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.18 }}
-          >
+          <span className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}>
             {badge}
-          </motion.span>
+          </span>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -223,13 +169,7 @@ const StreamingTail = () => {
   const prefersReducedMotion = usePrefersReducedMotion();
 
   return (
-    <motion.div
-      className="atl-row atl-row--running"
-      variants={rowVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
-    >
+    <div className="atl-row atl-row--running">
       <div className="atl-rail">
         <div className="atl-node atl-node--running">
           <Spinner reducedMotion={prefersReducedMotion} />
@@ -239,7 +179,7 @@ const StreamingTail = () => {
         <span className="atl-verb">Processing</span>
         <AnimatedDots reducedMotion={prefersReducedMotion} />
       </div>
-    </motion.div>
+    </div>
   );
 };
 
@@ -375,18 +315,12 @@ const ThinkingRow = memo(({
       : `Thought through ${steps.length} steps`;
 
   return (
-    <motion.div
+    <div
       className={`atl-row atl-row--thinking ${active ? "atl-row--running" : "atl-row--done"}`}
-      variants={rowVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
     >
       <div className="atl-rail">
-        <motion.div
+        <div
           className={`atl-node atl-node--${status} atl-node--kind-thinking`}
-          variants={nodeVariants}
-          animate={status}
         >
           <span className="atl-node-icon" aria-hidden="true">
             <TimelineKindIcon kind="thinking" width={11} height={11} />
@@ -397,14 +331,9 @@ const ThinkingRow = memo(({
               <CheckMark width={8} height={8} />
             </span>
           )}
-        </motion.div>
+        </div>
         {hasFollowing && (
-          <motion.div
-            className="atl-connector"
-            initial={{ scaleY: 0, originY: 0 }}
-            animate={{ scaleY: 1 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-          />
+          <div className="atl-connector atl-connector--visible" />
         )}
       </div>
 
@@ -444,7 +373,7 @@ const ThinkingRow = memo(({
           </div>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 });
 
