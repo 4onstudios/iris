@@ -3248,7 +3248,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               autoFixFailureCount,
               reflectionAttemptCount,
               gitSafety,
-              isComplete: false,
+              isComplete: true,
               isLoading: false,
               isStreaming: false,
             };
