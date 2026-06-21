@@ -1,5 +1,5 @@
 import React, { memo, useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
 import { TimelineKindIcon } from "./icons/TimelineKindIcon";
@@ -430,23 +430,19 @@ const ThinkingRow = memo(({
           )}
         </button>
 
-        <AnimatePresence initial={false}>
-          {open && steps.length > 0 && (
-            <motion.div
-              ref={thinkLinesRef}
-              className={`atl-think-lines${active ? " atl-think-lines--active" : ""}${showTopFade ? " atl-think-lines--fade-top" : ""}${showBottomFade ? " atl-think-lines--fade-bottom" : ""}`}
-              onScroll={scheduleThinkScrollFades}
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-            >
+        {steps.length > 0 && (
+          <div
+            ref={open ? thinkLinesRef : null}
+            className={`atl-think-lines-wrap${open ? " atl-think-lines-wrap--open" : ""}${active ? " atl-think-lines--active" : ""}${showTopFade ? " atl-think-lines--fade-top" : ""}${showBottomFade ? " atl-think-lines--fade-bottom" : ""}`}
+            onScroll={scheduleThinkScrollFades}
+          >
+            <div className="atl-think-lines-inner">
               {steps.map((s, i) => (
                 <div key={`think-${i}`} className="atl-think-line">{s}</div>
               ))}
-            </motion.div>
-          )}
-        </AnimatePresence>
+            </div>
+          </div>
+        )}
       </div>
     </motion.div>
   );
@@ -480,13 +476,18 @@ export const AgentTimeline = memo(({
   const hasThinking = cleanThinking.length > 0;
   const mergedEvents: TimelineEvent[] = [...events];
 
+  // Safety: if isStreaming is true but all events are done/failed, the
+  // stream has effectively finished — don't show the streaming tail.
+  const allEventsResolved =
+    mergedEvents.length > 0 &&
+    mergedEvents.every((e) => e.status === "done" || e.status === "failed");
+  const effectiveStreaming = isStreaming && !allEventsResolved;
+
   if (mergedEvents.length === 0 && !hasThinking) {
-    if (!isStreaming) return null;
+    if (!effectiveStreaming) return null;
     return (
       <div className="atl-root">
-        <AnimatePresence>
-          <StreamingTail key="tail" />
-        </AnimatePresence>
+        <StreamingTail key="tail" />
       </div>
     );
   }
@@ -495,14 +496,14 @@ export const AgentTimeline = memo(({
   // Thinking is rendered as its own leading collapsible row.
   const allItems: Array<TimelineEvent | "tail"> = [
     ...events,
-    ...(isStreaming ? (["tail"] as const) : []),
+    ...(effectiveStreaming ? (["tail"] as const) : []),
   ];
   // Only virtualize large, settled feeds. While streaming we always use the
   // animated path so the connector "rail" links rows and Framer Motion layout
   // animations run smoothly in real time (Virtuoso absolutely-positions each
   // row, which breaks the connecting line and entrance animations).
   const useVirtual =
-    !isStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
+    !effectiveStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
 
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
@@ -520,7 +521,7 @@ export const AgentTimeline = memo(({
       {hasThinking && (
         <ThinkingRow
           steps={cleanThinking}
-          active={isStreaming}
+          active={effectiveStreaming}
           hasFollowing={allItems.length > 0}
         />
       )}
@@ -533,9 +534,9 @@ export const AgentTimeline = memo(({
           followOutput="smooth"
         />
       ) : (
-        <AnimatePresence initial={false}>
+        <div className="atl-items">
           {allItems.map((item, i) => renderItem(i, item))}
-        </AnimatePresence>
+        </div>
       )}
     </div>
   );

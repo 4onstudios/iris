@@ -619,32 +619,43 @@
   transform: rotate(90deg);
 }
 
-.atl-think-lines {
-  margin: 4px 0 0;
+.atl-think-lines-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.2s ease;
+  margin-top: 0;
+}
+
+.atl-think-lines-wrap--open {
+  grid-template-rows: 1fr;
+  margin-top: 4px;
+}
+
+.atl-think-lines-inner {
+  overflow: hidden;
   padding: 6px 0 2px 2px;
   border-left: 1.5px solid var(--color-border, #333);
-  overflow: hidden;
 }
 
 /* Keep long thinking traces contained (VS Code-like) while still expandable. */
-.atl-think-lines--active {
+.atl-think-lines--active .atl-think-lines-inner {
   max-height: 200px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
-.atl-think-lines--fade-top {
+.atl-think-lines--fade-top .atl-think-lines-inner {
   mask-image: linear-gradient(to bottom, transparent 0px, black 16px);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 16px);
 }
 
-.atl-think-lines--fade-bottom {
+.atl-think-lines--fade-bottom .atl-think-lines-inner {
   mask-image: linear-gradient(to top, transparent 0px, black 16px);
   -webkit-mask-image: linear-gradient(to top, transparent 0px, black 16px);
 }
 
-.atl-think-lines--fade-top.atl-think-lines--fade-bottom {
+.atl-think-lines--fade-top.atl-think-lines--fade-bottom .atl-think-lines-inner {
   mask-image: linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, transparent 0px, black 16px, black calc(100% - 16px), transparent 100%);
 }
