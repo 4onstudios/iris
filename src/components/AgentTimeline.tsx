@@ -2,6 +2,7 @@ import React, { memo, useState, useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
+import { TimelineKindIcon } from "./icons/TimelineKindIcon";
 import {
   maybePickFunWorkingMessage,
 } from "../library/chatWorkingPhrases";
@@ -42,18 +43,7 @@ interface AgentTimelineProps {
 
 // ─── Icon / label maps ────────────────────────────────────────────────────────
 
-const KIND_ICON: Record<TimelineEventKind, string> = {
-  thinking: "⋯",
-  read:     "◫",
-  edit:     "✎",
-  create:   "+",
-  delete:   "−",
-  search:   "⌕",
-  command:  "⌘",
-  diff:     "⇄",
-  tool:     "⚙",
-};
-
+// Kind icons are now SVG components — see icons/TimelineKindIcon.tsx
 const KIND_TITLE: Record<TimelineEventKind, string> = {
   thinking: "Thinking step",
   read: "Read operation",
@@ -179,7 +169,9 @@ const TimelineRow = memo(({
           aria-label={`${KIND_TITLE[kind]} (${status})`}
         >
           {/* Always show the kind icon so users can distinguish tool types */}
-          <span className="atl-node-icon" aria-hidden="true">{KIND_ICON[kind]}</span>
+          <span className="atl-node-icon" aria-hidden="true">
+            <TimelineKindIcon kind={kind} width={11} height={11} />
+          </span>
           {/* Spinner overlay while running */}
           {isRunning && !isFailed && <Spinner />}
           {/* Checkmark badge when done */}
@@ -396,7 +388,9 @@ const ThinkingRow = memo(({
           variants={nodeVariants}
           animate={status}
         >
-          <span className="atl-node-icon" aria-hidden="true">✦</span>
+          <span className="atl-node-icon" aria-hidden="true">
+            <TimelineKindIcon kind="thinking" width={11} height={11} />
+          </span>
           {active && <Spinner reducedMotion={prefersReducedMotion} />}
           {!active && (
             <span className="atl-node-check" aria-hidden="true">
