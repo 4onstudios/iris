@@ -178,10 +178,22 @@ const TimelineRow = memo(({
           title={KIND_TITLE[kind]}
           aria-label={`${KIND_TITLE[kind]} (${status})`}
         >
-          {isFailed  ? <Warning  width={9}  height={9} /> :
-           isDone    ? <CheckMark width={9} height={9} /> :
-           isRunning ? <Spinner /> :
-           <span className="atl-node-icon" aria-hidden="true">{KIND_ICON[kind]}</span>}
+          {/* Always show the kind icon so users can distinguish tool types */}
+          <span className="atl-node-icon" aria-hidden="true">{KIND_ICON[kind]}</span>
+          {/* Spinner overlay while running */}
+          {isRunning && !isFailed && <Spinner />}
+          {/* Checkmark badge when done */}
+          {isDone && (
+            <span className="atl-node-check" aria-hidden="true">
+              <CheckMark width={8} height={8} />
+            </span>
+          )}
+          {/* Warning overlay when failed */}
+          {isFailed && (
+            <span className="atl-node-warn" aria-hidden="true">
+              <Warning width={9} height={9} />
+            </span>
+          )}
         </motion.div>
 
         {!isLast && (
@@ -380,11 +392,17 @@ const ThinkingRow = memo(({
     >
       <div className="atl-rail">
         <motion.div
-          className={`atl-node atl-node--${status}`}
+          className={`atl-node atl-node--${status} atl-node--kind-thinking`}
           variants={nodeVariants}
           animate={status}
         >
-          {active ? <Spinner reducedMotion={prefersReducedMotion} /> : <span className="atl-node-icon">✦</span>}
+          <span className="atl-node-icon" aria-hidden="true">✦</span>
+          {active && <Spinner reducedMotion={prefersReducedMotion} />}
+          {!active && (
+            <span className="atl-node-check" aria-hidden="true">
+              <CheckMark width={8} height={8} />
+            </span>
+          )}
         </motion.div>
         {hasFollowing && (
           <motion.div
