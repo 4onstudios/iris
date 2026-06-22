@@ -31,12 +31,12 @@ import {
   WorkingMessagePool,
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
-} from "./chatWorkingPhrases";
+} from "../library/chatWorkingPhrases";
 import type {
   ChatBlock,
   CommandConfirmationPayload,
   FileChangeSummary,
-} from "./chatBlocks";
+} from "../library/chatBlocks";
 
 // ── Shared working-label state (per-renderer instance) ─────────────────────
 
@@ -141,7 +141,14 @@ function MarkdownBlock({
 }
 
 function CommandConfirmationBlock({ payload }: { payload: CommandConfirmationPayload }) {
-  return <CommandConfirmationMessage payload={payload} />;
+  return (
+    <CommandConfirmationMessage
+      command={payload.command}
+      onApprove={payload.onApprove}
+      onSkip={payload.onSkip}
+      mode={payload.mode}
+    />
+  );
 }
 
 function RegexSearchBlock({
@@ -149,6 +156,7 @@ function RegexSearchBlock({
 }: {
   data: {
     pattern?: string;
+    description?: string;
     results?: unknown;
     suggestedActions?: unknown;
     onContinueAction?: (action: string, data?: unknown) => void;
@@ -157,9 +165,15 @@ function RegexSearchBlock({
   return (
     <RegexSearchResults
       pattern={data.pattern}
-      results={data.results}
-      suggestedActions={data.suggestedActions}
-      onContinueAction={data.onContinueAction}
+      description={data.description}
+      results={data.results as any}
+      suggestedActions={data.suggestedActions as any}
+      onContinue={(action: string) => {
+        data.onContinueAction?.(`Continue with: ${action}`, data.results);
+      }}
+      onSkip={() => {
+        data.onContinueAction?.("Skip this suggestion", data.results);
+      }}
     />
   );
 }
@@ -167,22 +181,28 @@ function RegexSearchBlock({
 function FileChangesBlock({
   title,
   files,
+  onFileClick,
 }: {
   title: string;
   files: FileChangeSummary[];
+  onFileClick?: (path: string, line?: number | string | null) => void;
 }) {
+  const references = files
+    .filter((file) => Boolean(file.filePath))
+    .map((file) => ({
+      filePath: file.filePath,
+      code: file.newContent,
+      diffContent: file.diff,
+      linesAdded: file.linesAdded,
+      linesRemoved: file.linesRemoved,
+    }));
+
   return (
-    <CodeReferenceGroup title={title}>
-      {files.map((file, i) => (
-        <CodeReference
-          key={`${file.filePath}-${i}`}
-          filePath={file.filePath}
-          diff={file.diff}
-          linesAdded={file.linesAdded}
-          linesRemoved={file.linesRemoved}
-        />
-      ))}
-    </CodeReferenceGroup>
+    <CodeReferenceGroup
+      references={references}
+      title={title}
+      onFileClick={(path, line) => onFileClick?.(path, line)}
+    />
   );
 }
 
@@ -191,10 +211,14 @@ function CodeReferenceBlock({
 }: {
   data: { filePath?: string; content?: string; startLine?: number; endLine?: number };
 }) {
+  if (!data.filePath) {
+    return null;
+  }
+
   return (
     <CodeReference
       filePath={data.filePath}
-      content={data.content}
+      code={data.content}
       startLine={data.startLine}
       endLine={data.endLine}
     />
@@ -206,18 +230,17 @@ function CodeReferenceGroupBlock({
 }: {
   data: { title?: string; references: Array<{ filePath?: string; content?: string; startLine?: number; endLine?: number }> };
 }) {
+  const references = data.references
+    .filter((ref) => Boolean(ref.filePath))
+    .map((ref) => ({
+      filePath: ref.filePath as string,
+      code: ref.content,
+      startLine: ref.startLine,
+      endLine: ref.endLine,
+    }));
+
   return (
-    <CodeReferenceGroup title={data.title}>
-      {data.references.map((ref, i) => (
-        <CodeReference
-          key={`${ref.filePath}-${i}`}
-          filePath={ref.filePath}
-          content={ref.content}
-          startLine={ref.startLine}
-          endLine={ref.endLine}
-        />
-      ))}
-    </CodeReferenceGroup>
+    <CodeReferenceGroup references={references} title={data.title} />
   );
 }
 
@@ -238,12 +261,14 @@ function MetadataBlock({
     checkpointHint?: string;
   };
 }) {
+  const issueCount = autoFixFailureCount ?? 0;
+
   return (
     <>
       {autoFixAttempted && (
         <div className="assistant-autofix-meta" role="status" aria-live="polite">
-          {autoFixFailureCount > 0
-            ? `Auto-fix attempted (${autoFixFailureCount} issue${autoFixFailureCount === 1 ? "" : "s"})`
+          {issueCount > 0
+            ? `Auto-fix attempted (${issueCount} issue${issueCount === 1 ? "" : "s"})`
             : "Auto-fix attempted"}
         </div>
       )}
@@ -347,7 +372,7 @@ export function ChatBlockRenderer({
       return <RegexSearchBlock data={block.data} />;
 
     case "file_changes":
-      return <FileChangesBlock title={block.title} files={block.files} />;
+      return <FileChangesBlock title={block.title} files={block.files} onFileClick={onFileClick} />;
 
     case "code_reference":
       return <CodeReferenceBlock data={block.data} />;

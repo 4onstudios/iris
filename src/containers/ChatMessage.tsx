@@ -8,14 +8,12 @@ import React, {
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import RegexSearchResults from "../components/RegexSearchResults";
 import {
   AgentTimeline,
   type TimelineEvent,
 } from "../components/AgentTimeline";
-import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
-import { CollapsibleToolResults } from "../components/CollapsibleToolResults";
+import { ChatBlockList } from "../components/ChatBlockRenderer";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { openDiffTab, closeDiffTab } from "../library/diffEventBridge";
 import {
@@ -29,6 +27,7 @@ import {
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
+import { buildChatBlocks, type ChatBlock } from "../library/chatBlocks";
 
 import { Refresh, Files, Warning } from "../components/icons";
 import {
@@ -37,8 +36,6 @@ import {
 } from "./utils/chatLinkification";
 
 import "../styles/ChatMessage.css";
-import "../styles/CollapsibleToolResults.css";
-import "../styles/CodeReference.css";
 
 type CommandConfirmationPayload = {
   type: "command_confirmation";
@@ -1251,6 +1248,58 @@ const ChatMessage = ({
 
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
+  const structuredContentBlocks = useMemo<ChatBlock[]>(() => {
+    const commandConfirmation = isCommandConfirmationPayload(children)
+      ? children
+      : undefined;
+
+    const blocks = buildChatBlocks({
+      isUserSubmitted,
+      isLoading,
+      isComplete,
+      isLastMessage,
+      messageContent: typeof children === "string" ? children : "",
+      thoughtSteps,
+      turn,
+      toolResults,
+      codeReferences,
+      commandConfirmation,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
+      onRegenerateResponse,
+      onContinueAction,
+      suppressDiffAutoOpen,
+    });
+
+    // Keep markdown/confirmation/warnings/meta/actions in existing ChatMessage
+    // flow for now; use block renderers for structured tool/reference parts.
+    return blocks.filter((block) =>
+      block.kind === "regex_search" ||
+      block.kind === "file_changes" ||
+      block.kind === "code_reference" ||
+      block.kind === "code_reference_group",
+    );
+  }, [
+    isUserSubmitted,
+    isLoading,
+    isComplete,
+    isLastMessage,
+    children,
+    thoughtSteps,
+    turn,
+    toolResults,
+    codeReferences,
+    autoFixAttempted,
+    autoFixFailureCount,
+    reflectionAttemptCount,
+    gitSafety,
+    onRegenerateResponse,
+    onContinueAction,
+    suppressDiffAutoOpen,
+  ]);
+
   const renderTimeline = () => {
     if (memoizedTurn?.timeline) {
       const events = memoizedTurn.timeline.events;
@@ -1282,215 +1331,6 @@ const ChatMessage = ({
     );
   };
 
-  const renderToolResults = () => {
-    if (!toolResults || toolResults.length === 0) return null;
-
-    // Keep streaming progress and finalized rich results separate.
-    // While streaming, only render explicit finalized payloads (diff/files/regex/code refs).
-    // This avoids reflow churn from repeatedly rendering transient simple tool outputs.
-    const finalizedToolResults = toolResults.filter((toolResult: ToolResultItem) => {
-      const result = getToolResultValue(toolResult.result);
-      if (!result || typeof result !== "object") {
-        return false;
-      }
-
-      const hasFinalizedStatus =
-        typeof toolResult.status === "string" &&
-        ["completed", "done", "success", "failed", "error"].includes(
-          toolResult.status.toLowerCase(),
-        );
-
-      const hasRichPayload =
-        isDiffPayloadResult(result) ||
-        (Array.isArray(result.files) && result.files.length > 0) ||
-        (toolResult.name === "regexSearch" && Boolean(result.results)) ||
-        (Array.isArray(result.codeReferences) && result.codeReferences.length > 0) ||
-        ((toolResult.name === "readFile" || toolResult.tool === "readFile") &&
-          Boolean(result.content));
-
-      if (!isLoading) {
-        return true;
-      }
-
-      return hasFinalizedStatus || hasRichPayload;
-    });
-
-    if (finalizedToolResults.length === 0) {
-      return null;
-    }
-
-    const otherResults: Array<{
-      toolResult: ToolResultItem;
-      result: ToolResultValue;
-      index: number;
-    }> = [];
-
-    finalizedToolResults.forEach((toolResult: ToolResultItem, index: number) => {
-      const rawResult = toolResult.result;
-      // Handle wrapped result format: {type: "json", value: {...}}
-      const result = getToolResultValue(rawResult);
-      // File-edit tool results are represented in the timeline stream.
-      // Keep this section focused on non-file rich payload rendering.
-      if (isDiffPayloadResult(result)) {
-        return;
-      }
-
-      // Non-file-edit results - collect for separate rendering
-      otherResults.push({ toolResult, result, index });
-    });
-
-    const actionCount = otherResults.length;
-    const summary =
-      actionCount === 1
-        ? "1 action completed"
-        : `${actionCount} actions completed`;
-
-    return (
-      <CollapsibleToolResults
-        summary={summary}
-        isActive={isLoading}
-        badge={actionCount > 0 ? String(actionCount) : undefined}
-      >
-        {/* Render other tool results */}
-        {otherResults.map(({ toolResult, result, index }) => {
-          // Check for regex search results
-          if (
-            toolResult.name === "regexSearch" &&
-            result?.success &&
-            result.results
-          ) {
-            return (
-              <RegexSearchResults
-                key={index}
-                results={result.results}
-                description={result.description}
-                pattern={result.pattern}
-                suggestedActions={result.suggestedActions as any}
-                onContinue={(action: string) => {
-                  if (onContinueAction) {
-                    onContinueAction(`Continue with: ${action}`, result);
-                  }
-                }}
-                onSkip={() => {
-                  if (onContinueAction) {
-                    onContinueAction("Skip this suggestion", result);
-                  }
-                }}
-              />
-            );
-          }
-
-          // Check for multiple file edits - use integrated CodeReferenceGroup
-          if (result?.files && Array.isArray(result.files)) {
-            const references = result.files.map((file: any) => ({
-              filePath: file.path,
-              code: file.newContent || file.content,
-              diffContent: file.diff,
-              linesAdded: file.linesAdded || 0,
-              linesRemoved: file.linesRemoved || 0,
-              onAccept: (diff: unknown) => {
-                if (onContinueAction) {
-                  onContinueAction("Accept changes", diff);
-                }
-              },
-              onReject: (diff: unknown) => {
-                if (onContinueAction) {
-                  onContinueAction("Revert changes", diff);
-                }
-              },
-            }));
-
-            return (
-              <CodeReferenceGroup
-                key={index}
-                references={references}
-                title="Changes Summary"
-                onFileClick={onFileClick}
-                onAcceptAll={(refs) => {
-                  if (onContinueAction) {
-                    onContinueAction("Accept all changes", refs);
-                  }
-                }}
-                onRejectAll={(refs) => {
-                  if (onContinueAction) {
-                    onContinueAction("Revert all changes", refs);
-                  }
-                }}
-              />
-            );
-          }
-
-          // Check for code context results (getCodeContext tool)
-          if (
-            (toolResult.name === "getCodeContext" ||
-              toolResult.tool === "getCodeContext") &&
-            result?.success &&
-            Array.isArray(result.codeReferences) &&
-            result.codeReferences.length > 0
-          ) {
-            return (
-              <CodeReferenceGroup
-                key={index}
-                references={result.codeReferences as any}
-                title={result.summary}
-                onFileClick={onFileClick}
-              />
-            );
-          }
-
-          // Check for readFile results - show as code reference
-          if (
-            (toolResult.name === "readFile" ||
-              toolResult.tool === "readFile") &&
-            result?.success &&
-            result.content
-          ) {
-            return (
-              <CodeReference
-                key={index}
-                filePath={
-                  toolResult.args?.filePath || result.filePath || "unknown"
-                }
-                code={result.content}
-                startLine={toolResult.args?.startLine}
-                endLine={toolResult.args?.endLine}
-                isCollapsed={true}
-                onFileClick={onFileClick}
-              />
-            );
-          }
-
-          return null;
-        })}
-      </CollapsibleToolResults>
-    );
-  };
-
-  // Render code references passed directly to the message
-  const renderCodeReferences = () => {
-    if (!codeReferences || codeReferences.length === 0) return null;
-
-    const refCount = codeReferences.length;
-    const summary =
-      refCount === 1
-        ? "1 reference"
-        : `${refCount} references`;
-
-    return (
-      <CollapsibleToolResults
-        summary={summary}
-        isActive={isLoading}
-        badge={String(refCount)}
-      >
-        <CodeReferenceGroup
-          references={codeReferences as any}
-          title="Referenced Code"
-          onFileClick={onFileClick}
-        />
-      </CollapsibleToolResults>
-    );
-  };
-
   /* Lifecycle Methods */
 
   return (
@@ -1503,8 +1343,13 @@ const ChatMessage = ({
         ) : null}
         {renderTimeline()}
         {renderMessage()}
-        {renderCodeReferences()}
-        {renderToolResults()}
+        {structuredContentBlocks.length > 0 ? (
+          <ChatBlockList
+            blocks={structuredContentBlocks}
+            isUser={isUserSubmitted}
+            onFileClick={onFileClick}
+          />
+        ) : null}
         {renderMessageActions()}
       </div>
     </div>
