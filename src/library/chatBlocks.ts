@@ -40,6 +40,7 @@ export type GitSafetyMeta = {
 
 export type RegexSearchData = {
   pattern?: string;
+  description?: string;
   results?: unknown;
   suggestedActions?: unknown;
   onContinueAction?: (action: string, data?: unknown) => void;
@@ -222,6 +223,7 @@ export function buildChatBlocks(input: BlockBuilderInput): ChatBlock[] {
           kind: "regex_search",
           data: {
             pattern: value?.pattern,
+            description: value?.description,
             results: value?.results,
             suggestedActions: value?.suggestedActions,
             onContinueAction: input.onContinueAction,

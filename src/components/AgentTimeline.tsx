@@ -183,6 +183,65 @@ const StreamingTail = () => {
   );
 };
 
+// ─── Action group row (collapsible wrapper for all action rows) ─────────────
+
+const ActionGroupRow = memo(({
+  count,
+  active,
+  summary,
+  children,
+}: {
+  count: number;
+  active: boolean;
+  summary?: string;
+  children: React.ReactNode;
+}) => {
+  const [open, setOpen] = useState(true);
+
+  useEffect(() => {
+    if (active) {
+      setOpen(true);
+    }
+  }, [active]);
+
+  return (
+    <div className="atl-task-group">
+      <div className={`atl-row atl-row--task ${active ? "atl-row--running" : "atl-row--done"}`}>
+        <div className="atl-rail">
+          <div className={`atl-node atl-node--${active ? "running" : "done"} atl-node--kind-tool`}>
+            <span className="atl-node-icon" aria-hidden="true">
+              <TimelineKindIcon kind="tool" width={11} height={11} />
+            </span>
+            {active ? (
+              <Spinner />
+            ) : (
+              <span className="atl-node-check" aria-hidden="true">
+                <CheckMark width={8} height={8} />
+              </span>
+            )}
+          </div>
+          <div className="atl-connector atl-connector--visible" />
+        </div>
+
+        <div className="atl-content atl-content--task">
+          <button
+            type="button"
+            className="atl-task-toggle"
+            onClick={() => setOpen((p) => !p)}
+            aria-expanded={open}
+          >
+            <span className="atl-verb">Current task</span>
+            <span className="atl-detail">{summary || `${count} action${count === 1 ? "" : "s"}`}</span>
+            <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
+          </button>
+        </div>
+      </div>
+
+      {open && <div className="atl-task-items">{children}</div>}
+    </div>
+  );
+});
+
 // ─── Thinking row (collapsible reasoning, shown first) ────────────────────────
 
 const ThinkingRow = memo(({
@@ -388,28 +447,8 @@ export const AgentTimeline = memo(({
   const virtuosoRef = useRef<any>(null);
   const itemsRef = useRef<HTMLDivElement | null>(null);
   const prevLen = useRef(events.length);
+  const prevStreaming = useRef(isStreaming);
   const stickToBottomRef = useRef(true);
-
-  // Auto-scroll to bottom whenever a new event appears.
-  useEffect(() => {
-    const grew = events.length > prevLen.current;
-    prevLen.current = events.length;
-    if (!grew) return;
-
-    if (virtuosoRef.current) {
-      virtuosoRef.current.scrollToIndex({
-        index: events.length - 1,
-        behavior: "smooth",
-      });
-      return;
-    }
-
-    // Non-virtual path: scroll the items container if the user is parked at the bottom.
-    const el = itemsRef.current;
-    if (el && stickToBottomRef.current) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }
-  }, [events.length]);
 
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
@@ -423,6 +462,33 @@ export const AgentTimeline = memo(({
     mergedEvents.length > 0 &&
     mergedEvents.every((e) => e.status === "done" || e.status === "failed");
   const effectiveStreaming = isStreaming && !allEventsResolved;
+
+  // Auto-scroll to latest when list grows or tail toggles, while user is at bottom.
+  useEffect(() => {
+    const grew = events.length > prevLen.current;
+    const streamingChanged = effectiveStreaming !== prevStreaming.current;
+    prevLen.current = events.length;
+    prevStreaming.current = effectiveStreaming;
+
+    if (!grew && !streamingChanged) return;
+    if (!stickToBottomRef.current) return;
+
+    const lastIndex = effectiveStreaming ? events.length : events.length - 1;
+    if (lastIndex < 0) return;
+
+    if (virtuosoRef.current) {
+      virtuosoRef.current.scrollToIndex({
+        index: lastIndex,
+        behavior: "smooth",
+      });
+      return;
+    }
+
+    const el = itemsRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [events.length, effectiveStreaming]);
 
   if (mergedEvents.length === 0 && !hasThinking) {
     if (!effectiveStreaming) return null;
@@ -439,6 +505,10 @@ export const AgentTimeline = memo(({
     ...events,
     ...(effectiveStreaming ? (["tail"] as const) : []),
   ];
+  const activeAction = [...events]
+    .reverse()
+    .find((e) => e.status === "running" || e.status === "pending");
+  const taskSummary = activeAction?.label;
   // Only virtualize large, settled feeds. While streaming we always use the
   // animated path so the connector "rail" links rows and Framer Motion layout
   // animations run smoothly in real time (Virtuoso absolutely-positions each
@@ -466,30 +536,34 @@ export const AgentTimeline = memo(({
           hasFollowing={allItems.length > 0}
         />
       )}
-      {useVirtual ? (
-        <Virtuoso
-          ref={virtuosoRef}
-          style={{ height: 320 }}
-          totalCount={allItems.length}
-          itemContent={(index) => renderItem(index, allItems[index])}
-          followOutput="smooth"
-          increaseViewportBy={{ top: 64, bottom: 64 }}
-          atBottomStateChange={(atBottom) => {
-            stickToBottomRef.current = atBottom;
-          }}
-        />
-      ) : (
-        <div
-          className="atl-items"
-          ref={itemsRef}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            const maxTop = el.scrollHeight - el.clientHeight;
-            stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
-          }}
-        >
-          {allItems.map((item, i) => renderItem(i, item))}
-        </div>
+      {allItems.length > 0 && (
+        <ActionGroupRow count={events.length} active={effectiveStreaming} summary={taskSummary}>
+          {useVirtual ? (
+            <Virtuoso
+              ref={virtuosoRef}
+              style={{ height: "100%" }}
+              totalCount={allItems.length}
+              itemContent={(index) => renderItem(index, allItems[index])}
+              followOutput="smooth"
+              increaseViewportBy={{ top: 64, bottom: 64 }}
+              atBottomStateChange={(atBottom) => {
+                stickToBottomRef.current = atBottom;
+              }}
+            />
+          ) : (
+            <div
+              className="atl-items"
+              ref={itemsRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const maxTop = el.scrollHeight - el.clientHeight;
+                stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
+              }}
+            >
+              {allItems.map((item, i) => renderItem(i, item))}
+            </div>
+          )}
+        </ActionGroupRow>
       )}
     </div>
   );
