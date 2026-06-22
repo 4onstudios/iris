@@ -1311,6 +1311,7 @@ const ChatMessage = ({
       const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
         events,
         isStreaming: memoizedTurn.state === "streaming",
+        isComplete: memoizedTurn.state === "complete" || memoizedTurn.state === "failed" || memoizedTurn.state === "aborted",
         thinking: memoizedTurn.timeline.thinking,
       };
 
@@ -1326,6 +1327,7 @@ const ChatMessage = ({
       <AgentTimeline
         events={[]}
         isStreaming={isLoading && !isComplete}
+        isComplete={isComplete}
         thinking={visibleThoughtSteps}
       />
     );
