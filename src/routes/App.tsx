@@ -5833,36 +5833,20 @@ const App = (props: any) => {
                               });
                             }}
                             onAcceptHunk={(hunkId, sessionVersion) =>
-                              (() => {
-                                eventBus.emit(Events.CHAT_KEEP_CHANGE, {
-                                  source: "diff-hunk-float-widget",
-                                  filePath: diffTabs[activeTab]?.filePath,
-                                  hunkId,
-                                  sessionVersion,
-                                });
-                                resolveDiffEditorHunk(
-                                  activeTab,
-                                  hunkId,
-                                  sessionVersion,
-                                  "accept",
-                                );
-                              })()
+                              resolveDiffEditorHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "accept",
+                              )
                             }
                             onRejectHunk={(hunkId, sessionVersion) =>
-                              (() => {
-                                eventBus.emit(Events.CHAT_UNDO_CHANGE, {
-                                  source: "diff-hunk-float-widget",
-                                  filePath: diffTabs[activeTab]?.filePath,
-                                  hunkId,
-                                  sessionVersion,
-                                });
-                                resolveDiffEditorHunk(
-                                  activeTab,
-                                  hunkId,
-                                  sessionVersion,
-                                  "reject",
-                                );
-                              })()
+                              resolveDiffEditorHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "reject",
+                              )
                             }
                             onAcceptAll={() => {
                               const diffEntry = diffTabs[activeTab];

@@ -1206,8 +1206,6 @@ const buildQuestionKnowledgeGraphContext = ({
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
-  const activeTabPathRef = useRef<string | null>(null);
-  const fileContentForPathRef = useRef<((path: string) => string | undefined) | null>(null);
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // Context store instance (persists across renders and accumulates knowledge)
@@ -5467,12 +5465,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {
-      eventBus.emit(Events.CHAT_UNDO_CHANGE, {
-        source: "chatbot-edit-session-file-undo",
-        scope: "file",
-        filePath,
-      });
-
       const pendingResume = pendingKeepUndoResumeRef.current;
 
       runChatUndoFileCommand({

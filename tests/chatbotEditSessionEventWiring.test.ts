@@ -17,7 +17,6 @@ describe("chat edit-session event wiring", () => {
   it("command handlers emit keep-all/undo-all events", () => {
     expect(chatBotSource).toMatch(/const handleComposerKeepAllCommand = useCallback\(\(\) => \{[\s\S]*?eventBus\.emit\(Events\.CHAT_KEEP_ALL_CHANGES/);
     expect(chatBotSource).toMatch(/const handleComposerUndoAllCommand = useCallback\(\(\) => \{[\s\S]*?eventBus\.emit\(Events\.CHAT_UNDO_ALL_CHANGES/);
-    expect(chatBotSource).toMatch(/const handleComposerUndoFile = useCallback\([\s\S]*?eventBus\.emit\(Events\.CHAT_UNDO_CHANGE/);
   });
 
   it("subscribes keep-all/undo-all events to execution handlers", () => {
@@ -26,8 +25,8 @@ describe("chat edit-session event wiring", () => {
   });
 
   it("keeps hunk actions separate from keep-all/undo-all events", () => {
-    expect(appSource).toMatch(/onAcceptHunk=\{\(hunkId, sessionVersion\) =>[\s\S]*?CHAT_KEEP_CHANGE[\s\S]*?resolveDiffEditorHunk\([\s\S]*?"accept"/);
-    expect(appSource).toMatch(/onRejectHunk=\{\(hunkId, sessionVersion\) =>[\s\S]*?CHAT_UNDO_CHANGE[\s\S]*?resolveDiffEditorHunk\([\s\S]*?"reject"/);
+    expect(appSource).toMatch(/onAcceptHunk=\{\(hunkId, sessionVersion\) =>[\s\S]*?resolveDiffEditorHunk\([\s\S]*?"accept"/);
+    expect(appSource).toMatch(/onRejectHunk=\{\(hunkId, sessionVersion\) =>[\s\S]*?resolveDiffEditorHunk\([\s\S]*?"reject"/);
 
     // Ensure hunk handlers do not emit bulk keep-all/undo-all events directly.
     expect(appSource).not.toMatch(/onAcceptHunk[\s\S]*?CHAT_KEEP_ALL_CHANGES/);
