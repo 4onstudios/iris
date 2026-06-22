@@ -87,7 +87,21 @@ describe("Settings API key sync UX", () => {
 
   const flushPromises = async () => {
     await act(async () => {
-      await Promise.resolve();
+      // Flush all pending microtasks. refreshBackendKeyStatus chains
+      // multiple awaits (initDesktopConnection → syncApiKeysToBackend →
+      // fetch GET), so a single Promise.resolve() is not enough.
+      await new Promise<void>((resolve) => {
+        // Use setImmediate-like batching via multiple microtask ticks.
+        let remaining = 10;
+        const tick = () => {
+          if (remaining-- <= 0) {
+            resolve();
+            return;
+          }
+          Promise.resolve().then(tick);
+        };
+        tick();
+      });
     });
   };
 

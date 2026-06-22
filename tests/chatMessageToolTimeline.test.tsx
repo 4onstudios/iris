@@ -26,30 +26,6 @@ jest.mock("../src/components/CommandConfirmation", () => ({
 }));
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
 
-// framer-motion ships ESM and uses browser APIs that are noisy under jsdom.
-// Replace motion.* elements and AnimatePresence with simple pass-through hosts
-// so the timeline still renders its text content for assertions.
-jest.mock("framer-motion", () => {
-  const React = require("react");
-  const passthrough = (tag: string) =>
-    React.forwardRef((props: any, ref: any) => {
-      const { children, className } = props;
-      return React.createElement(tag, { ref, className }, children);
-    });
-  const motion = new Proxy(
-    {},
-    {
-      get: (_target, key: string) => passthrough(String(key)),
-    },
-  );
-  return {
-    __esModule: true,
-    motion,
-    AnimatePresence: ({ children }: any) =>
-      React.createElement(React.Fragment, null, children),
-  };
-});
-
 // react-virtuoso is not exercised while streaming, but mock it defensively so
 // the import resolves cleanly in the test environment.
 jest.mock("react-virtuoso", () => {

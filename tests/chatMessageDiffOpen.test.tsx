@@ -34,28 +34,6 @@ jest.mock("../src/library/diffEventBridge", () => ({
   clearAllDiffs: jest.fn(),
 }));
 
-// framer-motion and react-virtuoso are used by AgentTimeline (imported by ChatMessage)
-jest.mock("framer-motion", () => {
-  const React = require("react");
-  const passthrough = (tag: string) =>
-    React.forwardRef((props: any, ref: any) => {
-      const { children, className } = props;
-      return React.createElement(tag, { ref, className }, children);
-    });
-  const motion = new Proxy(
-    {},
-    {
-      get: (_target, key: string) => passthrough(String(key)),
-    },
-  );
-  return {
-    __esModule: true,
-    motion,
-    AnimatePresence: ({ children }: any) =>
-      React.createElement(React.Fragment, null, children),
-  };
-});
-
 jest.mock("react-virtuoso", () => {
   const React = require("react");
   return {

@@ -153,8 +153,6 @@ type ChatMessageProps = {
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
-  // eslint-disable-next-line no-unused-vars
-  onContinueAction?: ((...args: [string, unknown?]) => void) | undefined;
   onFileClick?:
     // eslint-disable-next-line no-unused-vars
     | ((...args: [string, (number | string | null)?]) => void)
@@ -537,7 +535,6 @@ const ChatMessage = ({
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
-  onContinueAction = undefined,
   onFileClick = undefined,
   suppressDiffAutoOpen = false,
 }: ChatMessageProps) => {
@@ -1269,7 +1266,6 @@ const ChatMessage = ({
       reflectionAttemptCount,
       gitSafety,
       onRegenerateResponse,
-      onContinueAction,
       suppressDiffAutoOpen,
     });
 
@@ -1296,7 +1292,6 @@ const ChatMessage = ({
     reflectionAttemptCount,
     gitSafety,
     onRegenerateResponse,
-    onContinueAction,
     suppressDiffAutoOpen,
   ]);
 

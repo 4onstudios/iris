@@ -528,7 +528,11 @@ const Settings = ({
         setApiKeys(loadApiKeys());
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
-        void refreshBackendKeyStatus({ resyncBeforeFetch: true });
+        // On initial open, only fetch the backend status — don't sync first.
+        // This lets the UI show "Not synced" for keys that exist locally but
+        // haven't been pushed to the backend yet. The user can then click
+        // "Sync now" or "Save & Activate Keys" to push them.
+        void refreshBackendKeyStatus({ resyncBeforeFetch: false });
       }
     }
   }, [isOpen]);

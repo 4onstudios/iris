@@ -927,13 +927,6 @@ const buildContextFilePayload = async (
   };
 };
 
-const formatAssistantDisplayMessage = (
-  responseText: unknown,
-): string => {
-  const safeResponse = typeof responseText === "string" ? responseText : "";
-  return safeResponse;
-};
-
 const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
     ? thoughtSteps
@@ -2040,132 +2033,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [isGenerating]);
 
-  // Simulate streaming by progressively displaying text character by character
-  const simulateStreaming = async (
-    text: string,
-    newMessages: ChatMessagePayload[],
-    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
-    thoughtSteps: string[] = [],
-    autoFixAttempted = false,
-    autoFixFailureCount = 0,
-    reflectionAttemptCount = 0,
-    gitSafety: GitSafetyPayload | undefined = undefined,
-  ) => {
-    const shouldAnimateTyping = false;
-    if (!shouldAnimateTyping) {
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: text,
-          thoughtSteps,
-          autoFixAttempted,
-          autoFixFailureCount,
-          reflectionAttemptCount,
-          gitSafety,
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: false,
-          isStreaming: false,
-        },
-      ]);
-      return;
-    }
-
-    const chars = text.split("");
-    const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
-    const delayMs = 20; // Balanced delay for natural typing feel
-
-    let displayedText = "";
-
-    for (let i = 0; i < chars.length; i += chunkSize) {
-      const chunk = chars.slice(i, i + chunkSize).join("");
-      displayedText += chunk;
-
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
-          thoughtSteps,
-          autoFixAttempted,
-          autoFixFailureCount,
-          reflectionAttemptCount,
-          gitSafety,
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-
-      // Small delay to create typing effect
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-
-    // Final update without cursor
-    setMessagesFn([
-      ...newMessages.slice(0, newMessages.length - 1),
-      {
-        message: text,
-        thoughtSteps,
-        autoFixAttempted,
-        autoFixFailureCount,
-        reflectionAttemptCount,
-        gitSafety,
-        isUserSubmitted: false,
-        isComplete: false,
-        isLoading: false,
-        isStreaming: false,
-      },
-    ]);
-  };
-
-  const simulateThoughtStepsStreaming = async (
-    thoughtSteps: string[],
-    newMessages: ChatMessagePayload[],
-    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
-  ) => {
-    if (!thoughtSteps || thoughtSteps.length === 0) {
-      return;
-    }
-
-    const shouldAnimateThoughtSteps = false;
-    if (!shouldAnimateThoughtSteps) {
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: "",
-          thoughtSteps: [...thoughtSteps],
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-      return;
-    }
-
-    const delayMs = 180;
-    const streamedThoughts: string[] = [];
-
-    for (const step of thoughtSteps) {
-      streamedThoughts.push(step);
-
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: "",
-          thoughtSteps: [...streamedThoughts],
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  };
-
   // Add this function to handle iterative AI conversations with tool execution
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const handleAIConversationWithTools = async (
@@ -3211,7 +3078,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Always track the latest AI response
-        const displayResponse = formatAssistantDisplayMessage(aiResponse);
+        const displayResponse = typeof aiResponse === "string" ? aiResponse : "";
 
         if (displayResponse && displayResponse.trim().length > 0) {
           lastAIResponse = displayResponse;
@@ -3493,24 +3360,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           });
         }
 
-        // ✨ Simulate streaming only for non-SSE responses
+        // ✨ For non-SSE responses, set the message directly (no animation)
         if (!usedLiveSseRendering) {
-          await simulateThoughtStepsStreaming(
-            normalizedThoughtSteps,
-            newMessages,
-            setMessages,
-          );
-
-          await simulateStreaming(
-            displayResponse,
-            newMessages,
-            setMessages,
-            normalizedThoughtSteps,
-            autoFixAttempted,
-            autoFixFailureCount,
-            reflectionAttemptCount,
-            gitSafety,
-          );
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: displayResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: false,
+              isStreaming: false,
+            },
+          ]);
         }
 
         // Check if agent is asking the user to choose or providing options
@@ -4854,15 +4720,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     };
   }, [handleCreateChatSession]);
 
-  const onContinueAction = useCallback(
-    (action: string, data?: unknown) => {
-      console.log("Continue action:", action, data);
-      // Send the action as a new message to the AI
-      onSendMessage(action, false);
-    },
-    [onSendMessage],
-  );
-
   // Handle clicking on file references in chat messages
   const handleFileClick = useCallback<
     (filePath: string, lineInfo?: string | number | null) => void
@@ -4977,7 +4834,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
-          onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
           isStreaming={isStreaming}
         >
@@ -4985,7 +4841,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </ChatMessage>
       );
     });
-  }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
+  }, [messages, onRegenerateResponse, handleFileClick]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
@@ -5403,18 +5259,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       },
     });
   }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
-
-  const handleComposerKeepAllCommand = useCallback(() => {
-    eventBus.emit(Events.CHAT_KEEP_ALL_CHANGES, {
-      source: "chatbot-edit-session-actions",
-    });
-  }, []);
-
-  const handleComposerUndoAllCommand = useCallback(() => {
-    eventBus.emit(Events.CHAT_UNDO_ALL_CHANGES, {
-      source: "chatbot-edit-session-actions",
-    });
-  }, []);
 
   useEffect(() => {
     const unsubscribeHunkResolved = eventBus.subscribe(
@@ -6055,7 +5899,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       <div className="chatbot-edit-session-actions">
                         <button
                           className="chatbot-edit-session-button keep"
-                          onClick={handleComposerKeepAllCommand}
+                          onClick={handleComposerKeepAll}
                           type="button"
                           title="Keep all pending chat edits"
                         >
@@ -6063,7 +5907,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                         </button>
                         <button
                           className="chatbot-edit-session-button undo"
-                          onClick={handleComposerUndoAllCommand}
+                          onClick={handleComposerUndoAll}
                           type="button"
                           title="Undo all pending chat edits"
                         >

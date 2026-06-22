@@ -8,18 +8,13 @@ describe("chat edit-session event wiring", () => {
   const chatBotSource = fs.readFileSync(chatBotPath, "utf8");
   const appSource = fs.readFileSync(appPath, "utf8");
 
-  it("wires Keep/Undo buttons to command handlers", () => {
-    expect(chatBotSource).toMatch(/className="chatbot-edit-session-button keep"[\s\S]*?onClick=\{handleComposerKeepAllCommand\}/);
-    expect(chatBotSource).toMatch(/className="chatbot-edit-session-button undo"[\s\S]*?onClick=\{handleComposerUndoAllCommand\}/);
+  it("wires Keep/Undo buttons directly to execution handlers", () => {
+    expect(chatBotSource).toMatch(/className="chatbot-edit-session-button keep"[\s\S]*?onClick=\{handleComposerKeepAll\}/);
+    expect(chatBotSource).toMatch(/className="chatbot-edit-session-button undo"[\s\S]*?onClick=\{handleComposerUndoAll\}/);
     expect(chatBotSource).toMatch(/className="chatbot-edit-session-file-undo"[\s\S]*?onClick=\{\(\) => handleComposerUndoFile\(file\.filePath\)\}/);
   });
 
-  it("command handlers emit keep-all/undo-all events", () => {
-    expect(chatBotSource).toMatch(/const handleComposerKeepAllCommand = useCallback\(\(\) => \{[\s\S]*?eventBus\.emit\(Events\.CHAT_KEEP_ALL_CHANGES/);
-    expect(chatBotSource).toMatch(/const handleComposerUndoAllCommand = useCallback\(\(\) => \{[\s\S]*?eventBus\.emit\(Events\.CHAT_UNDO_ALL_CHANGES/);
-  });
-
-  it("subscribes keep-all/undo-all events to execution handlers", () => {
+  it("subscribes keep-all/undo-all events to execution handlers for external callers", () => {
     expect(chatBotSource).toMatch(/eventBus\.subscribe\(Events\.CHAT_KEEP_ALL_CHANGES, \(\) => \{[\s\S]*?handleComposerKeepAll\(\)/);
     expect(chatBotSource).toMatch(/eventBus\.subscribe\(Events\.CHAT_UNDO_ALL_CHANGES, \(\) => \{[\s\S]*?handleComposerUndoAll\(\)/);
   });
