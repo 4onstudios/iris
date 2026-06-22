@@ -569,7 +569,12 @@ const App = (props: any) => {
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [currentFile, setCurrentFile] = useState<any>(null);
-  const [cursorInfo, setCursorInfo] = useState<any>(null);
+  // Cursor info is stored in a ref, NOT state, to avoid re-rendering the
+  // entire app (including ChatBot) on every cursor movement in the editor.
+  const cursorInfoRef = useRef<any>(null);
+  const setCursorInfo = useCallback((info: any) => {
+    cursorInfoRef.current = info;
+  }, []);
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
@@ -1126,7 +1131,7 @@ const App = (props: any) => {
       if (hasWorkspaceChanged) {
         workspaceChangeVersionRef.current += 1;
         setIsRestoringFiles(false);
-        
+
         // Unregister from old workspace, register with new one
         // Use previousIdentity.rootPath because setDesktopWorkspacePath() already updated
         // the stored workspace to nextWorkspaceRoot, so reading current workspace would
@@ -1204,16 +1209,29 @@ const App = (props: any) => {
     eventBus.emit(Events.FILE_SELECT, normalizedSelectedPath);
   }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
 
-  /* Sync current file and cursor info with workspace context */
+  /* Sync current file with workspace context.
+   * Only update when the file path changes — NOT on every cursor move.
+   * Cursor info is passed via a ref to avoid re-rendering all workspace
+   * context consumers (ChatBot, ContextPanel, etc.) on every keystroke. */
+  const lastWorkspaceFilePathRef = useRef<string | null>(null);
   useEffect(() => {
+    const nextPath = typeof currentFile?.path === "string" ? currentFile.path : null;
+    if (nextPath === lastWorkspaceFilePathRef.current) {
+      return;
+    }
+
+    lastWorkspaceFilePathRef.current = nextPath;
+
     if (currentFile) {
       const fileWithCursor = {
         ...currentFile,
-        ...(cursorInfo ? { cursorInfo } : {}),
+        ...(cursorInfoRef.current ? { cursorInfo: cursorInfoRef.current } : {}),
       };
       updateCurrentFile(fileWithCursor);
+    } else {
+      updateCurrentFile(null);
     }
-  }, [currentFile, cursorInfo, updateCurrentFile]);
+  }, [currentFile?.path, updateCurrentFile]);
 
   /* Emit FILE_LOADED event after content is rendered */
   useEffect(() => {

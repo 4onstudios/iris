@@ -1199,6 +1199,14 @@ const buildQuestionKnowledgeGraphContext = ({
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
+
+  // Keep a ref to currentFile so callbacks that only need the path/content
+  // don't get recreated on every cursor movement (which changes the object
+  // reference and cascades re-renders through the entire chat).
+  const currentFileRef = useRef(currentFile);
+  useEffect(() => {
+    currentFileRef.current = currentFile;
+  }, [currentFile]);
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // Context store instance (persists across renders and accumulates knowledge)
@@ -1763,7 +1771,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [filesInContext]);
 
-  // Auto-add current file to context when it changes
+  // Auto-add current file to context when the file path changes.
+  // Cursor position updates are handled separately via a ref to avoid
+  // re-rendering the entire chat on every cursor movement in the editor.
   useEffect(() => {
     if (isDevelopment) {
       console.log("🤖 ChatBot useEffect triggered");
@@ -1794,29 +1804,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
 
         if (existingIndex !== -1) {
-          const existingFile = prev[existingIndex];
-
-          // Check if we need to update cursor info
-          if (
-            existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
-            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
-            existingFile.cursorInfo?.startLine !==
-              currentFile.cursorInfo?.startLine ||
-            existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
-          ) {
-            if (isDevelopment) {
-              console.log("📝 Updating cursor info for:", currentFile.path);
-            }
-            // We need to find the index in the filtered list (newFiles)
-            const newIndex = newFiles.findIndex(
-              (f) => getContextFileId(f) === currentId,
-            );
-            if (newIndex !== -1) {
-              newFiles[newIndex] = {
-                ...newFiles[newIndex],
-                cursorInfo: currentFile.cursorInfo,
-              };
-            }
+          // File already in context — update cursor info in-place.
+          const newIndex = newFiles.findIndex(
+            (f) => getContextFileId(f) === currentId,
+          );
+          if (newIndex !== -1) {
+            newFiles[newIndex] = {
+              ...newFiles[newIndex],
+              cursorInfo: currentFile.cursorInfo,
+            };
           }
           return newFiles;
         } else {
@@ -1831,14 +1827,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       });
     }
-    }, [
-      currentFile,
-    currentFile?.path,
-    currentFile?.cursorInfo?.line,
-    currentFile?.cursorInfo?.col,
-    currentFile?.cursorInfo?.startLine,
-    currentFile?.cursorInfo?.endLine,
-  ]);
+    // Only re-run when the file path changes, not on every cursor move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentFile?.path]);
 
   // Listen to settings changes and update internal state
   useEffect(() => {
@@ -4756,17 +4747,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const renderChatMessages = useCallback(() => {
-    console.log("🎬 renderChatMessages - Total messages:", messages.length);
-    console.log(
-      "📋 Message types:",
-      messages.map(
-        (m, i) =>
-          `${i}: type=${m.type}, isLoading=${
-            m.isLoading
-          }, hasCommand=${!!m.command}`,
-      ),
-    );
-
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);
       const {
@@ -5024,29 +5004,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const handleQuickAddContext = useCallback(() => {
-    if (!currentFile?.path) {
+    const file = currentFileRef.current;
+    if (!file?.path) {
       handlePickFiles();
       return;
     }
 
-    if (isExcludedContextEntry(currentFile)) {
+    if (isExcludedContextEntry(file)) {
       return;
     }
 
     setFilesInContext((prev) => {
-      const targetId = getContextFileId(currentFile);
+      const targetId = getContextFileId(file);
       const alreadyExists = prev.some(
-        (file) => getContextFileId(file) === targetId,
+        (f) => getContextFileId(f) === targetId,
       );
       if (alreadyExists) {
         return prev;
       }
 
-      return [...prev, { ...currentFile, id: targetId }];
+      return [...prev, { ...file, id: targetId }];
     });
-  }, [currentFile, handlePickFiles]);
+  }, [handlePickFiles]);
 
   const handleComposerChangeClick = useCallback((file: AnyRecord) => {
+    const currentFile = currentFileRef.current;
     openDiffTab({
       filePath: file.filePath,
       diffContent: file.diff,
@@ -5098,9 +5080,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     // Wait for the editor to settle after navigation. The close-diff handler
     // fires OPEN_FILE_BY_PATH which triggers openFile() for missing source tabs.
     // We poll the Monaco editor DOM + data-active-tab until content is rendered.
-    await waitForNavigationSettle((tabPath: string) => currentFile?.path === tabPath ? (currentFile?.content as string) : undefined);
+    const fileRef = currentFileRef.current;
+    await waitForNavigationSettle((tabPath: string) => fileRef?.path === tabPath ? (fileRef?.content as string) : undefined);
     await resumePendingKeepUndo("file-loaded");
-  }, [resumePendingKeepUndo, currentFile]);
+  }, [resumePendingKeepUndo]);
 
   // Listen for per-hunk resolution that completes all hunks in a file.
   // When the DiffEditor resolves the last hunk, it emits CHAT_FILE_RESOLVED
