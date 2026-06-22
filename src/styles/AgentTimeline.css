@@ -461,6 +461,29 @@
   }
 }
 
+/* ── items container (non-virtual path) ───────────────────────────────────── */
+.atl-items {
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  /* Firefox / standard scrollbar styling (Chrome/Edge/Safari use ::-webkit-scrollbar below) */
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-text-primary, #fff) 14%, transparent) transparent;
+}
+
+.atl-items::-webkit-scrollbar {
+  width: 6px;
+}
+
+.atl-items::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--color-text-primary, #fff) 14%, transparent);
+  border-radius: 3px;
+}
+
+.atl-items::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* ── content ───────────────────────────────────────────────────────────────── */
 .atl-content {
   display: flex;

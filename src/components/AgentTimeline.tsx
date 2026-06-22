@@ -386,17 +386,29 @@ export const AgentTimeline = memo(({
   virtualizeAfter = 30,
 }: AgentTimelineProps) => {
   const virtuosoRef = useRef<any>(null);
+  const itemsRef = useRef<HTMLDivElement | null>(null);
   const prevLen = useRef(events.length);
+  const stickToBottomRef = useRef(true);
 
   // Auto-scroll to bottom whenever a new event appears.
   useEffect(() => {
-    if (events.length > prevLen.current && virtuosoRef.current) {
+    const grew = events.length > prevLen.current;
+    prevLen.current = events.length;
+    if (!grew) return;
+
+    if (virtuosoRef.current) {
       virtuosoRef.current.scrollToIndex({
         index: events.length - 1,
         behavior: "smooth",
       });
+      return;
     }
-    prevLen.current = events.length;
+
+    // Non-virtual path: scroll the items container if the user is parked at the bottom.
+    const el = itemsRef.current;
+    if (el && stickToBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
   }, [events.length]);
 
   const cleanThinking = thinking
@@ -457,13 +469,25 @@ export const AgentTimeline = memo(({
       {useVirtual ? (
         <Virtuoso
           ref={virtuosoRef}
-          style={{ height: Math.min(events.length * 32 + 8, 320) }}
+          style={{ height: 320 }}
           totalCount={allItems.length}
           itemContent={(index) => renderItem(index, allItems[index])}
           followOutput="smooth"
+          increaseViewportBy={{ top: 64, bottom: 64 }}
+          atBottomStateChange={(atBottom) => {
+            stickToBottomRef.current = atBottom;
+          }}
         />
       ) : (
-        <div className="atl-items">
+        <div
+          className="atl-items"
+          ref={itemsRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const maxTop = el.scrollHeight - el.clientHeight;
+            stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
+          }}
+        >
           {allItems.map((item, i) => renderItem(i, item))}
         </div>
       )}
