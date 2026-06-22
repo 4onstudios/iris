@@ -344,6 +344,29 @@ const ThinkingRow = memo(({
     setFunLabel(maybePickFunWorkingMessage());
   }, [active]);
 
+  // Auto-scroll to the last added thinking line while actively streaming.
+  // This keeps the cursor pinned to the newest content, like a terminal.
+  useEffect(() => {
+    if (!active || !open || steps.length === 0) return;
+
+    const rafId = requestAnimationFrame(() => {
+      const el = thinkLinesRef.current;
+      if (!el) return;
+
+      // The scroll container is the inner element when .atl-think-lines--active
+      const scrollEl = el.querySelector(".atl-think-lines-inner") as HTMLElement | null;
+      if (scrollEl) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+      // Update fade indicators after programmatic scroll.
+      scheduleThinkScrollFades();
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [active, open, steps]);
+
   useEffect(() => {
     // VS Code-like behavior: expand while actively thinking, collapse when done.
     setOpen(active);
@@ -497,18 +520,20 @@ export const AgentTimeline = memo(({
     if (lastIndex < 0) return;
 
     // Defer to next frame so new rows are committed to DOM before scrolling.
+    // Use instant (auto) scroll during streaming to avoid competing smooth
+    // animations that cause jank when events arrive in rapid succession.
     const rafId = requestAnimationFrame(() => {
       if (virtuosoRef.current) {
         virtuosoRef.current.scrollToIndex({
           index: lastIndex,
-          behavior: "smooth",
+          behavior: "auto",
         });
         return;
       }
 
       const el = itemsRef.current;
       if (el) {
-        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
       }
     });
 
@@ -551,14 +576,14 @@ export const AgentTimeline = memo(({
       if (virtuosoRef.current) {
         virtuosoRef.current.scrollToIndex({
           index: allItems.length - 1,
-          behavior: "smooth",
+          behavior: "auto",
         });
         return;
       }
 
       const el = itemsRef.current;
       if (el) {
-        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+        el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
       }
     });
 

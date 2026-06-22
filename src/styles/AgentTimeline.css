@@ -463,7 +463,8 @@
 
 /* ── items container (non-virtual path) ───────────────────────────────────── */
 .atl-items {
-  scroll-behavior: smooth;
+  height: 100%;
+  overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   /* Firefox / standard scrollbar styling (Chrome/Edge/Safari use ::-webkit-scrollbar below) */
@@ -658,9 +659,9 @@
 .atl-task-group {
   display: flex;
   flex-direction: column;
-  height: 320px;
-  min-height: 320px;
-  max-height: 320px;
+  height: 160px;
+  min-height: 160px;
+  max-height: 160px;
   overflow: hidden;
 }
 
@@ -695,6 +696,7 @@
   flex: 1 1 auto;
   min-height: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .atl-task-items::before,
