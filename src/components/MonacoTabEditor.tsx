@@ -2,6 +2,13 @@ import React from "react";
 import MonacoEditor from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
+import { Spinner } from "./icons";
+
+export const MONACO_LOADING_SPINNER = (
+  <div className="monaco-loading-spinner" aria-label="Loading editor">
+    <Spinner />
+  </div>
+);
 
 type MonacoTabEditorProps = {
   tabPath: string;
@@ -36,7 +43,7 @@ const MonacoTabEditor = ({
       onMount={onMount}
       options={options}
       keepCurrentModel={keepCurrentModel ?? true}
-      loading={loading}
+      loading={loading ?? MONACO_LOADING_SPINNER}
     />
   );
 };

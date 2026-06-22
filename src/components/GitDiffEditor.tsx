@@ -8,6 +8,7 @@ import React, {
 } from "react";
 import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { MonacoDiffEditor } from "@monaco-editor/react";
+import { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 import {
   type EditorThemeId,
   getStoredEditorTheme,
@@ -295,6 +296,7 @@ export default function GitDiffEditor({
                 originalModelPath={originalModelPath}
                 modifiedModelPath={modifiedModelPath}
                 onMount={handleDiffEditorMount}
+                loading={MONACO_LOADING_SPINNER}
                 options={{
                   ...getSharedMonacoEditorOptions(),
                   renderSideBySide: true,

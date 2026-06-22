@@ -23,15 +23,13 @@ import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
 import { editorZoomLevelToScale } from "../library/appZoom";
-import { ICON_SIZE } from "../library/iconSizes";
-import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { tauriImport } from "../library/tauriImport";
 import { isTauri } from "../library/tauri";
 import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
-import MonacoTabEditor from "../components/MonacoTabEditor";
+import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 
 type LanguageOption = {
   label: string;
@@ -799,6 +797,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
+
+  // Memoize derived strings so they aren't recomputed on every render.
+  // These are used by effects and JSX below; computing them once per content
+  // change avoids redundant string joins and Monaco re-syncs.
+  const markdownContent = useMemo(
+    () => (Array.isArray(code) ? code.join("\n") : code || ""),
+    [code],
+  );
+  const monacoLanguage = useMemo(
+    () => mapLanguageToMonaco(language.value),
+    [language.value],
+  );
 
   const refreshGitTerminalDiffs = useCallback(() => {
     setGitDiffRefreshVersion((version) => version + 1);
@@ -1758,10 +1768,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    const newCode = Array.isArray(code) ? code.join("\n") : code || "";
+    const newCode = markdownContent;
     const model = editor.getModel();
     if (!model) return;
-    if (model.getValue() !== newCode && initialContentRef.current !== newCode) {
+    // Skip the expensive pushEditOperations when the model already has the
+    // correct content — @monaco-editor/react's `value` prop already handles
+    // syncing, so this effect only needs to run for path changes / external
+    // overrides. Checking model.getValue() first avoids a full-document
+    // replace on every keystroke-driven re-render.
+    if (model.getValue() === newCode) {
+      scheduleDeclarationNameDecorations();
+      updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+      return;
+    }
+    if (initialContentRef.current !== newCode) {
       const activeModel = editor.getModel();
       if (!activeModel) return;
       suppressChangeRef.current = true;
@@ -1772,7 +1792,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
-  }, [code, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+  }, [markdownContent, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -2593,9 +2613,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
-  const overflowWidgetOptions = getMonacoOverflowWidgetOptions();
+  const overflowWidgetOptions = useMemo(() => getMonacoOverflowWidgetOptions(), []);
 
-  const editorOptions: any = {
+  const editorOptions: any = useMemo(() => ({
     ...getSharedMonacoEditorOptions(editorZoom ?? 0),
     automaticLayout: true,
     lineNumbers: "on",
@@ -2628,7 +2648,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     cursorStyle: overtypeMode ? "block" : "line",
     tabSize,
     insertSpaces,
-  };
+  }), [editorZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
 
   const previewSrc =
     currentFile?.content ||
@@ -2636,7 +2656,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.imageUrl ||
     currentFile?.blobUrl;
 
-  const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
   const inlineDiffData = useMemo(() => {
     if (!currentDiffData || typeof currentDiffData !== "object") {
       return null;
@@ -2822,10 +2841,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                     key={`inline-diff-${currentFile?.path || "untitled"}`}
                     original={inlineDiffData.originalContent}
                     modified={inlineDiffData.modifiedContent}
-                    language={mapLanguageToMonaco(language.value)}
+                    language={monacoLanguage}
                     theme={activeMonacoTheme}
                     beforeMount={handleEditorBeforeMount}
                     onMount={handleDiffEditorMount}
+                    loading={MONACO_LOADING_SPINNER}
                     options={{
                       ...editorOptions,
                       renderSideBySide: true,
@@ -2839,14 +2859,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                   <>
                     <MonacoTabEditor
                       tabPath={currentFile?.path || "untitled://editor"}
-                      language={mapLanguageToMonaco(language.value)}
+                      language={monacoLanguage}
                       theme={activeMonacoTheme}
                       beforeMount={handleEditorBeforeMount}
                       value={markdownContent}
                       onMount={handleEditorMount}
                       options={editorOptions}
                       keepCurrentModel={true}
-                      loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                      loading={MONACO_LOADING_SPINNER}
                     />
                     <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
                   </>

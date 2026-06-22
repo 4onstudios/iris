@@ -41,3 +41,4 @@ export { default as Key } from "./Key";
 export { default as PlusCircle } from "./PlusCircle";
 export { default as TrashBin } from "./TrashBin";
 export { default as Logout } from "./Logout";
+export { default as Spinner } from "./Spinner";

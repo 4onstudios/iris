@@ -18,7 +18,7 @@ import {
   getThemeName,
   defineMonacoThemes,
 } from "../library/monacoTheme";
-import MonacoTabEditor from "./MonacoTabEditor";
+import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
@@ -1082,6 +1082,7 @@ const IrisDiffEditor = ({
                   beforeMount={handleBeforeMount}
                   onMount={handleMount}
                   options={diffEditorOptions}
+                  loading={MONACO_LOADING_SPINNER}
                 />
               )}
               {canResolveHunks && !isAccepted && hunks.length > 0 && (
