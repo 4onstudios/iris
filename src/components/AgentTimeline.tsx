@@ -34,6 +34,8 @@ export interface TimelineEvent {
 interface AgentTimelineProps {
   events: TimelineEvent[];
   isStreaming?: boolean;
+  /** Whether the session is fully complete (composer send indicator is back) */
+  isComplete?: boolean;
   /** Agent reasoning steps shown as a collapsible "Thinking" row first */
   thinking?: string[];
   /** Use virtual list once this many events are present (0 = never) */
@@ -188,6 +190,7 @@ const StreamingTail = () => {
 const ActionGroupRow = memo(({
   count,
   active,
+  complete,
   summary,
   showTopFade,
   showBottomFade,
@@ -195,6 +198,7 @@ const ActionGroupRow = memo(({
 }: {
   count: number;
   active: boolean;
+  complete: boolean;
   summary?: string;
   showTopFade: boolean;
   showBottomFade: boolean;
@@ -234,8 +238,14 @@ const ActionGroupRow = memo(({
             onClick={() => setOpen((p) => !p)}
             aria-expanded={open}
           >
-            <span className="atl-verb">Current task</span>
-            <span className="atl-detail">{summary || `${count} action${count === 1 ? "" : "s"}`}</span>
+            <span className="atl-verb">{active ? "Current task" : complete ? "Task" : "Current task"}</span>
+            <span className="atl-detail">
+              {active
+                ? (summary || `${count} step${count === 1 ? "" : "s"}`)
+                : complete
+                  ? `Finished with ${count} step${count === 1 ? "" : "s"}`
+                  : `${count} step${count === 1 ? "" : "s"}`}
+            </span>
             <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
           </button>
         </div>
@@ -378,10 +388,7 @@ const ThinkingRow = memo(({
     };
   }, [open, active]);
   const status: TimelineEventStatus = active ? "running" : "done";
-  const summary =
-    steps.length === 1
-      ? "Thought for a moment"
-      : `Thought through ${steps.length} steps`;
+  const summary = active ? "Thinking" : "Thought for a moment";
 
   return (
     <div
@@ -451,6 +458,7 @@ const ThinkingRow = memo(({
 export const AgentTimeline = memo(({
   events,
   isStreaming = false,
+  isComplete = false,
   thinking = [],
   virtualizeAfter = 30,
 }: AgentTimelineProps) => {
@@ -488,18 +496,23 @@ export const AgentTimeline = memo(({
     const lastIndex = effectiveStreaming ? events.length : events.length - 1;
     if (lastIndex < 0) return;
 
-    if (virtuosoRef.current) {
-      virtuosoRef.current.scrollToIndex({
-        index: lastIndex,
-        behavior: "smooth",
-      });
-      return;
-    }
+    // Defer to next frame so new rows are committed to DOM before scrolling.
+    const rafId = requestAnimationFrame(() => {
+      if (virtuosoRef.current) {
+        virtuosoRef.current.scrollToIndex({
+          index: lastIndex,
+          behavior: "smooth",
+        });
+        return;
+      }
 
-    const el = itemsRef.current;
-    if (el) {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    }
+      const el = itemsRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
   }, [events.length, effectiveStreaming]);
 
   if (mergedEvents.length === 0 && !hasThinking) {
@@ -527,6 +540,30 @@ export const AgentTimeline = memo(({
   // row, which breaks the connecting line and entrance animations).
   const useVirtual =
     !effectiveStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
+
+  // Keep the task list pinned to the latest step while streaming.
+  // Re-runs whenever events grow or streaming state changes.
+  useEffect(() => {
+    if (!effectiveStreaming || allItems.length === 0) return;
+    if (!stickToBottomRef.current) return;
+
+    const rafId = requestAnimationFrame(() => {
+      if (virtuosoRef.current) {
+        virtuosoRef.current.scrollToIndex({
+          index: allItems.length - 1,
+          behavior: "smooth",
+        });
+        return;
+      }
+
+      const el = itemsRef.current;
+      if (el) {
+        el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [effectiveStreaming, allItems.length]);
 
   useEffect(() => {
     if (useVirtual) {
@@ -573,6 +610,7 @@ export const AgentTimeline = memo(({
         <ActionGroupRow
           count={events.length}
           active={effectiveStreaming}
+          complete={isComplete}
           summary={taskSummary}
           showTopFade={showTaskTopFade}
           showBottomFade={showTaskBottomFade}
