@@ -144,8 +144,11 @@ export const Events = {
   CHAT_RESPONSE: "chat:response",
   CHAT_ERROR: "chat:error",
   CHAT_CLEAR: "chat:clear",
+  CHAT_KEEP_CHANGE: "chat:changes:keep",
+  CHAT_UNDO_CHANGE: "chat:changes:undo",
   CHAT_KEEP_ALL_CHANGES: "chat:changes:keep_all",
   CHAT_UNDO_ALL_CHANGES: "chat:changes:undo_all",
+  CHAT_HUNK_RESOLVED: "chat:changes:hunk_resolved",
   CHAT_FILE_RESOLVED: "chat:changes:file_resolved",
 
   // Knowledge Graph events

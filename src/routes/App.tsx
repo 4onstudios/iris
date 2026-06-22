@@ -5063,20 +5063,34 @@ const App = (props: any) => {
           hunkId,
           nextSession,
         );
+        const remainingHunks = nextSession.hunks.length;
 
-        const allResolved = nextSession.hunks.length === 0;
+        const allResolved = remainingHunks === 0;
+
+        const resolvedFilePath = existing.filePath;
+        const resolvedAction = action;
+        const resolvedFileExisted = existing.fileExisted !== false;
+        const resolvedNewContent = nextSession.modifiedContent;
+        const resolvedOldContent = nextSession.originalContent;
+
+        queueMicrotask(() => {
+          eventBus.emit(Events.CHAT_HUNK_RESOLVED, {
+            filePath: resolvedFilePath,
+            hunkId,
+            action: resolvedAction,
+            remainingHunks,
+            sessionVersion: nextSessionVersion,
+            fileExisted: resolvedFileExisted,
+            newContent: resolvedNewContent,
+            oldContent: resolvedOldContent,
+          });
+        });
 
         // When all hunks are resolved, emit an event so the ChatBot can
         // update its composer state (currentFileChanges) and close the
         // edit session. The ChatBot's handler runs the proper keep/undo
         // flow which calls closeDiffTab with the right onComplete callbacks.
         if (allResolved) {
-          const resolvedFilePath = existing.filePath;
-          const resolvedAction = action;
-          const resolvedNewContent = nextSession.modifiedContent;
-          const resolvedOldContent = nextSession.originalContent;
-          const resolvedFileExisted = existing.fileExisted !== false;
-
           queueMicrotask(() => {
             eventBus.emit(Events.CHAT_FILE_RESOLVED, {
               filePath: resolvedFilePath,
@@ -5819,20 +5833,36 @@ const App = (props: any) => {
                               });
                             }}
                             onAcceptHunk={(hunkId, sessionVersion) =>
-                              resolveDiffEditorHunk(
-                                activeTab,
-                                hunkId,
-                                sessionVersion,
-                                "accept",
-                              )
+                              (() => {
+                                eventBus.emit(Events.CHAT_KEEP_CHANGE, {
+                                  source: "diff-hunk-float-widget",
+                                  filePath: diffTabs[activeTab]?.filePath,
+                                  hunkId,
+                                  sessionVersion,
+                                });
+                                resolveDiffEditorHunk(
+                                  activeTab,
+                                  hunkId,
+                                  sessionVersion,
+                                  "accept",
+                                );
+                              })()
                             }
                             onRejectHunk={(hunkId, sessionVersion) =>
-                              resolveDiffEditorHunk(
-                                activeTab,
-                                hunkId,
-                                sessionVersion,
-                                "reject",
-                              )
+                              (() => {
+                                eventBus.emit(Events.CHAT_UNDO_CHANGE, {
+                                  source: "diff-hunk-float-widget",
+                                  filePath: diffTabs[activeTab]?.filePath,
+                                  hunkId,
+                                  sessionVersion,
+                                });
+                                resolveDiffEditorHunk(
+                                  activeTab,
+                                  hunkId,
+                                  sessionVersion,
+                                  "reject",
+                                );
+                              })()
                             }
                             onAcceptAll={() => {
                               const diffEntry = diffTabs[activeTab];

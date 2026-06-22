@@ -5407,15 +5407,72 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerKeepAllCommand = useCallback(() => {
-    handleComposerKeepAll();
-  }, [handleComposerKeepAll]);
+    eventBus.emit(Events.CHAT_KEEP_ALL_CHANGES, {
+      source: "chatbot-edit-session-actions",
+    });
+  }, []);
 
   const handleComposerUndoAllCommand = useCallback(() => {
-    handleComposerUndoAll();
-  }, [handleComposerUndoAll]);
+    eventBus.emit(Events.CHAT_UNDO_ALL_CHANGES, {
+      source: "chatbot-edit-session-actions",
+    });
+  }, []);
+
+  useEffect(() => {
+    const unsubscribeHunkResolved = eventBus.subscribe(
+      Events.CHAT_HUNK_RESOLVED,
+      (payload: any) => {
+        if (!payload?.filePath) return;
+
+        const { filePath, action, remainingHunks } = payload;
+        const nextState = action === "accept" ? "accepted" : "rejected";
+
+        setFileEntryStates((prev) => ({
+          ...prev,
+          [filePath]: nextState,
+        }));
+
+        // Keep unresolved file entries visible while hunks remain.
+        if (typeof remainingHunks === "number" && remainingHunks > 0) {
+          setCurrentFileChanges((prev) => {
+            const exists = prev.some((change) => change.filePath === filePath);
+            if (!exists) {
+              return prev;
+            }
+
+            return prev.map((change) =>
+              change.filePath === filePath
+                ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
+                : change,
+            );
+          });
+        }
+      },
+    );
+
+    const unsubscribeKeepAll = eventBus.subscribe(Events.CHAT_KEEP_ALL_CHANGES, () => {
+      handleComposerKeepAll();
+    });
+
+    const unsubscribeUndoAll = eventBus.subscribe(Events.CHAT_UNDO_ALL_CHANGES, () => {
+      handleComposerUndoAll();
+    });
+
+    return () => {
+      unsubscribeHunkResolved();
+      unsubscribeKeepAll();
+      unsubscribeUndoAll();
+    };
+  }, [handleComposerKeepAll, handleComposerUndoAll]);
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {
+      eventBus.emit(Events.CHAT_UNDO_CHANGE, {
+        source: "chatbot-edit-session-file-undo",
+        scope: "file",
+        filePath,
+      });
+
       const pendingResume = pendingKeepUndoResumeRef.current;
 
       runChatUndoFileCommand({
