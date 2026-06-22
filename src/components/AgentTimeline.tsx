@@ -189,11 +189,15 @@ const ActionGroupRow = memo(({
   count,
   active,
   summary,
+  showTopFade,
+  showBottomFade,
   children,
 }: {
   count: number;
   active: boolean;
   summary?: string;
+  showTopFade: boolean;
+  showBottomFade: boolean;
   children: React.ReactNode;
 }) => {
   const [open, setOpen] = useState(true);
@@ -237,7 +241,13 @@ const ActionGroupRow = memo(({
         </div>
       </div>
 
-      {open && <div className="atl-task-items">{children}</div>}
+      {open && (
+        <div
+          className={`atl-task-items${showTopFade ? " atl-task-items--fade-top" : ""}${showBottomFade ? " atl-task-items--fade-bottom" : ""}`}
+        >
+          {children}
+        </div>
+      )}
     </div>
   );
 });
@@ -449,6 +459,8 @@ export const AgentTimeline = memo(({
   const prevLen = useRef(events.length);
   const prevStreaming = useRef(isStreaming);
   const stickToBottomRef = useRef(true);
+  const [showTaskTopFade, setShowTaskTopFade] = useState(false);
+  const [showTaskBottomFade, setShowTaskBottomFade] = useState(false);
 
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
@@ -516,6 +528,27 @@ export const AgentTimeline = memo(({
   const useVirtual =
     !effectiveStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
 
+  useEffect(() => {
+    if (useVirtual) {
+      // Virtuoso provides top/bottom state callbacks; initialize with bottom fade.
+      setShowTaskTopFade(false);
+      setShowTaskBottomFade(allItems.length > 0);
+      return;
+    }
+
+    const el = itemsRef.current;
+    if (!el) {
+      setShowTaskTopFade(false);
+      setShowTaskBottomFade(false);
+      return;
+    }
+
+    const maxTop = el.scrollHeight - el.clientHeight;
+    const threshold = 4;
+    setShowTaskTopFade(el.scrollTop > threshold);
+    setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
+  }, [useVirtual, allItems.length]);
+
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
     return (
@@ -537,7 +570,13 @@ export const AgentTimeline = memo(({
         />
       )}
       {allItems.length > 0 && (
-        <ActionGroupRow count={events.length} active={effectiveStreaming} summary={taskSummary}>
+        <ActionGroupRow
+          count={events.length}
+          active={effectiveStreaming}
+          summary={taskSummary}
+          showTopFade={showTaskTopFade}
+          showBottomFade={showTaskBottomFade}
+        >
           {useVirtual ? (
             <Virtuoso
               ref={virtuosoRef}
@@ -546,8 +585,12 @@ export const AgentTimeline = memo(({
               itemContent={(index) => renderItem(index, allItems[index])}
               followOutput="smooth"
               increaseViewportBy={{ top: 64, bottom: 64 }}
+              atTopStateChange={(atTop) => {
+                setShowTaskTopFade(!atTop);
+              }}
               atBottomStateChange={(atBottom) => {
                 stickToBottomRef.current = atBottom;
+                setShowTaskBottomFade(!atBottom);
               }}
             />
           ) : (
@@ -557,7 +600,10 @@ export const AgentTimeline = memo(({
               onScroll={(e) => {
                 const el = e.currentTarget;
                 const maxTop = el.scrollHeight - el.clientHeight;
+                const threshold = 4;
                 stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
+                setShowTaskTopFade(el.scrollTop > threshold);
+                setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
               }}
             >
               {allItems.map((item, i) => renderItem(i, item))}
