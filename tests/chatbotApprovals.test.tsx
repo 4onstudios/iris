@@ -676,6 +676,110 @@ describe("ChatBot approval modes", () => {
     expect(String(lastHistoryEntry.content)).toContain("approved");
   });
 
+  it("keeps newer chat turns when approving an older confirmation", async () => {
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-test-stale-closure",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "approved older prompt",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-old-1",
+                command: "echo from old turn",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "echo from old turn" },
+              },
+            ],
+          });
+        }
+
+        if (chatRequestCount === 2) {
+          return makeJsonResponse({
+            success: true,
+            response: "Second response",
+            toolCalls: [],
+            executedToolResults: [],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Continuation after old confirmation",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    // First turn -> renders command confirmation card.
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "echo from old turn",
+    );
+
+    // Newer turn while old confirmation is still visible.
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(6);
+
+    expect(container.textContent).toContain("Second response");
+
+    // Approve old confirmation; this must NOT wipe newer turns.
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    expect(container.textContent).toContain("Second response");
+    expect(container.textContent).toContain("Continuation after old confirmation");
+  });
+
   it("does not continue agent turn when confirmation is skipped", async () => {
     let chatRequestCount = 0;
     fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {

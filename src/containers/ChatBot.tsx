@@ -1219,6 +1219,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const pendingKeepUndoResumeRef = useRef<PendingKeepUndoResumeState | null>(null);
 
   const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const messagesRef = useRef<ChatMessagePayload[]>([]);
+  messagesRef.current = messages;
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
     null,
   );
@@ -3839,6 +3841,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
+      const currentMessages = messagesRef.current;
+
       const normalizedMessage =
         typeof message === "string" ? message.trimEnd() : "";
       const incomingToolResults = Array.isArray(options?.toolResults)
@@ -3872,7 +3876,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       if (!isAuthenticated) {
         console.warn("⚠️ User not authenticated - showing login message");
         setMessages([
-          ...messages,
+          ...currentMessages,
           { message, isUserSubmitted: true, isComplete: true },
           {
             message: "You must be logged in to use the chatbot.",
@@ -3895,7 +3899,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const newMessages = isRegeneration
         ? continuationMessageId
-          ? messages.map((msg: ChatMessagePayload) =>
+          ? currentMessages.map((msg: ChatMessagePayload) =>
               msg.id === continuationMessageId
                 ? {
                     ...msg,
@@ -3916,8 +3920,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             )
           : [
               ...(preserveLastMessage
-                ? messages
-                : messages.slice(0, messages.length - 1)),
+                ? currentMessages
+                : currentMessages.slice(0, currentMessages.length - 1)),
               {
                 id: createMessageId("assistant"),
                 message: "",
@@ -3927,7 +3931,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               },
             ]
         : [
-            ...messages,
+          ...currentMessages,
             ...(!hasIncomingToolResults
               ? [
                   {
@@ -4544,7 +4548,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      messages,
       auth,
       isGenerating,
       workspaceRoot,
