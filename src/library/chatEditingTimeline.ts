@@ -1,4 +1,4 @@
-import { createDiffSession } from "./diffSession";
+import { createDiffSession } from "./diff/diffSession";
 
 export type TimelineCheckpoint = {
   checkpointId: string;

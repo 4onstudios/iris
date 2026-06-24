@@ -112,7 +112,7 @@ jest.mock("../src/library/constants", () => ({
   },
 }));
 
-jest.mock("../src/library/diffSession", () => ({
+jest.mock("../src/library/diff/diffSession", () => ({
   __esModule: true,
   createDiffSession: jest.fn(),
   resolveDiffHunk: jest.fn(),
@@ -173,7 +173,7 @@ jest.mock("../src/containers/ChatMessage", () => ({
   globalOpenedDiffs: new Set<string>(),
 }));
 
-jest.mock("../src/library/diffUndoGuards", () => ({
+jest.mock("../src/library/diff/diffUndoGuards", () => ({
   __esModule: true,
   clearDiffDedupKeysForFile: jest.fn(),
   shouldOpenDiffTab: () => true,

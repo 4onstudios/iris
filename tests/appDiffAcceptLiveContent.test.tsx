@@ -111,7 +111,7 @@ jest.mock("../src/library/constants", () => ({
   },
 }));
 
-jest.mock("../src/library/diffSession", () => ({
+jest.mock("../src/library/diff/diffSession", () => ({
   __esModule: true,
   createDiffSession: jest.fn((filePath: string, originalContent: string, modifiedContent: string, options?: { version?: number }) => ({
     filePath,
@@ -195,7 +195,7 @@ jest.mock("../src/routes/undoPersistence", () => ({
 let mockBridgeOpenHandler: ((payload: unknown) => void) | null = null;
 let mockBridgeCloseHandler: ((payload: unknown) => void) | null = null;
 
-jest.mock("../src/library/diffEventBridge", () => ({
+jest.mock("../src/library/diff/diffEventBridge", () => ({
   __esModule: true,
   setOpenDiffTabHandler: jest.fn((h: typeof mockBridgeOpenHandler) => { mockBridgeOpenHandler = h; }),
   setCloseDiffTabHandler: jest.fn((h: typeof mockBridgeCloseHandler) => { mockBridgeCloseHandler = h; }),
@@ -285,7 +285,7 @@ describe("App diff accept flow", () => {
 
     // Open a diff for a file that was never opened as a regular tab.
     // Use the bridge directly since App registers its handler there.
-    const { openDiffTab } = jest.requireMock("../src/library/diffEventBridge") as {
+    const { openDiffTab } = jest.requireMock("../src/library/diff/diffEventBridge") as {
       openDiffTab: jest.Mock;
     };
 
@@ -320,7 +320,7 @@ describe("App diff accept flow", () => {
 
     // Close the diff (accept) — the source file was never a regular tab,
     // so the handler should emit OPEN_FILE_BY_PATH for it.
-    const { closeDiffTab } = jest.requireMock("../src/library/diffEventBridge") as {
+    const { closeDiffTab } = jest.requireMock("../src/library/diff/diffEventBridge") as {
       closeDiffTab: jest.Mock;
     };
 

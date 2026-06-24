@@ -160,7 +160,7 @@ jest.mock("../src/library/mcpSettings", () => ({
   getEnabledMcpServersFromStorage: () => [],
 }));
 
-jest.mock("../src/library/closeDiffTabUndo", () => ({
+jest.mock("../src/library/diff/closeDiffTabUndo", () => ({
   __esModule: true,
   applyUndoCloseDiffCompletion: jest.fn(),
   createUndoCloseDiffPayload: jest.fn(),
