@@ -1,0 +1,139 @@
+import {
+  type AnyRecord,
+  type ChatToolResult,
+  normalizeToolName,
+  toToolStatus,
+  upsertToolProgress,
+} from "./toolProgress";
+
+export type StreamReducerState = {
+  answerText: string;
+  thoughtText: string;
+  streamedToolResults: ChatToolResult[];
+};
+
+export const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
+  if (typeof rawThoughtText !== "string" || rawThoughtText.trim().length === 0) {
+    return [];
+  }
+
+  return rawThoughtText
+    .replace(/\r\n/g, "\n")
+    .split(/\n+/)
+    .flatMap((line) => line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line])
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+};
+
+export const createInitialStreamReducerState = (): StreamReducerState => ({
+  answerText: "",
+  thoughtText: "",
+  streamedToolResults: [],
+});
+
+export const applyStreamEventToState = (
+  state: StreamReducerState,
+  event:
+    | { type: "thought_delta"; text: string }
+    | { type: "text_delta"; text: string }
+    | { type: "tool_call"; payload: AnyRecord }
+    | { type: "tool_result"; payload: AnyRecord },
+): StreamReducerState => {
+  if (event.type === "thought_delta") {
+    return {
+      ...state,
+      thoughtText: `${state.thoughtText}${event.text}`,
+    };
+  }
+
+  if (event.type === "text_delta") {
+    return {
+      ...state,
+      answerText: `${state.answerText}${event.text}`,
+    };
+  }
+
+  if (event.type === "tool_call") {
+    return {
+      ...state,
+      streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+        tool: normalizeToolName(event.payload?.name),
+        name: normalizeToolName(event.payload?.name),
+        args: (event.payload?.args as AnyRecord) || {},
+        status: toToolStatus(event.payload?.status || "pending"),
+        result: {
+          success: undefined,
+          toolCallId:
+            typeof event.payload?.toolCallId === "string"
+              ? event.payload.toolCallId
+              : undefined,
+        },
+      }),
+    };
+  }
+
+  const resultPayload =
+    event.payload?.result && typeof event.payload.result === "object"
+      ? event.payload.result
+      : event.payload?.result !== undefined
+        ? { value: event.payload.result }
+        : {};
+
+  return {
+    ...state,
+    streamedToolResults: upsertToolProgress(state.streamedToolResults, {
+      tool: normalizeToolName(event.payload?.name),
+      name: normalizeToolName(event.payload?.name),
+      args: (event.payload?.args as AnyRecord) || {},
+      status: toToolStatus(event.payload?.status || "completed"),
+      result: {
+        ...resultPayload,
+        toolCallId:
+          typeof event.payload?.toolCallId === "string"
+            ? event.payload.toolCallId
+            : undefined,
+      },
+    }),
+  };
+};
+
+export const applyStreamStateToMessageList = (
+  prev: AnyRecord[],
+  state: StreamReducerState,
+): AnyRecord[] => {
+  const updated = [...prev];
+  const lastIdx = updated.length - 1;
+  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+    return prev;
+  }
+
+  const nextThoughtSteps = splitStreamingThoughtText(state.thoughtText);
+  const previous = updated[lastIdx];
+
+  const thoughtStepsUnchanged =
+    (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
+    (previous.thoughtSteps || []).every((step: string, index: number) => step === nextThoughtSteps[index]);
+
+  if (
+    previous.message === state.answerText &&
+    thoughtStepsUnchanged &&
+    previous.toolResults === state.streamedToolResults &&
+    previous.isLoading === true &&
+    previous.isStreaming === true &&
+    previous.isComplete === false
+  ) {
+    return prev;
+  }
+
+  updated[lastIdx] = {
+    ...previous,
+    message: state.answerText,
+    thoughtSteps: nextThoughtSteps,
+    toolResults: state.streamedToolResults,
+    isComplete: false,
+    isLoading: true,
+    isStreaming: true,
+  };
+
+  return updated;
+};
