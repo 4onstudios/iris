@@ -1,5 +1,6 @@
 import { eventBus, Events } from "./eventBus";
 import type { PendingFileChange } from "./diff/closeDiffTabUndo";
+import { openDiffTab } from "./diff/diffEventBridge";
 import type { ChatEditingSession } from "./chatEditingSession";
 import { getDesktopWorkspacePath } from "./desktopWorkspace";
 
@@ -30,7 +31,10 @@ export const revealNextPendingChatEdit = ({
   pendingChanges: PendingFileChange[];
   resolvedFilePath: string;
 }): void => {
+  // No more pending changes — land on the CodeEditor of the just-resolved file.
   if (!pendingChanges.length) {
+    const fallbackPath = resolvePathForOpen(resolvedFilePath);
+    eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: fallbackPath });
     return;
   }
 
@@ -44,12 +48,14 @@ export const revealNextPendingChatEdit = ({
 
   const targetPath = resolvePathForOpen(nextChange.filePath);
 
-  console.debug("[chat-editing] revealNextPendingChatEdit", {
-    resolvedFilePath,
-    requestedPath: nextChange.filePath,
-    targetPath,
-    usedSession: Boolean(session),
+  // Navigate to the diff tab for the next pending file so the user can
+  // continue reviewing hunks. Falling back to OPEN_FILE_BY_PATH ensures
+  // the source file still opens if the diff tab cannot be created.
+  openDiffTab({
+    filePath: nextChange.filePath,
+    originalContent: nextChange.oldContent || "",
+    modifiedContent: nextChange.newContent || "",
+    fileExisted: nextChange.fileExisted !== false,
+    source: "chat-editing:reveal-next",
   });
-
-  eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: targetPath });
 };

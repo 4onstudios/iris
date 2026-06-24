@@ -64,13 +64,13 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
             file.filePath,
             result,
           );
-          if (!allUndone) {
-            revealNextPendingChatEdit({
-              session,
-              pendingChanges: nextChanges,
-              resolvedFilePath: file.filePath,
-            });
-          }
+          // Always navigate: next pending diff if available, otherwise land
+          // on the CodeEditor of the just-resolved file.
+          revealNextPendingChatEdit({
+            session,
+            pendingChanges: nextChanges,
+            resolvedFilePath: file.filePath,
+          });
           if (allUndone) {
             setAreChangesAccepted(true);
           }
@@ -114,13 +114,13 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
             file.filePath,
             result,
           );
-          if (!allUndone) {
-            revealNextPendingChatEdit({
-              session,
-              pendingChanges: nextChanges,
-              resolvedFilePath: file.filePath,
-            });
-          }
+          // Always navigate: next pending diff if available, otherwise land
+          // on the CodeEditor of the just-resolved file.
+          revealNextPendingChatEdit({
+            session,
+            pendingChanges: nextChanges,
+            resolvedFilePath: file.filePath,
+          });
           if (allUndone) {
             setAreChangesAccepted(true);
           }
@@ -161,13 +161,13 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
 
       setCurrentFileChanges((prev) => {
         const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(prev, filePath, result);
-        if (!allUndone) {
-          revealNextPendingChatEdit({
-            session,
-            pendingChanges: nextChanges,
-            resolvedFilePath: filePath,
-          });
-        }
+        // Always navigate: next pending diff if available, otherwise land
+        // on the CodeEditor of the just-resolved file.
+        revealNextPendingChatEdit({
+          session,
+          pendingChanges: nextChanges,
+          resolvedFilePath: filePath,
+        });
         if (allUndone) {
           setAreChangesAccepted(true);
         }
