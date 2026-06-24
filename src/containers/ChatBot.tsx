@@ -34,7 +34,7 @@ import { tauriImport } from "../library/tauriImport";
 import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { openDiffTab, clearAllDiffs } from "../library/diffEventBridge";
+import { openDiffTab, clearAllDiffs } from "../library/diff";
 import {
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
@@ -70,10 +70,8 @@ import {
   type PendingFileChange,
   applyKeepCloseDiffCompletion,
   applyUndoCloseDiffCompletion,
-  createAcceptCloseDiffPayload,
-  createUndoCloseDiffPayload,
-} from "../library/closeDiffTabUndo";
-import { closeDiffTab } from "../library/diffEventBridge";
+} from "../library/diff";
+import { dispatchKeepFileChange, dispatchUndoFileChange } from "../library/diff";
 import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
@@ -5111,9 +5109,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           fileExisted: fileExisted !== false,
         };
 
-        closeDiffTab(
-          isAccept
-            ? createAcceptCloseDiffPayload(fileChange, (result) => {
+        const normalizePathForCompare = (value: string): string => {
+          const withoutUri = value.replace(/^file:\/\//, "");
+          const decoded = (() => {
+            try {
+              return decodeURIComponent(withoutUri);
+            } catch {
+              return withoutUri;
+            }
+          })();
+
+          return decoded
+            .replace(/\\/g, "/")
+            .replace(/\/{2,}/g, "/")
+            .replace(/\/$/, "");
+        };
+
+        if (isAccept) {
+          dispatchKeepFileChange(fileChange, (result) => {
                 if (!result?.success) return;
 
                 setFileEntryStates((prev) => ({
@@ -5127,6 +5140,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     filePath,
                     result,
                   );
+                  if (prev.length === nextChanges.length) {
+                    const normalizedTarget = normalizePathForCompare(filePath);
+                    const availablePaths = prev.map((change) => change.filePath);
+                    const normalizedAvailablePaths = availablePaths.map((path) =>
+                      normalizePathForCompare(path),
+                    );
+                    console.warn("[CHAT_FILE_RESOLVED] keep completion did not remove pending change", {
+                      filePath,
+                      normalizedTarget,
+                      availablePaths,
+                      normalizedAvailablePaths,
+                    });
+                  }
                   if (!allUndone) {
                     revealNextPendingChatEdit({
                       session: chatEditingSessionRef.current,
@@ -5141,8 +5167,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   }
                   return nextChanges;
                 });
-              })
-            : createUndoCloseDiffPayload(fileChange, (result) => {
+              });
+          return;
+        }
+
+        dispatchUndoFileChange(fileChange, (result) => {
                 if (!result?.success) return;
 
                 setFileEntryStates((prev) => ({
@@ -5156,6 +5185,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     filePath,
                     result,
                   );
+                  if (prev.length === nextChanges.length) {
+                    const normalizedTarget = normalizePathForCompare(filePath);
+                    const availablePaths = prev.map((change) => change.filePath);
+                    const normalizedAvailablePaths = availablePaths.map((path) =>
+                      normalizePathForCompare(path),
+                    );
+                    console.warn("[CHAT_FILE_RESOLVED] undo completion did not remove pending change", {
+                      filePath,
+                      normalizedTarget,
+                      availablePaths,
+                      normalizedAvailablePaths,
+                    });
+                  }
                   if (!allUndone) {
                     revealNextPendingChatEdit({
                       session: chatEditingSessionRef.current,
@@ -5170,8 +5212,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   }
                   return nextChanges;
                 });
-              }),
-        );
+              });
       },
     );
 

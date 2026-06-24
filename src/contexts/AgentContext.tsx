@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState } from "react";
 import { eventBus, Events } from "../library/eventBus";
-import { clearAllDiffs } from "../library/diffEventBridge";
+import { clearAllDiffs } from "../library/diff";
 
 /**
  * Agent Context

@@ -5,7 +5,7 @@ import {
   removePendingFileChange,
   resolveDiffTabContents,
   shouldOpenDiffTab,
-} from "../src/library/diffUndoGuards";
+} from "../src/library/diff";
 
 describe("diffUndoGuards", () => {
   describe("shouldOpenDiffTab", () => {
@@ -61,6 +61,20 @@ describe("diffUndoGuards", () => {
       expect(removePendingFileChange(changes, "src/a.ts")).toEqual([
         { filePath: "src/b.ts", linesAdded: 2 },
       ]);
+    });
+
+    it("removes matching pending file change when paths differ by absolute prefix", () => {
+      const changes = [
+        {
+          filePath: "/Users/uka.osim/iris/src/components/GitDiffEditor.tsx",
+          linesAdded: 3,
+        },
+        { filePath: "src/routes/App.tsx", linesAdded: 1 },
+      ];
+
+      expect(
+        removePendingFileChange(changes, "file:///Users/uka.osim/iris/src/components/GitDiffEditor.tsx"),
+      ).toEqual([{ filePath: "src/routes/App.tsx", linesAdded: 1 }]);
     });
 
     describe("close-path cleanup helpers", () => {

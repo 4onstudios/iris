@@ -5,7 +5,7 @@ import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { type DiffSessionHunk } from "../library/diffSession";
+import { type DiffSessionHunk } from "../library/diff";
 import {
   type EditorThemeId,
   resolveEditorTheme,
@@ -21,8 +21,8 @@ import {
 import {
   getStoredDiffCollapseUnchangedRegions,
   getStoredDiffShowMovedBlocks,
-} from "../library/diffEditorSettings";
-import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
+} from "../library/diff";
+import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";

@@ -15,11 +15,11 @@ import {
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
 import { ChatBlockList } from "../components/ChatBlockRenderer";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
-import { openDiffTab, closeDiffTab } from "../library/diffEventBridge";
+import { openDiffTab, closeDiffTab } from "../library/diff";
 import {
   createAcceptCloseDiffPayload,
   createUndoCloseDiffPayload,
-} from "../library/closeDiffTabUndo";
+} from "../library/diff";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
 import {
