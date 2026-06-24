@@ -70,6 +70,7 @@ import {
   type PendingFileChange,
   applyKeepCloseDiffCompletion,
   applyUndoCloseDiffCompletion,
+  removePendingFileChange,
 } from "../library/diff";
 import { dispatchKeepFileChange, dispatchUndoFileChange } from "../library/diff";
 import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
@@ -5301,21 +5302,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           [filePath]: nextState,
         }));
 
-        // Keep unresolved file entries visible while hunks remain.
-        if (typeof remainingHunks === "number" && remainingHunks > 0) {
-          setCurrentFileChanges((prev) => {
-            const exists = prev.some((change) => change.filePath === filePath);
-            if (!exists) {
-              return prev;
-            }
+        setCurrentFileChanges((prev) => {
+          const exists = prev.some((change) => change.filePath === filePath);
+          if (!exists) {
+            return prev;
+          }
 
-            return prev.map((change) =>
-              change.filePath === filePath
-                ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
-                : change,
-            );
-          });
-        }
+          // Immediately clear the file row from the chat edit-session list
+          // when editor-side hunk resolution reaches zero remaining hunks.
+          if (typeof remainingHunks === "number" && remainingHunks <= 0) {
+            return removePendingFileChange(prev, filePath);
+          }
+
+          // Keep unresolved file entries visible while hunks remain.
+          return prev.map((change) =>
+            change.filePath === filePath
+              ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
+              : change,
+          );
+        });
       },
     );
 
