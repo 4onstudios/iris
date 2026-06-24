@@ -532,7 +532,7 @@ export const AgentTimeline = memo(({
       }
 
       const el = itemsRef.current;
-      if (el) {
+      if (el && typeof el.scrollTo === "function") {
         el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
       }
     });
@@ -582,7 +582,7 @@ export const AgentTimeline = memo(({
       }
 
       const el = itemsRef.current;
-      if (el) {
+      if (el && typeof el.scrollTo === "function") {
         el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
       }
     });

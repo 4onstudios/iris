@@ -5154,13 +5154,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       normalizedAvailablePaths,
                     });
                   }
-                  if (!allUndone) {
-                    revealNextPendingChatEdit({
-                      session: chatEditingSessionRef.current,
-                      pendingChanges: nextChanges,
-                      resolvedFilePath: filePath,
-                    });
-                  }
+                  // Always navigate: next pending diff if available,
+                  // otherwise land on the CodeEditor of the just-resolved file.
+                  revealNextPendingChatEdit({
+                    session: chatEditingSessionRef.current,
+                    pendingChanges: nextChanges,
+                    resolvedFilePath: filePath,
+                  });
                   if (allUndone) {
                     setEditLifecycleModel((prev) =>
                       applyEditLifecycleTransition(prev, { type: "accepted" }),
@@ -5199,13 +5199,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       normalizedAvailablePaths,
                     });
                   }
-                  if (!allUndone) {
-                    revealNextPendingChatEdit({
-                      session: chatEditingSessionRef.current,
-                      pendingChanges: nextChanges,
-                      resolvedFilePath: filePath,
-                    });
-                  }
+                  // Always navigate: next pending diff if available,
+                  // otherwise land on the CodeEditor of the just-resolved file.
+                  revealNextPendingChatEdit({
+                    session: chatEditingSessionRef.current,
+                    pendingChanges: nextChanges,
+                    resolvedFilePath: filePath,
+                  });
                   if (allUndone) {
                     setEditLifecycleModel((prev) =>
                       applyEditLifecycleTransition(prev, { type: "discarded" }),
