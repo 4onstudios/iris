@@ -1,10 +1,14 @@
 import {
-  type AnyRecord,
-  type ChatToolResult,
   normalizeToolName,
   toToolStatus,
   upsertToolProgress,
 } from "./toolProgress";
+import {
+  COMPLETED_TOOL_STATUS,
+  PENDING_TOOL_STATUS,
+  type AnyRecord,
+  type ChatToolResult,
+} from "./core";
 
 export type StreamReducerState = {
   answerText: string;
@@ -60,7 +64,7 @@ export const applyStreamEventToState = (
         tool: normalizeToolName(event.payload?.name),
         name: normalizeToolName(event.payload?.name),
         args: (event.payload?.args as AnyRecord) || {},
-        status: toToolStatus(event.payload?.status || "pending"),
+        status: toToolStatus(event.payload?.status || PENDING_TOOL_STATUS),
         result: {
           success: undefined,
           toolCallId:
@@ -85,7 +89,7 @@ export const applyStreamEventToState = (
       tool: normalizeToolName(event.payload?.name),
       name: normalizeToolName(event.payload?.name),
       args: (event.payload?.args as AnyRecord) || {},
-      status: toToolStatus(event.payload?.status || "completed"),
+      status: toToolStatus(event.payload?.status || COMPLETED_TOOL_STATUS),
       result: {
         ...resultPayload,
         toolCallId:

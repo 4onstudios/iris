@@ -1,24 +1,21 @@
-export type AnyRecord = Record<string, any>;
-
-export type ChatToolResult = {
-  tool?: string;
-  name?: string;
-  args?: AnyRecord;
-  status?: string;
-  result?: AnyRecord | null;
-};
+import {
+  type AnyRecord,
+  type ChatToolResult,
+  UNKNOWN_TOOL_NAME,
+  PENDING_TOOL_STATUS,
+} from "./core";
 
 export const normalizeToolName = (value: unknown): string => {
   return typeof value === "string" && value.trim().length > 0
     ? value.trim()
-    : "unknown";
+    : UNKNOWN_TOOL_NAME;
 };
 
 export const toToolStatus = (value: unknown): string => {
   if (typeof value === "string" && value.trim().length > 0) {
     return value.trim().toLowerCase();
   }
-  return "pending";
+  return PENDING_TOOL_STATUS;
 };
 
 export const upsertToolProgress = (

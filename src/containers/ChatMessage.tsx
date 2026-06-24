@@ -933,7 +933,7 @@ const ChatMessage = ({
       return (
         <div className="thinking-indicator">
           <span className={`thinking-text shimmer-progress`}>
-            {funThinkingLabel ? `Thinking · ${funThinkingLabel}` : "Thinking"}
+            {funThinkingLabel ? `${funThinkingLabel}` : "Thinking"}
           </span>
           <span className="thinking-dots">
             <span className="dot">.</span>

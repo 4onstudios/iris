@@ -71,12 +71,14 @@ import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import { knowledgeGraph } from "../library/knowledgeGraph";
 import {
-  type AnyRecord,
-  type ChatToolResult,
   normalizeToolName,
   toToolStatus,
   upsertToolProgress,
 } from "./chatbot/toolProgress";
+import type {
+  AnyRecord,
+  ChatToolResult,
+} from "./chatbot/core";
 import {
   splitStreamingThoughtText,
 } from "./chatbot/streamReducer";

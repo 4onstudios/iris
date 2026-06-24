@@ -1,6 +1,10 @@
 import type { MutableRefObject } from "react";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
-import type { AnyRecord, ChatToolResult } from "./toolProgress";
+import {
+  CHAT_EDITING_REVEAL_NEXT_CHANGE_SETTING_KEY,
+  type AnyRecord,
+} from "./core";
+import type { ChatToolResult } from "./toolProgress";
 
 export const waitForAnimationFrames = async (count = 1): Promise<void> => {
   for (let index = 0; index < count; index += 1) {
@@ -52,7 +56,7 @@ export const shouldWaitForKeepUndoNavigation = (
   firstSuspension: AnyRecord | undefined,
 ): boolean => {
   const rawSetting = localStorage.getItem(
-    "settings.chat.editing.revealNextChangeOnResolve",
+    CHAT_EDITING_REVEAL_NEXT_CHANGE_SETTING_KEY,
   );
   const settingEnabled =
     rawSetting === null

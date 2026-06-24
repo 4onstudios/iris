@@ -1,4 +1,8 @@
-import type { AnyRecord, ChatToolResult } from "./toolProgress";
+import type { AnyRecord, ChatToolResult } from "./core";
+import {
+  TOOL_RESULTS_CONTINUATION_PREFIX,
+  UNKNOWN_TOOL_FALLBACK_LABEL,
+} from "./core";
 
 export const extractToolResultsFromConversation = (
   conversationMessages: AnyRecord[],
@@ -40,14 +44,14 @@ export const appendToolResultsToConversation = (
 
   const serializedToolResults = toolResults
     .map((tr) => {
-      const toolName = tr.tool || tr.name || "unknown_tool";
+      const toolName = tr.tool || tr.name || UNKNOWN_TOOL_FALLBACK_LABEL;
       return `Tool: ${toolName}\nResult: ${JSON.stringify(tr.result ?? {}, null, 2)}`;
     })
     .join("\n\n");
 
   conversationMessages.push({
     role: "user",
-    content: `Tool execution results:\n\n${serializedToolResults}`,
+    content: `${TOOL_RESULTS_CONTINUATION_PREFIX}\n\n${serializedToolResults}`,
     continuationType: "tool_results",
   });
 };

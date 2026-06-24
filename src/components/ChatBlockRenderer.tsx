@@ -104,7 +104,7 @@ function ThinkingBlock({
   return (
     <div className="thinking-indicator">
       <span className="thinking-text shimmer-progress">
-        {funLabel ? `Thinking · ${funLabel}` : "Thinking"}
+        {funLabel ? `${funLabel}` : "Thinking"}
       </span>
       <span className="thinking-dots">
         <span className="dot">.</span>
