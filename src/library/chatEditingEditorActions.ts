@@ -4,11 +4,9 @@ import {
   applyKeepCloseDiffCompletion,
   applyUndoCloseDiffCompletion,
   type CloseDiffTabCompletion,
-  createAcceptCloseDiffPayload,
-  createUndoCloseDiffPayload,
   type PendingFileChange,
-} from "./closeDiffTabUndo";
-import { closeDiffTab } from "./diffEventBridge";
+} from "./diff/closeDiffTabUndo";
+import { dispatchKeepFileChange, dispatchUndoFileChange } from "./diff/chatDiffCommands";
 import { revealNextPendingChatEdit } from "./chatEditingCodeEditorIntegration";
 import type {
   ChatEditingComposerState,
@@ -50,8 +48,7 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
   }
 
   currentFileChanges.forEach((file) => {
-    closeDiffTab(
-      createAcceptCloseDiffPayload(file, (result) => {
+    dispatchKeepFileChange(file, (result) => {
         if (!result?.success) {
           return;
         }
@@ -84,8 +81,7 @@ export const runChatKeepAllCommand = <T extends PendingFileChange>({
           });
           return nextChanges;
         });
-      }),
-    );
+      });
   });
 };
 
@@ -102,8 +98,7 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
   }
 
   currentFileChanges.forEach((file) => {
-    closeDiffTab(
-      createUndoCloseDiffPayload(file, (result) => {
+    dispatchUndoFileChange(file, (result) => {
         if (!result?.success) {
           return;
         }
@@ -136,8 +131,7 @@ export const runChatUndoAllCommand = <T extends PendingFileChange>({
           });
           return nextChanges;
         });
-      }),
-    );
+      });
   });
 };
 
@@ -155,8 +149,7 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
     return;
   }
 
-  closeDiffTab(
-    createUndoCloseDiffPayload(targetFile, (result) => {
+  dispatchUndoFileChange(targetFile, (result) => {
       if (!result?.success) {
         return;
       }
@@ -185,8 +178,7 @@ export const runChatUndoFileCommand = <T extends PendingFileChange>({
         });
         return nextChanges;
       });
-    }),
-  );
+    });
 };
 
 export const registerChatTimelineEditorActions = ({

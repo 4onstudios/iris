@@ -1,7 +1,7 @@
 import {
   applyUndoCloseDiffCompletion,
   createUndoCloseDiffPayload,
-} from "../src/library/closeDiffTabUndo";
+} from "../src/library/diff";
 
 describe("closeDiffTabUndo callback contract", () => {
   it("creates CLOSE_DIFF_TAB payload with revert semantics", () => {

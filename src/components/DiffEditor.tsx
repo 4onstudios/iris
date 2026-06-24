@@ -12,7 +12,7 @@ import {
 } from "../library/editorTheme";
 import { getSharedMonacoEditorOptions, getCodeEditorFontSizePx } from "../containers/CodeEditor";
 
-import type { DiffSessionHunk } from "../library/diffSession";
+import type { DiffSessionHunk } from "../library/diff";
 import { useTheme } from "../contexts/ThemeContext";
 import {
   getThemeName,
@@ -23,8 +23,8 @@ import {
   getStoredDiffCollapseUnchangedRegions,
   getStoredDiffShowMovedBlocks,
   persistDiffShowMovedBlocks,
-} from "../library/diffEditorSettings";
-import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
+} from "../library/diff";
+import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";

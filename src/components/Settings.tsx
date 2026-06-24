@@ -15,7 +15,7 @@ import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../lib
 import { isTauri, dialog } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
-import { clearAllDiffs } from "../library/diffEventBridge";
+import { clearAllDiffs } from "../library/diff";
 import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,

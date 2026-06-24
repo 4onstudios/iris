@@ -15,7 +15,7 @@
  *      `hunks.length > 0` so it NEVER renders
  */
 
-import { resolveDiffHunk, getNextActiveDiffHunkId, createDiffSession } from "../src/library/diffSession";
+import { resolveDiffHunk, getNextActiveDiffHunkId, createDiffSession } from "../src/library/diff";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 

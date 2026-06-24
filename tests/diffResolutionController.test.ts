@@ -1,4 +1,4 @@
-import { resolveCloseDiffTabNavigation } from "../src/library/diffResolutionController";
+import { resolveCloseDiffTabNavigation } from "../src/library/diff";
 
 type Tab = { path: string };
 

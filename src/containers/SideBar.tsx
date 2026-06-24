@@ -6,7 +6,7 @@ import FileExplorer from "../components/FileExplorer";
 import SearchPanel from "../components/SearchPanel";
 import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";
-import { openDiffTab } from "../library/diffEventBridge";
+import { openDiffTab } from "../library/diff";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl } from "../library/agentApi";

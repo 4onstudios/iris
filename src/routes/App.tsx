@@ -44,7 +44,7 @@ import {
   createDiffSession,
   getNextActiveDiffHunkId,
   resolveDiffHunk,
-} from "../library/diffSession";
+} from "../library/diff";
 
 import { codeEditOpenAI } from "../api/chatgpt";
 import { codeEditClaude } from "../api/anthropic";
@@ -70,20 +70,20 @@ import {
   removeFileDiffStateEntry,
   resolveDiffTabContents,
   shouldOpenDiffTab,
-} from "../library/diffUndoGuards";
+} from "../library/diff";
 import {
   createAcceptCloseDiffPayload,
   createUndoCloseDiffPayload,
-} from "../library/closeDiffTabUndo";
+} from "../library/diff";
 import {
   setOpenDiffTabHandler,
   setCloseDiffTabHandler,
   setClearAllDiffsHandler,
-} from "../library/diffEventBridge";
+} from "../library/diff";
 import {
   isDiffTabPath,
-} from "../library/diffTabNavigation";
-import { resolveCloseDiffTabNavigation } from "../library/diffResolutionController";
+} from "../library/diff";
+import { resolveCloseDiffTabNavigation } from "../library/diff";
 import { persistUndoToDisk } from "./undoPersistence";
 import {
   APP_EDITOR_ZOOM_CONFIG,

@@ -27,7 +27,7 @@ jest.mock("../src/components/CommandConfirmation", () => ({
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
 
 // ChatMessage no longer imports eventBus directly — it uses diffEventBridge.
-jest.mock("../src/library/diffEventBridge", () => ({
+jest.mock("../src/library/diff/diffEventBridge", () => ({
   __esModule: true,
   openDiffTab: jest.fn(),
   closeDiffTab: jest.fn(),
@@ -50,7 +50,7 @@ jest.mock("react-virtuoso", () => {
 });
 
 import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
-import { openDiffTab } from "../src/library/diffEventBridge";
+import { openDiffTab } from "../src/library/diff";
 
 describe("ChatMessage diff auto-open", () => {
   let container: HTMLDivElement;

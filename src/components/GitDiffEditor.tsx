@@ -24,8 +24,8 @@ import {
 import {
   getStoredDiffCollapseUnchangedRegions,
   getStoredDiffShowMovedBlocks,
-} from "../library/diffEditorSettings";
-import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
+} from "../library/diff";
+import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 
 const mapLanguageFromPath = (filePath = "") => {
   const extension = filePath.split(".").pop()?.toLowerCase();
