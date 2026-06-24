@@ -2,7 +2,7 @@ import {
   createChatEditingTimeline,
   type TimelineState,
 } from "./chatEditingTimeline";
-import type { PendingFileChange } from "./closeDiffTabUndo";
+import type { PendingFileChange } from "./diff/closeDiffTabUndo";
 import {
   mapTimelineDiffsToModifiedDocumentEntries,
   type ChatEditingModifiedDocumentEntry,

@@ -1,5 +1,5 @@
 import { eventBus, Events } from "./eventBus";
-import type { PendingFileChange } from "./closeDiffTabUndo";
+import type { PendingFileChange } from "./diff/closeDiffTabUndo";
 import type { ChatEditingSession } from "./chatEditingSession";
 import { getDesktopWorkspacePath } from "./desktopWorkspace";
 

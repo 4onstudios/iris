@@ -1,5 +1,5 @@
 import type { TimelineEntryDiff } from "./chatEditingTimeline";
-import type { PendingFileChange } from "./closeDiffTabUndo";
+import type { PendingFileChange } from "./diff/closeDiffTabUndo";
 
 export type ChatEditingModifiedDocumentEntry = PendingFileChange & {
   diff: string;

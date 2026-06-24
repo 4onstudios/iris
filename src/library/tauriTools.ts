@@ -1,6 +1,6 @@
 // Tauri API functions - imported dynamically to avoid build errors in web mode
 import { tauriImport } from "./tauriImport";
-import { openDiffTab } from "./diffEventBridge";
+import { openDiffTab } from "./diff/diffEventBridge";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let readTextFile: any, readDir: any, exists: any, writeTextFile: any, mkdir: any, remove: any, renameFile: any;
