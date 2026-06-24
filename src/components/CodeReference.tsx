@@ -1,10 +1,6 @@
 import React, { useState } from "react";
 import LazySyntaxHighlighter from "./LazySyntaxHighlighter";
 import { openDiffTab } from "../library/diff";
-import {
-  createAcceptCloseDiffPayload,
-  createUndoCloseDiffPayload,
-} from "../library/diff";
 import "../styles/CodeReference.css";
 
 type CodeReferenceData = {
