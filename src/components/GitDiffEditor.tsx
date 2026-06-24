@@ -21,6 +21,11 @@ import {
   getThemeName,
   defineMonacoThemes,
 } from "../library/monacoTheme";
+import {
+  getStoredDiffCollapseUnchangedRegions,
+  getStoredDiffShowMovedBlocks,
+} from "../library/diffEditorSettings";
+import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
 
 const mapLanguageFromPath = (filePath = "") => {
   const extension = filePath.split(".").pop()?.toLowerCase();
@@ -77,6 +82,12 @@ export default function GitDiffEditor({
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
   const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
+    getStoredDiffCollapseUnchangedRegions(false),
+  );
+  const [showMovedBlocks, setShowMovedBlocks] = useState<boolean>(() =>
+    getStoredDiffShowMovedBlocks(false),
+  );
   const diffEditorRef = useRef<MonacoDiffEditor | null>(null);
   const modelInstanceIdRef = useRef(
     `m${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
@@ -184,13 +195,25 @@ export default function GitDiffEditor({
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
-      const settingsEvent = event as CustomEvent<{ key?: string; value?: string }>;
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: string | boolean }>;
       const nextThemeId =
         settingsEvent?.detail?.key === "editorTheme"
-          ? normalizeEditorTheme(settingsEvent.detail.value)
+          ? normalizeEditorTheme(
+              typeof settingsEvent.detail.value === "string"
+                ? settingsEvent.detail.value
+                : undefined,
+            )
           : getStoredEditorTheme();
 
       setEditorThemeId(nextThemeId);
+
+      if (settingsEvent?.detail?.key === "diffCollapseUnchangedRegions") {
+        setHideUnchangedRegions(settingsEvent.detail.value === true);
+      }
+
+      if (settingsEvent?.detail?.key === "diffShowMovedBlocks") {
+        setShowMovedBlocks(settingsEvent.detail.value === true);
+      }
 
       // Re-read font size from the CSS variable on every settings change.
       const nextFontSize = getCodeEditorFontSizePx();
@@ -297,34 +320,22 @@ export default function GitDiffEditor({
                 modifiedModelPath={modifiedModelPath}
                 onMount={handleDiffEditorMount}
                 loading={MONACO_LOADING_SPINNER}
-                options={{
-                  ...getSharedMonacoEditorOptions(),
-                  renderSideBySide: true,
-                  renderIndicators: true,
-                  renderMarginRevertIcon: true,
-                  enableSplitViewResizing: true,
-                  useInlineViewWhenSpaceIsLimited: false,
-                  renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-                  hideUnchangedRegions: { enabled: false },
-                  ignoreTrimWhitespace: true,
-                  diffWordWrap: "on",
-                  diffAlgorithm: "advanced",
-                  renderOverviewRuler: true,
-                  originalAriaLabel: "Original file content",
-                  modifiedAriaLabel: "Modified file content",
-                  readOnly: true,
-                  originalEditable: false,
-                  wordWrap: "on",
-                  lineNumbers: "on",
-                  automaticLayout: true,
-                  scrollBeyondLastLine: true,
-                  minimap: {
-                    enabled: true,
-                    renderCharacters: false,
-                    showSlider: "mouseover",
-                    size: "proportional",
+                options={getSharedMonacoDiffEditorOptions(
+                  getSharedMonacoEditorOptions(),
+                  {
+                    originalAriaLabel: "Original file content",
+                    modifiedAriaLabel: "Modified file content",
+                    hideUnchangedRegions: {
+                      enabled: hideUnchangedRegions,
+                      contextLineCount: 3,
+                      minimumLineCount: 3,
+                      revealLineCount: 12,
+                    },
+                    experimental: {
+                      showMoves: showMovedBlocks,
+                    },
                   },
-                }}
+                )}
               />
             </div>
           </div>
