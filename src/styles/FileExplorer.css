@@ -288,6 +288,15 @@
   color: black;
 }
 
+.context-menu-item--danger {
+  color: #e05252;
+}
+
+.context-menu-item--danger:hover {
+  background-color: #fdeaea;
+  color: #c0392b;
+}
+
 @keyframes loading {
   0% {
     transform: translateX(-100%);
@@ -327,7 +336,7 @@
 }
 
 .empty-folder {
-  padding: 4px 8px;
+  padding: 0px;
   color: var(--color-text-tertiary);
   font-size: 12px;
   font-style: italic;
