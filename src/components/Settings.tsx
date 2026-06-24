@@ -39,6 +39,7 @@ type AppSettings = {
   composerTabSize: number;
   composerInsertSpaces: boolean;
   diffCollapseUnchangedRegions: boolean;
+  diffShowMovedBlocks: boolean;
 };
 
 type ThemeOption = { value: string; label: string };
@@ -91,6 +92,7 @@ const SETTINGS_KEYS = {
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
   DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
+  DIFF_SHOW_MOVED_BLOCKS: "settings.diffShowMovedBlocks",
 };
 
 // API key definitions
@@ -257,6 +259,7 @@ const DEFAULT_SETTINGS = {
   composerTabSize: 2,
   composerInsertSpaces: true,
   diffCollapseUnchangedRegions: false,
+  diffShowMovedBlocks: false,
 };
 
 // Settings storage
@@ -274,6 +277,9 @@ const loadSettings = () => {
     );
     const diffCollapseUnchangedRegions = localStorage.getItem(
       SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+    );
+    const diffShowMovedBlocks = localStorage.getItem(
+      SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
     );
 
     return {
@@ -303,6 +309,10 @@ const loadSettings = () => {
         diffCollapseUnchangedRegions !== null
           ? JSON.parse(diffCollapseUnchangedRegions)
           : DEFAULT_SETTINGS.diffCollapseUnchangedRegions,
+      diffShowMovedBlocks:
+        diffShowMovedBlocks !== null
+          ? JSON.parse(diffShowMovedBlocks)
+          : DEFAULT_SETTINGS.diffShowMovedBlocks,
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -339,6 +349,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
       JSON.stringify(settings.diffCollapseUnchangedRegions),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
+      JSON.stringify(settings.diffShowMovedBlocks),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -847,6 +861,7 @@ const Settings = ({
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
         SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+        SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
@@ -976,6 +991,14 @@ const Settings = ({
           "Collapse unchanged regions by default in read-only diff views.",
         type: "toggle",
         value: settings.diffCollapseUnchangedRegions,
+      },
+      {
+        id: "diffShowMovedBlocks",
+        label: "Diff: Show Moved Code Blocks",
+        description:
+          "Highlight moved code blocks in diff views when supported by Monaco.",
+        type: "toggle",
+        value: settings.diffShowMovedBlocks,
       },
     ],
     agent: [

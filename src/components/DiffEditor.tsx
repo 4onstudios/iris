@@ -19,10 +19,16 @@ import {
   defineMonacoThemes,
 } from "../library/monacoTheme";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
+import {
+  getStoredDiffCollapseUnchangedRegions,
+  getStoredDiffShowMovedBlocks,
+  persistDiffShowMovedBlocks,
+} from "../library/diffEditorSettings";
+import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
 
 type DiffSide = "original" | "modified";
 type DiffAction = "accept" | "reject";
-type ViewMode = "inline" | "split" | "file";
+type ViewMode = "auto" | "inline" | "split" | "file";
 
 type DiffEditorProps = {
   filePath: string;
@@ -104,14 +110,13 @@ const IrisDiffEditor = ({
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
   const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
   const [reviewMode, setReviewMode] = useState(false);
-  const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() => {
-    try {
-      const stored = localStorage.getItem("settings.diffCollapseUnchangedRegions");
-      return stored !== null ? JSON.parse(stored) === true : false;
-    } catch {
-      return false;
-    }
-  });
+  const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
+    getStoredDiffCollapseUnchangedRegions(false),
+  );
+  const [showMovedBlocks, setShowMovedBlocks] = useState<boolean>(() =>
+    getStoredDiffShowMovedBlocks(false),
+  );
+  const [containerWidth, setContainerWidth] = useState<number>(0);
 
   const diffEditorRef = useRef<MonacoType.editor.IStandaloneDiffEditor | null>(
     null,
@@ -127,6 +132,7 @@ const IrisDiffEditor = ({
   const prevModifiedRef = useRef(displayedModifiedContent);
   const navigateHunksRef = useRef<(direction: number) => void>(() => {});
   const prevHunkIdsRef = useRef(hunks.map((h) => h.id).join(","));
+  const hostContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Bump content version when props change so Monaco re-mounts with fresh models.
   // Skip the bump when all hunks are resolved (original === modified) —
@@ -167,6 +173,27 @@ const IrisDiffEditor = ({
 
   const canResolveHunks = Boolean(onAcceptHunk || onRejectHunk || onAcceptAll);
 
+  const liveAnnouncement = useMemo(() => {
+    if (hunks.length === 0) {
+      return "No remaining changes.";
+    }
+
+    const resolvedIndex = activeHunkIndex >= 0 ? activeHunkIndex : 0;
+    const hunk = hunks[resolvedIndex];
+    if (!hunk) {
+      return "";
+    }
+
+    const changeType =
+      (hunk.linesAdded || 0) > 0 && (hunk.linesRemoved || 0) === 0
+        ? "insertion"
+        : (hunk.linesRemoved || 0) > 0 && (hunk.linesAdded || 0) === 0
+          ? "deletion"
+          : "modification";
+
+    return `Change ${resolvedIndex + 1} of ${hunks.length}, ${changeType}.`;
+  }, [activeHunkIndex, hunks]);
+
   const stats = useMemo(() => {
     if (!hunks.length) return null;
     return hunks.reduce(
@@ -180,33 +207,29 @@ const IrisDiffEditor = ({
   }, [hunks]);
 
   // Review mode: show file view instead of diff
-  const effectiveViewMode = reviewMode ? "file" : viewMode;
+  const autoResolvedViewMode: Exclude<ViewMode, "auto"> =
+    containerWidth > 0 && containerWidth < 980 ? "inline" : "split";
+  const effectiveViewMode: Exclude<ViewMode, "auto"> = reviewMode
+    ? "file"
+    : viewMode === "auto"
+      ? autoResolvedViewMode
+      : viewMode;
 
-  const diffEditorOptions: any = {
-    ...getSharedMonacoEditorOptions(),
-    readOnly: true,
-    renderSideBySide: effectiveViewMode === "split",
-    useInlineViewWhenSpaceIsLimited: false,
-    renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-    originalEditable: false,
-    wordWrap: "on",
-    minimap: {
-      enabled: true,
-      renderCharacters: false,
-      showSlider: "mouseover",
-      size: "proportional",
+  const diffEditorOptions: any = getSharedMonacoDiffEditorOptions(
+    getSharedMonacoEditorOptions(),
+    {
+      renderSideBySide: effectiveViewMode === "split",
+      hideUnchangedRegions: {
+        enabled: hideUnchangedRegions,
+        contextLineCount: 3,
+        minimumLineCount: 3,
+        revealLineCount: 12,
+      },
+      experimental: {
+        showMoves: showMovedBlocks,
+      },
     },
-    lineNumbers: "on",
-    scrollBeyondLastLine: true,
-    automaticLayout: true,
-    renderOverviewRuler: true,
-    hideUnchangedRegions: {
-      enabled: hideUnchangedRegions,
-      contextLineCount: 3,
-      minimumLineCount: 3,
-      revealLineCount: 12,
-    },
-  };
+  );
 
   const navigateHunks = React.useCallback((direction: number): void => {
     if (!hunks.length) return;
@@ -565,6 +588,10 @@ const IrisDiffEditor = ({
         setHideUnchangedRegions(settingsEvent.detail.value === true);
       }
 
+      if (settingsEvent?.detail?.key === "diffShowMovedBlocks") {
+        setShowMovedBlocks(settingsEvent.detail.value === true);
+      }
+
       setEditorThemeId(nextThemeId);
 
       if (monacoRef.current) {
@@ -581,6 +608,10 @@ const IrisDiffEditor = ({
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, [appThemeMode]);
+
+  useEffect(() => {
+    persistDiffShowMovedBlocks(showMovedBlocks);
+  }, [showMovedBlocks]);
 
   useEffect(() => {
     if (!monacoRef.current) return;
@@ -603,6 +634,22 @@ const IrisDiffEditor = ({
   useEffect(() => {
     applyHunkDecorations();
   }, [applyHunkDecorations]);
+
+  useEffect(() => {
+    const host = hostContainerRef.current;
+    if (!host || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      setContainerWidth(entry.contentRect.width);
+    });
+
+    observer.observe(host);
+    setContainerWidth(host.clientWidth || 0);
+
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     applyHunkFloatingWidgets();
@@ -785,7 +832,7 @@ const IrisDiffEditor = ({
     originalEditor.setSelection(originalSelection);
     modifiedEditor.revealRangeInCenter(modifiedSelection);
     originalEditor.revealRangeInCenter(originalSelection);
-  }, [activeHunkIndex, hunks, viewMode]);
+  }, [activeHunkIndex, hunks, effectiveViewMode]);
 
   useLayoutEffect(() => {
     return () => {
@@ -960,6 +1007,20 @@ const IrisDiffEditor = ({
                     ⇅
                   </button>
                   <button
+                    className={`diff-nav-btn ${showMovedBlocks ? "active" : ""}`}
+                    onClick={() => setShowMovedBlocks((prev) => !prev)}
+                    title="Toggle Show Moved Code Blocks"
+                  >
+                    ⇄
+                  </button>
+                  <button
+                    className={`diff-nav-btn ${viewMode === "auto" ? "active" : ""}`}
+                    onClick={() => setViewMode("auto")}
+                    title="Auto Diff View"
+                  >
+                    Auto
+                  </button>
+                  <button
                     className={`diff-nav-btn ${viewMode === "split" ? "active" : ""}`}
                     onClick={() => setViewMode("split")}
                     title="Split View"
@@ -1047,10 +1108,14 @@ const IrisDiffEditor = ({
           </div>
           <div id="codeMirrorContainer">
             <div
+              ref={hostContainerRef}
               className="codeEditor cm6-editor monaco-editor-host"
               data-editor-theme={resolveEditorTheme(editorThemeId, appThemeMode)}
               style={{ height: "100%", width: "100%", position: "relative" }}
             >
+              <div className="diff-viewer-sr-only" aria-live="polite" aria-atomic="true">
+                {liveAnnouncement}
+              </div>
               {effectiveViewMode === "file" ? (
                 <MonacoTabEditor
                   key={`diff-file-${filePath}-${contentVersionRef.current}`}

@@ -18,6 +18,11 @@ import {
   getThemeName,
   defineMonacoThemes,
 } from "../library/monacoTheme";
+import {
+  getStoredDiffCollapseUnchangedRegions,
+  getStoredDiffShowMovedBlocks,
+} from "../library/diffEditorSettings";
+import { getSharedMonacoDiffEditorOptions } from "../library/monacoDiffOptions";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
@@ -746,6 +751,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
   const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
+  const [diffCollapseUnchangedRegions, setDiffCollapseUnchangedRegions] = useState<boolean>(() =>
+    getStoredDiffCollapseUnchangedRegions(false),
+  );
+  const [diffShowMovedBlocks, setDiffShowMovedBlocks] = useState<boolean>(() =>
+    getStoredDiffShowMovedBlocks(false),
+  );
 
   const activeMonacoTheme = useMemo(
     () => getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode),
@@ -1658,6 +1669,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       // Handle insert-spaces toggle
       if (key === "composerInsertSpaces") {
         setInsertSpaces(Boolean(value));
+      }
+
+      if (key === "diffCollapseUnchangedRegions") {
+        setDiffCollapseUnchangedRegions(value === true);
+      }
+
+      if (key === "diffShowMovedBlocks") {
+        setDiffShowMovedBlocks(value === true);
       }
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
@@ -2846,14 +2865,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                     beforeMount={handleEditorBeforeMount}
                     onMount={handleDiffEditorMount}
                     loading={MONACO_LOADING_SPINNER}
-                    options={{
-                      ...editorOptions,
+                    options={getSharedMonacoDiffEditorOptions(editorOptions, {
                       renderSideBySide: true,
                       renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-                      hideUnchangedRegions: { enabled: false },
+                      hideUnchangedRegions: {
+                        enabled: diffCollapseUnchangedRegions,
+                        contextLineCount: 3,
+                        minimumLineCount: 3,
+                        revealLineCount: 12,
+                      },
+                      experimental: {
+                        showMoves: diffShowMovedBlocks,
+                      },
                       readOnly: Boolean(isRateLimited || currentFile?.readOnly),
                       originalEditable: false,
-                    }}
+                    })}
                   />
                 ) : (
                   <>
