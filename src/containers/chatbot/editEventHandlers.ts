@@ -28,7 +28,22 @@ const normalizePathForCompare = (value: string): string => {
   return decoded
     .replace(/\\/g, "/")
     .replace(/\/{2,}/g, "/")
+    .replace(/^\.\//, "")
     .replace(/\/$/, "");
+};
+
+const isSameFilePath = (left: string, right: string): boolean => {
+  const normalizedLeft = normalizePathForCompare(left);
+  const normalizedRight = normalizePathForCompare(right);
+
+  if (normalizedLeft === normalizedRight) {
+    return true;
+  }
+
+  return (
+    normalizedLeft.endsWith(`/${normalizedRight}`) ||
+    normalizedRight.endsWith(`/${normalizedLeft}`)
+  );
 };
 
 type FileEntryStateSetter = Dispatch<SetStateAction<Record<string, FileEntryLifecycleState>>>;
@@ -174,6 +189,7 @@ export const handleChatHunkResolvedPayload = <T extends PendingFileChange>({
   }
 
   const { filePath, action, remainingHunks } = payload;
+  const isFileResolved = typeof remainingHunks === "number" && remainingHunks <= 0;
   const nextState = action === "accept" ? "accepted" : "rejected";
 
   setFileEntryStates((prev) => ({
@@ -182,17 +198,17 @@ export const handleChatHunkResolvedPayload = <T extends PendingFileChange>({
   }));
 
   setCurrentFileChanges((prev) => {
-    const exists = prev.some((change) => change.filePath === filePath);
+    const exists = prev.some((change) => isSameFilePath(change.filePath, filePath));
     if (!exists) {
       return prev;
     }
 
-    if (typeof remainingHunks === "number" && remainingHunks <= 0) {
-      return removePendingFileChange(prev, filePath);
+    if (isFileResolved) {
+      return prev.filter((change) => !isSameFilePath(change.filePath, filePath));
     }
 
     return prev.map((change) =>
-      change.filePath === filePath
+      isSameFilePath(change.filePath, filePath)
         ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
         : change,
     );
