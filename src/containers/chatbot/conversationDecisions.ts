@@ -1,9 +1,13 @@
-import type { AnyRecord, ChatToolResult } from "./toolProgress";
+import type { AnyRecord, ChatToolResult } from "./core";
+import {
+  ACTION_CLARIFICATION_RESPONSE,
+  ACTION_REQUEST_PATTERN,
+  CHOICE_PROMPT_PATTERN,
+  INFO_FALLBACK_RESPONSE,
+} from "./core";
 
 export const shouldTreatUserRequestAsAction = (initialMessage: string): boolean => {
-  return /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
-    initialMessage,
-  );
+  return ACTION_REQUEST_PATTERN.test(initialMessage);
 };
 
 type ClarificationOverrideParams = {
@@ -51,7 +55,7 @@ export const isAssistantAskingForChoice = ({
   }
 
   return (
-    /which (one|file|option|index)/i.test(aiResponse) ||
+    CHOICE_PROMPT_PATTERN.test(aiResponse) ||
     /please (choose|select|specify|clarify|tell me)/i.test(aiResponse) ||
     /would you like (me )?to/i.test(aiResponse) ||
     /do you want/i.test(aiResponse) ||
@@ -90,11 +94,10 @@ export const buildForcedLoopStopResponse = ({
           files.length > 1 ? "s" : ""
         } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
       } else {
-        finalResponse =
-          "Based on the search results above, those are the files found. Let me know if you need more information!";
+        finalResponse = INFO_FALLBACK_RESPONSE;
       }
     } else {
-      finalResponse = "Please clarify what you'd like me to do.";
+      finalResponse = ACTION_CLARIFICATION_RESPONSE;
     }
   }
 

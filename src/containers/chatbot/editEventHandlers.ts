@@ -13,7 +13,7 @@ import {
   type EditLifecycleModel,
 } from "../../library/chatEditLifecycle";
 import type { ChatEditingSession, FileEntryLifecycleState } from "../../library/chatEditingSession";
-import type { AnyRecord } from "./toolProgress";
+import type { AnyRecord } from "./core";
 
 const normalizePathForCompare = (value: string): string => {
   const withoutUri = value.replace(/^file:\/\//, "");

@@ -1,6 +1,6 @@
 import type { ChatSessionSummary } from "../../library/chatSessionStore";
 import type { TimelineState } from "../../library/chatEditingTimeline";
-import type { AnyRecord } from "./toolProgress";
+import type { AnyRecord } from "./core";
 
 type SessionResultLike = {
   activeSessionId: string | null;

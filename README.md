@@ -1,4 +1,4 @@
-# AIRIS
+# AIRIS ✨
 
 AIRIS is a **privacy-first AI coding workspace** with built-in intelligence, advanced observability, and token optimization. It is powered by vector search, large language models, and an event-based architecture with knowledge graph technology.
 

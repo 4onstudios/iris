@@ -6,7 +6,8 @@ import {
   applyStreamEventToState,
   applyStreamStateToMessageList,
 } from "./streamReducer";
-import { type AnyRecord, toToolStatus } from "./toolProgress";
+import { COMPLETED_TOOL_STATUS, type AnyRecord } from "./core";
+import { toToolStatus } from "./toolProgress";
 
 type StreamRenderableMessage = {
   isUserSubmitted?: boolean;
@@ -112,7 +113,7 @@ export const orchestrateAgentSseStream = async <
     responseData.executedToolResults = responseData.executedToolResults.map(
       (tool: AnyRecord) => ({
         ...tool,
-        status: toToolStatus(tool?.status || "completed"),
+        status: toToolStatus(tool?.status || COMPLETED_TOOL_STATUS),
       }),
     );
   }

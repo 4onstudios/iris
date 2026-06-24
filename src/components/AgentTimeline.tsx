@@ -446,7 +446,7 @@ const ThinkingRow = memo(({
           <span className="atl-verb">
             {active
               ? funLabel
-                ? `Thinking · ${funLabel}`
+                ? `${funLabel}`
                 : "Thinking"
               : summary}
           </span>
