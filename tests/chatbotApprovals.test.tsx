@@ -264,22 +264,43 @@ describe("ChatBot approval modes", () => {
   });
 
   it("keeps confirmation prompt flow in Default Approvals mode", async () => {
-    fetchMock.mockResolvedValueOnce(
-      makeJsonResponse({
-        success: true,
-        requiresConfirmation: true,
-        pendingConfirmations: [
-          {
-            confirmationId: "conf-default-1",
-            command: "echo hello",
-            action: "run",
-            target: "terminal",
-            toolName: "runTerminalCommand",
-            toolArgs: { command: "echo hello" },
-          },
-        ],
-      }),
-    );
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-default-approvals",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-default-1",
+              command: "echo hello",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "echo hello" },
+            },
+          ],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
 
@@ -311,9 +332,26 @@ describe("ChatBot approval modes", () => {
       bypassOption.click();
     });
 
-    fetchMock
-      .mockResolvedValueOnce(
-        makeJsonResponse({
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-bypass-approvals",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
           success: true,
           requiresConfirmation: true,
           pendingConfirmations: [
@@ -326,17 +364,21 @@ describe("ChatBot approval modes", () => {
               toolArgs: { command: "echo bypass" },
             },
           ],
-        }),
-      )
-      .mockResolvedValueOnce(
-        makeJsonResponse({
+        });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
           success: true,
           result: {
             output: "bypassed",
             exitCode: 0,
           },
-        }),
-      );
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
 
@@ -556,19 +598,42 @@ describe("ChatBot approval modes", () => {
       suspendedTools: [],
     });
 
-    fetchMock.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      headers: {
-        get: (name: string) =>
-          name.toLowerCase() === "content-type" ? "text/event-stream" : null,
-      },
-      body: {
-        getReader: () => ({
-          read: async () => ({ done: true, value: undefined }),
-        }),
-      },
-      json: async () => ({}),
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-stream-confirmation",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === "content-type" ? "text/event-stream" : null,
+          },
+          body: {
+            getReader: () => ({
+              read: async () => ({ done: true, value: undefined }),
+            }),
+          },
+          json: async () => ({}),
+        };
+      }
+
+      return makeJsonResponse({ success: true });
     });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;

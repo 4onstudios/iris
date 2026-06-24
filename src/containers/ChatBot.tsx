@@ -55,9 +55,6 @@ import {
 } from "../library/chatEditingModifiedDocumentEntry";
 import {
   registerChatTimelineEditorActions,
-  runChatKeepAllCommand,
-  runChatUndoAllCommand,
-  runChatUndoFileCommand,
 } from "../library/chatEditingEditorActions";
 import {
   applyEditLifecycleTransition,
@@ -68,99 +65,66 @@ import {
 } from "../library/chatEditLifecycle";
 import {
   type PendingFileChange,
-  applyKeepCloseDiffCompletion,
-  applyUndoCloseDiffCompletion,
-  removePendingFileChange,
 } from "../library/diff";
-import { dispatchKeepFileChange, dispatchUndoFileChange } from "../library/diff";
 import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
-import {
-  checkLocalRuntimeConnectionCached,
-  getLocalRuntimeConfigFromStorage,
-  isLocalModelId,
-} from "../library/localRuntime";
 import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { consumeAgentChatSse } from "./utils/chatSseStream";
-import type { SseResponseLike } from "./utils/chatSseStream";
-import { isExtensionTabPath } from "../addons/extensions";
+import {
+  type AnyRecord,
+  type ChatToolResult,
+  normalizeToolName,
+  toToolStatus,
+  upsertToolProgress,
+} from "./chatbot/toolProgress";
+import {
+  splitStreamingThoughtText,
+} from "./chatbot/streamReducer";
+import {
+  getContextFileId,
+  isExcludedContextEntry,
+  buildContextFilePayload,
+} from "./chatbot/contextFiles";
+import {
+  applySessionResultToView,
+  openChatSessionAction,
+  createChatSessionAction,
+  deleteChatSessionAction,
+  clearActiveChatAction,
+} from "./chatbot/sessionActions";
+import {
+  type PendingKeepUndoResumeState,
+  handleComposerKeepAllAction,
+  handleComposerUndoAllAction,
+  handleComposerUndoFileAction,
+} from "./chatbot/editLifecycleActions";
+import {
+  handleChatFileResolvedPayload,
+  handleChatHunkResolvedPayload,
+} from "./chatbot/editEventHandlers";
+import {
+  shouldWaitForKeepUndoNavigation,
+  waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
+} from "./chatbot/keepUndoResume";
+import {
+  extractToolResultsFromConversation,
+  appendToolResultsToConversation,
+  shouldTreatAsNewQuestion,
+  buildConversationHistoryFromMessages,
+} from "./chatbot/conversationHelpers";
+import { orchestrateAgentSseStream } from "./chatbot/streamOrchestrator";
+import { runModelProviderPreflight } from "./chatbot/providerPreflight";
+import { accumulateContextFromToolResults } from "./chatbot/contextAccumulator";
+import {
+  shouldTreatUserRequestAsAction,
+  shouldOverrideEmptyToolResponseToClarification,
+  isAssistantAskingForChoice,
+  buildForcedLoopStopResponse,
+} from "./chatbot/conversationDecisions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
-type AnyRecord = Record<string, any>;
-
 type FileChange = ChatEditingModifiedDocumentEntry;
-
-type ChatToolResult = {
-  tool?: string;
-  name?: string;
-  args?: AnyRecord;
-  status?: string;
-  result?: AnyRecord | null;
-};
-
-const normalizeToolName = (value: unknown): string => {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : "unknown";
-};
-
-const toToolStatus = (value: unknown): string => {
-  if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim().toLowerCase();
-  }
-  return "pending";
-};
-
-const upsertToolProgress = (
-  existing: ChatToolResult[],
-  incoming: ChatToolResult,
-): ChatToolResult[] => {
-  const name = normalizeToolName(incoming.name || incoming.tool);
-  const argsSignature = JSON.stringify(incoming.args || {});
-  const incomingToolCallId =
-    typeof incoming.result?.toolCallId === "string"
-      ? incoming.result.toolCallId
-      : typeof incoming.args?.toolCallId === "string"
-        ? incoming.args.toolCallId
-        : null;
-
-  const existingIndex = existing.findIndex((item) => {
-    const itemName = normalizeToolName(item.name || item.tool);
-    if (itemName !== name) {
-      return false;
-    }
-
-    const itemToolCallId =
-      typeof item.result?.toolCallId === "string"
-        ? item.result.toolCallId
-        : typeof item.args?.toolCallId === "string"
-          ? item.args.toolCallId
-          : null;
-
-    if (incomingToolCallId && itemToolCallId) {
-      return incomingToolCallId === itemToolCallId;
-    }
-
-    return JSON.stringify(item.args || {}) === argsSignature;
-  });
-
-  const merged: ChatToolResult = {
-    ...(existingIndex >= 0 ? existing[existingIndex] : {}),
-    ...incoming,
-    name,
-    tool: name,
-  };
-
-  if (existingIndex >= 0) {
-    const next = [...existing];
-    next[existingIndex] = merged;
-    return next;
-  }
-
-  return [...existing, merged];
-};
 
 type GitSafetyPayload = {
   enabled?: boolean;
@@ -192,13 +156,6 @@ type ChatMessagePayload = {
   confirmationMode?: "command" | "question";
   waitingForUserInput?: boolean;
   [key: string]: any;
-};
-
-type PendingKeepUndoResumeState = {
-  active: boolean;
-  requestId: string;
-  pendingToolResults: ChatToolResult[];
-  shouldWaitForNavigation: boolean;
 };
 
 const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boolean => {
@@ -387,104 +344,6 @@ const isLikelyKeepUndoSuspension = (firstSuspension: AnyRecord | undefined): boo
   return /keep|undo|pending edit|review edit|chat editing/.test(payloadText);
 };
 
-const waitForAnimationFrames = async (count = 1): Promise<void> => {
-  for (let index = 0; index < count; index += 1) {
-    await new Promise<void>((resolve) => {
-      requestAnimationFrame(() => resolve());
-    });
-  }
-};
-
-/**
- * Wait for the editor to settle after keep/undo navigation.
- * Polls until the active code editor has non-empty content, with a timeout fallback.
- *
- * Uses a DOM query to check the Monaco editor directly so we don't need to thread
- * refs through the React tree. Also monitors fileContents (injected by openFile)
- * as a signal that navigation has completed.
- */
-const waitForNavigationSettle = async (
-  getFileContent: (path: string) => string | undefined,
-  timeoutMs = 5000,
-): Promise<void> => {
-  const startTime = Date.now();
-  const pollIntervalMs = 80;
-
-  // Give React a frame to process state updates first
-  await waitForAnimationFrames(1);
-
-  while (Date.now() - startTime < timeoutMs) {
-    // Check if a non-diff tab is active in the editor area
-    const activeTabEl = document.querySelector('[data-active-tab]') as HTMLElement | null;
-    const activeEditor = document.querySelector('.monaco-editor .view-lines') as HTMLElement | null;
-
-    if (activeEditor) {
-      const viewLines = activeEditor.textContent || "";
-      if (viewLines.trim().length > 0) {
-        // Content is rendered. Give Monaco one more frame to paint.
-        await waitForAnimationFrames(1);
-        return;
-      }
-    }
-
-    // Also check the active tab title from TabBar as confirmation
-    if (activeTabEl) {
-      const tabPath = activeTabEl.getAttribute('data-active-tab');
-      if (tabPath && !tabPath.startsWith('diff://')) {
-        const fileContent = getFileContent(tabPath);
-        if (typeof fileContent === "string" && fileContent.length > 0) {
-          await waitForAnimationFrames(1);
-          return;
-        }
-      }
-    }
-
-    await new Promise<void>((resolve) => setTimeout(resolve, pollIntervalMs));
-  }
-
-  // Timeout fallback — resume anyway so the agent doesn't hang
-  console.warn("[keep-undo] Navigation settle timed out, resuming without content check");
-};
-
-const shouldWaitForKeepUndoNavigation = (firstSuspension: AnyRecord | undefined): boolean => {
-  const rawSetting = localStorage.getItem(
-    "settings.chat.editing.revealNextChangeOnResolve",
-  );
-  const settingEnabled =
-    rawSetting === null
-      ? true
-      : (() => {
-          try {
-            return Boolean(JSON.parse(rawSetting));
-          } catch {
-            return true;
-          }
-        })();
-
-  if (!settingEnabled) {
-    return false;
-  }
-
-  if (!firstSuspension || typeof firstSuspension !== "object") {
-    return true;
-  }
-
-  const suspendPayload =
-    firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
-      ? (firstSuspension.suspendPayload as AnyRecord)
-      : {};
-
-  if (typeof suspendPayload.revealNextChangeOnResolve === "boolean") {
-    return suspendPayload.revealNextChangeOnResolve;
-  }
-
-  if (typeof suspendPayload.waitForNavigation === "boolean") {
-    return suspendPayload.waitForNavigation;
-  }
-
-  return true;
-};
-
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -550,137 +409,6 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   };
 };
 
-type StreamReducerState = {
-  answerText: string;
-  thoughtText: string;
-  streamedToolResults: ChatToolResult[];
-};
-
-const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
-  if (typeof rawThoughtText !== "string" || rawThoughtText.trim().length === 0) {
-    return [];
-  }
-
-  return rawThoughtText
-    .replace(/\r\n/g, "\n")
-    .split(/\n+/)
-    .flatMap((line) => line.match(/[^.!?]+(?:[.!?]+|$)/g) || [line])
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-};
-
-const createInitialStreamReducerState = (): StreamReducerState => ({
-  answerText: "",
-  thoughtText: "",
-  streamedToolResults: [],
-});
-
-const applyStreamEventToState = (
-  state: StreamReducerState,
-  event:
-    | { type: "thought_delta"; text: string }
-    | { type: "text_delta"; text: string }
-    | { type: "tool_call"; payload: AnyRecord }
-    | { type: "tool_result"; payload: AnyRecord },
-): StreamReducerState => {
-  if (event.type === "thought_delta") {
-    return {
-      ...state,
-      thoughtText: `${state.thoughtText}${event.text}`,
-    };
-  }
-
-  if (event.type === "text_delta") {
-    return {
-      ...state,
-      answerText: `${state.answerText}${event.text}`,
-    };
-  }
-
-  if (event.type === "tool_call") {
-    return {
-      ...state,
-      streamedToolResults: upsertToolProgress(state.streamedToolResults, {
-        tool: normalizeToolName(event.payload?.name),
-        name: normalizeToolName(event.payload?.name),
-        args: (event.payload?.args as AnyRecord) || {},
-        status: toToolStatus(event.payload?.status || "pending"),
-        result: {
-          success: undefined,
-          toolCallId:
-            typeof event.payload?.toolCallId === "string"
-              ? event.payload.toolCallId
-              : undefined,
-        },
-      }),
-    };
-  }
-
-  const resultPayload =
-    event.payload?.result && typeof event.payload.result === "object"
-      ? event.payload.result
-      : event.payload?.result !== undefined
-        ? { value: event.payload.result }
-        : {};
-
-  return {
-    ...state,
-    streamedToolResults: upsertToolProgress(state.streamedToolResults, {
-      tool: normalizeToolName(event.payload?.name),
-      name: normalizeToolName(event.payload?.name),
-      args: (event.payload?.args as AnyRecord) || {},
-      status: toToolStatus(event.payload?.status || "completed"),
-      result: {
-        ...resultPayload,
-        toolCallId:
-          typeof event.payload?.toolCallId === "string"
-            ? event.payload.toolCallId
-            : undefined,
-      },
-    }),
-  };
-};
-
-const applyStreamStateToMessageList = (
-  prev: ChatMessagePayload[],
-  state: StreamReducerState,
-): ChatMessagePayload[] => {
-  const updated = [...prev];
-  const lastIdx = updated.length - 1;
-  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-    return prev;
-  }
-
-  const nextThoughtSteps = splitStreamingThoughtText(state.thoughtText);
-  const previous = updated[lastIdx];
-
-  const thoughtStepsUnchanged =
-    (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
-    (previous.thoughtSteps || []).every((step, index) => step === nextThoughtSteps[index]);
-
-  if (
-    previous.message === state.answerText &&
-    thoughtStepsUnchanged &&
-    previous.toolResults === state.streamedToolResults &&
-    previous.isLoading === true &&
-    previous.isStreaming === true &&
-    previous.isComplete === false
-  ) {
-    return prev;
-  }
-
-  updated[lastIdx] = {
-    ...previous,
-    message: state.answerText,
-    thoughtSteps: nextThoughtSteps,
-    toolResults: state.streamedToolResults,
-    isComplete: false,
-    isLoading: true,
-    isStreaming: true,
-  };
-
-  return updated;
-};
 
 type SlashCommandDescriptor = {
   name: string;
@@ -727,204 +455,6 @@ const waitForCondition = (
 
 // URL resolution and auth headers are provided by ../library/agentApi
 
-const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
-const INLINE_TEXT_FILE_EXTENSIONS = new Set([
-  "c",
-  "cc",
-  "cpp",
-  "cs",
-  "css",
-  "csv",
-  "go",
-  "h",
-  "hpp",
-  "html",
-  "java",
-  "js",
-  "json",
-  "jsx",
-  "md",
-  "php",
-  "py",
-  "rb",
-  "rs",
-  "sh",
-  "sql",
-  "svg",
-  "ts",
-  "tsx",
-  "txt",
-  "xml",
-  "yaml",
-  "yml",
-]);
-
-const canInlineContextFile = (fileObject: AnyRecord | null | undefined): boolean => {
-  if (!fileObject) {
-    return false;
-  }
-
-  if (
-    typeof fileObject.size === "number" &&
-    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
-  ) {
-    return false;
-  }
-
-  const mimeType = (fileObject.type || "").toLowerCase();
-  if (
-    mimeType.startsWith("text/") ||
-    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
-      mimeType,
-    )
-  ) {
-    return true;
-  }
-
-  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
-  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
-};
-
-/**
- * Derive a stable identity string for a context-file entry.
- *
- * Mirrors VS Code's approach where every attachment carries a unique `id`
- * (typically `uri.toString()`).  When the entry already has an explicit `id`
- * we use it directly; otherwise we derive one from the best information
- * available:
- *   1. A full / absolute path (contains separators or a drive letter).
- *   2. A blob: URL (unique per object-URL allocation).
- *   3. A composite of {name, size, lastModified, type} as a last resort.
- */
-const getContextFileId = (file: AnyRecord | null | undefined): string => {
-  if (!file) {
-    return "";
-  }
-
-  if (typeof file.id === "string" && file.id.length > 0) {
-    return file.id;
-  }
-
-  const p = file.path;
-  if (typeof p === "string" && p.length > 0) {
-    // blob: URLs and absolute / relative-with-separator paths are unique
-    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
-      return p;
-    }
-  }
-
-  // Basename-only path from browser picker — build a composite key
-  if (
-    file.name &&
-    typeof file.size === "number" &&
-    typeof file.lastModified === "number"
-  ) {
-    return `${file.name}::${file.size}::${file.lastModified}::${
-      file.type || ""
-    }`;
-  }
-
-  // Fallback: use whatever path we have (may still collide on basenames)
-  return p || file.name || "";
-};
-
-const isReleaseNotesContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  const path = file?.path;
-  return typeof path === "string" && path.startsWith("release://");
-};
-
-const isExtensionContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  const p = file?.path;
-  return isExtensionTabPath(typeof p === "string" ? p : null);
-};
-
-const CONTEXT_EXCLUSION_MATCHERS: Array<
-  (file: AnyRecord | null | undefined) => boolean
-> = [isReleaseNotesContextEntry, isExtensionContextEntry];
-
-const isExcludedContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  return CONTEXT_EXCLUSION_MATCHERS.some((matcher) => matcher(file));
-};
-
-const getContextFilePathFromHandle = async (
-  handle: AnyRecord,
-  selectedFile: AnyRecord,
-): Promise<{ path: string; isWorkspaceRelative: boolean }> => {
-  const fallbackPath = handle?.name || selectedFile?.name || "";
-
-  if (
-    typeof window === "undefined" ||
-    !window.directoryHandle ||
-    !handle ||
-    typeof window.directoryHandle.resolve !== "function"
-  ) {
-    return {
-      path: fallbackPath,
-      isWorkspaceRelative: false,
-    };
-  }
-
-  try {
-    const relativePathParts = await window.directoryHandle.resolve(handle);
-
-    if (Array.isArray(relativePathParts) && relativePathParts.length > 0) {
-      return {
-        path: relativePathParts.join("/"),
-        isWorkspaceRelative: true,
-      };
-    }
-  } catch (error) {
-    void error;
-  }
-
-  return {
-    path: fallbackPath,
-    isWorkspaceRelative: false,
-  };
-};
-
-const buildContextFilePayload = async (
-  fileObject: AnyRecord | null | undefined,
-  baseFile: AnyRecord,
-): Promise<AnyRecord> => {
-  const contextFile = {
-    name: baseFile.name,
-    path: baseFile.path,
-    size: fileObject?.size ?? baseFile.size,
-    type: fileObject?.type || baseFile.type,
-    content: null,
-    skippedReason: undefined,
-  };
-
-  if (!fileObject) {
-    return contextFile;
-  }
-
-  if (!canInlineContextFile(fileObject)) {
-    const skippedReason =
-      typeof fileObject.size === "number" &&
-      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
-        ? "File exceeds inline context size limit"
-        : "File type is not supported for inline context";
-
-    return {
-      ...contextFile,
-      content: null,
-      skippedReason,
-    };
-  }
-
-  return {
-    ...contextFile,
-    content: await fileObject.text(),
-  };
-};
 
 const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
@@ -2040,102 +1570,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
-    if (isLocalModelId(modelId)) {
-      const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
-      const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
-
-      if (!health.ok) {
-        console.warn("⚠️ Local runtime preflight failed", health);
-        console.groupEnd();
-        return {
-          success: false,
-          error:
-            "⚠️ **Local model runtime is unreachable.**\n\n" +
-            `Model: ${modelId}\n` +
-            `Probe: ${health.probeUrl}\n` +
-            `Details: ${health.message}\n\n` +
-            "Start your USB local runtime (code-stick launcher), verify the Local Model Base URL in Settings, then try again.",
-        };
-      }
+    const preflight = await runModelProviderPreflight(modelId);
+    if (!preflight.success) {
+      console.groupEnd();
+      return {
+        success: false,
+        error: preflight.error,
+      };
     }
-
-    // Helper function to extract tool results from conversation history
-    const extractToolResults = (conversationMessages: AnyRecord[]) => {
-      const toolResultsToReturn: ChatToolResult[] = [];
-      // Look through conversation history for the last tool execution
-      for (let i = conversationMessages.length - 1; i >= 0; i--) {
-        const msg = conversationMessages[i];
-        if (
-          msg.role === "assistant" &&
-          msg.toolCalls &&
-          msg.toolCalls.length > 0
-        ) {
-          // Found the tool calls - extract results if they exist
-          msg.toolCalls.forEach((tc: AnyRecord) => {
-            if (tc && tc.result) {
-              // Tool call structure: {name, args/arguments, result}
-              const toolName = tc.name || tc.function?.name;
-              const toolArgs =
-                tc.args || tc.arguments || tc.function?.arguments;
-
-              if (toolName) {
-                toolResultsToReturn.push({
-                  tool: toolName,
-                  name: toolName,
-                  args:
-                    typeof toolArgs === "string"
-                      ? JSON.parse(toolArgs)
-                      : toolArgs,
-                  result: tc.result,
-                });
-              }
-            }
-          });
-          break;
-        }
-      }
-      return toolResultsToReturn;
-    };
 
     // Build conversation history from existing messages state
     // This maintains context across multiple user interactions (like VS Code)
-    let conversationMessages: AnyRecord[] = [];
-
-    // Track if the previous assistant message was waiting for user input
-    // If so, we should NOT trigger clarification detection again for direct responses
-    let previousWasWaitingForInput = false;
-
-    // Extract conversation history from messages state
-    // Skip the last message (current loading placeholder) and the new user message
-    const existingMessages = newMessages.slice(0, -2);
-    for (const msg of existingMessages) {
-      if (msg.isUserSubmitted) {
-        conversationMessages.push({
-          role: "user",
-          content: msg.message,
-        });
-      } else if (!msg.isLoading && msg.message) {
-        // Add assistant responses (skip loading placeholders)
-        conversationMessages.push({
-          role: "assistant",
-          content: msg.message,
-          toolCalls: msg.toolCalls || [],
-        });
-
-        // Check if this message was waiting for
-        if (msg.waitingForUserInput === true) {
-          previousWasWaitingForInput = true;
-        }
-      }
-    }
+    const {
+      conversationMessages,
+      previousWasWaitingForInput: previousWaitingState,
+    } = buildConversationHistoryFromMessages(newMessages);
+    let previousWasWaitingForInput = previousWaitingState;
 
     // Check if the current user message is a NEW question vs a response to clarification
     // If it's a new question (contains action verbs, longer message), reset the flag
-    const isNewQuestion =
-      initialMessage.length > 30 ||
-      /\b(add|create|refactor|update|change|fix|build|implement|make|write|generate|show|explain|how|what|why)\b/i.test(
-        initialMessage,
-      );
+    const isNewQuestion = shouldTreatAsNewQuestion(initialMessage);
 
     if (isNewQuestion) {
       // User is asking a new question, not just responding to file selection
@@ -2148,25 +1602,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       );
     }
 
-    const appendToolResultsToConversation = (toolResults: ChatToolResult[]) => {
-      if (!Array.isArray(toolResults) || toolResults.length === 0) {
-        return;
-      }
-
-      const serializedToolResults = toolResults
-        .map((tr) => {
-          const toolName = tr.tool || tr.name || "unknown_tool";
-          return `Tool: ${toolName}\nResult: ${JSON.stringify(tr.result ?? {}, null, 2)}`;
-        })
-        .join("\n\n");
-
-      conversationMessages.push({
-        role: "user",
-        content: `Tool execution results:\n\n${serializedToolResults}`,
-        continuationType: "tool_results",
-      });
-    };
-
     const normalizedInitialMessage =
       typeof initialMessage === "string" ? initialMessage.trim() : "";
 
@@ -2175,69 +1610,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         role: "user",
         content: initialMessage,
       });
-    }
-
-    const isHuggingFaceModel = (candidateModelId: string): boolean => {
-      const normalized = (candidateModelId || "").toLowerCase();
-      if (!normalized) return false;
-      if (normalized.startsWith("huggingface/")) return true;
-      return normalized.endsWith(":fireworks-ai");
-    };
-
-    const isOpenRouterModel = (candidateModelId: string): boolean => {
-      const normalized = (candidateModelId || "").toLowerCase();
-      if (!normalized) return false;
-      if (normalized.startsWith("openrouter/")) return true;
-      if (!normalized.includes("/")) return false;
-      if (isHuggingFaceModel(normalized)) return false;
-      if (normalized.startsWith("google/")) return false;
-      if (normalized.startsWith("ollama/")) return false;
-      if (normalized.startsWith("local/")) return false;
-      return true;
-    };
-
-    // In desktop mode, refresh backend env vars from local key storage before
-    // the first request. This prevents stale "Not synced" keys from causing
-    // provider failures mid-chat.
-    if (isTauri()) {
-      try {
-        await initDesktopConnection();
-        const settingsModule = await import("../components/Settings");
-        await settingsModule.syncApiKeysToBackend?.();
-
-        if (isOpenRouterModel(modelId) || isHuggingFaceModel(modelId)) {
-          const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
-            headers: agentHeaders(),
-          });
-          if (keyStatusRes.ok) {
-            const keyStatus = await keyStatusRes.json();
-            const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
-            const hasHuggingFaceToken = Boolean(keyStatus?.keys?.HF_TOKEN);
-
-            if (isHuggingFaceModel(modelId) && !hasHuggingFaceToken) {
-              throw new Error(
-                "HuggingFace token is not synced. Open Settings > API Keys and click Save API Keys.",
-              );
-            }
-
-            if (isOpenRouterModel(modelId) && !hasOpenRouterKey) {
-              throw new Error(
-                "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
-              );
-            }
-          }
-        }
-      } catch (syncError) {
-        const message =
-          syncError instanceof Error
-            ? syncError.message
-            : "Failed to sync API keys before sending request.";
-        console.warn("[chat] API key preflight failed:", message);
-        return {
-          success: false,
-          error: message,
-        };
-      }
     }
 
     if (isDevelopment) {
@@ -2258,68 +1630,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     // Get or initialize context store
     const contextStore = contextStoreRef.current;
 
-    // Helper function to accumulate important context from tool results
-    const accumulateContext = (toolResults: ChatToolResult[]) => {
-      if (!contextStore) return;
-
-      for (const tr of toolResults) {
-        const { tool, result } = tr;
-
-        // Accumulate file discoveries
-        if (tool === "searchFiles" && result?.files?.length > 0) {
-          const fileList = (result?.files || [])
-            .map((f: AnyRecord) => f.path)
-            .join(", ");
-          contextStore.add(
-            `discovered_files_${tool}`,
-            `Found ${(result?.files || []).length} files: ${fileList}`,
-            { tool, timestamp: Date.now() },
-          );
-        }
-
-        // Accumulate workspace structure
-        if (tool === "getWorkspaceInfo" && result?.tree) {
-          contextStore.add("workspace_structure", JSON.stringify(result.tree), {
-            tool,
-            timestamp: Date.now(),
-          });
-        }
-
-        // Accumulate file contents for important files
-        if (tool === "readFile" && result?.content) {
-          const filePath = tr.args?.filePath || "unknown";
-          // Only store if it's a configuration or important file
-          if (
-            /package\.json|tsconfig|webpack|vite|\.config\./i.test(filePath)
-          ) {
-            contextStore.add(
-              `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
-              result.content.substring(0, 5000), // Limit size
-              { tool, filePath, timestamp: Date.now() },
-            );
-          }
-        }
-
-        // Accumulate LSP information (symbols, definitions)
-        if (tool === "getSymbolsLSP" && result?.symbols) {
-          const filePath = tr.args?.filePath || "unknown";
-          contextStore.add(
-            `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
-            JSON.stringify(result.symbols),
-            { tool, filePath, timestamp: Date.now() },
-          );
-        }
-      }
-
-      // Log accumulated contexts
-      if (contextStore.size() > 0) {
-        console.log(`📦 Context store now has ${contextStore.size()} entries`);
-      }
-    };
-
     if (Array.isArray(incomingToolResults) && incomingToolResults.length > 0) {
-      accumulateContext(incomingToolResults);
-      appendToolResultsToConversation(incomingToolResults);
+      accumulateContextFromToolResults(contextStore, incomingToolResults);
+      appendToolResultsToConversation(conversationMessages, incomingToolResults);
     }
 
     let continueLoop = true;
@@ -2490,105 +1803,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (isSse && _agentRes.body) {
           usedLiveSseRendering = true;
-          let streamState = createInitialStreamReducerState();
-          let streamRenderTimer: number | null = null;
-          let streamRenderRaf: number | null = null;
-          let firstQueuedAt = 0;
-
-          const STREAM_RENDER_INTERVAL_MS = 80;
-          const STREAM_RENDER_MAX_LATENCY_MS = 200;
-
-          const renderStreamMessage = () => {
-            streamRenderTimer = null;
-            streamRenderRaf = null;
-            firstQueuedAt = 0;
-            setMessages((prev: ChatMessagePayload[]) => {
-              return applyStreamStateToMessageList(prev, streamState);
-            });
-          };
-
-          const scheduleStreamRender = () => {
-            if (streamRenderTimer !== null) {
-              if (
-                firstQueuedAt > 0 &&
-                Date.now() - firstQueuedAt >= STREAM_RENDER_MAX_LATENCY_MS
-              ) {
-                window.clearTimeout(streamRenderTimer);
-                streamRenderTimer = null;
-                if (streamRenderRaf !== null) {
-                  cancelAnimationFrame(streamRenderRaf);
-                  streamRenderRaf = null;
-                }
-                streamRenderRaf = requestAnimationFrame(renderStreamMessage);
-              }
-              return;
-            }
-
-            if (firstQueuedAt === 0) {
-              firstQueuedAt = Date.now();
-            }
-
-            streamRenderTimer = window.setTimeout(() => {
-              streamRenderTimer = null;
-              streamRenderRaf = requestAnimationFrame(renderStreamMessage);
-            }, STREAM_RENDER_INTERVAL_MS);
-          };
-
-          const flushStreamRender = () => {
-            if (streamRenderTimer !== null) {
-              window.clearTimeout(streamRenderTimer);
-              streamRenderTimer = null;
-            }
-            if (streamRenderRaf !== null) {
-              cancelAnimationFrame(streamRenderRaf);
-              streamRenderRaf = null;
-            }
-            renderStreamMessage();
-          };
-
-          // Coalesce token deltas so streaming text updates at a steadier visual cadence.
-          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            streamState = applyStreamEventToState(streamState, {
-              type: isThought ? "thought_delta" : "text_delta",
-              text: chunk,
-            });
-
-            scheduleStreamRender();
-          };
-
-          responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
-            onThoughtDelta: async (delta: string) => {
-              await streamDeltaChunk(delta, true);
-            },
-            onTextDelta: async (delta: string) => {
-              await streamDeltaChunk(delta, false);
-            },
-            onToolCall: async (payload: AnyRecord) => {
-              streamState = applyStreamEventToState(streamState, {
-                type: "tool_call",
-                payload,
-              });
-              scheduleStreamRender();
-            },
-            onToolResult: async (payload: AnyRecord) => {
-              streamState = applyStreamEventToState(streamState, {
-                type: "tool_result",
-                payload,
-              });
-              scheduleStreamRender();
-            },
+          responseData = await orchestrateAgentSseStream<ChatMessagePayload>({
+            agentResponse: _agentRes,
+            setMessages,
           });
-
-          if (Array.isArray(responseData?.executedToolResults)) {
-            responseData.executedToolResults = responseData.executedToolResults.map(
-              (tool: AnyRecord) => ({
-                ...tool,
-                status: toToolStatus(tool?.status || "completed"),
-              }),
-            );
-          }
-
-          flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
         }
@@ -2694,7 +1912,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               }
             }
 
-            accumulateContext(autoExecutedToolResults);
+            accumulateContextFromToolResults(contextStore, autoExecutedToolResults);
 
             const successfulCount = confirmations.length - failedApprovals;
             const autoModeLabel =
@@ -3307,10 +2525,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         let needsUserClarification = false;
 
         // Check if the original user question implies they want to DO something (not just ask about files)
-        const userWantsToAct =
-          /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
-            initialMessage,
-          );
+        const userWantsToAct = shouldTreatUserRequestAsAction(initialMessage);
 
         console.log(
           "🎯 userWantsToAct:",
@@ -3325,12 +2540,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         // 1. User just responded to a previous clarification request, OR
         // 2. User's question is just asking ABOUT files (what/show/find/list), not asking to work on them
         if (
-          !previousWasWaitingForInput && // Don't ask again if user just responded
-          userWantsToAct && // Only ask for clarification if user wants to DO something
-          previousHadToolResults &&
-          toolCalls &&
-          toolCalls.length > 0 &&
-          (!aiResponse || aiResponse.trim().length < 10)
+          shouldOverrideEmptyToolResponseToClarification({
+            previousWasWaitingForInput,
+            userWantsToAct,
+            previousHadToolResults,
+            toolCalls,
+            aiResponse,
+          })
         ) {
           console.warn(
             "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed",
@@ -3374,18 +2590,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
         // BUT: Only stop if the user actually wants to DO something (not just asking about files)
-        const isAskingForChoice =
-          needsUserClarification || // We overrode the response to ask for clarification
-          (userWantsToAct && // Only treat as question if user wants to act
-            aiResponse &&
-            (/which (one|file|option|index)/i.test(aiResponse) ||
-              /please (choose|select|specify|clarify|tell me)/i.test(
-                aiResponse,
-              ) ||
-              /would you like (me )?to/i.test(aiResponse) ||
-              /do you want/i.test(aiResponse) ||
-              /can you (clarify|specify|tell me)/i.test(aiResponse) ||
-              /\?\s*$/m.test(aiResponse))); // Ends with a question mark
+        const isAskingForChoice = isAssistantAskingForChoice({
+          needsUserClarification,
+          userWantsToAct,
+          aiResponse,
+        });
 
         console.log(
           "❓ isAskingForChoice:",
@@ -3448,7 +2657,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             response: aiResponse,
             conversationHistory: conversationMessages,
             waitingForUserInput: true, // Flag to indicate we're waiting for user
-            toolResults: extractToolResults(conversationMessages),
+            toolResults: extractToolResultsFromConversation(conversationMessages),
           };
         }
 
@@ -3483,38 +2692,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
             // For informational questions, don't wait for user input
             // Just return the response (the tool results are already shown)
-            const shouldWaitForInput = userWantsToAct; // Only wait if user wants to DO something
-
-            // If AI didn't provide a response, construct one from the tool results for informational questions
-            let finalResponse = aiResponse;
-            if (!finalResponse || finalResponse.trim().length < 10) {
-              if (!userWantsToAct) {
-                // For informational questions, construct a helpful response from the tool results
-                const toolResults = extractToolResults(conversationMessages);
-                if (toolResults.length > 0 && toolResults[0].result?.files) {
-                  const files = toolResults[0].result.files;
-                  const fileList = files.map((f: AnyRecord) => `- ${f.path}`).join("\n");
-                  finalResponse = `I found ${files.length} index file${
-                    files.length > 1 ? "s" : ""
-                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
-                } else {
-                  finalResponse =
-                    "Based on the search results above, those are the files found. Let me know if you need more information!";
-                }
-              } else {
-                // For action requests, ask for clarification
-                finalResponse = "Please clarify what you'd like me to do.";
-              }
-            }
+            const { finalResponse, shouldWaitForInput, toolResults } =
+              buildForcedLoopStopResponse({
+                aiResponse,
+                userWantsToAct,
+                conversationMessages,
+                extractToolResults: extractToolResultsFromConversation,
+              });
 
             return {
               success: true,
               response: finalResponse,
               conversationHistory: conversationMessages,
               waitingForUserInput: shouldWaitForInput, // Only wait if user wants to act
-              toolResults: shouldWaitForInput
-                ? extractToolResults(conversationMessages)
-                : [], // Only preserve if waiting
+              toolResults,
             };
           }
         } else {
@@ -3760,10 +2951,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Accumulate important context from tool results
-        accumulateContext(toolResults);
+        accumulateContextFromToolResults(contextStore, toolResults);
 
         // Add tool results to conversation
-        appendToolResultsToConversation(toolResults);
+        appendToolResultsToConversation(conversationMessages, toolResults);
 
         // Update the assistant message with tool results (for UI display)
         const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
@@ -4584,88 +3775,91 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
+  const resetChatEditingUi = useCallback(() => {
+    setCurrentFileChanges([]);
+    setFileEntryStates({});
+    setEditLifecycleModel(createEditLifecycleModel());
+    setIsComposerEditListExpanded(true);
+    clearAllDiffs();
+  }, []);
+
   const handleOpenChatSession = useCallback(async (sessionId: string) => {
     const store = chatSessionStoreRef.current;
-    if (!store || !sessionId) {
-      return;
-    }
-
     try {
-      const result = await store.openSession(sessionId, { preferRemote: true });
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages(result.messages as ChatMessagePayload[]);
-      restoreTimelineState(result.timelineState);
-      setCurrentFileChanges([]);
-      setFileEntryStates({});
-      setEditLifecycleModel(createEditLifecycleModel());
-      setIsComposerEditListExpanded(true);
-      clearAllDiffs();
+      await openChatSessionAction({
+        store,
+        sessionId,
+        onApplyResult: (result) => {
+          applySessionResultToView({
+            result,
+            setActiveChatSessionId,
+            setSelectedChatSessionId,
+            setChatSessionSummaries,
+            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            restoreTimelineState,
+            resetChatEditingUi,
+          });
+        },
+      });
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
-  }, [restoreTimelineState]);
+  }, [resetChatEditingUi, restoreTimelineState]);
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
-    if (!store) {
-      return;
-    }
-
     try {
-      const result = await store.createSession();
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages([]);
-      restoreTimelineState(undefined);
-      setCurrentFileChanges([]);
-      setFileEntryStates({});
-      setEditLifecycleModel(createEditLifecycleModel());
-      setIsComposerEditListExpanded(true);
-      clearAllDiffs();
+      await createChatSessionAction({
+        store,
+        onApplyResult: (result) => {
+          setActiveChatSessionId(result.activeSessionId);
+          setSelectedChatSessionId(result.activeSessionId);
+          setChatSessionSummaries(result.sessions);
+          setMessages([]);
+          restoreTimelineState(undefined);
+          resetChatEditingUi();
+        },
+      });
     } catch (error) {
       console.error("Failed to create chat session:", error);
     }
-  }, [restoreTimelineState]);
+  }, [resetChatEditingUi, restoreTimelineState]);
 
   const handleDeleteChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
     const targetSessionId = selectedChatSessionId || activeChatSessionId;
-    if (!store || !targetSessionId) {
-      return;
-    }
-
-    const selectedSession = chatSessionSummaries.find(
-      (session) => session.id === targetSessionId,
-    );
-    const title = selectedSession?.title || "this chat session";
-    const confirmed = await dialog.confirm(
-      `Delete ${title}? This action cannot be undone.`,
-      { title: "Confirm Delete Session" },
-    );
-
-    if (!confirmed) {
-      return;
-    }
 
     try {
-      const result = await store.deleteSession(targetSessionId);
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages(result.messages as ChatMessagePayload[]);
-      restoreTimelineState(result.timelineState);
-      setCurrentFileChanges([]);
-      setFileEntryStates({});
-      setEditLifecycleModel(createEditLifecycleModel());
-      setIsComposerEditListExpanded(true);
-      clearAllDiffs();
+      await deleteChatSessionAction({
+        store,
+        targetSessionId,
+        chatSessionSummaries,
+        confirmDelete: async (title) =>
+          dialog.confirm(`Delete ${title}? This action cannot be undone.`, {
+            title: "Confirm Delete Session",
+          }),
+        onApplyResult: (result) => {
+          applySessionResultToView({
+            result,
+            setActiveChatSessionId,
+            setSelectedChatSessionId,
+            setChatSessionSummaries,
+            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            restoreTimelineState,
+            resetChatEditingUi,
+          });
+        },
+      });
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }
-  }, [activeChatSessionId, selectedChatSessionId, chatSessionSummaries, restoreTimelineState]);
+  }, [
+    activeChatSessionId,
+    chatSessionSummaries,
+    resetChatEditingUi,
+    restoreTimelineState,
+    selectedChatSessionId,
+  ]);
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
@@ -4676,29 +3870,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
   const onClearChat = useCallback(async () => {
-    if (activeChatSessionId && chatSessionStoreRef.current) {
-      try {
-        restoreTimelineState(undefined);
-        const result = await chatSessionStoreRef.current.persistSession(
-          activeChatSessionId,
-          [],
-          {
-            timelineState: chatEditingSessionRef.current.getTimelineStateForPersistence(),
-          },
-        );
-        setChatSessionSummaries(result.sessions);
-      } catch (error) {
-        console.error("Failed to clear active chat session:", error);
-      }
+    try {
+      await clearActiveChatAction({
+        activeChatSessionId,
+        store: chatSessionStoreRef.current,
+        getTimelineStateForPersistence: () =>
+          chatEditingSessionRef.current.getTimelineStateForPersistence(),
+        setChatSessionSummaries,
+        restoreTimelineState,
+        setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+        setFileEntryStates,
+        clearAllDiffs,
+      });
+      console.log("🗑️ Active conversation cleared");
+      console.log("🗑️ All diff tabs cleared (VS Code style)");
+    } catch (error) {
+      console.error("Failed to clear active chat session:", error);
     }
-
-    setMessages([]);
-    setFileEntryStates({});
-    console.log("🗑️ Active conversation cleared");
-
-    // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
-    clearAllDiffs();
-    console.log("🗑️ All diff tabs cleared (VS Code style)");
   }, [activeChatSessionId, restoreTimelineState]);
 
   useEffect(() => {
@@ -5047,45 +4235,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, []);
 
-  const resumePendingKeepUndo = useCallback(async (reason: "immediate" | "file-loaded" | "timeout") => {
-    const pending = pendingKeepUndoResumeRef.current;
-    if (!pending || !pending.active) {
-      return;
-    }
-
-    pendingKeepUndoResumeRef.current = null;
-
-    console.log("▶️ Resuming keep/undo continuation", {
-      reason,
-      requestId: pending.requestId,
-      toolResults: pending.pendingToolResults.length,
-    });
-
-    await onSendMessage("", true, {
-      preserveLastMessage: true,
-      continuationMessageId: pending.requestId,
-      toolResults: pending.pendingToolResults,
+  const waitForKeepUndoNavigationAndResume = useCallback(async () => {
+    await waitForKeepUndoNavigationAndResumeAction({
+      pendingKeepUndoResumeRef,
+      currentFileRef,
+      onSendMessage,
     });
   }, [onSendMessage]);
-
-  const waitForKeepUndoNavigationAndResume = useCallback(async () => {
-    const pending = pendingKeepUndoResumeRef.current;
-    if (!pending || !pending.active) {
-      return;
-    }
-
-    if (!pending.shouldWaitForNavigation) {
-      await resumePendingKeepUndo("immediate");
-      return;
-    }
-
-    // Wait for the editor to settle after navigation. The close-diff handler
-    // fires OPEN_FILE_BY_PATH which triggers openFile() for missing source tabs.
-    // We poll the Monaco editor DOM + data-active-tab until content is rendered.
-    const fileRef = currentFileRef.current;
-    await waitForNavigationSettle((tabPath: string) => fileRef?.path === tabPath ? (fileRef?.content as string) : undefined);
-    await resumePendingKeepUndo("file-loaded");
-  }, [resumePendingKeepUndo]);
 
   // Listen for per-hunk resolution that completes all hunks in a file.
   // When the DiffEditor resolves the last hunk, it emits CHAT_FILE_RESOLVED
@@ -5094,126 +4250,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const unsubscribe = eventBus.subscribe(
       Events.CHAT_FILE_RESOLVED,
       (payload: any) => {
-        if (!payload?.filePath) return;
-
-        const { filePath, action, newContent, oldContent, fileExisted } = payload;
-
-        // Build the close payload and run it through the same flow as
-        // handleComposerKeepAll / handleComposerUndoAll so that
-        // currentFileChanges, fileEntryStates, and editLifecycleModel
-        // all update correctly.
-        const isAccept = action === "accept";
-        const fileChange: PendingFileChange = {
-          filePath,
-          newContent: newContent ?? "",
-          oldContent: oldContent ?? "",
-          fileExisted: fileExisted !== false,
-        };
-
-        const normalizePathForCompare = (value: string): string => {
-          const withoutUri = value.replace(/^file:\/\//, "");
-          const decoded = (() => {
-            try {
-              return decodeURIComponent(withoutUri);
-            } catch {
-              return withoutUri;
-            }
-          })();
-
-          return decoded
-            .replace(/\\/g, "/")
-            .replace(/\/{2,}/g, "/")
-            .replace(/\/$/, "");
-        };
-
-        if (isAccept) {
-          dispatchKeepFileChange(fileChange, (result) => {
-                if (!result?.success) return;
-
-                setFileEntryStates((prev) => ({
-                  ...prev,
-                  [filePath]: "accepted",
-                }));
-
-                setCurrentFileChanges((prev) => {
-                  const { nextChanges, allUndone } = applyKeepCloseDiffCompletion(
-                    prev,
-                    filePath,
-                    result,
-                  );
-                  if (prev.length === nextChanges.length) {
-                    const normalizedTarget = normalizePathForCompare(filePath);
-                    const availablePaths = prev.map((change) => change.filePath);
-                    const normalizedAvailablePaths = availablePaths.map((path) =>
-                      normalizePathForCompare(path),
-                    );
-                    console.warn("[CHAT_FILE_RESOLVED] keep completion did not remove pending change", {
-                      filePath,
-                      normalizedTarget,
-                      availablePaths,
-                      normalizedAvailablePaths,
-                    });
-                  }
-                  // Always navigate: next pending diff if available,
-                  // otherwise land on the CodeEditor of the just-resolved file.
-                  revealNextPendingChatEdit({
-                    session: chatEditingSessionRef.current,
-                    pendingChanges: nextChanges,
-                    resolvedFilePath: filePath,
-                  });
-                  if (allUndone) {
-                    setEditLifecycleModel((prev) =>
-                      applyEditLifecycleTransition(prev, { type: "accepted" }),
-                    );
-                  }
-                  return nextChanges;
-                });
-              });
-          return;
-        }
-
-        dispatchUndoFileChange(fileChange, (result) => {
-                if (!result?.success) return;
-
-                setFileEntryStates((prev) => ({
-                  ...prev,
-                  [filePath]: "rejected",
-                }));
-
-                setCurrentFileChanges((prev) => {
-                  const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(
-                    prev,
-                    filePath,
-                    result,
-                  );
-                  if (prev.length === nextChanges.length) {
-                    const normalizedTarget = normalizePathForCompare(filePath);
-                    const availablePaths = prev.map((change) => change.filePath);
-                    const normalizedAvailablePaths = availablePaths.map((path) =>
-                      normalizePathForCompare(path),
-                    );
-                    console.warn("[CHAT_FILE_RESOLVED] undo completion did not remove pending change", {
-                      filePath,
-                      normalizedTarget,
-                      availablePaths,
-                      normalizedAvailablePaths,
-                    });
-                  }
-                  // Always navigate: next pending diff if available,
-                  // otherwise land on the CodeEditor of the just-resolved file.
-                  revealNextPendingChatEdit({
-                    session: chatEditingSessionRef.current,
-                    pendingChanges: nextChanges,
-                    resolvedFilePath: filePath,
-                  });
-                  if (allUndone) {
-                    setEditLifecycleModel((prev) =>
-                      applyEditLifecycleTransition(prev, { type: "discarded" }),
-                    );
-                  }
-                  return nextChanges;
-                });
-              });
+        handleChatFileResolvedPayload({
+          payload,
+          session: chatEditingSessionRef.current,
+          setFileEntryStates,
+          setCurrentFileChanges,
+          setEditLifecycleModel,
+        });
       },
     );
 
@@ -5223,68 +4266,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const handleComposerKeepAll = useCallback(() => {
-    const pendingResume = pendingKeepUndoResumeRef.current;
-
-    runChatKeepAllCommand({
+    handleComposerKeepAllAction({
       session: chatEditingSessionRef.current,
       currentFileChanges,
       setFileEntryStates,
       setCurrentFileChanges,
-      setAreChangesAccepted: (next) => {
-        const resolved = typeof next === "function" ? next(false) : next;
-        setEditLifecycleModel((prev) =>
-          applyEditLifecycleTransition(
-            prev,
-            resolved ? { type: "accepted" } : { type: "pending-edits" },
-          ),
-        );
-      },
-      onResolvedEdit: ({ completion, allResolved }) => {
-        if (!completion?.success || !allResolved || !pendingResume?.active) {
-          return;
-        }
-
-        pendingKeepUndoResumeRef.current = {
-          ...pendingResume,
-          shouldWaitForNavigation:
-            pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
-        };
-
-        void waitForKeepUndoNavigationAndResume();
-      },
+      setEditLifecycleModel,
+      pendingKeepUndoResumeRef,
+      waitForKeepUndoNavigationAndResume,
     });
   }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerUndoAll = useCallback(() => {
-    const pendingResume = pendingKeepUndoResumeRef.current;
-
-    runChatUndoAllCommand({
+    handleComposerUndoAllAction({
       session: chatEditingSessionRef.current,
       currentFileChanges,
       setFileEntryStates,
       setCurrentFileChanges,
-      setAreChangesAccepted: (next) => {
-        const resolved = typeof next === "function" ? next(false) : next;
-        setEditLifecycleModel((prev) =>
-          applyEditLifecycleTransition(
-            prev,
-            resolved ? { type: "discarded" } : { type: "pending-edits" },
-          ),
-        );
-      },
-      onResolvedEdit: ({ completion, allResolved }) => {
-        if (!completion?.success || !allResolved || !pendingResume?.active) {
-          return;
-        }
-
-        pendingKeepUndoResumeRef.current = {
-          ...pendingResume,
-          shouldWaitForNavigation:
-            pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
-        };
-
-        void waitForKeepUndoNavigationAndResume();
-      },
+      setEditLifecycleModel,
+      pendingKeepUndoResumeRef,
+      waitForKeepUndoNavigationAndResume,
     });
   }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
@@ -5292,34 +4293,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     const unsubscribeHunkResolved = eventBus.subscribe(
       Events.CHAT_HUNK_RESOLVED,
       (payload: any) => {
-        if (!payload?.filePath) return;
-
-        const { filePath, action, remainingHunks } = payload;
-        const nextState = action === "accept" ? "accepted" : "rejected";
-
-        setFileEntryStates((prev) => ({
-          ...prev,
-          [filePath]: nextState,
-        }));
-
-        setCurrentFileChanges((prev) => {
-          const exists = prev.some((change) => change.filePath === filePath);
-          if (!exists) {
-            return prev;
-          }
-
-          // Immediately clear the file row from the chat edit-session list
-          // when editor-side hunk resolution reaches zero remaining hunks.
-          if (typeof remainingHunks === "number" && remainingHunks <= 0) {
-            return removePendingFileChange(prev, filePath);
-          }
-
-          // Keep unresolved file entries visible while hunks remain.
-          return prev.map((change) =>
-            change.filePath === filePath
-              ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
-              : change,
-          );
+        handleChatHunkResolvedPayload({
+          payload,
+          setFileEntryStates,
+          setCurrentFileChanges,
         });
       },
     );
@@ -5341,36 +4318,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {
-      const pendingResume = pendingKeepUndoResumeRef.current;
-
-      runChatUndoFileCommand({
+      handleComposerUndoFileAction({
         filePath,
         session: chatEditingSessionRef.current,
         currentFileChanges,
         setFileEntryStates,
         setCurrentFileChanges,
-        setAreChangesAccepted: (next) => {
-          const resolved = typeof next === "function" ? next(false) : next;
-          setEditLifecycleModel((prev) =>
-            applyEditLifecycleTransition(
-              prev,
-              resolved ? { type: "discarded" } : { type: "pending-edits" },
-            ),
-          );
-        },
-        onResolvedEdit: ({ completion, allResolved }) => {
-          if (!completion?.success || !allResolved || !pendingResume?.active) {
-            return;
-          }
-
-          pendingKeepUndoResumeRef.current = {
-            ...pendingResume,
-            shouldWaitForNavigation:
-              pendingResume.shouldWaitForNavigation && completion.navigatedToNextPending !== false,
-          };
-
-          void waitForKeepUndoNavigationAndResume();
-        },
+        setEditLifecycleModel,
+        pendingKeepUndoResumeRef,
+        waitForKeepUndoNavigationAndResume,
       });
     },
     [currentFileChanges, waitForKeepUndoNavigationAndResume],

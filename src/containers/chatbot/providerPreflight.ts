@@ -1,0 +1,79 @@
+import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
+import { isTauri } from "../../library/tauri";
+import {
+  checkLocalRuntimeConnectionCached,
+  getLocalRuntimeConfigFromStorage,
+  isLocalModelId,
+} from "../../library/localRuntime";
+import {
+  isHuggingFaceModelId,
+  isOpenRouterModelId,
+} from "./conversationHelpers";
+
+export const runModelProviderPreflight = async (
+  modelId: string,
+): Promise<{ success: true } | { success: false; error: string }> => {
+  if (isLocalModelId(modelId)) {
+    const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
+    const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
+
+    if (!health.ok) {
+      console.warn("⚠️ Local runtime preflight failed", health);
+      return {
+        success: false,
+        error:
+          "⚠️ **Local model runtime is unreachable.**\n\n" +
+          `Model: ${modelId}\n` +
+          `Probe: ${health.probeUrl}\n` +
+          `Details: ${health.message}\n\n` +
+          "Start your USB local runtime (code-stick launcher), verify the Local Model Base URL in Settings, then try again.",
+      };
+    }
+  }
+
+  if (!isTauri()) {
+    return { success: true };
+  }
+
+  try {
+    await initDesktopConnection();
+    const settingsModule = await import("../../components/Settings");
+    await settingsModule.syncApiKeysToBackend?.();
+
+    if (isOpenRouterModelId(modelId) || isHuggingFaceModelId(modelId)) {
+      const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
+        headers: agentHeaders(),
+      });
+
+      if (keyStatusRes.ok) {
+        const keyStatus = await keyStatusRes.json();
+        const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
+        const hasHuggingFaceToken = Boolean(keyStatus?.keys?.HF_TOKEN);
+
+        if (isHuggingFaceModelId(modelId) && !hasHuggingFaceToken) {
+          throw new Error(
+            "HuggingFace token is not synced. Open Settings > API Keys and click Save API Keys.",
+          );
+        }
+
+        if (isOpenRouterModelId(modelId) && !hasOpenRouterKey) {
+          throw new Error(
+            "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
+          );
+        }
+      }
+    }
+
+    return { success: true };
+  } catch (syncError) {
+    const message =
+      syncError instanceof Error
+        ? syncError.message
+        : "Failed to sync API keys before sending request.";
+    console.warn("[chat] API key preflight failed:", message);
+    return {
+      success: false,
+      error: message,
+    };
+  }
+};
