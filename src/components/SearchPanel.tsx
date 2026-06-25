@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { eventBus, Events } from "../library/eventBus";
-import { searchWorkspace } from "../library/searchAPI";
+import { searchWorkspace } from "../library/searchAPI"
+import { useWorkspace } from "../contexts/WorkspaceContext";
 import { Warning } from "./icons";
 import "../styles/SearchPanel.css";
 
@@ -11,6 +12,7 @@ type FileContentsResponse = {
 };
 
 const SearchPanel = () => {
+  const { workspaceRoot } = useWorkspace();
   const [searchQuery, setSearchQuery] = useState("");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
@@ -19,9 +21,9 @@ const SearchPanel = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [regexError, setRegexError] = useState(null);
-  const requestIdRef = useRef(0); // Track request IDs to prevent race conditions
-  const openFileCleanupRef = useRef(null); // Track active openFile cleanup (subscriptions/timeouts)
-  const openFileRequestRef = useRef(null); // Track expected file path for most recent openFile request
+  const requestIdRef = useRef(0);
+  const openFileCleanupRef = useRef(null);
+  const openFileRequestRef = useRef(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const performSearch = useCallback(async () => {
@@ -34,14 +36,12 @@ const SearchPanel = () => {
     setIsSearching(true);
     setRegexError(null);
 
-    // Generate unique request ID to prevent race conditions with rapid searches
     const requestId = ++requestIdRef.current;
-    const FILE_CONTENTS_TIMEOUT = 2000; // 2 second timeout for file contents response
+    const FILE_CONTENTS_TIMEOUT = 2000;
 
-    // Request fileContents from App via eventBus with request ID for proper matching
     const fileContentsPromise = new Promise<FileContentsResponse>((resolve) => {
-      let unsubscribe = null;
-      let timeoutId = null;
+      let unsubscribe: any = null;
+      let timeoutId: any = null;
       let resolved = false;
 
       const cleanup = () => {
@@ -55,9 +55,8 @@ const SearchPanel = () => {
           contents?: Record<string, string>;
         };
 
-        // Only process responses matching this request ID
         if (id !== requestId) return;
-        if (resolved) return; // Prevent double-resolution
+        if (resolved) return;
 
         resolved = true;
         cleanup();
@@ -67,7 +66,6 @@ const SearchPanel = () => {
       unsubscribe = eventBus.subscribe(Events.FILE_CONTENTS_RESPONSE, handler);
       eventBus.emit(Events.REQUEST_FILE_CONTENTS, { requestId });
 
-      // Timeout to avoid hanging if no response
       timeoutId = setTimeout(() => {
         if (resolved) return;
         resolved = true;
@@ -94,7 +92,6 @@ const SearchPanel = () => {
       fileContents,
     });
 
-    // Check if this search is still the most recent before updating state
     if (requestId !== requestIdRef.current) {
       return;
     }
@@ -104,8 +101,8 @@ const SearchPanel = () => {
       error
         ? error
         : fileContentsResponse.timedOut
-        ? "Unable to access file contents - search may be incomplete"
-        : null,
+          ? "Unable to access file contents - search may be incomplete"
+          : null,
     );
     setIsSearching(false);
   }, [searchQuery, caseSensitive, wholeWord, useRegex]);
@@ -117,17 +114,14 @@ const SearchPanel = () => {
       } else {
         setResults([]);
         setRegexError(null);
-        setIsSearching(false); // Clear searching indicator when query is cleared
+        setIsSearching(false);
       }
     }, 300);
 
     return () => clearTimeout(timer);
-    // Intentionally omit performSearch: it's memoized with useCallback using
-    // the same dependencies, so including it here would be redundant.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, caseSensitive, wholeWord, useRegex]);
 
-  // Cleanup openFile subscriptions on unmount
   useEffect(() => {
     return () => {
       if (openFileCleanupRef.current) {
@@ -168,20 +162,30 @@ const SearchPanel = () => {
   };
 
   const openFile = (file, line) => {
-    // Clean up previous openFile if still pending
     if (openFileCleanupRef.current) {
       openFileCleanupRef.current();
       openFileCleanupRef.current = null;
     }
 
-    // Emit event to switch to the file tab
-    eventBus.emit(Events.TAB_SWITCH, file);
+    const isAbsolute = file.startsWith("/") || /^[A-Za-z]:/.test(file);
 
-    // Track this as the most recent openFile request
+    let wsRoot = workspaceRoot;
+    if (!wsRoot) {
+      const ws = (window as any).workspaceStructure || (window as any).tauriWorkspaceStructure;
+      wsRoot = ws?.path || "";
+    }
+
+    const resolvedPath = isAbsolute
+      ? file
+      : wsRoot
+        ? `${wsRoot}/${file}`.replace(/\\/g, "/").replace(/\/+/g, "/")
+        : file;
+
+    eventBus.emit(Events.TAB_SWITCH, resolvedPath);
+
     openFileRequestRef.current = file;
 
-    // Wait for file to be loaded before scrolling, with a fallback timeout
-    const FILE_LOAD_TIMEOUT = 1000; // 1 second fallback timeout
+    const FILE_LOAD_TIMEOUT = 1000;
     let unsubscribe = null;
     let timeoutId = null;
 
@@ -191,25 +195,20 @@ const SearchPanel = () => {
       openFileCleanupRef.current = null;
     };
 
-    // Listen for file loaded confirmation
     unsubscribe = eventBus.subscribe(Events.FILE_LOADED, ({ filePath }) => {
-      // Only respond if this is still the most recent openFile request
       if (filePath === file && openFileRequestRef.current === file) {
         eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
         cleanup();
       }
     });
 
-    // Fallback timeout to prevent hanging if FILE_LOADED never fires
     timeoutId = setTimeout(() => {
-      // Only scroll if this is still the most recent openFile request
       if (openFileRequestRef.current === file) {
         eventBus.emit(Events.EDITOR_SCROLL_TO_LINE, { file, line });
       }
       cleanup();
     }, FILE_LOAD_TIMEOUT);
 
-    // Store cleanup function for component unmount or next openFile call
     openFileCleanupRef.current = cleanup;
   };
 
@@ -309,9 +308,8 @@ const SearchPanel = () => {
                       }
                     }}
                     aria-expanded={expandedFiles.has(file)}
-                    aria-label={`${
-                      expandedFiles.has(file) ? "Collapse" : "Expand"
-                    } file ${getFileName(file)} with ${matches.length} matches`}
+                    aria-label={`${expandedFiles.has(file) ? "Collapse" : "Expand"
+                      } file ${getFileName(file)} with ${matches.length} matches`}
                   >
                     <span className="search-file-icon">
                       {expandedFiles.has(file) ? "▼" : "▶"}
@@ -336,9 +334,7 @@ const SearchPanel = () => {
                               openFile(file, match.line);
                             }
                           }}
-                          aria-label={`Go to line ${
-                            match.line
-                          } in ${getFileName(file)}: ${match.content.trim()}`}
+                          aria-label={`Go to line ${match.line} in ${getFileName(file)}: ${match.content.trim()}`}
                         >
                           <span className="search-match-line">
                             {match.line}

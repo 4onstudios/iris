@@ -43,6 +43,7 @@ import {
   isPathWithinRoot,
 } from "../library/workspaceAccess";
 import { resolveApiUrl } from "../library/agentApi";
+import { platform } from '@tauri-apps/api/os';
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -96,6 +97,7 @@ const loadExpandedFoldersFromStorage = (): Set<string> => {
 };
 
 const FileExplorer = () => {
+  const isTauriApp = isTauri();
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [contextMenuPosition, setContextMenuPosition] = useState<{
     x: number;
@@ -115,6 +117,34 @@ const FileExplorer = () => {
   const [gitStatusByPath, setGitStatusByPath] = useState<
     Record<string, { isNew: boolean; isModified: boolean }>
   >({});
+
+  //I added this for the inline new file and folder addition
+  const [newFileParentPath, setNewFileParentPath] = useState<string | null>(null);
+  const [newFileName, setNewFileName] = useState("");
+  const newFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [newFolderParentPath, setNewFolderParentPath] = useState<string | null>(null);
+  const [newFolderName, setNewFolderName] = useState("");
+  const newFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const [osPlatform, setOsPlatform] = useState<string>("");
+
+  useEffect(() => {
+    if (isTauriApp) {
+      tauriImport("@tauri-apps/api/os").then(({ platform }) => {
+        platform().then((p: string) => setOsPlatform(p));
+      });
+    }
+  }, [isTauriApp]);
+
+  useEffect(() => {
+    if (renamingPath && renameInputRef.current) {
+      renameInputRef.current.focus();
+      renameInputRef.current.select();
+    }
+  }, [renamingPath]);
+
   const { openFile, openFileAsPreview, closeAllTabs, dirtyByPath = {} } =
     useContext(FileContext) as {
       openFile: (...args: unknown[]) => void;
@@ -125,17 +155,6 @@ const FileExplorer = () => {
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
-  const isTauriApp = isTauri();
-  const openFolderLabel = "Open Folder";
-
-  const triggerOpenFolder = () => {
-    if (isTauriApp || isFileSystemAccessSupported) {
-      void handleFolderSelect();
-      return;
-    }
-
-    folderInputRef.current?.click();
-  };
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -805,7 +824,7 @@ const FileExplorer = () => {
         }
 
         try {
-          // Don't read previewable binary files as text
+          // Don't read previewable binary filefffs as text
           if (shouldTreatAsBinaryPreview(file.name)) {
             content = null;
           } else {
@@ -814,8 +833,7 @@ const FileExplorer = () => {
             console.log(`✅ Read ${textContent.length} chars from ${file.path}`);
             console.log(`   First 80 chars: ${textContent.substring(0, 80)}`);
             console.log(
-              `   Content identity: ${typeof textContent} (${ 
-                textContent.constructor.name
+              `   Content identity: ${typeof textContent} (${textContent.constructor.name
               })`,
             );
           }
@@ -1179,7 +1197,7 @@ const FileExplorer = () => {
         console.error("Error:", err);
         alert(
           "Error opening folder: " +
-            (getErrorMessage(err) || "Unknown error"),
+          (getErrorMessage(err) || "Unknown error"),
         );
       }
       return;
@@ -1420,9 +1438,8 @@ const FileExplorer = () => {
       return (
         <div
           key={node.path || node.name}
-          className={`file-item ${
-            selectedFile === node.path ? "selected" : ""
-          }`}
+          className={`file-item ${selectedFile === node.path ? "selected" : ""
+            }`}
           style={{ paddingLeft: `${level * 12 + 8}px` }}
           onClick={() => {
             handleFileClick(node);
@@ -1437,7 +1454,22 @@ const FileExplorer = () => {
               return <Icon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />;
             })()}
           </span>
-          <span className="file-name">{node.name}</span>
+          {renamingPath === node.path ? (
+            <input
+              ref={renameInputRef}
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") confirmRename();
+                if (e.key === "Escape") { setRenamingPath(null); setRenameValue(""); }
+              }}
+              onBlur={() => { setRenamingPath(null); setRenameValue(""); }}
+              className="inline-input"
+              onClick={(e) => e.stopPropagation()}
+            />
+          ) : (
+            <span className="file-name">{node.name}</span>
+          )}
           {(() => {
             const status = getNodeStatus(node);
 
@@ -1481,16 +1513,33 @@ const FileExplorer = () => {
           />
           <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           <span className="folder-name">
-            {node.name}
-            {isLoading && (
-              <span className="loading-indicator" aria-hidden="true">
-                <svg viewBox="0 0 16 16" focusable="false">
-                  <path
-                    d="M4 2h8v2c0 1.5-.86 2.87-2.22 3.53L8.9 8l.88.47C11.14 9.13 12 10.5 12 12v2H4v-2c0-1.5.86-2.87 2.22-3.53L7.1 8l-.88-.47C4.86 6.87 4 5.5 4 4V2Zm1.5 1.5V4c0 .95.55 1.83 1.42 2.27L8 6.83l1.08-.56A2.56 2.56 0 0 0 10.5 4v-.5h-5Zm5 9V12c0-.95-.55-1.83-1.42-2.27L8 9.17l-1.08.56A2.56 2.56 0 0 0 5.5 12v.5h5Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              </span>
+            {renamingPath === node.path ? (
+              <input
+                ref={renameInputRef}
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmRename();
+                  if (e.key === "Escape") { setRenamingPath(null); setRenameValue(""); }
+                }}
+                onBlur={() => { setRenamingPath(null); setRenameValue(""); }}
+                className="inline-input"
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <>
+                {node.name}
+                {isLoading && (
+                  <span className="loading-indicator" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" focusable="false">
+                      <path
+                        d="M4 2h8v2c0 1.5-.86 2.87-2.22 3.53L8.9 8l.88.47C11.14 9.13 12 10.5 12 12v2H4v-2c0-1.5.86-2.87 2.22-3.53L7.1 8l-.88-.47C4.86 6.87 4 5.5 4 4V2Zm1.5 1.5V4c0 .95.55 1.83 1.42 2.27L8 6.83l1.08-.56A2.56 2.56 0 0 0 10.5 4v-.5h-5Zm5 9V12c0-.95-.55-1.83-1.42-2.27L8 9.17l-1.08.56A2.56 2.56 0 0 0 5.5 12v.5h5Z"
+                        fill="currentColor"
+                      />
+                    </svg>
+                  </span>
+                )}
+              </>
             )}
           </span>
           {folderStatus.isDirty ? (
@@ -1501,10 +1550,48 @@ const FileExplorer = () => {
             <span className="file-status-badge modified" title="Contains modified files">M</span>
           ) : null}
         </div>
-        {isExpanded && node.children && node.children.length > 0 && (
+        {isExpanded && node.children && !node._needsLoad && (
           <div className="folder-children">
+            {node.path === newFileParentPath && (
+              <input
+                ref={newFileInputRef}
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmNewFile();
+                  if (e.key === "Escape") { setNewFileParentPath(null); setNewFileName(""); }
+                }}
+                onBlur={() => { setNewFileParentPath(null); setNewFileName(""); }}
+                placeholder="filename.ts"
+                style={{ marginLeft: "50px" }}
+                className="inline-input"
+              />
+            )}
+            {node.path === newFolderParentPath && (
+              <input
+                ref={newFolderInputRef}
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmNewFolder();
+                  if (e.key === "Escape") { setNewFolderParentPath(null); setNewFolderName(""); }
+                }}
+                onBlur={() => { setNewFolderParentPath(null); setNewFolderName(""); }}
+                placeholder="folder-name"
+                style={{ marginLeft: "50px" }}
+                className="inline-input"
+              />
+            )}
+
+            {node.children.length === 0 &&
+              node.path !== newFileParentPath &&
+              node.path !== newFolderParentPath && (
+                <div style={{ paddingLeft: `${12 + 8}px` }}>
+                  <span className="empty-folder-text"></span>
+                </div>
+              )}
+
             {node.children.map((child) => {
-              // ⚠️ DEBUG: Log what we're about to render
               if (!child.path) {
                 console.error("❌ RENDERING CHILD WITHOUT PATH:", {
                   parent: node.name,
@@ -1524,7 +1611,7 @@ const FileExplorer = () => {
               className="empty-folder"
               style={{ paddingLeft: `${(level + 1) * 12 + 8}px` }}
             >
-              <span className="empty-folder-text">Empty folder</span>
+              <span className="empty-folder-text"></span>
             </div>
           )}
       </div>
@@ -1532,6 +1619,15 @@ const FileExplorer = () => {
   };
 
   const isFileSystemAccessSupported = "showDirectoryPicker" in window;
+  const openFolderLabel = isTauriApp
+    ? "Open Folder"
+    : isFileSystemAccessSupported
+      ? "Open Folder"
+      : "Open Folder (File Input)";
+
+  const triggerOpenFolder = useCallback(() => {
+    void handleFolderSelect();
+  }, [handleFolderSelect]);
 
   const refreshFileStructure = async () => {
     if (isTauriApp && directoryPath) {
@@ -1541,73 +1637,173 @@ const FileExplorer = () => {
     }
   };
 
-  const handleCreateNewFile = async (folderPath: string) => {
-    const fileName = prompt("Enter file name:");
-    if (!fileName) return;
+  useEffect(() => {
+    if (newFileParentPath && newFileInputRef.current) {
+      newFileInputRef.current.focus();
+    }
+  }, [newFileParentPath]);
 
-    const newFilePath = `${folderPath}/${fileName}`;
+  useEffect(() => {
+    if (newFolderParentPath && newFolderInputRef.current) {
+      newFolderInputRef.current.focus();
+    }
+  }, [newFolderParentPath]);
+
+  const confirmNewFile = async () => {
+    if (!newFileName.trim() || !newFileParentPath) return;
+
+    const newFilePath = `${newFileParentPath}/${newFileName.trim()}`;
 
     if (isTauriApp) {
-      // Use Tauri API
       const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
       await writeTextFile(newFilePath, "");
     } else {
-      // Use Web File System API
-      const dirHandle = fileHandleCache[folderPath];
-      if (
-        dirHandle &&
-        !(dirHandle instanceof File) &&
-        "getFileHandle" in dirHandle
-      ) {
-        await (dirHandle as FileSystemDirectoryHandle).getFileHandle(fileName, {
-          create: true,
-        });
+      const dirHandle = fileHandleCache[newFileParentPath];
+      if (dirHandle && !(dirHandle instanceof File) && "getFileHandle" in dirHandle) {
+        await (dirHandle as FileSystemDirectoryHandle).getFileHandle(newFileName.trim(), { create: true });
       }
     }
 
-    // Refresh file tree
+    setNewFileParentPath(null);
+    setNewFileName("");
     await refreshFileStructure();
   };
 
-  const handleCreateNewFolder = async (folderPath: string) => {
-    const folderName = prompt("Enter folder name:");
-    if (!folderName) return;
+  const handleCreateNewFile = async (folderPath: string) => {
+    setExpandedFolders(prev => {
+      const next = new Set(prev);
+      next.add(folderPath);
+      return next;
+    });
+    setNewFileParentPath(folderPath);
+    setNewFileName("");
+    setContextMenu(null);
+  };
 
-    const newFolderPath = `${folderPath}/${folderName}`;
+  const confirmNewFolder = async () => {
+    if (!newFolderName.trim() || !newFolderParentPath) return;
+
+    const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
 
     if (isTauriApp) {
       const { createDir } = await tauriImport("@tauri-apps/api/fs");
       await createDir(newFolderPath);
     } else {
-      const dirHandle = fileHandleCache[folderPath];
-      if (
-        dirHandle &&
-        !(dirHandle instanceof File) &&
-        "getDirectoryHandle" in dirHandle
-      ) {
-        await (dirHandle as FileSystemDirectoryHandle).getDirectoryHandle(
-          folderName,
-          { create: true },
-        );
+      const dirHandle = fileHandleCache[newFolderParentPath];
+      if (dirHandle && !(dirHandle instanceof File) && "getDirectoryHandle" in dirHandle) {
+        await (dirHandle as FileSystemDirectoryHandle).getDirectoryHandle(newFolderName.trim(), { create: true });
       }
     }
 
+    setNewFolderParentPath(null);
+    setNewFolderName("");
     await refreshFileStructure();
+    await toggleFolder(newFolderPath);
   };
 
-  const handleDeleteFile = async (filePath: string) => {
+  const handleCreateNewFolder = (folderPath: string) => {
+    setExpandedFolders(prev => {
+      const next = new Set(prev);
+      next.add(folderPath);
+      return next;
+    });
+    setNewFolderParentPath(folderPath);
+    setNewFolderName("");
+    setContextMenu(null);
+  };
+
+  const handleDeleteFile = async (filePath: string, isFolder: boolean) => {
     if (!confirm(`Delete ${filePath}?`)) return;
 
     if (isTauriApp) {
-      const { removeFile } = await tauriImport("@tauri-apps/api/fs");
-      await removeFile(filePath);
+      if (isFolder) {
+        const { removeDir } = await tauriImport("@tauri-apps/api/fs");
+        await removeDir(filePath, { recursive: true });
+      } else {
+        const { removeFile } = await tauriImport("@tauri-apps/api/fs");
+        await removeFile(filePath);
+      }
       await refreshFileStructure();
     } else {
-      // File deletion not implemented for web mode
-      alert("File deletion is only supported in the desktop application.");
+      alert("Deletion is only supported in the desktop application.");
       return;
     }
   };
+
+  const confirmRename = async () => {
+    if (!renameValue.trim() || !renamingPath) return;
+
+    const oldName = renamingPath.split(/[\\/]/).pop() || "";
+    if (renameValue.trim() === oldName) {
+      setRenamingPath(null);
+      setRenameValue("");
+      return;
+    }
+
+    const parentPath = renamingPath.substring(0, renamingPath.length - oldName.length - 1);
+    const newPath = parentPath ? `${parentPath}/${renameValue.trim()}` : renameValue.trim();
+
+    if (isTauriApp) {
+      const { renameFile } = await tauriImport("@tauri-apps/api/fs");
+      await renameFile(renamingPath, newPath);
+      await refreshFileStructure();
+    } else {
+      alert("Rename is only supported in the desktop application.");
+    }
+
+    setRenamingPath(null);
+    setRenameValue("");
+  };
+
+  const handleRename = (oldPath: string, isFolder: boolean) => {
+    const oldName = oldPath.split(/[\\/]/).pop() || "";
+    setRenamingPath(oldPath);
+    setRenameValue(oldName); // pre-fill with current name
+    setContextMenu(null);
+  };
+
+
+  const handleCopyPath = (filePath: string) => {
+    navigator.clipboard.writeText(filePath).catch(() => {
+      prompt("Copy this path:", filePath);
+    });
+  };
+
+  const handleRevealInFinder = async (filePath: string) => {
+    if (!isTauriApp) return;
+
+    try {
+      const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+      await invoke("reveal_in_finder", { path: filePath });
+    } catch {
+      // fallback — try the new Tauri v2 shell path first, then v1
+      try {
+        const shell = await tauriImport("@tauri-apps/plugin-shell");
+        const parentPath = filePath.substring(0, filePath.lastIndexOf("/")) || filePath;
+        await shell.open(parentPath);
+      } catch {
+        try {
+          const { open } = await tauriImport("@tauri-apps/api/shell");
+          const parentPath = filePath.substring(0, filePath.lastIndexOf("/")) || filePath;
+          await open(parentPath);
+        } catch (err) {
+          console.error("Reveal failed:", err);
+        }
+      }
+    }
+  };
+
+  // Close context menu when clicking outside
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (contextMenuRef.current && !contextMenuRef.current.contains(e.target as Node)) {
+        setContextMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [contextMenu]);
 
   const renderContextMenu = (): React.ReactNode => {
     if (!contextMenu) return null;
@@ -1621,62 +1817,54 @@ const FileExplorer = () => {
           top: `${contextMenuPosition?.y ?? contextMenu.y}px`,
           left: `${contextMenuPosition?.x ?? contextMenu.x}px`,
         }}
-        onMouseLeave={() => setContextMenu(null)}
       >
         {contextMenu.isFolder && (
           <>
-            <div
-              className="context-menu-item"
-              onClick={() => {
-                handleCreateNewFile(contextMenu.path);
-                setContextMenu(null);
-              }}
-            >
+            <div className="context-menu-item" onClick={() => { handleCreateNewFile(contextMenu.path); setContextMenu(null); }}>
               New File
             </div>
-            <div
-              className="context-menu-item"
-              onClick={() => {
-                handleCreateNewFolder(contextMenu.path);
-                setContextMenu(null);
-              }}
-            >
+            <div className="context-menu-item" onClick={() => { handleCreateNewFolder(contextMenu.path); setContextMenu(null); }}>
               New Folder
             </div>
             <hr style={{ margin: "5px 0" }} />
           </>
         )}
-        {!contextMenu.isFolder &&
-          (isMarkdownFilename(contextMenu.name) || isSvgFilename(contextMenu.name)) && (
+        {!contextMenu.isFolder && (
           <>
-            <div
-              className="context-menu-item"
-              onClick={() => {
-                void handleFileClick(
-                  {
-                    name: contextMenu.name,
-                    path: contextMenu.path,
-                    type: "file",
-                  },
-                  { openInPreviewTab: true },
-                );
-                setContextMenu(null);
-              }}
-            >
-              {isSvgFilename(contextMenu.name)
-                ? "Open SVG Preview"
-                : "Open Markdown Preview"}
+            <div className="context-menu-item" onClick={() => {
+              void handleFileClick({ name: contextMenu.name, path: contextMenu.path, type: "file" }, { openInNewTab: true });
+              setContextMenu(null);
+            }}>
+              Open to the Side
             </div>
+            {(isMarkdownFilename(contextMenu.name) || isSvgFilename(contextMenu.name)) && (
+              <div className="context-menu-item" onClick={() => {
+                void handleFileClick({ name: contextMenu.name, path: contextMenu.path, type: "file" }, { openInPreviewTab: true });
+                setContextMenu(null);
+              }}>
+                {isSvgFilename(contextMenu.name) ? "Open SVG Preview" : "Open Markdown Preview"}
+              </div>
+            )}
             <hr style={{ margin: "5px 0" }} />
           </>
-          )}
-        <div
-          className="context-menu-item"
+        )}
+        <div className="context-menu-item" onClick={() => { void handleRename(contextMenu.path, contextMenu.isFolder); setContextMenu(null); }}>
+          Rename
+        </div>
+        <div className="context-menu-item" onClick={() => { handleCopyPath(contextMenu.path); setContextMenu(null); }}>
+          Copy Path
+        </div>
+        {isTauriApp && (
+          <div className="context-menu-item" onClick={() => { void handleRevealInFinder(contextMenu.path); setContextMenu(null); }}>
+            Reveal in Finder
+          </div>
+        )}
+        <hr style={{ margin: "5px 0" }} />
+        <div className="context-menu-item context-menu-item--danger"
           onClick={() => {
-            handleDeleteFile(contextMenu.path);
+            void handleDeleteFile(contextMenu.path, contextMenu.isFolder);
             setContextMenu(null);
-          }}
-        >
+          }}>
           Delete
         </div>
       </div>
