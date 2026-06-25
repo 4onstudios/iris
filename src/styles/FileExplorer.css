@@ -22,6 +22,87 @@
 .file-explorer-buttons {
   display: flex;
   gap: 4px;
+  align-items: center;
+}
+
+.explorer-file-menu {
+  position: relative;
+}
+
+.explorer-file-menu-btn {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.explorer-file-menu-btn:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.explorer-file-menu-list {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 240px;
+  max-width: 340px;
+  max-height: 360px;
+  overflow: auto;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  z-index: 1100;
+  padding: 6px;
+}
+
+.explorer-file-menu-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  color: var(--color-text-primary);
+  font-size: 12px;
+  border-radius: 4px;
+  padding: 7px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.explorer-file-menu-item:hover {
+  background: var(--color-bg-hover);
+}
+
+.explorer-file-menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.explorer-file-menu-divider {
+  height: 1px;
+  margin: 6px 2px;
+  background: var(--color-border);
+}
+
+.explorer-file-menu-section-title {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 2px 8px 6px;
+}
+
+.explorer-file-menu-empty {
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  padding: 6px 8px;
 }
 
 .open-folder-btn,

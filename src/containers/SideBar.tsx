@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import "../styles/SideBar.css";
-import { Files, PullRequest, Extensions } from "../components/icons";
+import { Files, PullRequest, Extensions, Account } from "../components/icons";
+import useAuth from "../auth/useAuth";
 import Search from "../components/icons/Search";
 import FileExplorer from "../components/FileExplorer";
 import SearchPanel from "../components/SearchPanel";
@@ -20,7 +21,8 @@ type SidebarTabId =
   | "files"
   | "search"
   | "source"
-  | "extensions";
+  | "extensions"
+  | "accounts";
 
 type SourceControlFile = {
   path: string;
@@ -51,9 +53,11 @@ const isSidebarTabId = (value: unknown): value is SidebarTabId =>
   value === "files" ||
   value === "search" ||
   value === "source" ||
-  value === "extensions";
+  value === "extensions" ||
+  value === "accounts";
 
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps) => {
+  const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<SidebarTabId>("files");
   const [sourceFiles, setSourceFiles] = useState<SourceControlFile[]>([]);
   const [sourceRepoRoot, setSourceRepoRoot] = useState<string>("");
@@ -620,6 +624,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     { id: "search", icon: Search, label: "Search" },
     { id: "source", icon: PullRequest, label: "Source Control" },
     { id: "extensions", icon: Extensions, label: "Extensions" },
+    { id: "accounts", icon: Account, label: "Accounts" },
   ];
 
   const handleTabClick = (tabId: SidebarTabId) => {
@@ -834,6 +839,50 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
           {activeTab === "extensions" && isExpanded && (
             <div className="sidebar-tab-content" data-tab="extensions">
               <ExtensionsPanel />
+            </div>
+          )}
+
+          {/* Accounts Tab */}
+          {activeTab === "accounts" && isExpanded && (
+            <div className="sidebar-tab-content" data-tab="accounts">
+              <div className="sidebar-content accounts-content">
+                <div className="sidebar-title">ACCOUNTS</div>
+                {isAuthenticated ? (
+                  <button
+                    className="accounts-action-btn"
+                    onClick={() => logout({ returnTo: window.location.origin })}
+                    title="Logout"
+                  >
+                    Logout
+                  </button>
+                ) : (
+                  <div className="accounts-actions">
+                    <button
+                      className="accounts-action-btn"
+                      onClick={() =>
+                        loginWithRedirect({
+                          screen_hint: "signup",
+                          appState: { returnTo: window.location.pathname },
+                        })
+                      }
+                      title="Sign up"
+                    >
+                      Sign up
+                    </button>
+                    <button
+                      className="accounts-action-btn accounts-action-btn-secondary"
+                      onClick={() =>
+                        loginWithRedirect({
+                          appState: { returnTo: window.location.pathname },
+                        })
+                      }
+                      title="Log in"
+                    >
+                      Log in
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>

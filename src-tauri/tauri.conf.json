@@ -8,6 +8,17 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "fileAssociations": [
+      {
+        "ext": [
+          "airis"
+        ],
+        "name": "AIRIS Workspace",
+        "description": "AIRIS workspace descriptor",
+        "role": "Editor",
+        "mimeType": "application/x-airis-workspace"
+      }
+    ],
     "resources": [
       "resources/server-bundle.cjs",
       "resources/node_modules",
@@ -28,7 +39,18 @@
   "mainBinaryName": "AIRIS",
   "version": "0.7.4",
   "identifier": "com.airis.dev",
-  "plugins": {},
+  "plugins": {
+    "cli": {
+      "args": [
+        {
+          "name": "workspace",
+          "short": "w",
+          "takesValue": true,
+          "description": "Workspace path to open"
+        }
+      ]
+    }
+  },
   "app": {
     "withGlobalTauri": true,
     "windows": [
