@@ -477,4 +477,30 @@ describe("agent slash command execution", () => {
       await stopServer(server);
     }
   });
+
+  it("rejects non-default approval mode hints in Tauri mode", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        modelId: "gpt-4o",
+        workspaceRoot: process.cwd(),
+        isTauri: true,
+        approvalMode: "Bypass Approvals",
+      }, {
+        "x-desktop-token": "test-token",
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.error).toContain("Invalid approval mode for Tauri");
+      expect(response.body.toolCalls).toEqual([]);
+      expect(response.body.executedToolResults).toEqual([]);
+      expect(mockExecuteCommand).not.toHaveBeenCalled();
+      expect(mockCreateCodingAgent).not.toHaveBeenCalled();
+    } finally {
+      await stopServer(server);
+    }
+  });
 });

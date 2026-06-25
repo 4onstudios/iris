@@ -262,5 +262,5 @@ For issues or enhancements:
 
 ---
 
-**Last Updated**: 2026-01-03
-**Version**: 1.0.0
+**Last Updated**: 2026-06-09
+**Version**: 1.1.0

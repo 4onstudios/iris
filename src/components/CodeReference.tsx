@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import LazySyntaxHighlighter from "./LazySyntaxHighlighter";
-import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab } from "../library/diff";
 import "../styles/CodeReference.css";
 
 type CodeReferenceData = {
@@ -116,7 +116,7 @@ const CodeReference = ({
   const handleFileClick = () => {
     if (hasDiff) {
       // Open diff tab for files with changes
-      eventBus.emit(Events.OPEN_DIFF_TAB, {
+      openDiffTab({
         filePath,
         diffContent,
         linesAdded: normalizedLinesAdded,
@@ -139,30 +139,17 @@ const CodeReference = ({
         diffContent,
       });
     }
-    // Close the diff tab after accepting
-    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
   };
 
   const handleReject = () => {
     if (onReject) {
       onReject({ filePath });
     }
-    // Close the diff tab after rejecting
-    eventBus.emit(Events.CLOSE_DIFF_TAB, { filePath });
   };
 
-  // Open diff in a separate tab (DiffViewer)
+  // Open diff in a separate tab (DiffEditor)
   const handleOpenDiffTab = (e: { stopPropagation: () => void; }) => {
     e.stopPropagation();
-    eventBus.emit(Events.OPEN_DIFF_TAB, {
-      filePath,
-      diffContent,
-      linesAdded: normalizedLinesAdded,
-      linesRemoved: normalizedLinesRemoved,
-      originalContent: code,
-      onAccept,
-      onReject,
-    });
   };
 
   const lineRange =

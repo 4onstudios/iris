@@ -33,6 +33,7 @@ type ChatRole = "user" | "assistant" | "system" | "tool";
 type ConversationMessage = {
   role: ChatRole;
   content: string;
+  continuationType?: "tool_results";
 };
 
 type ContextSummaryItem = {
@@ -59,6 +60,13 @@ type WorkspaceTreeNode = {
 type AgentChatRequestBody = {
   message?: string;
   conversationHistory?: ConversationMessage[];
+  toolResults?: Array<{
+    name?: string;
+    tool?: string;
+    args?: Record<string, unknown>;
+    result?: unknown;
+    status?: string;
+  }>;
   modelId?: string;
   filesInContext?: ContextFile[];
   workspaceRoot?: string;
@@ -66,8 +74,10 @@ type AgentChatRequestBody = {
   isTauri?: boolean;
   contextSummary?: ContextSummaryItem[];
   maxSteps?: number;
+  maxOutputTokens?: number;
   enabledSkills?: string[];
   enableSlashCommands?: boolean;
+  approvalMode?: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
   mcpServers?: unknown;
   stream?: boolean;
 };
@@ -489,6 +499,16 @@ const budgetConversationHistory = (
     }));
 };
 
+const isToolResultsContinuationMessage = (
+  message: ConversationMessage | undefined,
+): boolean => {
+  if (!message || message.role !== "user") {
+    return false;
+  }
+
+  return message.continuationType === "tool_results";
+};
+
 const isRetryableModelError = (error: unknown): boolean => {
   const err = error as {
     isRetryable?: boolean;
@@ -655,6 +675,23 @@ const buildCompactDigest = (
   }
 
   return lines.join("\n");
+};
+
+const serializeToolResultsForConversation = (
+  toolResults?: AgentChatRequestBody["toolResults"],
+): string | null => {
+  if (!Array.isArray(toolResults) || toolResults.length === 0) {
+    return null;
+  }
+
+  const body = toolResults
+    .map((tr) => {
+      const toolName = tr?.tool || tr?.name || "unknown_tool";
+      return `Tool: ${toolName}\nResult: ${JSON.stringify(tr?.result ?? {}, null, 2)}`;
+    })
+    .join("\n\n");
+
+  return `Tool execution results:\n\n${body}`;
 };
 
 const executeRegisteredSlashCommand = ({
@@ -1134,6 +1171,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     const {
       message,
       conversationHistory,
+      toolResults,
       modelId = "gpt-4o",
       filesInContext,
       workspaceRoot,
@@ -1142,8 +1180,19 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       contextSummary, // Accumulated context from previous interactions
       enabledSkills,
       enableSlashCommands = true,
+      approvalMode,
       mcpServers: rawMcpServers,
     } = req.body;
+
+    if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
+      return res.status(400).json({
+        success: false,
+        error:
+          "Invalid approval mode for Tauri: only 'Default Approvals' is allowed",
+        toolCalls: [],
+        executedToolResults: [],
+      });
+    }
 
     const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
@@ -1157,20 +1206,40 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       messageLength: message?.length,
       hasHistory: !!conversationHistory,
       historyLength: conversationHistory?.length || 0,
+      hasToolResults: Array.isArray(toolResults) && toolResults.length > 0,
       isTauri,
     });
 
-    // Build messages array - use history if available
-    let messages = conversationHistory || [{ role: "user", content: message }];
+    // Build messages array with optional structured tool-result continuation.
+    let messages = Array.isArray(conversationHistory) ? [...conversationHistory] : [];
+
+    if (messages.length === 0 && typeof message === "string" && message.length > 0) {
+      messages.push({ role: "user", content: message });
+    }
+
+    const toolResultsContinuationMessage =
+      serializeToolResultsForConversation(toolResults);
+    if (toolResultsContinuationMessage) {
+      messages.push({
+        role: "user",
+        content: toolResultsContinuationMessage,
+        continuationType: "tool_results",
+      });
+    }
 
     // If Tauri mode, add note about tool execution
     if (isTauri) {
       console.log("🖥️ Tauri mode - tools will be executed in frontend");
     }
 
-    if (!message) {
+    if (messages.length === 0) {
       return res.status(400).json({ error: "Message is required" });
     }
+
+    const effectiveMessage =
+      typeof message === "string" && message.length > 0
+        ? message
+        : messages[messages.length - 1]?.content || "";
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
@@ -1178,7 +1247,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     const gitSafetyMode = resolveGitSafetyMode();
     const gitDetected = await detectGitRepo(workspacePath);
 
-    const parsedSlashCommand = parseSlashCommandRequest(message);
+    const parsedSlashCommand = parseSlashCommandRequest(effectiveMessage);
     if (parsedSlashCommand) {
       if (!enableSlashCommands) {
         // User disabled slash command execution in settings; treat this as normal chat input.
@@ -1511,7 +1580,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     const budgetedContextInfo = truncateMiddle(contextInfo, MAX_CONTEXT_INFO_CHARS);
-    const budgetedConversationHistory = budgetConversationHistory(conversationHistory);
+    const budgetedConversationHistory = budgetConversationHistory(messages);
 
     // Construct prompt from history if available to maintain context
     let prompt: string;
@@ -1519,11 +1588,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       // Check if the last message contains tool results
       const lastMessage =
         budgetedConversationHistory[budgetedConversationHistory.length - 1];
-      const hasToolResults =
-        lastMessage &&
-        lastMessage.content &&
-        (lastMessage.content.includes("Tool execution results:") ||
-          lastMessage.content.includes("Tool:"));
+      const hasToolResults = isToolResultsContinuationMessage(lastMessage);
 
       // Format history as a transcript
       prompt = budgetedConversationHistory
@@ -1540,7 +1605,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
       }
     } else {
-      prompt = `${truncateText(message, MAX_CONVERSATION_MESSAGE_CHARS)}${budgetedContextInfo}`;
+      prompt = `${truncateText(effectiveMessage, MAX_CONVERSATION_MESSAGE_CHARS)}${budgetedContextInfo}`;
     }
 
     prompt = truncateMiddle(prompt, MAX_PROMPT_CHARS);
@@ -1552,9 +1617,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     // Check if last message contains tool results (indicates continuation after tool execution)
     const lastMessage = messages[messages.length - 1];
-    const hasToolResults = lastMessage?.content?.includes(
-      "Tool execution results:",
-    );
+    const hasToolResults = isToolResultsContinuationMessage(lastMessage);
 
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89

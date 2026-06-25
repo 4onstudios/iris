@@ -8,18 +8,26 @@ import React, {
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import RegexSearchResults from "../components/RegexSearchResults";
 import {
   AgentTimeline,
   type TimelineEvent,
 } from "../components/AgentTimeline";
-import CodeReference, { CodeReferenceGroup } from "../components/CodeReference";
-import FileChangesSummary from "../components/FileChangesSummary";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
+import { ChatBlockList } from "../components/ChatBlockRenderer";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
-import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab, closeDiffTab } from "../library/diff";
+import {
+  createAcceptCloseDiffPayload,
+  createUndoCloseDiffPayload,
+} from "../library/diff";
 import { clipboard } from "../library/tauri";
 import { ICON_SIZE } from "../library/iconSizes";
+import {
+  WorkingMessagePool,
+  pickWorkingLabelWithDwell,
+  type WorkingMessageCategory,
+} from "../library/chatWorkingPhrases";
+import { buildChatBlocks, type ChatBlock } from "../library/chatBlocks";
 
 import { Refresh, Files, Warning } from "../components/icons";
 import {
@@ -28,13 +36,13 @@ import {
 } from "./utils/chatLinkification";
 
 import "../styles/ChatMessage.css";
-import "../styles/CodeReference.css";
 
 type CommandConfirmationPayload = {
   type: "command_confirmation";
   command: string;
   onApprove: () => void;
   onSkip: () => void;
+  mode?: "command" | "question";
 };
 
 type ToolArgs = {
@@ -128,6 +136,7 @@ type ChatMessageProps = {
   isLoading?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
   isUserSubmitted?: boolean;
+  modelId?: string;
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
@@ -145,8 +154,6 @@ type ChatMessageProps = {
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
-  // eslint-disable-next-line no-unused-vars
-  onContinueAction?: ((...args: [string, unknown?]) => void) | undefined;
   onFileClick?:
     // eslint-disable-next-line no-unused-vars
     | ((...args: [string, (number | string | null)?]) => void)
@@ -514,10 +521,45 @@ const COPY_BUTTON_LABEL = "Copy";
 const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
 const COPY_BUTTON_ERROR_LABEL = "Copy failed";
 
+const formatModelIdLabel = (
+  modelId?: string,
+): { model: string; provider?: string } | null => {
+  if (typeof modelId !== "string" || modelId.trim().length === 0) {
+    return null;
+  }
+
+  const normalized = modelId.trim();
+
+  if (normalized.startsWith("openrouter/")) {
+    const slug = normalized.slice("openrouter/".length);
+    return { model: slug, provider: "OpenRouter" };
+  }
+
+  if (normalized.startsWith("huggingface/")) {
+    const slug = normalized.slice("huggingface/".length);
+    return { model: slug, provider: "HuggingFace" };
+  }
+
+  if (/^claude/i.test(normalized)) {
+    return { model: normalized, provider: "Anthropic" };
+  }
+
+  if (/^gemini/i.test(normalized)) {
+    return { model: normalized, provider: "Google" };
+  }
+
+  if (/^gpt/i.test(normalized)) {
+    return { model: normalized, provider: "OpenAI" };
+  }
+
+  return { model: normalized };
+};
+
 const ChatMessage = ({
   isLoading = false,
   children,
   isUserSubmitted = false,
+  modelId,
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
@@ -529,7 +571,6 @@ const ChatMessage = ({
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
-  onContinueAction = undefined,
   onFileClick = undefined,
   suppressDiffAutoOpen = false,
 }: ChatMessageProps) => {
@@ -548,12 +589,40 @@ const ChatMessage = ({
   const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
+  const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
+  const workingPoolRef = useRef<WorkingMessagePool | null>(null);
+  const workingLabelStateRef = useRef<{ label: string; pickedAt: number } | undefined>(undefined);
+  const stableToolResults = useMemo<ToolResultItem[]>(
+    () => (Array.isArray(toolResults) ? toolResults : []),
+    [toolResults],
+  );
+
+  // Determine the working message category based on active tool results.
+  // Terminal tools (executeCommand) get terminal labels; other tools get tool
+  // labels; pure reasoning gets thinking labels.
+  const workingCategory: WorkingMessageCategory = useMemo(() => {
+    if (!stableToolResults || stableToolResults.length === 0) {
+      return "thinking";
+    }
+    const hasTerminal = stableToolResults.some(
+      (r) => r?.tool === "executeCommand" || r?.name === "executeCommand",
+    );
+    if (hasTerminal) {
+      return "terminal";
+    }
+    const hasActiveTool = stableToolResults.some(
+      (r) => r?.status === "pending" || r?.status === "running",
+    );
+    return hasActiveTool ? "tool" : "thinking";
+  }, [stableToolResults]);
+  const content = typeof children === "string" ? children : "";
+  const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
 
     return () => {
-      copyButtonTimeouts.forEach((timeoutId: number) => {
+      copyButtonTimeouts.forEach((timeoutId) => {
         window.clearTimeout(timeoutId);
       });
       copyButtonTimeouts.clear();
@@ -565,15 +634,7 @@ const ChatMessage = ({
     };
   }, []);
 
-  const stableToolResults = useMemo(() => toolResults || [], [toolResults]);
-
   useEffect(() => {
-    if (isUserSubmitted || !isLoading) {
-      return;
-    }
-
-    const content = typeof children === "string" ? children : "";
-    const thoughts = Array.isArray(thoughtSteps) ? thoughtSteps.join("||") : "";
     const nextSignature = `${content}__${thoughts}`;
 
     if (nextSignature === streamedSignatureRef.current) {
@@ -591,6 +652,37 @@ const ChatMessage = ({
       window.clearTimeout(timeoutId);
     };
   }, [children, thoughtSteps, isLoading, isUserSubmitted]);
+
+  useEffect(() => {
+    if (!isLoading || isUserSubmitted) {
+      setWorkingFunLabel(undefined);
+      workingLabelStateRef.current = undefined;
+      return;
+    }
+
+    // Lazily create the pool (per-component instance).
+    if (!workingPoolRef.current) {
+      workingPoolRef.current = new WorkingMessagePool();
+    }
+
+    const pickLabel = () => {
+      const next = pickWorkingLabelWithDwell(
+        workingPoolRef.current!,
+        workingCategory,
+        workingLabelStateRef.current,
+      );
+      workingLabelStateRef.current = next;
+      setWorkingFunLabel(next.label);
+    };
+
+    pickLabel();
+
+    const intervalId = window.setInterval(pickLabel, 2200);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [isLoading, isUserSubmitted, workingCategory]);
 
   useEffect(() => {
     if (isUserSubmitted || !isLoading) {
@@ -715,7 +807,7 @@ const ChatMessage = ({
 
       // Only emit once per unique diff (within current session)
       if (!globalOpenedDiffs.has(diffKey)) {
-        eventBus.emit(Events.OPEN_DIFF_TAB, {
+        openDiffTab({
           filePath,
           diffContent: diff,
           linesAdded,
@@ -726,20 +818,28 @@ const ChatMessage = ({
           diffKey,
           onAccept: () => {
             console.log("Changes accepted for:", filePath);
-            eventBus.emit(Events.CLOSE_DIFF_TAB, {
-              filePath,
-              accept: true,
-              newContent: newContent ?? "",
-            });
+            closeDiffTab(
+              createAcceptCloseDiffPayload(
+                {
+                  filePath,
+                  newContent: newContent ?? "",
+                },
+                () => {},
+              ),
+            );
           },
           onReject: () => {
             console.log("Changes rejected for:", filePath);
-            eventBus.emit(Events.CLOSE_DIFF_TAB, {
-              filePath,
-              revert: true,
-              oldContent,
-              fileExisted,
-            });
+            closeDiffTab(
+              createUndoCloseDiffPayload(
+                {
+                  filePath,
+                  oldContent,
+                  fileExisted,
+                },
+                () => {},
+              ),
+            );
           },
         });
       }
@@ -820,13 +920,14 @@ const ChatMessage = ({
   const renderMessage = () => {
     // Handle command confirmation messages
     if (isCommandConfirmationPayload(children)) {
-      const { command, onApprove, onSkip } = children;
+      const { command, onApprove, onSkip, mode } = children;
       return (
         <div className="messageContent">
           <CommandConfirmationMessage
             command={command}
             onApprove={onApprove}
             onSkip={onSkip}
+            mode={mode}
           />
         </div>
       );
@@ -861,12 +962,15 @@ const ChatMessage = ({
             : ""
         }`
       : `Validation issues detected (${autoFixFailureCount})`;
+    const funThinkingLabel = workingFunLabel;
 
     // Show the generic thinking state only when there is no streamed content yet.
     if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
-          <span className="thinking-text">Thinking</span>
+          <span className={`thinking-text shimmer-progress`}>
+            {funThinkingLabel ? `${funThinkingLabel}` : "Thinking"}
+          </span>
           <span className="thinking-dots">
             <span className="dot">.</span>
             <span className="dot">.</span>
@@ -1124,6 +1228,7 @@ const ChatMessage = ({
         : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
+    const modelDisplay = formatModelIdLabel(modelId);
 
     if (
       !isUserSubmitted &&
@@ -1161,6 +1266,21 @@ const ChatMessage = ({
               <Files width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           ) : null}
+          {modelDisplay ? (
+            <span
+              className="chat-message-model-used"
+              title={
+                modelDisplay.provider
+                  ? `${modelDisplay.model} · ${modelDisplay.provider}`
+                  : modelDisplay.model
+              }
+            >
+              <span className="chat-message-model-used-id">{modelDisplay.model}</span>
+              {modelDisplay.provider ? (
+                <span className="chat-message-model-provider">{modelDisplay.provider}</span>
+              ) : null}
+            </span>
+          ) : null}
         </div>
       );
     }
@@ -1177,6 +1297,56 @@ const ChatMessage = ({
 
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
+  const structuredContentBlocks = useMemo<ChatBlock[]>(() => {
+    const commandConfirmation = isCommandConfirmationPayload(children)
+      ? children
+      : undefined;
+
+    const blocks = buildChatBlocks({
+      isUserSubmitted,
+      isLoading,
+      isComplete,
+      isLastMessage,
+      messageContent: typeof children === "string" ? children : "",
+      thoughtSteps,
+      turn,
+      toolResults,
+      codeReferences,
+      commandConfirmation,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
+      onRegenerateResponse,
+      suppressDiffAutoOpen,
+    });
+
+    // Keep markdown/confirmation/warnings/meta/actions in existing ChatMessage
+    // flow for now; use block renderers for structured tool/reference parts.
+    return blocks.filter((block) =>
+      block.kind === "regex_search" ||
+      block.kind === "file_changes" ||
+      block.kind === "code_reference" ||
+      block.kind === "code_reference_group",
+    );
+  }, [
+    isUserSubmitted,
+    isLoading,
+    isComplete,
+    isLastMessage,
+    children,
+    thoughtSteps,
+    turn,
+    toolResults,
+    codeReferences,
+    autoFixAttempted,
+    autoFixFailureCount,
+    reflectionAttemptCount,
+    gitSafety,
+    onRegenerateResponse,
+    suppressDiffAutoOpen,
+  ]);
+
   const renderTimeline = () => {
     if (memoizedTurn?.timeline) {
       const events = memoizedTurn.timeline.events;
@@ -1188,6 +1358,7 @@ const ChatMessage = ({
       const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
         events,
         isStreaming: memoizedTurn.state === "streaming",
+        isComplete: memoizedTurn.state === "complete" || memoizedTurn.state === "failed" || memoizedTurn.state === "aborted",
         thinking: memoizedTurn.timeline.thinking,
       };
 
@@ -1202,267 +1373,9 @@ const ChatMessage = ({
     return (
       <AgentTimeline
         events={[]}
-        isStreaming={isLoading}
+        isStreaming={isLoading && !isComplete}
+        isComplete={isComplete}
         thinking={visibleThoughtSteps}
-      />
-    );
-  };
-
-  const renderToolResults = () => {
-    if (!toolResults || toolResults.length === 0) return null;
-
-    // Keep streaming progress and finalized rich results separate.
-    // While streaming, only render explicit finalized payloads (diff/files/regex/code refs).
-    // This avoids reflow churn from repeatedly rendering transient simple tool outputs.
-    const finalizedToolResults = toolResults.filter((toolResult: ToolResultItem) => {
-      const result = getToolResultValue(toolResult.result);
-      if (!result || typeof result !== "object") {
-        return false;
-      }
-
-      const hasFinalizedStatus =
-        typeof toolResult.status === "string" &&
-        ["completed", "done", "success", "failed", "error"].includes(
-          toolResult.status.toLowerCase(),
-        );
-
-      const hasRichPayload =
-        isDiffPayloadResult(result) ||
-        (Array.isArray(result.files) && result.files.length > 0) ||
-        (toolResult.name === "regexSearch" && Boolean(result.results)) ||
-        (Array.isArray(result.codeReferences) && result.codeReferences.length > 0) ||
-        ((toolResult.name === "readFile" || toolResult.tool === "readFile") &&
-          Boolean(result.content));
-
-      if (!isLoading) {
-        return true;
-      }
-
-      return hasFinalizedStatus || hasRichPayload;
-    });
-
-    if (finalizedToolResults.length === 0) {
-      return null;
-    }
-
-    // Collect all file edits for the FileChangesSummary component.
-    // For files edited multiple times, keep the earliest oldContent baseline
-    // and latest newContent so Undo truly restores the pre-change file.
-    const fileChangesMap = new Map<string, FileChangeSummary>();
-    const otherResults: Array<{
-      toolResult: ToolResultItem;
-      result: ToolResultValue;
-      index: number;
-    }> = [];
-
-    finalizedToolResults.forEach((toolResult: ToolResultItem, index: number) => {
-      const rawResult = toolResult.result;
-      // Handle wrapped result format: {type: "json", value: {...}}
-      const result = getToolResultValue(rawResult);
-      // Check for file edit/write results with diff information
-      if (isDiffPayloadResult(result)) {
-        const diffContent = result.diff;
-        // Use linesAdded/linesRemoved from result if available, otherwise calculate from diff
-        const linesAdded =
-          result.linesAdded ?? (diffContent.match(/^\+[^+]/gm) || []).length;
-        const linesRemoved =
-          result.linesRemoved ?? (diffContent.match(/^-[^-]/gm) || []).length;
-        const filePath =
-          result.filePath || toolResult.args?.filePath || "unknown";
-
-        const existing = fileChangesMap.get(filePath);
-        fileChangesMap.set(filePath, {
-          filePath,
-          diff: diffContent,
-          linesAdded,
-          linesRemoved,
-          oldContent:
-            existing?.oldContent !== undefined
-              ? existing.oldContent
-              : result.oldContent ?? "",
-          newContent: result.newContent ?? result.content ?? "",
-          fileExisted:
-            existing?.fileExisted === false
-              ? false
-              : result.fileExisted !== false,
-        });
-      } else {
-        // Non-file-edit results - collect for separate rendering
-        otherResults.push({ toolResult, result, index });
-      }
-    });
-
-    // Convert map to array - one entry per file with preserved baseline
-    const fileChanges = Array.from(fileChangesMap.values());
-
-    return (
-      <>
-        {/* Render FileChangesSummary if there are any file edits */}
-        {fileChanges.length > 0 && (
-          <FileChangesSummary
-            fileChanges={fileChanges}
-            showActions={false}
-            onKeepAll={() => {
-              for (const file of fileChanges) {
-                eventBus.emit(Events.OPEN_DIFF_TAB, {
-                  filePath: file.filePath,
-                  originalContent: file.oldContent || "",
-                  modifiedContent: file.newContent || "",
-                  diffContent: file.diff,
-                  linesAdded: file.linesAdded,
-                  linesRemoved: file.linesRemoved,
-                  fileExisted: file.fileExisted !== false,
-                });
-              }
-
-              eventBus.emit(Events.EDITOR_ALERT, {
-                message: "Review the opened diff tabs and accept or reject each hunk.",
-              });
-            }}
-            onUndoAll={async () => {
-              for (const file of fileChanges) {
-                eventBus.emit(Events.OPEN_DIFF_TAB, {
-                  filePath: file.filePath,
-                  originalContent: file.oldContent || "",
-                  modifiedContent: file.newContent || "",
-                  diffContent: file.diff,
-                  linesAdded: file.linesAdded,
-                  linesRemoved: file.linesRemoved,
-                  fileExisted: file.fileExisted !== false,
-                });
-              }
-
-              eventBus.emit(Events.EDITOR_ALERT, {
-                message: "Use the diff tabs to reject hunks instead of bulk undo.",
-              });
-            }}
-          />
-        )}
-
-        {/* Render other tool results */}
-        {otherResults.map(({ toolResult, result, index }) => {
-          // Check for regex search results
-          if (
-            toolResult.name === "regexSearch" &&
-            result?.success &&
-            result.results
-          ) {
-            return (
-              <RegexSearchResults
-                key={index}
-                results={result.results}
-                description={result.description}
-                pattern={result.pattern}
-                suggestedActions={result.suggestedActions as any}
-                onContinue={(action: string) => {
-                  if (onContinueAction) {
-                    onContinueAction(`Continue with: ${action}`, result);
-                  }
-                }}
-                onSkip={() => {
-                  if (onContinueAction) {
-                    onContinueAction("Skip this suggestion", result);
-                  }
-                }}
-              />
-            );
-          }
-
-          // Check for multiple file edits - use integrated CodeReferenceGroup
-          if (result?.files && Array.isArray(result.files)) {
-            const references = result.files.map((file: any) => ({
-              filePath: file.path,
-              code: file.newContent || file.content,
-              diffContent: file.diff,
-              linesAdded: file.linesAdded || 0,
-              linesRemoved: file.linesRemoved || 0,
-              onAccept: (diff: unknown) => {
-                if (onContinueAction) {
-                  onContinueAction("Accept changes", diff);
-                }
-              },
-              onReject: (diff: unknown) => {
-                if (onContinueAction) {
-                  onContinueAction("Revert changes", diff);
-                }
-              },
-            }));
-
-            return (
-              <CodeReferenceGroup
-                key={index}
-                references={references}
-                title="Changes Summary"
-                onFileClick={onFileClick}
-                onAcceptAll={(refs) => {
-                  if (onContinueAction) {
-                    onContinueAction("Accept all changes", refs);
-                  }
-                }}
-                onRejectAll={(refs) => {
-                  if (onContinueAction) {
-                    onContinueAction("Revert all changes", refs);
-                  }
-                }}
-              />
-            );
-          }
-
-          // Check for code context results (getCodeContext tool)
-          if (
-            (toolResult.name === "getCodeContext" ||
-              toolResult.tool === "getCodeContext") &&
-            result?.success &&
-            Array.isArray(result.codeReferences) &&
-            result.codeReferences.length > 0
-          ) {
-            return (
-              <CodeReferenceGroup
-                key={index}
-                references={result.codeReferences as any}
-                title={result.summary}
-                onFileClick={onFileClick}
-              />
-            );
-          }
-
-          // Check for readFile results - show as code reference
-          if (
-            (toolResult.name === "readFile" ||
-              toolResult.tool === "readFile") &&
-            result?.success &&
-            result.content
-          ) {
-            return (
-              <CodeReference
-                key={index}
-                filePath={
-                  toolResult.args?.filePath || result.filePath || "unknown"
-                }
-                code={result.content}
-                startLine={toolResult.args?.startLine}
-                endLine={toolResult.args?.endLine}
-                isCollapsed={true}
-                onFileClick={onFileClick}
-              />
-            );
-          }
-
-          return null;
-        })}
-      </>
-    );
-  };
-
-  // Render code references passed directly to the message
-  const renderCodeReferences = () => {
-    if (!codeReferences || codeReferences.length === 0) return null;
-
-    return (
-      <CodeReferenceGroup
-        references={codeReferences as any}
-        title="Referenced Code"
-        onFileClick={onFileClick}
       />
     );
   };
@@ -1479,8 +1392,13 @@ const ChatMessage = ({
         ) : null}
         {renderTimeline()}
         {renderMessage()}
-        {renderCodeReferences()}
-        {renderToolResults()}
+        {structuredContentBlocks.length > 0 ? (
+          <ChatBlockList
+            blocks={structuredContentBlocks}
+            isUser={isUserSubmitted}
+            onFileClick={onFileClick}
+          />
+        ) : null}
         {renderMessageActions()}
       </div>
     </div>

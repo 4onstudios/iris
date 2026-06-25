@@ -1,4 +1,10 @@
 import { isTauri } from "./tauri";
+import { tauriImport } from "./tauriImport";
+
+type TauriInvoke = <T = unknown>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>;
 
 const DEFAULT_AGENT_PORT = 8080;
 let _agentPort: number | null = null;
@@ -55,7 +61,22 @@ export const initDesktopConnection = async (): Promise<void> => {
 
   _desktopConnectionPromise = (async () => {
     try {
-      const { invoke } = await import("@tauri-apps/api/tauri");
+      // Prefer the injected Tauri bridge (withGlobalTauri=true) to avoid
+      // dynamic-import chunk failures that can happen in packaged builds.
+      const globalInvoke =
+        typeof window !== "undefined"
+          ? (window as any)?.__TAURI__?.tauri?.invoke
+          : undefined;
+
+      const invoke: TauriInvoke =
+        typeof globalInvoke === "function"
+          ? (globalInvoke as TauriInvoke)
+          : ((
+              await tauriImport("@tauri-apps/api/tauri")
+            ) as {
+              invoke: TauriInvoke;
+            }).invoke;
+
       const [token, port] = await Promise.all([
         invoke<string>("get_desktop_token"),
         invoke<number>("get_agent_port"),

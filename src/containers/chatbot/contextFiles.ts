@@ -1,0 +1,150 @@
+import { isExtensionTabPath } from "../../addons/extensions";
+import type { AnyRecord } from "./toolProgress";
+
+const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
+const INLINE_TEXT_FILE_EXTENSIONS = new Set([
+  "c",
+  "cc",
+  "cpp",
+  "cs",
+  "css",
+  "csv",
+  "go",
+  "h",
+  "hpp",
+  "html",
+  "java",
+  "js",
+  "json",
+  "jsx",
+  "md",
+  "php",
+  "py",
+  "rb",
+  "rs",
+  "sh",
+  "sql",
+  "svg",
+  "ts",
+  "tsx",
+  "txt",
+  "xml",
+  "yaml",
+  "yml",
+]);
+
+const canInlineContextFile = (fileObject: AnyRecord | null | undefined): boolean => {
+  if (!fileObject) {
+    return false;
+  }
+
+  if (
+    typeof fileObject.size === "number" &&
+    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+  ) {
+    return false;
+  }
+
+  const mimeType = (fileObject.type || "").toLowerCase();
+  if (
+    mimeType.startsWith("text/") ||
+    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
+      mimeType,
+    )
+  ) {
+    return true;
+  }
+
+  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
+  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
+};
+
+export const getContextFileId = (file: AnyRecord | null | undefined): string => {
+  if (!file) {
+    return "";
+  }
+
+  if (typeof file.id === "string" && file.id.length > 0) {
+    return file.id;
+  }
+
+  const p = file.path;
+  if (typeof p === "string" && p.length > 0) {
+    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
+      return p;
+    }
+  }
+
+  if (
+    file.name &&
+    typeof file.size === "number" &&
+    typeof file.lastModified === "number"
+  ) {
+    return `${file.name}::${file.size}::${file.lastModified}::${
+      file.type || ""
+    }`;
+  }
+
+  return p || file.name || "";
+};
+
+const isReleaseNotesContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  const path = file?.path;
+  return typeof path === "string" && path.startsWith("release://");
+};
+
+const isExtensionContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  const p = file?.path;
+  return isExtensionTabPath(typeof p === "string" ? p : null);
+};
+
+const CONTEXT_EXCLUSION_MATCHERS: Array<
+  (file: AnyRecord | null | undefined) => boolean
+> = [isReleaseNotesContextEntry, isExtensionContextEntry];
+
+export const isExcludedContextEntry = (
+  file: AnyRecord | null | undefined,
+): boolean => {
+  return CONTEXT_EXCLUSION_MATCHERS.some((matcher) => matcher(file));
+};
+
+export const buildContextFilePayload = async (
+  fileObject: AnyRecord | null | undefined,
+  baseFile: AnyRecord,
+): Promise<AnyRecord> => {
+  const contextFile = {
+    name: baseFile.name,
+    path: baseFile.path,
+    size: fileObject?.size ?? baseFile.size,
+    type: fileObject?.type || baseFile.type,
+    content: null,
+    skippedReason: undefined,
+  };
+
+  if (!fileObject) {
+    return contextFile;
+  }
+
+  if (!canInlineContextFile(fileObject)) {
+    const skippedReason =
+      typeof fileObject.size === "number" &&
+      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
+        ? "File exceeds inline context size limit"
+        : "File type is not supported for inline context";
+
+    return {
+      ...contextFile,
+      content: null,
+      skippedReason,
+    };
+  }
+
+  return {
+    ...contextFile,
+    content: await fileObject.text(),
+  };
+};

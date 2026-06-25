@@ -20,7 +20,7 @@ import ChatBot from "../containers/ChatBot";
 import TabBar from "../components/TabBar";
 import ResizablePanel from "../components/ResizablePanel";
 import GitDiffEditor from "../components/GitDiffEditor";
-import DiffViewer from "../components/DiffViewer";
+import DiffEditor from "../components/DiffEditor";
 import {
   saveOpenTabs,
   loadOpenTabs,
@@ -42,7 +42,9 @@ import {
 import { withRouter, updateDirtyByPathForContent } from "../library/utilities";
 import {
   createDiffSession,
-} from "../library/diffSession";
+  getNextActiveDiffHunkId,
+  resolveDiffHunk,
+} from "../library/diff";
 
 import { codeEditOpenAI } from "../api/chatgpt";
 import { codeEditClaude } from "../api/anthropic";
@@ -68,7 +70,20 @@ import {
   removeFileDiffStateEntry,
   resolveDiffTabContents,
   shouldOpenDiffTab,
-} from "../library/diffUndoGuards";
+} from "../library/diff";
+import {
+  createAcceptCloseDiffPayload,
+  createUndoCloseDiffPayload,
+} from "../library/diff";
+import {
+  setOpenDiffTabHandler,
+  setCloseDiffTabHandler,
+  setClearAllDiffsHandler,
+} from "../library/diff";
+import {
+  isDiffTabPath,
+} from "../library/diff";
+import { resolveCloseDiffTabNavigation } from "../library/diff";
 import { persistUndoToDisk } from "./undoPersistence";
 import {
   APP_EDITOR_ZOOM_CONFIG,
@@ -113,6 +128,7 @@ import {
   saveWindowState,
 } from "../library/desktopWorkspace";
 import { ICON_SIZE } from "../library/iconSizes";
+import type { TerminalBridgeHandle } from "../types/terminalBridge";
 
 import "../styles/App.css";
 import "../styles/ImagePreview.css";
@@ -143,8 +159,29 @@ type ImageZoomControls = {
   resetTransform: () => void;
 };
 
+type SplitRatioBounds = {
+  rect: DOMRect;
+  dividerWidth: number;
+  availableWidth: number;
+  minRatio: number;
+  maxRatio: number;
+};
+
 type OpenFileOptions = {
   preferMarkdownPreview?: boolean;
+};
+
+type OpenDiffTabPayload = {
+  filePath?: string;
+  originalContent?: string;
+  modifiedContent?: string;
+  defaultContent?: string;
+  fileExisted?: boolean;
+  readOnly?: boolean;
+  source?: string;
+  session?: any;
+  onAccept?: (() => void) | undefined;
+  onReject?: (() => void) | undefined;
 };
 
 const MARKDOWN_PREVIEW_PREFIX = "preview://";
@@ -532,7 +569,12 @@ const App = (props: any) => {
   const [isSidebarPanelExpanded, setIsSidebarPanelExpanded] = useState(true);
   const [isChatBotVisible, setIsChatBotVisible] = useState(true);
   const [currentFile, setCurrentFile] = useState<any>(null);
-  const [cursorInfo, setCursorInfo] = useState<any>(null);
+  // Cursor info is stored in a ref, NOT state, to avoid re-rendering the
+  // entire app (including ChatBot) on every cursor movement in the editor.
+  const cursorInfoRef = useRef<any>(null);
+  const setCursorInfo = useCallback((info: any) => {
+    cursorInfoRef.current = info;
+  }, []);
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
@@ -568,7 +610,7 @@ const App = (props: any) => {
   const [editorShowMarkdownPreview, setEditorShowMarkdownPreview] = useState(false);
   const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
   
-  const terminalRef = useRef<any>(null);
+  const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
   // Split editor state
@@ -598,8 +640,8 @@ const App = (props: any) => {
   const rightPaneTabsRef = useRef<AppTab[]>([]);
   const leftImageZoomControlsRef = useRef<ImageZoomControls | null>(null);
   const rightImageZoomControlsRef = useRef<ImageZoomControls | null>(null);
-  const splitContainerRef = useRef<any>(null);
-  const splitDragBoundsRef = useRef<any>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const splitDragBoundsRef = useRef<SplitRatioBounds | null>(null);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState<Record<string, any>>({});
@@ -775,6 +817,13 @@ const App = (props: any) => {
   const isSwitchingTabRef = useRef(false); // Flag to prevent auto-save on tab switch
   const savingInProgressRef = useRef<Record<string, boolean>>({}); // Track files currently being saved
   const diffResolutionInFlightRef = useRef<Record<string, boolean>>({}); // Prevent duplicate concurrent diff resolve/revert
+  const closeDiffTabHandlerRef = useRef<
+    (data: unknown) => Promise<void> | void
+  >(() => {});
+  const suppressPendingDiffOpenUntilRef = useRef<Record<string, number>>({}); // Temporary guard to avoid transient diff reopen loops
+  const recentResolvedDiffRef = useRef<
+    Record<string, { until: number; baselineContent?: string }>
+  >({}); // Guard duplicate OPEN_DIFF_TAB for the just-resolved file state
   const fileWatcherIntervalRef = useRef<NodeJS.Timeout | null>(null); // File system watcher interval
   const workspaceIdentityRef = useRef<{
     rootPath: string | null;
@@ -870,6 +919,40 @@ const App = (props: any) => {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  // Defensive rehydrate: if a real file tab is active but editor state is a
+  // transient empty buffer, restore content from in-memory file contents.
+  useEffect(() => {
+    if (!activeTab || isDiffTabPath(activeTab)) {
+      return;
+    }
+
+    const activeOpenTab = openTabsRef.current.find((tab) => tab.path === activeTab);
+    if (!activeOpenTab || isDiffTabPath(activeOpenTab.path)) {
+      return;
+    }
+
+    const isEditorTransientlyEmpty = state.code.length === 1 && state.code[0] === "";
+    if (!isEditorTransientlyEmpty) {
+      return;
+    }
+
+    const restoredContent = fileContentsRef.current[activeTab];
+    if (typeof restoredContent !== "string" || restoredContent.length === 0) {
+      return;
+    }
+
+    setState((prevState) => ({
+      ...prevState,
+      language: detectLanguageFromFilename(activeOpenTab.name || activeTab),
+      code: restoredContent.split("\n"),
+    }));
+
+    if (!currentFileRef.current || currentFileRef.current.path !== activeTab) {
+      setCurrentFile(activeOpenTab);
+      currentFileRef.current = activeOpenTab;
+    }
+  }, [activeTab, state.code]);
 
   useEffect(() => {
     if (!activeTab) {
@@ -1048,7 +1131,7 @@ const App = (props: any) => {
       if (hasWorkspaceChanged) {
         workspaceChangeVersionRef.current += 1;
         setIsRestoringFiles(false);
-        
+
         // Unregister from old workspace, register with new one
         // Use previousIdentity.rootPath because setDesktopWorkspacePath() already updated
         // the stored workspace to nextWorkspaceRoot, so reading current workspace would
@@ -1126,16 +1209,29 @@ const App = (props: any) => {
     eventBus.emit(Events.FILE_SELECT, normalizedSelectedPath);
   }, [activeTab, focusedPane, isSplitView, rightPaneActiveTab]);
 
-  /* Sync current file and cursor info with workspace context */
+  /* Sync current file with workspace context.
+   * Only update when the file path changes — NOT on every cursor move.
+   * Cursor info is passed via a ref to avoid re-rendering all workspace
+   * context consumers (ChatBot, ContextPanel, etc.) on every keystroke. */
+  const lastWorkspaceFilePathRef = useRef<string | null>(null);
   useEffect(() => {
+    const nextPath = typeof currentFile?.path === "string" ? currentFile.path : null;
+    if (nextPath === lastWorkspaceFilePathRef.current) {
+      return;
+    }
+
+    lastWorkspaceFilePathRef.current = nextPath;
+
     if (currentFile) {
       const fileWithCursor = {
         ...currentFile,
-        ...(cursorInfo ? { cursorInfo } : {}),
+        ...(cursorInfoRef.current ? { cursorInfo: cursorInfoRef.current } : {}),
       };
       updateCurrentFile(fileWithCursor);
+    } else {
+      updateCurrentFile(null);
     }
-  }, [currentFile, cursorInfo, updateCurrentFile]);
+  }, [currentFile?.path, updateCurrentFile]);
 
   /* Emit FILE_LOADED event after content is rendered */
   useEffect(() => {
@@ -1151,9 +1247,7 @@ const App = (props: any) => {
 
   /* Listen for close specific diff tab event */
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(
-      Events.CLOSE_DIFF_TAB,
-      async (data) => {
+    closeDiffTabHandlerRef.current = async (data: unknown) => {
         if (!data || typeof data !== "object") {
           return;
         }
@@ -1176,26 +1270,54 @@ const App = (props: any) => {
             success: boolean;
             filePath: string;
             reason?: string;
+            activeFilePath?: string;
+            navigatedToNextPending?: boolean;
           }) => void;
         };
         if (!filePath) {
           return;
         }
 
-        if (diffResolutionInFlightRef.current[filePath]) {
-          console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${filePath}`);
-          onComplete?.({ success: false, filePath, reason: "in-flight" });
+        const requestedFilePath = filePath;
+        const workspaceRoot = getClientWorkspaceRoot();
+        const normalizedWorkspaceRoot = workspaceRoot
+          ? workspaceRoot.replace(/[/\\]+$/, "")
+          : "";
+        const isAbsolutePath =
+          requestedFilePath.startsWith("/") ||
+          /^[A-Za-z]:[\\/]/.test(requestedFilePath) ||
+          requestedFilePath.startsWith("\\\\");
+        const resolvedFilePath =
+          normalizedWorkspaceRoot && !isAbsolutePath
+            ? `${normalizedWorkspaceRoot}/${requestedFilePath.replace(/^[/\\]+/, "")}`
+            : requestedFilePath;
+        const requestedDiffPath = `diff://${requestedFilePath}`;
+        const resolvedDiffPath = `diff://${resolvedFilePath}`;
+        const inFlightPath =
+          diffTabsRef.current[resolvedDiffPath] || activeTabRef.current === resolvedDiffPath
+            ? resolvedFilePath
+            : requestedFilePath;
+
+        if (diffResolutionInFlightRef.current[inFlightPath]) {
+          console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${requestedFilePath}`);
+          onComplete?.({ success: false, filePath: requestedFilePath, reason: "in-flight" });
           return;
         }
 
         diffResolutionInFlightRef.current = {
           ...diffResolutionInFlightRef.current,
-          [filePath]: true,
+          [inFlightPath]: true,
         };
 
         try {
-        console.log("📢 Received CLOSE_DIFF_TAB event for:", filePath);
-        const diffPath = `diff://${filePath}`;
+        console.log("📢 Received CLOSE_DIFF_TAB event for:", requestedFilePath);
+        const diffPath =
+          diffTabsRef.current[resolvedDiffPath] || activeTabRef.current === resolvedDiffPath
+            ? resolvedDiffPath
+            : requestedDiffPath;
+        const targetFilePath = diffPath.startsWith("diff://")
+          ? diffPath.slice("diff://".length)
+          : resolvedFilePath;
         const isNewFileRevert = revert && fileExisted === false;
         let shouldCloseDiff = true;
 
@@ -1211,18 +1333,18 @@ const App = (props: any) => {
               : newContent;
 
         if (accept && acceptedContent !== undefined) {
-          console.log(`✅ Accepting changes for ${filePath} - updating baseline`);
+          console.log(`✅ Accepting changes for ${targetFilePath} - updating baseline`);
 
           setFileContents((prev) => ({
             ...prev,
-            [filePath]: acceptedContent,
+            [targetFilePath]: acceptedContent,
           }));
           fileContentsRef.current = {
             ...fileContentsRef.current,
-            [filePath]: acceptedContent,
+            [targetFilePath]: acceptedContent,
           };
 
-          if (activeTabRef.current === filePath) {
+          if (activeTabRef.current === targetFilePath) {
             setState((prevState) => ({
               ...prevState,
               code: acceptedContent.split("\n"),
@@ -1236,19 +1358,19 @@ const App = (props: any) => {
           };
           setOriginalContents((prev) => ({
             ...prev,
-            [filePath]: newOriginal,
+            [targetFilePath]: newOriginal,
           }));
           originalContentsRef.current = {
             ...originalContentsRef.current,
-            [filePath]: newOriginal,
+            [targetFilePath]: newOriginal,
           };
         }
 
         // If revert flag is set, revert the file to old content before closing
         if (revert && (oldContent !== undefined || fileExisted === false)) {
-          console.log(`♻️ Reverting ${filePath} to original content`);
+          console.log(`♻️ Reverting ${targetFilePath} to original content`);
 
-          clearDiffDedupKeysForFile(globalOpenedDiffs, filePath);
+          clearDiffDedupKeysForFile(globalOpenedDiffs, targetFilePath);
 
           const safeOldContent = oldContent ?? "";
 
@@ -1257,17 +1379,17 @@ const App = (props: any) => {
             // Update file content in memory
             setFileContents((prev) => ({
               ...prev,
-              [filePath]: safeOldContent,
+              [targetFilePath]: safeOldContent,
             }));
 
             // Update ref immediately
             fileContentsRef.current = {
               ...fileContentsRef.current,
-              [filePath]: safeOldContent,
+              [targetFilePath]: safeOldContent,
             };
 
             // If the file or its diff tab is active, update the editor
-            if (activeTabRef.current === filePath || activeTabRef.current === diffPath) {
+            if (activeTabRef.current === targetFilePath || activeTabRef.current === diffPath) {
               setState((prevState) => ({
                 ...prevState,
                 code: safeOldContent.split("\n"),
@@ -1276,77 +1398,221 @@ const App = (props: any) => {
           }
 
           const persistResult = await persistUndoToDisk({
-            filePath,
+            filePath: targetFilePath,
             oldContent: safeOldContent,
             fileExisted: fileExisted !== false,
             workspaceRoot: getClientWorkspaceRoot(),
-            fileHandle: fileHandles[filePath],
+            fileHandle: fileHandles[targetFilePath],
             writeFileViaServer,
             deleteFileViaServer,
             saveFileWithFeedback,
           });
 
           if (!persistResult.success) {
-            console.error(`❌ Failed to persist revert for ${filePath}: ${persistResult.message || "Unknown error"}`);
+            console.error(`❌ Failed to persist revert for ${targetFilePath}: ${persistResult.message || "Unknown error"}`);
             shouldCloseDiff = false;
           } else if (persistResult.mode === "delete") {
             setFileContents((prev) => {
               const next = { ...prev };
-              delete next[filePath];
+              delete next[targetFilePath];
               return next;
             });
 
             const nextFileContentsRef = { ...fileContentsRef.current };
-            delete nextFileContentsRef[filePath];
+            delete nextFileContentsRef[targetFilePath];
             fileContentsRef.current = nextFileContentsRef;
 
             setOriginalContents((prev) => {
               const next = { ...prev };
-              delete next[filePath];
+              delete next[targetFilePath];
               return next;
             });
 
             const nextOriginalRef = { ...originalContentsRef.current };
-            delete nextOriginalRef[filePath];
+            delete nextOriginalRef[targetFilePath];
             originalContentsRef.current = nextOriginalRef;
 
-            console.log(`🗑️ Reverted by deleting newly created file: ${filePath}`);
+            console.log(`🗑️ Reverted by deleting newly created file: ${targetFilePath}`);
           } else {
             const newOriginal = {
               content: safeOldContent,
               timestamp: Date.now(),
               saved: true,
             };
-            setOriginalContents((prev) => ({ ...prev, [filePath]: newOriginal }));
+            setOriginalContents((prev) => ({ ...prev, [targetFilePath]: newOriginal }));
             originalContentsRef.current = {
               ...originalContentsRef.current,
-              [filePath]: newOriginal,
+              [targetFilePath]: newOriginal,
             };
-            console.log(`💾 Reverted changes saved to disk: ${filePath}`);
+            console.log(`💾 Reverted changes saved to disk: ${targetFilePath}`);
           }
         }
 
         if (!shouldCloseDiff) {
-          console.warn(`⚠️ Revert for ${filePath} did not persist to disk. Keeping diff tab open.`);
-          onComplete?.({ success: false, filePath, reason: "persist-failed" });
+          console.warn(`⚠️ Revert for ${targetFilePath} did not persist to disk. Keeping diff tab open.`);
+          onComplete?.({ success: false, filePath: requestedFilePath, reason: "persist-failed" });
           return;
         }
 
-        clearDiffDedupKeysForFile(globalOpenedDiffs, filePath);
+        clearDiffDedupKeysForFile(globalOpenedDiffs, targetFilePath);
+
+        const resolvedBaselineContent =
+          accept && acceptedContent !== undefined
+            ? acceptedContent
+            : revert
+              ? oldContent ?? ""
+              : undefined;
+
+        suppressPendingDiffOpenUntilRef.current = {
+          ...suppressPendingDiffOpenUntilRef.current,
+          [targetFilePath]: Date.now() + 2000,
+        };
+
+        recentResolvedDiffRef.current = {
+          ...recentResolvedDiffRef.current,
+          [targetFilePath]: {
+            until: Date.now() + 2000,
+            baselineContent: resolvedBaselineContent,
+          },
+        };
+
+        // IMPORTANT: update ref synchronously to avoid switchTab() reopening
+        // a transient unresolved diff before React state flushes.
+        const currentDiffEntry = diffTabsRef.current[diffPath];
+        if (currentDiffEntry) {
+          diffTabsRef.current = {
+            ...diffTabsRef.current,
+            [diffPath]: {
+              ...currentDiffEntry,
+              resolved: true,
+            },
+          };
+        }
+
+        // Mark this diff as resolved immediately before tab focus changes.
+        // This prevents any transient switch-to-file logic from re-opening the
+        // same unresolved diff during React state batching.
+        setDiffTabs((prev) => {
+          const existing = prev[diffPath];
+          if (!existing || existing.resolved === true) {
+            return prev;
+          }
+
+          return {
+            ...prev,
+            [diffPath]: {
+              ...existing,
+              resolved: true,
+            },
+          };
+        });
+
+        let closeDiffNavigationMeta: {
+          resolutionKind?: string;
+          unresolvedDiffCount: number;
+        } = {
+          unresolvedDiffCount: 0,
+        };
 
         // Close the specific diff tab and keep activeTab valid.
         setOpenTabs((prev) => {
-          const nextTabs = prev.filter((tab) => tab.path !== diffPath);
-          const currentlyActiveTab = activeTabRef.current;
+          const isUnresolvedDiffTab = (tab: AppTab) =>
+            isDiffTabPath(tab.path) &&
+            diffTabsRef.current[tab.path]?.resolved !== true;
 
-          if (currentlyActiveTab === diffPath) {
-            if (!isNewFileRevert) {
-              setActiveTab(filePath);
-            } else {
-              const fallbackPath = nextTabs.length > 0
-                ? nextTabs[nextTabs.length - 1].path
-                : null;
-              setActiveTab(fallbackPath);
+          const navigation = resolveCloseDiffTabNavigation({
+            tabs: prev,
+            diffPath,
+            activeTab: activeTabRef.current,
+            filePath: targetFilePath,
+            isNewFileRevert: Boolean(isNewFileRevert),
+            // Review workflow: after Keep/Undo, move to the next unresolved edit
+            // (which may be in another file) before falling back to source file.
+            preferSourceFile: false,
+            isUnresolvedDiffTab,
+          });
+
+          let nextTabs = navigation.nextTabs;
+
+          closeDiffNavigationMeta = {
+            resolutionKind: navigation.resolutionKind,
+            unresolvedDiffCount: nextTabs.filter(isUnresolvedDiffTab).length,
+          };
+
+          if (navigation.shouldUpdateActiveTab) {
+            let nextActivePath = navigation.nextActivePath;
+
+            // If we prefer returning to the source file, ensure the resulting
+            // active tab is a real open tab and never a diff fallback.
+            if (nextActivePath === targetFilePath) {
+              let sourceTab = nextTabs.find((tab) => tab.path === targetFilePath);
+              if (!sourceTab && !isNewFileRevert) {
+                // The source file was never opened as a regular tab in this
+                // session. Instead of creating an empty recovered tab, defer
+                // to openFile() which reads the file from disk (Tauri) or
+                // fetches content properly through the CodeEditor pipeline.
+                // We switch to any remaining non-diff tab and trigger the
+                // file-open event so FileExplorer calls openFile for it.
+                const nonDiffFallback = nextTabs.find(
+                  (tab) => !isDiffTabPath(tab.path),
+                );
+                if (nonDiffFallback) {
+                  nextActivePath = nonDiffFallback.path;
+                } else {
+                  // No open tabs remain — openFile will create one.
+                  nextActivePath = null;
+                }
+
+                // Schedule the open after this state batch flushes.
+                // Use a microtask so this runs after React commits the state.
+                Promise.resolve().then(() => {
+                  eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: targetFilePath });
+                });
+              }
+              if (!sourceTab) {
+                const nonDiffFallback = nextTabs.find(
+                  (tab) => !isDiffTabPath(tab.path),
+                );
+                nextActivePath = nonDiffFallback?.path || null;
+              }
+            }
+
+            // Defensive fallback: avoid ending in an empty transient view.
+            // Prefer non-diff tabs; if unavailable, keep any remaining tab active.
+            if (!nextActivePath) {
+              const nonDiffFallback = nextTabs.find(
+                (tab) => !isDiffTabPath(tab.path),
+              );
+              const anyFallback = nonDiffFallback || nextTabs[0] || null;
+              nextActivePath = anyFallback?.path || null;
+            }
+
+            const nextCurrentTab = nextActivePath
+              ? nextTabs.find((tab) => tab.path === nextActivePath) || null
+              : null;
+
+            setActiveTab(nextActivePath);
+            activeTabRef.current = nextActivePath;
+
+            setCurrentFile(nextCurrentTab);
+            currentFileRef.current = nextCurrentTab;
+
+            if (nextCurrentTab && !isDiffTabPath(nextCurrentTab.path)) {
+              const nextContent =
+                typeof fileContentsRef.current[nextCurrentTab.path] === "string"
+                  ? fileContentsRef.current[nextCurrentTab.path]
+                  : "";
+              const detectedLanguage = detectLanguageFromFilename(
+                isReleaseNotesTabPath(nextCurrentTab.path)
+                  ? nextCurrentTab.path
+                  : nextCurrentTab.name,
+              );
+
+              setState((prevState) => ({
+                ...prevState,
+                language: detectedLanguage,
+                code: nextContent.split("\n"),
+              }));
             }
           }
 
@@ -1354,25 +1620,38 @@ const App = (props: any) => {
         });
 
         // Clear diff data for this tab
-        setDiffTabs((prev) => removeDiffTabEntry(prev, filePath));
+  diffTabsRef.current = removeDiffTabEntry(diffTabsRef.current, targetFilePath);
+        setDiffTabs((prev) => removeDiffTabEntry(prev, targetFilePath));
 
         // Clear acceptance status
-        setDiffStatus((prev) => removeFileDiffStateEntry(prev, filePath));
+        setDiffStatus((prev) => removeFileDiffStateEntry(prev, targetFilePath));
 
-        console.log("✅ Diff tab closed for:", filePath);
-        onComplete?.({ success: true, filePath });
+        console.log("✅ Diff tab closed for:", targetFilePath);
+        const navigatedToNextPending =
+          closeDiffNavigationMeta.resolutionKind === "next-unresolved-diff" &&
+          closeDiffNavigationMeta.unresolvedDiffCount > 0;
+
+        onComplete?.({
+          success: true,
+          filePath: requestedFilePath,
+          activeFilePath: activeTabRef.current || undefined,
+          navigatedToNextPending,
+        });
         } catch (error) {
-          console.error(`❌ Error while closing diff tab for ${filePath}:`, error);
-          onComplete?.({ success: false, filePath, reason: "exception" });
+          console.error(`❌ Error while closing diff tab for ${requestedFilePath}:`, error);
+          onComplete?.({ success: false, filePath: requestedFilePath, reason: "exception" });
         } finally {
           const next = { ...diffResolutionInFlightRef.current };
-          delete next[filePath];
+          delete next[inFlightPath];
           diffResolutionInFlightRef.current = next;
         }
-      },
-    );
+      };
 
-    return () => unsubscribe();
+    setCloseDiffTabHandler((payload) => closeDiffTabHandlerRef.current(payload));
+
+    return () => {
+      setCloseDiffTabHandler(null);
+    };
   }, [
     fileHandles,
     activeTabRef,
@@ -1380,11 +1659,11 @@ const App = (props: any) => {
     originalContentsRef,
   ]);
 
-  /* Listen for clear all diffs event from chat - VS Code style */
+  /* Clear all diffs handler — registered on bridge for direct calls */
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.CLEAR_ALL_DIFFS, () => {
+    const handler = () => {
       console.log(
-        "📢 Received CLEAR_ALL_DIFFS event - closing all diff tabs (VS Code style)",
+        "📢 clearAllDiffs called - closing all diff tabs (VS Code style)",
       );
 
       // Close all diff tabs
@@ -1400,9 +1679,13 @@ const App = (props: any) => {
       globalOpenedDiffs.clear();
 
       console.log("✅ All diff tabs cleared (session-only)");
-    });
+    };
 
-    return () => unsubscribe();
+    setClearAllDiffsHandler(handler);
+
+    return () => {
+      setClearAllDiffsHandler(null);
+    };
   }, []);
 
   /* Listen for clear all tabs event from settings/chat clear-all actions */
@@ -2190,7 +2473,7 @@ const App = (props: any) => {
     }
   };
 
-  const getSplitRatioBounds = useCallback(() => {
+  const getSplitRatioBounds = useCallback((): SplitRatioBounds | null => {
     const container = splitContainerRef.current;
     if (!container) {
       return null;
@@ -2219,7 +2502,7 @@ const App = (props: any) => {
   }, []);
 
   const updateSplitRatioFromClientX = useCallback(
-    (clientX, boundsOverride = null) => {
+    (clientX: number, boundsOverride: SplitRatioBounds | null = null) => {
       const bounds =
         boundsOverride ?? splitDragBoundsRef.current ?? getSplitRatioBounds();
       if (!bounds) {
@@ -2236,7 +2519,7 @@ const App = (props: any) => {
   );
 
   const handleSplitDividerKeyDown = useCallback(
-    (e) => {
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
       const bounds = getSplitRatioBounds();
       if (!bounds) {
         return;
@@ -2772,7 +3055,7 @@ const App = (props: any) => {
   };
 
   // Open a diff tab to show file changes (read-only)
-  const openDiffTab = useCallback(async (diffData) => {
+  const openDiffTab = useCallback(async (diffData: OpenDiffTabPayload) => {
     const {
       filePath,
       originalContent,
@@ -2806,6 +3089,50 @@ const App = (props: any) => {
     const resolvedFilePath = isAbsolutePath
       ? rawFilePath
       : `${normalizedWorkspaceRoot}/${rawFilePath.replace(/^[/\\]+/, "")}`;
+
+    const resolvedGuard = recentResolvedDiffRef.current[resolvedFilePath];
+    if (resolvedGuard) {
+      const now = Date.now();
+      if (resolvedGuard.until <= now) {
+        const next = { ...recentResolvedDiffRef.current };
+        delete next[resolvedFilePath];
+        recentResolvedDiffRef.current = next;
+      } else {
+        const incomingOriginal =
+          typeof originalContent === "string" ? originalContent : undefined;
+        const incomingModified =
+          typeof modifiedContent === "string" ? modifiedContent : undefined;
+
+        // During the immediate post-resolve window, payloads without explicit
+        // original content are only stale reopen noise when they also don't
+        // provide a meaningful new modified side.
+        if (incomingOriginal === undefined) {
+          const noMeaningfulDelta =
+            incomingModified === undefined ||
+            (typeof resolvedGuard.baselineContent === "string" &&
+              incomingModified === resolvedGuard.baselineContent);
+
+          if (noMeaningfulDelta) {
+            console.log(`[DIFF-GUARD] Ignoring transient reopen without baseline for ${resolvedFilePath}`);
+            return;
+          }
+        }
+
+        const baselineMatch =
+          typeof resolvedGuard.baselineContent === "string" &&
+          incomingOriginal === resolvedGuard.baselineContent;
+
+        // Drop stale duplicate reopen after keep/undo close when event payload
+        // still references the just-resolved baseline but has no meaningful delta.
+        if (
+          baselineMatch &&
+          (incomingModified === undefined || incomingModified === incomingOriginal)
+        ) {
+          console.log(`[DIFF-GUARD] Ignoring stale transient reopen for ${resolvedFilePath}`);
+          return;
+        }
+      }
+    }
 
     const workspacePrefix = `${normalizedWorkspaceRoot}/`;
     if (
@@ -3034,9 +3361,10 @@ const App = (props: any) => {
     });
   }, []);
 
-  /* Listen for diff tab open events */
+  /* Register open-diff-tab handler on bridge for direct calls */
   useEffect(() => {
-    const unsubscribe = eventBus.subscribe(Events.OPEN_DIFF_TAB, (diffData) => {
+    const handler = (diffData: unknown) => {
+      const payload = (diffData || {}) as OpenDiffTabPayload;
       const {
         filePath,
         originalContent,
@@ -3044,14 +3372,7 @@ const App = (props: any) => {
         defaultContent,
         diffContent,
         diffKey,
-      } = (diffData || {}) as {
-        filePath?: string;
-        originalContent?: string;
-        modifiedContent?: string;
-        defaultContent?: string;
-        diffContent?: string;
-        diffKey?: string;
-      };
+      } = payload as OpenDiffTabPayload & { diffContent?: string; diffKey?: string };
 
       if (!filePath) {
         return;
@@ -3070,23 +3391,44 @@ const App = (props: any) => {
       }
 
       // Dedup: if this exact diff was already opened in this session, skip.
-      // tauriTools emits at write-time; ChatMessage may emit again from tool
-      // results – the first one wins, the second is silently dropped.
       if (diffKey && globalOpenedDiffs.has(diffKey)) {
         return;
       }
       if (diffKey) globalOpenedDiffs.add(diffKey);
 
-      openDiffTab(diffData);
-    });
+      openDiffTab(payload);
+    };
 
-    return () => unsubscribe();
-  }, [openDiffTab]); // Include openDiffTab dependency to ensure latest version is used
+    setOpenDiffTabHandler(handler);
+
+    return () => {
+      setOpenDiffTabHandler(null);
+    };
+  }, [openDiffTab]);
 
   const handleCloseDiffTab = (filePath: string) => {
     const diffPath = `diff://${filePath}`;
+    const currentDiffEntry = diffTabsRef.current[diffPath];
 
     clearDiffDedupKeysForFile(globalOpenedDiffs, filePath);
+
+    suppressPendingDiffOpenUntilRef.current = {
+      ...suppressPendingDiffOpenUntilRef.current,
+      [filePath]: Date.now() + 2000,
+    };
+
+    recentResolvedDiffRef.current = {
+      ...recentResolvedDiffRef.current,
+      [filePath]: {
+        until: Date.now() + 2000,
+        baselineContent:
+          typeof currentDiffEntry?.modifiedContent === "string"
+            ? currentDiffEntry.modifiedContent
+            : typeof currentDiffEntry?.session?.modifiedContent === "string"
+              ? currentDiffEntry.session.modifiedContent
+              : undefined,
+      },
+    };
 
     // Close the specific diff tab
     setOpenTabs((prev) => prev.filter((tab) => tab.path !== diffPath));
@@ -3729,33 +4071,19 @@ const App = (props: any) => {
       console.log(`🔄 switchTab called with path: "${path}"`);
 
       if (!path.startsWith("diff://")) {
-        const pendingDiffPath = `diff://${path}`;
-        const pendingDiff = diffTabs[pendingDiffPath];
-
-        if (pendingDiff && pendingDiff.resolved !== true) {
-          const existingDiffTab = openTabs.find((t) => t.path === pendingDiffPath);
-          if (!existingDiffTab) {
-            openDiffTab({
-              filePath: path,
-              originalContent: pendingDiff.originalContent,
-              modifiedContent: pendingDiff.modifiedContent,
-              fileExisted: pendingDiff.fileExisted,
-              session: pendingDiff.session,
-              onAccept: pendingDiff.onAccept,
-              onReject: pendingDiff.onReject,
-            });
-            return;
-          }
-
-          setActiveTab(pendingDiffPath);
-          setCurrentFile(existingDiffTab);
-          activeTabRef.current = pendingDiffPath;
-          currentFileRef.current = existingDiffTab;
-          return;
+        const now = Date.now();
+        const suppressUntil = suppressPendingDiffOpenUntilRef.current[path] || 0;
+        if (suppressUntil > 0 && suppressUntil <= now) {
+          const next = { ...suppressPendingDiffOpenUntilRef.current };
+          delete next[path];
+          suppressPendingDiffOpenUntilRef.current = next;
         }
+
+        // Never auto-redirect file-tab navigation to unresolved diff tabs.
+        // Diff views should open only through explicit diff actions/events.
       }
 
-      const tab = openTabs.find((t) => t.path === path);
+      const tab = openTabsRef.current.find((t) => t.path === path);
       if (!tab) {
         console.log(
           `⚠️ Tab not found for path: "${path}", attempting to open file...`,
@@ -3821,7 +4149,7 @@ const App = (props: any) => {
           console.error(`❌ Tab not found and not in Tauri mode: "${path}"`);
           console.log(
             "Available tabs:",
-            openTabs.map((t) => t.path),
+            openTabsRef.current.map((t) => t.path),
           );
           return;
         }
@@ -4045,10 +4373,11 @@ const App = (props: any) => {
                 applyBinaryPreviewTabState(previewUrl, handle);
               } else {
                 // Update tab with handle
-                const updatedTabs = openTabs.map((t) =>
+                const updatedTabs = openTabsRef.current.map((t) =>
                   t.path === path ? { ...t, handle } : t,
                 );
                 setOpenTabs(updatedTabs);
+                openTabsRef.current = updatedTabs;
 
                 setFileContents((prev) => ({ ...prev, [path]: content }));
 
@@ -4586,7 +4915,7 @@ const App = (props: any) => {
   };
 
   // Test function to show diff viewer - VS Code style
-  const testDiffViewer = () => {
+  const testDiffEditor = () => {
     if (!activeTab || !currentFile) {
       alert("Please open a file first");
       return;
@@ -4712,8 +5041,103 @@ const App = (props: any) => {
   // Quick diff viewer function
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const viewCurrentDiff = () => {
-    testDiffViewer();
+    testDiffEditor();
   };
+
+  const resolveDiffEditorHunk = useCallback(
+    (
+      diffPath: string,
+      hunkId: string,
+      sessionVersion: number,
+      action: "accept" | "reject",
+    ) => {
+      if (!diffPath || !hunkId) {
+        return;
+      }
+
+      setDiffTabs((prev) => {
+        const existing = prev[diffPath];
+        if (!existing?.session) {
+          return prev;
+        }
+
+        const currentSession = existing.session;
+        if (currentSession.sessionVersion !== sessionVersion) {
+          return prev;
+        }
+
+        const nextSessionVersion =
+          (diffSessionVersionRef.current[existing.filePath] || currentSession.sessionVersion) + 1;
+        diffSessionVersionRef.current = {
+          ...diffSessionVersionRef.current,
+          [existing.filePath]: nextSessionVersion,
+        };
+
+        const nextSession = resolveDiffHunk(currentSession, hunkId, action, {
+          version: nextSessionVersion,
+        });
+        const nextActiveHunkId = getNextActiveDiffHunkId(
+          currentSession,
+          hunkId,
+          nextSession,
+        );
+        const remainingHunks = nextSession.hunks.length;
+
+        const allResolved = remainingHunks === 0;
+
+        const resolvedFilePath = existing.filePath;
+        const resolvedAction = action;
+        const resolvedFileExisted = existing.fileExisted !== false;
+        const resolvedNewContent = nextSession.modifiedContent;
+        const resolvedOldContent = nextSession.originalContent;
+
+        queueMicrotask(() => {
+          eventBus.emit(Events.CHAT_HUNK_RESOLVED, {
+            filePath: resolvedFilePath,
+            hunkId,
+            action: resolvedAction,
+            remainingHunks,
+            sessionVersion: nextSessionVersion,
+            fileExisted: resolvedFileExisted,
+            newContent: resolvedNewContent,
+            oldContent: resolvedOldContent,
+          });
+        });
+
+        // When all hunks are resolved, emit an event so the ChatBot can
+        // update its composer state (currentFileChanges) and close the
+        // edit session. The ChatBot's handler runs the proper keep/undo
+        // flow which calls closeDiffTab with the right onComplete callbacks.
+        if (allResolved) {
+          queueMicrotask(() => {
+            eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+              filePath: resolvedFilePath,
+              action: resolvedAction,
+              newContent: resolvedNewContent,
+              oldContent: resolvedOldContent,
+              fileExisted: resolvedFileExisted,
+            });
+          });
+        }
+
+        return {
+          ...prev,
+          [diffPath]: {
+            ...existing,
+            originalContent: nextSession.originalContent,
+            modifiedContent: nextSession.modifiedContent,
+            diffContent: nextSession.diffContent,
+            linesAdded: nextSession.linesAdded,
+            linesRemoved: nextSession.linesRemoved,
+            session: nextSession,
+            activeHunkId: nextActiveHunkId,
+            resolved: allResolved,
+          },
+        };
+      });
+    },
+    [],
+  );
 
   const {
     language,
@@ -5370,37 +5794,14 @@ const App = (props: any) => {
                       isSplitActive={isSplitView}
                       isFocused={isSplitView && focusedPane === "left"}
                     />
-                    {/* Render DiffViewer for read-only source-control diffs; otherwise editable GitDiffEditor */}
+                    {/* Render GitDiffEditor for read-only source-control diffs; otherwise DiffEditor with hunk Keep/Undo */}
                     {activeTab &&
                     activeTab.startsWith("diff://") &&
                     diffTabs[activeTab] ? (
                       <>
                         {diffTabs[activeTab].readOnly ? (
-                          <DiffViewer
-                            key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
-                            filePath={diffTabs[activeTab].filePath}
-                            originalContent={
-                              diffTabs[activeTab].originalContent ??
-                              diffTabs[activeTab].session?.originalContent ??
-                              originalContents[diffTabs[activeTab].filePath]?.content ??
-                              ""
-                            }
-                            modifiedContent={
-                              diffTabs[activeTab].modifiedContent ??
-                              diffTabs[activeTab].session?.modifiedContent ??
-                              diffTabs[activeTab].defaultContent ??
-                              ""
-                            }
-                            hunks={diffTabs[activeTab].session?.hunks || []}
-                            readOnly={true}
-                          />
-                        ) : (
-                          <>
-                            <div className="diff-editor-hint" role="note" aria-live="polite">
-                              Tip: Use gutter revert arrows to keep or reject individual hunks before accepting.
-                            </div>
                             <GitDiffEditor
-                              key={`${diffTabs[activeTab].filePath}-${diffTabs[activeTab].session?.sessionVersion || 0}`}
+                              key={`${activeTab}-readonly`}
                               filePath={diffTabs[activeTab].filePath}
                               oldCode={
                                 diffTabs[activeTab].originalContent ??
@@ -5414,59 +5815,98 @@ const App = (props: any) => {
                                 diffTabs[activeTab].defaultContent ??
                                 ""
                               }
-                              onModifiedCodeChange={(updatedContent) => {
-                                const activeDiffPath = activeTab;
-                                if (!activeDiffPath || !activeDiffPath.startsWith("diff://")) {
-                                  return;
+                            />
+                        ) : (
+                          <DiffEditor
+                            key={`${activeTab}-editable`}
+                            filePath={diffTabs[activeTab].filePath}
+                            originalContent={
+                              diffTabs[activeTab].originalContent ??
+                              diffTabs[activeTab].session?.originalContent ??
+                              originalContents[diffTabs[activeTab].filePath]?.content ??
+                              ""
+                            }
+                            modifiedContent={
+                              diffTabs[activeTab].modifiedContent ??
+                              diffTabs[activeTab].session?.modifiedContent ??
+                              ""
+                            }
+                              defaultContent={diffTabs[activeTab].defaultContent ?? ""}
+                            hunks={diffTabs[activeTab].session?.hunks || []}
+                            activeHunkId={diffTabs[activeTab].activeHunkId}
+                            onSelectHunk={(hunkId) => {
+                              setDiffTabs((prev) => {
+                                const existing = prev[activeTab];
+                                if (!existing) {
+                                  return prev;
                                 }
 
-                                setDiffTabs((prev) => {
-                                  const existing = prev[activeDiffPath];
-                                  if (!existing) {
-                                    return prev;
-                                  }
+                                return {
+                                  ...prev,
+                                  [activeTab]: {
+                                    ...existing,
+                                    activeHunkId: hunkId,
+                                  },
+                                };
+                              });
+                            }}
+                            onAcceptHunk={(hunkId, sessionVersion) =>
+                              resolveDiffEditorHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "accept",
+                              )
+                            }
+                            onRejectHunk={(hunkId, sessionVersion) =>
+                              resolveDiffEditorHunk(
+                                activeTab,
+                                hunkId,
+                                sessionVersion,
+                                "reject",
+                              )
+                            }
+                            onAcceptAll={() => {
+                              const diffEntry = diffTabs[activeTab];
+                              if (!diffEntry?.filePath) {
+                                return;
+                              }
 
-                                  const currentModified =
-                                    existing.modifiedContent ??
-                                    existing.session?.modifiedContent ??
-                                    existing.defaultContent ??
-                                    "";
+                              void closeDiffTabHandlerRef.current(
+                                createAcceptCloseDiffPayload(
+                                  {
+                                    filePath: diffEntry.filePath,
+                                    newContent:
+                                      diffEntry.modifiedContent ??
+                                      diffEntry.session?.modifiedContent ??
+                                      "",
+                                  },
+                                  () => {},
+                                ),
+                              );
+                            }}
+                            onUndoAll={() => {
+                              const diffEntry = diffTabs[activeTab];
+                              if (!diffEntry?.filePath) {
+                                return;
+                              }
 
-                                  if (currentModified === updatedContent) {
-                                    return prev;
-                                  }
-
-                                  const originalForSession =
-                                    existing.originalContent ??
-                                    existing.session?.originalContent ??
-                                    originalContentsRef.current[existing.filePath]?.content ??
-                                    "";
-
-                                  const nextSession = createDiffSession(
-                                    existing.filePath,
-                                    originalForSession,
-                                    updatedContent,
-                                    {
-                                      version: (existing.session?.sessionVersion || 0) + 1,
-                                    },
-                                  );
-
-                                  return {
-                                    ...prev,
-                                    [activeDiffPath]: {
-                                      ...existing,
-                                      modifiedContent: updatedContent,
-                                      diffContent: nextSession.diffContent,
-                                      linesAdded: nextSession.linesAdded,
-                                      linesRemoved: nextSession.linesRemoved,
-                                      session: nextSession,
-                                      resolved: false,
-                                    },
-                                  };
-                                });
-                              }}
-                            />
-                          </>
+                              void closeDiffTabHandlerRef.current(
+                                createUndoCloseDiffPayload(
+                                  {
+                                    filePath: diffEntry.filePath,
+                                    oldContent:
+                                      diffEntry.originalContent ??
+                                      diffEntry.session?.originalContent ??
+                                      "",
+                                    fileExisted: diffEntry.fileExisted !== false,
+                                  },
+                                  () => {},
+                                ),
+                              );
+                            }}
+                            readOnly={true}
+                          />
                         )}
                       </>
                     ) : currentFile &&

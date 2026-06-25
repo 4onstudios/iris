@@ -109,7 +109,7 @@ Use this for:
       }
 
       // Convert symbol kinds to readable names
-      const symbolKindNames = {
+      const symbolKindNames: Record<number, string> = {
         1: "File",
         2: "Module",
         3: "Namespace",

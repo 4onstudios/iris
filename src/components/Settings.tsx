@@ -15,6 +15,7 @@ import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../lib
 import { isTauri, dialog } from "../library/tauri";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import { clearAllDiffs } from "../library/diff";
 import {
   checkLocalRuntimeConnection,
   DEFAULT_LOCAL_RUNTIME_API_KEY,
@@ -37,6 +38,8 @@ type AppSettings = {
   enableSlashCommands: boolean;
   composerTabSize: number;
   composerInsertSpaces: boolean;
+  diffCollapseUnchangedRegions: boolean;
+  diffShowMovedBlocks: boolean;
 };
 
 type ThemeOption = { value: string; label: string };
@@ -88,6 +91,8 @@ const SETTINGS_KEYS = {
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
+  DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
+  DIFF_SHOW_MOVED_BLOCKS: "settings.diffShowMovedBlocks",
 };
 
 // API key definitions
@@ -253,6 +258,8 @@ const DEFAULT_SETTINGS = {
   enableSlashCommands: true,
   composerTabSize: 2,
   composerInsertSpaces: true,
+  diffCollapseUnchangedRegions: false,
+  diffShowMovedBlocks: false,
 };
 
 // Settings storage
@@ -267,6 +274,12 @@ const loadSettings = () => {
     const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
     const composerInsertSpaces = localStorage.getItem(
       SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
+    );
+    const diffCollapseUnchangedRegions = localStorage.getItem(
+      SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+    );
+    const diffShowMovedBlocks = localStorage.getItem(
+      SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
     );
 
     return {
@@ -292,6 +305,14 @@ const loadSettings = () => {
         composerInsertSpaces !== null
           ? JSON.parse(composerInsertSpaces)
           : DEFAULT_SETTINGS.composerInsertSpaces,
+      diffCollapseUnchangedRegions:
+        diffCollapseUnchangedRegions !== null
+          ? JSON.parse(diffCollapseUnchangedRegions)
+          : DEFAULT_SETTINGS.diffCollapseUnchangedRegions,
+      diffShowMovedBlocks:
+        diffShowMovedBlocks !== null
+          ? JSON.parse(diffShowMovedBlocks)
+          : DEFAULT_SETTINGS.diffShowMovedBlocks,
     };
   } catch (err) {
     console.error("Error loading settings:", err);
@@ -324,6 +345,14 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
       JSON.stringify(settings.composerInsertSpaces),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+      JSON.stringify(settings.diffCollapseUnchangedRegions),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
+      JSON.stringify(settings.diffShowMovedBlocks),
     );
   } catch (err) {
     console.error("Error saving settings:", err);
@@ -396,11 +425,20 @@ export const syncApiKeysToBackend = async () => {
     API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
   );
   try {
-    await fetch(resolveApiUrl("/api/agent/keys"), {
+    const response = await fetch(resolveApiUrl("/api/agent/keys"), {
       method: "POST",
       headers: { "Content-Type": "application/json", ...agentHeaders() },
       body: JSON.stringify({ keys: payload }),
     });
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      const message =
+        typeof body?.error === "string" && body.error.trim().length > 0
+          ? body.error
+          : `HTTP ${response.status}`;
+      throw new Error(`Failed to sync API keys: ${message}`);
+    }
   } catch (err) {
     console.warn("Failed to sync API keys to backend:", err);
   }
@@ -423,7 +461,11 @@ const Settings = ({
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
   const [keyVisibility, setKeyVisibility] = useState<Record<string, boolean>>({});
   const [keySyncStatus, setKeySyncStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [keySyncMessage, setKeySyncMessage] = useState("");
   const [backendKeyStatus, setBackendKeyStatus] = useState<Record<string, boolean>>({});
+  const [backendKeyStatusState, setBackendKeyStatusState] =
+    useState<"idle" | "loading" | "loaded" | "error">("idle");
+  const [backendKeyStatusMessage, setBackendKeyStatusMessage] = useState("");
   const [localRuntimeTestStatus, setLocalRuntimeTestStatus] =
     useState<"idle" | "testing" | "ok" | "error">("idle");
   const [localRuntimeTestMessage, setLocalRuntimeTestMessage] = useState("");
@@ -437,6 +479,61 @@ const Settings = ({
   const [newMcpCommand, setNewMcpCommand] = useState("");
   const mcpCommandInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
 
+  const refreshBackendKeyStatus = async ({
+    resyncBeforeFetch = false,
+  }: {
+    resyncBeforeFetch?: boolean;
+  } = {}): Promise<boolean> => {
+    if (!isTauri()) return false;
+
+    setBackendKeyStatusState("loading");
+    setBackendKeyStatusMessage("");
+
+    const attempts = 2;
+    let lastError: string | null = null;
+
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        await initDesktopConnection();
+
+        if (resyncBeforeFetch) {
+          await syncApiKeysToBackend();
+        }
+
+        const res = await fetch(resolveApiUrl("/api/agent/keys"), {
+          headers: agentHeaders(),
+        });
+
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          const message =
+            typeof body?.error === "string" && body.error.trim().length > 0
+              ? body.error
+              : `HTTP ${res.status}`;
+          throw new Error(message);
+        }
+
+        const data = await res.json();
+        setBackendKeyStatus(data?.keys || {});
+        setBackendKeyStatusState("loaded");
+        setBackendKeyStatusMessage("");
+        return true;
+      } catch (error) {
+        const err = error as Error;
+        lastError = err.message || "Unknown error";
+        if (attempt < attempts) {
+          continue;
+        }
+      }
+    }
+
+    setBackendKeyStatusState("error");
+    setBackendKeyStatusMessage(
+      `Unable to verify key sync status (${lastError || "request failed"}). You can still click Save & Activate Keys to retry.`,
+    );
+    return false;
+  };
+
   useEffect(() => {
     if (isOpen) {
       const loaded = loadSettings();
@@ -445,12 +542,11 @@ const Settings = ({
         setApiKeys(loadApiKeys());
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
-        // Ensure the desktop connection details are available before calling authenticated endpoints
-        initDesktopConnection()
-          .then(() => fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() }))
-          .then((res) => res.json())
-          .then((data) => setBackendKeyStatus(data?.keys || {}))
-          .catch(() => {});
+        // On initial open, only fetch the backend status — don't sync first.
+        // This lets the UI show "Not synced" for keys that exist locally but
+        // haven't been pushed to the backend yet. The user can then click
+        // "Sync now" or "Save & Activate Keys" to push them.
+        void refreshBackendKeyStatus({ resyncBeforeFetch: false });
       }
     }
   }, [isOpen]);
@@ -764,6 +860,8 @@ const Settings = ({
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
+        SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
+        SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
@@ -792,7 +890,7 @@ const Settings = ({
       clearWindowState(); // Clear all window states for all windows
 
       eventBus.emit(Events.CLEAR_ALL_TABS);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
 
       window.location.reload();
     } catch (err) {
@@ -885,6 +983,22 @@ const Settings = ({
         max: 10000,
         step: 500,
         disabled: !settings.autoSave,
+      },
+      {
+        id: "diffCollapseUnchangedRegions",
+        label: "Diff: Collapse Unchanged Regions",
+        description:
+          "Collapse unchanged regions by default in read-only diff views.",
+        type: "toggle",
+        value: settings.diffCollapseUnchangedRegions,
+      },
+      {
+        id: "diffShowMovedBlocks",
+        label: "Diff: Show Moved Code Blocks",
+        description:
+          "Highlight moved code blocks in diff views when supported by Monaco.",
+        type: "toggle",
+        value: settings.diffShowMovedBlocks,
       },
     ],
     agent: [
@@ -1067,6 +1181,7 @@ const Settings = ({
     setApiKeys(updated);
     persistApiKeys(updated);
     setKeySyncStatus("idle");
+    setKeySyncMessage("");
     if (keyId === "OLLAMA_BASE_URL" || keyId === "OLLAMA_API_KEY") {
       setLocalRuntimeTestStatus("idle");
       setLocalRuntimeTestMessage("");
@@ -1104,6 +1219,7 @@ const Settings = ({
   const handleSyncKeys = async () => {
     if (!isTauri()) return;
     setKeySyncStatus("saving");
+    setKeySyncMessage("");
     try {
       // Ensure the desktop connection details are available before calling authenticated endpoints
       await initDesktopConnection();
@@ -1112,33 +1228,69 @@ const Settings = ({
       const payload = Object.fromEntries(
         API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      await fetch(resolveApiUrl("/api/agent/keys"), {
+      const syncResponse = await fetch(resolveApiUrl("/api/agent/keys"), {
         method: "POST",
         headers: { "Content-Type": "application/json", ...agentHeaders() },
         body: JSON.stringify({ keys: payload }),
       });
+
+      if (!syncResponse.ok) {
+        const body = await syncResponse.json().catch(() => ({}));
+        const message =
+          typeof body?.error === "string" && body.error.trim().length > 0
+            ? body.error
+            : `HTTP ${syncResponse.status}`;
+        throw new Error(`Key sync failed: ${message}`);
+      }
+
       setKeySyncStatus("saved");
-      // Refresh backend status
-      const res = await fetch(resolveApiUrl("/api/agent/keys"), { headers: agentHeaders() });
-      const resData = await res.json();
-      setBackendKeyStatus(resData?.keys || {});
+      const refreshed = await refreshBackendKeyStatus();
+      if (!refreshed) {
+        throw new Error("Saved keys but could not verify backend key status.");
+      }
+      setKeySyncMessage("Keys synced and active.");
       setTimeout(() => setKeySyncStatus("idle"), 2000);
-    } catch {
+      setTimeout(() => setKeySyncMessage(""), 2500);
+    } catch (error) {
+      const err = error as Error;
       setKeySyncStatus("error");
+      setKeySyncMessage(err.message || "Failed to sync API keys.");
       setTimeout(() => setKeySyncStatus("idle"), 3000);
     }
+  };
+
+  const handleRetrySyncKeys = async () => {
+    if (!isTauri()) return;
+    setKeySyncStatus("saving");
+    setKeySyncMessage("");
+
+    const ok = await refreshBackendKeyStatus({ resyncBeforeFetch: true });
+    if (ok) {
+      setKeySyncStatus("saved");
+      setKeySyncMessage("OK");
+      setTimeout(() => setKeySyncStatus("idle"), 2000);
+      setTimeout(() => setKeySyncMessage(""), 2500);
+      return;
+    }
+
+    setKeySyncStatus("error");
+    setKeySyncMessage("Retry failed. Please click Save & Activate Keys.");
+    setTimeout(() => setKeySyncStatus("idle"), 3000);
   };
 
   const toggleKeyVisibility = (keyId: string) => {
     setKeyVisibility((prev) => ({ ...prev, [keyId]: !prev[keyId] }));
   };
 
-  const unsyncedKeyCount = API_KEY_PROVIDERS.filter(({ id }) => {
-    const localValue = (apiKeys[id] || "").trim();
-    const backendConfigured = Boolean(backendKeyStatus[id]);
-    const hasLocalValue = localValue.length > 0;
-    return (hasLocalValue && !backendConfigured) || (!hasLocalValue && backendConfigured);
-  }).length;
+  const backendStatusLoaded = backendKeyStatusState === "loaded";
+  const unsyncedKeyCount = backendStatusLoaded
+    ? API_KEY_PROVIDERS.filter(({ id }) => {
+        const localValue = (apiKeys[id] || "").trim();
+        const backendConfigured = Boolean(backendKeyStatus[id]);
+        const hasLocalValue = localValue.length > 0;
+        return (hasLocalValue && !backendConfigured) || (!hasLocalValue && backendConfigured);
+      }).length
+    : 0;
 
   const hasUnsyncedKeys = unsyncedKeyCount > 0;
 
@@ -1192,10 +1344,14 @@ const Settings = ({
               const isVisible = keyVisibility[provider.id];
               const currentValue = apiKeys[provider.id] || "";
               const hasLocalValue = currentValue.trim().length > 0;
-              const isConfigured = Boolean(backendKeyStatus[provider.id]) && hasLocalValue;
+              const isConfigured =
+                backendStatusLoaded &&
+                Boolean(backendKeyStatus[provider.id]) &&
+                hasLocalValue;
               const isUnsynced =
-                (hasLocalValue && !Boolean(backendKeyStatus[provider.id])) ||
-                (!hasLocalValue && Boolean(backendKeyStatus[provider.id]));
+                backendStatusLoaded &&
+                ((hasLocalValue && !Boolean(backendKeyStatus[provider.id])) ||
+                  (!hasLocalValue && Boolean(backendKeyStatus[provider.id])));
               return (
                 <div key={provider.id} className="setting-item">
                   <div className="setting-info">
@@ -1287,7 +1443,7 @@ const Settings = ({
                 } ${
                   keySyncStatus === "error" ? "error" : ""
                 }`}
-                onClick={handleSyncKeys}
+                onClick={keySyncStatus === "error" ? handleRetrySyncKeys : handleSyncKeys}
                 disabled={keySyncStatus === "saving"}
                 type="button"
               >
@@ -1302,6 +1458,23 @@ const Settings = ({
                         : "Save & Activate Keys"}
               </button>
             </div>
+            {backendKeyStatusState === "loading" && (
+              <p className="api-runtime-status-message testing">
+                Checking key sync status...
+              </p>
+            )}
+            {backendKeyStatusState === "error" && backendKeyStatusMessage && (
+              <p className="api-runtime-status-message error">{backendKeyStatusMessage}</p>
+            )}
+            {keySyncMessage && (
+              <p
+                className={`api-runtime-status-message ${
+                  keySyncStatus === "error" ? "error" : "ok"
+                }`}
+              >
+                {keySyncMessage}
+              </p>
+            )}
             {localRuntimeTestMessage && (
               <div>
                 <p

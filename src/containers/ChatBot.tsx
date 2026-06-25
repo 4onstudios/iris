@@ -34,110 +34,99 @@ import { tauriImport } from "../library/tauriImport";
 import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
+import { openDiffTab, clearAllDiffs } from "../library/diff";
 import {
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
   type ChatSessionSummary,
   type StoredChatMessage,
 } from "../library/chatSessionStore";
-import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import {
-  checkLocalRuntimeConnectionCached,
-  getLocalRuntimeConfigFromStorage,
-  isLocalModelId,
-} from "../library/localRuntime";
-import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
+  type TimelineState,
+} from "../library/chatEditingTimeline";
 import {
-  applyUndoCloseDiffCompletion,
-  createUndoCloseDiffPayload,
+  createChatEditingSession,
+  type FileEntryLifecycleState,
+  type ChatEditingComposerState,
+} from "../library/chatEditingSession";
+import {
+  buildSyntheticDiff,
+  type ChatEditingModifiedDocumentEntry,
+} from "../library/chatEditingModifiedDocumentEntry";
+import {
+  registerChatTimelineEditorActions,
+} from "../library/chatEditingEditorActions";
+import {
+  applyEditLifecycleTransition,
+  createEditLifecycleModel,
+  deriveEditLifecycleModel,
+  type EditLifecycleModel,
+  type EditLifecycleState,
+} from "../library/chatEditLifecycle";
+import {
   type PendingFileChange,
-} from "../library/closeDiffTabUndo";
+} from "../library/diff";
+import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
+import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
+import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { consumeAgentChatSse } from "./utils/chatSseStream";
-import type { SseResponseLike } from "./utils/chatSseStream";
-import { isExtensionTabPath } from "../addons/extensions";
-import { getSetting } from "../components/Settings";
+import {
+  normalizeToolName,
+  toToolStatus,
+  upsertToolProgress,
+} from "./chatbot/toolProgress";
+import type {
+  AnyRecord,
+  ChatToolResult,
+} from "./chatbot/core";
+import {
+  splitStreamingThoughtText,
+} from "./chatbot/streamReducer";
+import {
+  getContextFileId,
+  isExcludedContextEntry,
+  buildContextFilePayload,
+} from "./chatbot/contextFiles";
+import {
+  applySessionResultToView,
+  openChatSessionAction,
+  createChatSessionAction,
+  deleteChatSessionAction,
+  clearActiveChatAction,
+} from "./chatbot/sessionActions";
+import {
+  type PendingKeepUndoResumeState,
+  handleComposerKeepAllAction,
+  handleComposerUndoAllAction,
+  handleComposerUndoFileAction,
+} from "./chatbot/editLifecycleActions";
+import {
+  handleChatFileResolvedPayload,
+  handleChatHunkResolvedPayload,
+} from "./chatbot/editEventHandlers";
+import {
+  shouldWaitForKeepUndoNavigation,
+  waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
+} from "./chatbot/keepUndoResume";
+import {
+  extractToolResultsFromConversation,
+  appendToolResultsToConversation,
+  shouldTreatAsNewQuestion,
+  buildConversationHistoryFromMessages,
+} from "./chatbot/conversationHelpers";
+import { orchestrateAgentSseStream } from "./chatbot/streamOrchestrator";
+import { runModelProviderPreflight } from "./chatbot/providerPreflight";
+import { accumulateContextFromToolResults } from "./chatbot/contextAccumulator";
+import {
+  shouldTreatUserRequestAsAction,
+  shouldOverrideEmptyToolResponseToClarification,
+  isAssistantAskingForChoice,
+  buildForcedLoopStopResponse,
+} from "./chatbot/conversationDecisions";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
-type AnyRecord = Record<string, any>;
-
-type FileChange = PendingFileChange & {
-  diff?: string;
-  linesAdded?: number;
-  linesRemoved?: number;
-  newContent?: string;
-};
-
-type ChatToolResult = {
-  tool?: string;
-  name?: string;
-  args?: AnyRecord;
-  status?: string;
-  result?: AnyRecord | null;
-};
-
-const normalizeToolName = (value: unknown): string => {
-  return typeof value === "string" && value.trim().length > 0
-    ? value.trim()
-    : "unknown";
-};
-
-const toToolStatus = (value: unknown): string => {
-  if (typeof value === "string" && value.trim().length > 0) {
-    return value.trim().toLowerCase();
-  }
-  return "pending";
-};
-
-const upsertToolProgress = (
-  existing: ChatToolResult[],
-  incoming: ChatToolResult,
-): ChatToolResult[] => {
-  const name = normalizeToolName(incoming.name || incoming.tool);
-  const argsSignature = JSON.stringify(incoming.args || {});
-  const incomingToolCallId =
-    typeof incoming.result?.toolCallId === "string"
-      ? incoming.result.toolCallId
-      : typeof incoming.args?.toolCallId === "string"
-        ? incoming.args.toolCallId
-        : null;
-
-  const existingIndex = existing.findIndex((item) => {
-    const itemName = normalizeToolName(item.name || item.tool);
-    if (itemName !== name) {
-      return false;
-    }
-
-    const itemToolCallId =
-      typeof item.result?.toolCallId === "string"
-        ? item.result.toolCallId
-        : typeof item.args?.toolCallId === "string"
-          ? item.args.toolCallId
-          : null;
-
-    if (incomingToolCallId && itemToolCallId) {
-      return incomingToolCallId === itemToolCallId;
-    }
-
-    return JSON.stringify(item.args || {}) === argsSignature;
-  });
-
-  const merged: ChatToolResult = {
-    ...(existingIndex >= 0 ? existing[existingIndex] : {}),
-    ...incoming,
-    name,
-    tool: name,
-  };
-
-  if (existingIndex >= 0) {
-    const next = [...existing];
-    next[existingIndex] = merged;
-    return next;
-  }
-
-  return [...existing, merged];
-};
+type FileChange = ChatEditingModifiedDocumentEntry;
 
 type GitSafetyPayload = {
   enabled?: boolean;
@@ -150,6 +139,7 @@ type GitSafetyPayload = {
 type ChatMessagePayload = {
   id?: string;
   message?: string;
+  modelId?: string;
   thoughtSteps?: string[];
   isUserSubmitted?: boolean;
   isComplete?: boolean;
@@ -166,11 +156,22 @@ type ChatMessagePayload = {
   command?: string;
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
+  confirmationMode?: "command" | "question";
+  waitingForUserInput?: boolean;
   [key: string]: any;
+};
+
+const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boolean => {
+  if (!message || message.role !== "user") {
+    return false;
+  }
+
+  return message.continuationType === "tool_results";
 };
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
+  isStreaming?: boolean,
   isComplete?: boolean,
   explicitStatus?: string,
 ): ChatTurnState => {
@@ -181,11 +182,13 @@ const mapStatusToTurnState = (
   if (normalized === "aborted" || normalized === "cancelled") {
     return "aborted";
   }
-  if (isLoading) {
-    return "streaming";
-  }
   if (isComplete) {
     return "complete";
+  }
+  // Terminator guard: if a payload is still marked loading but streaming has
+  // already stopped, don't keep the turn in active streaming visuals.
+  if (isLoading && isStreaming !== false) {
+    return "streaming";
   }
   return "pending";
 };
@@ -193,11 +196,19 @@ const mapStatusToTurnState = (
 const toTimelineEventStatus = (
   status: unknown,
   hasResult: boolean,
+  isTurnStreaming: boolean,
 ): "pending" | "running" | "done" | "failed" => {
   const normalized = typeof status === "string" ? status.toLowerCase() : "";
   if (normalized === "failed" || normalized === "error") {
     return "failed";
   }
+
+  // Terminator guard: once a turn is no longer streaming, coerce non-terminal
+  // tool statuses to done so the timeline cannot spin forever.
+  if (!isTurnStreaming) {
+    return "done";
+  }
+
   if (
     normalized === "pending" ||
     normalized === "running" ||
@@ -308,6 +319,34 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   return undefined;
 };
 
+const isLikelyKeepUndoSuspension = (firstSuspension: AnyRecord | undefined): boolean => {
+  if (!firstSuspension || typeof firstSuspension !== "object") {
+    return false;
+  }
+
+  const toolName =
+    typeof firstSuspension.name === "string" ? firstSuspension.name.toLowerCase() : "";
+
+  const suspendPayload =
+    firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
+      ? (firstSuspension.suspendPayload as AnyRecord)
+      : {};
+
+  const payloadText = [
+    typeof suspendPayload.question === "string" ? suspendPayload.question : "",
+    typeof suspendPayload.prompt === "string" ? suspendPayload.prompt : "",
+    typeof suspendPayload.title === "string" ? suspendPayload.title : "",
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  if (toolName.includes("keep") || toolName.includes("undo") || toolName.includes("edit")) {
+    return true;
+  }
+
+  return /keep|undo|pending edit|review edit|chat editing/.test(payloadText);
+};
+
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -317,6 +356,7 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
 
   const state = mapStatusToTurnState(
     messagePayload.isLoading,
+    messagePayload.isStreaming,
     messagePayload.isComplete,
     messagePayload.status,
   );
@@ -329,7 +369,11 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
         kind: toolNameToKind(toolName),
         label: toolNameToLabel(toolName),
         detail: toolDetailFromArgs(toolName, toolResult.args),
-        status: toTimelineEventStatus(toolResult.status, Boolean(toolResult.result)),
+        status: toTimelineEventStatus(
+          toolResult.status,
+          Boolean(toolResult.result),
+          state === "streaming",
+        ),
       };
     },
   );
@@ -368,125 +412,6 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   };
 };
 
-type StreamReducerState = {
-  answerText: string;
-  thoughtText: string;
-  streamedToolResults: ChatToolResult[];
-};
-
-const createInitialStreamReducerState = (): StreamReducerState => ({
-  answerText: "",
-  thoughtText: "",
-  streamedToolResults: [],
-});
-
-const applyStreamEventToState = (
-  state: StreamReducerState,
-  event:
-    | { type: "thought_delta"; text: string }
-    | { type: "text_delta"; text: string }
-    | { type: "tool_call"; payload: AnyRecord }
-    | { type: "tool_result"; payload: AnyRecord },
-): StreamReducerState => {
-  if (event.type === "thought_delta") {
-    return {
-      ...state,
-      thoughtText: `${state.thoughtText}${event.text}`,
-    };
-  }
-
-  if (event.type === "text_delta") {
-    return {
-      ...state,
-      answerText: `${state.answerText}${event.text}`,
-    };
-  }
-
-  if (event.type === "tool_call") {
-    return {
-      ...state,
-      streamedToolResults: upsertToolProgress(state.streamedToolResults, {
-        tool: normalizeToolName(event.payload?.name),
-        name: normalizeToolName(event.payload?.name),
-        args: (event.payload?.args as AnyRecord) || {},
-        status: toToolStatus(event.payload?.status || "pending"),
-        result: {
-          success: undefined,
-          toolCallId:
-            typeof event.payload?.toolCallId === "string"
-              ? event.payload.toolCallId
-              : undefined,
-        },
-      }),
-    };
-  }
-
-  const resultPayload =
-    event.payload?.result && typeof event.payload.result === "object"
-      ? event.payload.result
-      : event.payload?.result !== undefined
-        ? { value: event.payload.result }
-        : {};
-
-  return {
-    ...state,
-    streamedToolResults: upsertToolProgress(state.streamedToolResults, {
-      tool: normalizeToolName(event.payload?.name),
-      name: normalizeToolName(event.payload?.name),
-      args: (event.payload?.args as AnyRecord) || {},
-      status: toToolStatus(event.payload?.status || "completed"),
-      result: {
-        ...resultPayload,
-        toolCallId:
-          typeof event.payload?.toolCallId === "string"
-            ? event.payload.toolCallId
-            : undefined,
-      },
-    }),
-  };
-};
-
-const applyStreamStateToMessageList = (
-  prev: ChatMessagePayload[],
-  state: StreamReducerState,
-): ChatMessagePayload[] => {
-  const updated = [...prev];
-  const lastIdx = updated.length - 1;
-  if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
-    return prev;
-  }
-
-  const nextThoughtSteps =
-    state.thoughtText.trim().length > 0 ? [state.thoughtText.trim()] : [];
-  const previous = updated[lastIdx];
-
-  const thoughtStepsUnchanged =
-    (previous.thoughtSteps || []).length === nextThoughtSteps.length &&
-    (previous.thoughtSteps || []).every((step, index) => step === nextThoughtSteps[index]);
-
-  if (
-    previous.message === state.answerText &&
-    thoughtStepsUnchanged &&
-    previous.toolResults === state.streamedToolResults &&
-    previous.isLoading === true &&
-    previous.isStreaming === true &&
-    previous.isComplete === false
-  ) {
-    return prev;
-  }
-
-  updated[lastIdx] = {
-    ...previous,
-    message: state.answerText,
-    thoughtSteps: nextThoughtSteps,
-    toolResults: state.streamedToolResults,
-    isComplete: false,
-    isLoading: true,
-    isStreaming: true,
-  };
-
-  return updated;
-};
 
 type SlashCommandDescriptor = {
   name: string;
@@ -533,211 +458,6 @@ const waitForCondition = (
 
 // URL resolution and auth headers are provided by ../library/agentApi
 
-const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
-const INLINE_TEXT_FILE_EXTENSIONS = new Set([
-  "c",
-  "cc",
-  "cpp",
-  "cs",
-  "css",
-  "csv",
-  "go",
-  "h",
-  "hpp",
-  "html",
-  "java",
-  "js",
-  "json",
-  "jsx",
-  "md",
-  "php",
-  "py",
-  "rb",
-  "rs",
-  "sh",
-  "sql",
-  "svg",
-  "ts",
-  "tsx",
-  "txt",
-  "xml",
-  "yaml",
-  "yml",
-]);
-
-const canInlineContextFile = (fileObject: AnyRecord | null | undefined): boolean => {
-  if (!fileObject) {
-    return false;
-  }
-
-  if (
-    typeof fileObject.size === "number" &&
-    fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
-  ) {
-    return false;
-  }
-
-  const mimeType = (fileObject.type || "").toLowerCase();
-  if (
-    mimeType.startsWith("text/") ||
-    /^(application\/(json|javascript|ld\+json|sql|toml|typescript|x-httpd-php|x-sh|xml))$/.test(
-      mimeType,
-    )
-  ) {
-    return true;
-  }
-
-  const extension = fileObject.name?.split(".").pop()?.toLowerCase();
-  return INLINE_TEXT_FILE_EXTENSIONS.has(extension);
-};
-
-/**
- * Derive a stable identity string for a context-file entry.
- *
- * Mirrors VS Code's approach where every attachment carries a unique `id`
- * (typically `uri.toString()`).  When the entry already has an explicit `id`
- * we use it directly; otherwise we derive one from the best information
- * available:
- *   1. A full / absolute path (contains separators or a drive letter).
- *   2. A blob: URL (unique per object-URL allocation).
- *   3. A composite of {name, size, lastModified, type} as a last resort.
- */
-const getContextFileId = (file: AnyRecord | null | undefined): string => {
-  if (!file) {
-    return "";
-  }
-
-  if (typeof file.id === "string" && file.id.length > 0) {
-    return file.id;
-  }
-
-  const p = file.path;
-  if (typeof p === "string" && p.length > 0) {
-    // blob: URLs and absolute / relative-with-separator paths are unique
-    if (p.startsWith("blob:") || /[\\/]/.test(p) || /^[A-Za-z]:/.test(p)) {
-      return p;
-    }
-  }
-
-  // Basename-only path from browser picker — build a composite key
-  if (
-    file.name &&
-    typeof file.size === "number" &&
-    typeof file.lastModified === "number"
-  ) {
-    return `${file.name}::${file.size}::${file.lastModified}::${
-      file.type || ""
-    }`;
-  }
-
-  // Fallback: use whatever path we have (may still collide on basenames)
-  return p || file.name || "";
-};
-
-const isReleaseNotesContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  const path = file?.path;
-  return typeof path === "string" && path.startsWith("release://");
-};
-
-const isExtensionContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  const p = file?.path;
-  return isExtensionTabPath(typeof p === "string" ? p : null);
-};
-
-const CONTEXT_EXCLUSION_MATCHERS: Array<
-  (file: AnyRecord | null | undefined) => boolean
-> = [isReleaseNotesContextEntry, isExtensionContextEntry];
-
-const isExcludedContextEntry = (
-  file: AnyRecord | null | undefined,
-): boolean => {
-  return CONTEXT_EXCLUSION_MATCHERS.some((matcher) => matcher(file));
-};
-
-const getContextFilePathFromHandle = async (
-  handle: AnyRecord,
-  selectedFile: AnyRecord,
-): Promise<{ path: string; isWorkspaceRelative: boolean }> => {
-  const fallbackPath = handle?.name || selectedFile?.name || "";
-
-  if (
-    typeof window === "undefined" ||
-    !window.directoryHandle ||
-    !handle ||
-    typeof window.directoryHandle.resolve !== "function"
-  ) {
-    return {
-      path: fallbackPath,
-      isWorkspaceRelative: false,
-    };
-  }
-
-  try {
-    const relativePathParts = await window.directoryHandle.resolve(handle);
-
-    if (Array.isArray(relativePathParts) && relativePathParts.length > 0) {
-      return {
-        path: relativePathParts.join("/"),
-        isWorkspaceRelative: true,
-      };
-    }
-  } catch (error) {
-    void error;
-  }
-
-  return {
-    path: fallbackPath,
-    isWorkspaceRelative: false,
-  };
-};
-
-const buildContextFilePayload = async (
-  fileObject: AnyRecord | null | undefined,
-  baseFile: AnyRecord,
-): Promise<AnyRecord> => {
-  const contextFile = {
-    name: baseFile.name,
-    path: baseFile.path,
-    size: fileObject?.size ?? baseFile.size,
-    type: fileObject?.type || baseFile.type,
-    content: null,
-    skippedReason: undefined,
-  };
-
-  if (!fileObject) {
-    return contextFile;
-  }
-
-  if (!canInlineContextFile(fileObject)) {
-    const skippedReason =
-      typeof fileObject.size === "number" &&
-      fileObject.size > MAX_INLINE_CONTEXT_FILE_SIZE
-        ? "File exceeds inline context size limit"
-        : "File type is not supported for inline context";
-
-    return {
-      ...contextFile,
-      content: null,
-      skippedReason,
-    };
-  }
-
-  return {
-    ...contextFile,
-    content: await fileObject.text(),
-  };
-};
-
-const formatAssistantDisplayMessage = (
-  responseText: unknown,
-): string => {
-  const safeResponse = typeof responseText === "string" ? responseText : "";
-  return safeResponse;
-};
 
 const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
@@ -783,27 +503,8 @@ const normalizeText = (value: unknown): string => {
   return value.replace(/\r\n/g, "\n");
 };
 
-const prefixedDiffLines = (value: string, prefix: string): string => {
-  const lines = value.split("\n");
-  return lines.map((line) => `${prefix}${line}`).join("\n");
-};
-
-const buildSyntheticDiff = (
-  filePath: string,
-  oldContent: string,
-  newContent: string,
-): string => {
-  return [
-    `--- a/${filePath}`,
-    `+++ b/${filePath}`,
-    "@@",
-    prefixedDiffLines(oldContent, "-"),
-    prefixedDiffLines(newContent, "+"),
-  ].join("\n");
-};
-
-const TERMINAL_REF_TIMEOUT = 2000;
-const TERMINAL_READY_TIMEOUT = 5000;
+const TERMINAL_REF_TIMEOUT = 6000;
+const TERMINAL_READY_TIMEOUT = 15000;
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -814,26 +515,31 @@ const executeCommandConfirmation = async ({
   terminalRef,
   onOpenTerminal,
   abortSignal,
+  onCommand,
 }: {
   confirmation: AnyRecord;
   terminalRef?: any;
   onOpenTerminal?: () => void;
   abortSignal?: AbortSignal;
+  onCommand?: (e: React.MouseEvent) => void;
 }): Promise<CommandExecutionResult> => {
   const isTauriMode = isTauri();
 
   if (isTauriMode) {
-    if (!terminalRef?.current && onOpenTerminal) {
+    // TerminalPanel stays mounted even when hidden, so ref can exist while
+    // the terminal is actually closed/not ready. Ensure we request opening
+    // whenever the terminal isn't ready yet.
+    if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
       onOpenTerminal();
+    }
 
-      const refAvailable = await waitForCondition(
-        () => !!terminalRef?.current,
-        TERMINAL_REF_TIMEOUT,
-      );
+    const refAvailable = await waitForCondition(
+      () => !!terminalRef?.current,
+      TERMINAL_REF_TIMEOUT,
+    );
 
-      if (!refAvailable) {
-        throw new Error("Terminal ref not available after timeout");
-      }
+    if (!refAvailable) {
+      throw new Error("Terminal ref not available after timeout");
     }
 
     if (!terminalRef?.current) {
@@ -860,9 +566,26 @@ const executeCommandConfirmation = async ({
       );
     }
 
+    const commandMarkerId = terminalExecutionResult?.commandMarkerId;
+    const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
+
+    if (
+      typeof commandMarkerId === "number" &&
+      typeof waitForCommandOutput === "function"
+    ) {
+      const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
+      return {
+        result: {
+          commandMarkerId,
+          ...(polledOutput || {}),
+        },
+      };
+    }
+
     return {
       result: {
         output: "Command sent to terminal",
+        ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
       },
     };
   }
@@ -942,11 +665,6 @@ const buildQuestionKnowledgeGraphContext = ({
     return [];
   }
 
-  // Skip context injection on internal loop continuation payloads.
-  if (normalizedQuestion.startsWith("Tool execution results:")) {
-    return [];
-  }
-
   try {
     const kgContext = knowledgeGraph.queryByQuestion({
       question: normalizedQuestion,
@@ -1013,6 +731,14 @@ const buildQuestionKnowledgeGraphContext = ({
 
 const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: ChatBotProps) => {
   const { workspaceRoot, currentFile } = useWorkspace();
+
+  // Keep a ref to currentFile so callbacks that only need the path/content
+  // don't get recreated on every cursor movement (which changes the object
+  // reference and cascades re-renders through the entire chat).
+  const currentFileRef = useRef(currentFile);
+  useEffect(() => {
+    currentFileRef.current = currentFile;
+  }, [currentFile]);
   const { skills: allSkills, loading: skillsLoading } = useSkillsPreferences();
 
   // Context store instance (persists across renders and accumulates knowledge)
@@ -1020,8 +746,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const chatSessionStoreRef = useRef<ReturnType<typeof createChatSessionStore> | null>(
     null,
   );
+  const chatEditingSessionRef = useRef(createChatEditingSession());
+  const appliedTimelineEditKeysRef = useRef(new Set<string>());
+  const pendingKeepUndoResumeRef = useRef<PendingKeepUndoResumeState | null>(null);
 
   const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const messagesRef = useRef<ChatMessagePayload[]>([]);
+  messagesRef.current = messages;
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
     null,
   );
@@ -1033,7 +764,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
 
-  const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
+  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [approvalMode, setApprovalMode] = useState<
@@ -1058,7 +789,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const isContextWarning = contextUsageRatio >= 0.7 && contextUsageRatio < 0.9;
   const isContextFull = contextUsageRatio >= 0.9;
   const [currentFileChanges, setCurrentFileChanges] = useState<FileChange[]>([]);
-  const [areChangesAccepted, setAreChangesAccepted] = useState(false);
+  const [fileEntryStates, setFileEntryStates] = useState<
+    Record<string, FileEntryLifecycleState>
+  >({});
+  const [editLifecycleModel, setEditLifecycleModel] = useState<EditLifecycleModel>(
+    createEditLifecycleModel(),
+  );
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const [composerValue, setComposerValue] = useState("");
@@ -1091,6 +827,59 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     "Autopilot (Preview)",
   ] as const;
 
+  const visibleApprovalModes: ReadonlyArray<(typeof approvalModes)[number]> =
+    isTauri() ? ["Default Approvals"] : approvalModes;
+
+  const applyComposerState = useCallback((state: ChatEditingComposerState) => {
+    setCurrentFileChanges(state.changes);
+    setFileEntryStates(state.fileEntryStates);
+    setEditLifecycleModel(
+      deriveEditLifecycleModel({
+        hasPendingEdits: state.changes.length > 0,
+        hasAcceptedAction: state.areChangesAccepted,
+        hasDiscardedAction: false,
+        pendingCount: state.changes.length,
+      }),
+    );
+  }, []);
+
+  const restoreTimelineState = useCallback(
+    (timelineState?: TimelineState) => {
+      chatEditingSessionRef.current.restoreTimelineState(timelineState);
+    },
+    [],
+  );
+
+  const recordTimelineToolEdits = useCallback(
+    (requestId: string, changes: FileChange[]) => {
+      if (!requestId || !Array.isArray(changes) || changes.length === 0) {
+        return;
+      }
+
+      chatEditingSessionRef.current.recordToolEdits(requestId, changes);
+    },
+    [],
+  );
+
+  const syncComposerFromTimeline = useCallback(() => {
+    applyComposerState(chatEditingSessionRef.current.syncComposerStateFromTimeline());
+  }, [applyComposerState]);
+
+  const restoreFromSnapshot = useCallback(
+    (requestId: string, stopId?: string) => {
+      const restored = chatEditingSessionRef.current.restoreFromSnapshot(
+        requestId,
+        stopId,
+      );
+      if (!restored) {
+        return false;
+      }
+      syncComposerFromTimeline();
+      return true;
+    },
+    [syncComposerFromTimeline],
+  );
+
   const closeApprovalMenu = (restoreFocus = false) => {
     setIsApprovalMenuOpen(false);
     if (restoreFocus) {
@@ -1121,8 +910,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         setSelectedChatSessionId(boot.activeSessionId);
         setChatSessionSummaries(boot.sessions);
         setMessages(boot.messages as ChatMessagePayload[]);
+        restoreTimelineState(boot.timelineState);
       } catch (error) {
         console.error("Failed to bootstrap chat sessions:", error);
+        restoreTimelineState(undefined);
       } finally {
         if (!disposed) {
           setIsChatSessionReady(true);
@@ -1135,7 +926,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       disposed = true;
     };
-  }, []);
+  }, [restoreTimelineState]);
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
@@ -1170,6 +961,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [isApprovalMenuOpen]);
 
   useEffect(() => {
+    return registerChatTimelineEditorActions({
+      session: chatEditingSessionRef.current,
+      applyComposerState,
+    });
+  }, [applyComposerState]);
+
+  useEffect(() => {
     if (!isApprovalMenuOpen) {
       return;
     }
@@ -1188,12 +986,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   };
 
   const moveApprovalModeFocus = (direction: 1 | -1) => {
-    const currentIndex = approvalModes.indexOf(approvalMode);
+    const currentIndex = visibleApprovalModes.indexOf(approvalMode);
     const nextIndex =
       currentIndex >= 0
-        ? (currentIndex + direction + approvalModes.length) % approvalModes.length
+        ? (currentIndex + direction + visibleApprovalModes.length) % visibleApprovalModes.length
         : 0;
-    const nextMode = approvalModes[nextIndex];
+    const nextMode = visibleApprovalModes[nextIndex];
     setApprovalMode(nextMode);
     approvalOptionRefs.current[nextMode]?.focus();
   };
@@ -1216,14 +1014,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     if (event.key === "Home") {
       event.preventDefault();
-      setApprovalMode(approvalModes[0]);
-      approvalOptionRefs.current[approvalModes[0]]?.focus();
+      setApprovalMode(visibleApprovalModes[0]);
+      approvalOptionRefs.current[visibleApprovalModes[0]]?.focus();
       return;
     }
 
     if (event.key === "End") {
       event.preventDefault();
-      const lastMode = approvalModes[approvalModes.length - 1];
+      const lastMode = visibleApprovalModes[visibleApprovalModes.length - 1];
       setApprovalMode(lastMode);
       approvalOptionRefs.current[lastMode]?.focus();
       return;
@@ -1305,7 +1103,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (lastMessage && lastMessage.isUserSubmitted === true) {
       // Reset on new user message
       setCurrentFileChanges([]);
-      setAreChangesAccepted(false);
+      setFileEntryStates({});
+      setEditLifecycleModel(createEditLifecycleModel());
       setIsComposerEditListExpanded(true);
       return;
     }
@@ -1374,10 +1173,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       const changes = Array.from(fileChangesMap.values());
       if (changes.length > 0) {
+        setFileEntryStates((prev) => {
+          const next = { ...prev };
+          changes.forEach((change) => {
+            next[change.filePath] = "modified";
+          });
+          return next;
+        });
+
+        const requestId =
+          typeof lastMessage.id === "string" && lastMessage.id.length > 0
+            ? lastMessage.id
+            : `assistant-${messages.length - 1}`;
+        const changeFingerprint = changes
+          .map((change) => `${change.filePath}:${hashString(change.diff || "")}`)
+          .sort()
+          .join("|");
+        const timelineEditKey = `${requestId}:${changeFingerprint}`;
+
+        if (!appliedTimelineEditKeysRef.current.has(timelineEditKey)) {
+          recordTimelineToolEdits(requestId, changes);
+          appliedTimelineEditKeysRef.current.add(timelineEditKey);
+        }
+
         changes.forEach((change) => {
           const diffKey = `${change.filePath}-${hashString(change.diff || "")}`;
           if (!globalOpenedDiffs.has(diffKey)) {
-            eventBus.emit(Events.OPEN_DIFF_TAB, {
+            openDiffTab({
               filePath: change.filePath,
               diffContent: change.diff,
               linesAdded: change.linesAdded,
@@ -1396,36 +1218,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         });
 
         setCurrentFileChanges(changes);
-        setAreChangesAccepted(false); // CRITICAL: Reset when new changes arrive
+        setEditLifecycleModel((prev) =>
+          applyEditLifecycleTransition(prev, {
+            type: "pending-edits",
+            pendingCount: changes.length,
+          }),
+        ); // CRITICAL: Reset when new changes arrive
         setIsComposerEditListExpanded(true);
       }
     }
-  }, [messages]);
-
-  // Listen for changes accepted/undone events from inline Keep/Undo buttons
-  useEffect(() => {
-    const unsubscribeAccepted = eventBus.subscribe(
-      Events.CHANGES_ACCEPTED,
-      () => {
-        console.log("📢 Changes accepted from inline button");
-        setAreChangesAccepted(true);
-        // CRITICAL: Also clear currentFileChanges so footer disappears
-        setCurrentFileChanges([]);
-      },
-    );
-
-    const unsubscribeUndone = eventBus.subscribe(Events.CHANGES_UNDONE, () => {
-      console.log("📢 Changes undone from inline button");
-      setAreChangesAccepted(true);
-      // CRITICAL: Also clear currentFileChanges so footer disappears
-      setCurrentFileChanges([]);
-    });
-
-    return () => {
-      unsubscribeAccepted();
-      unsubscribeUndone();
-    };
-  }, []);
+  }, [messages, recordTimelineToolEdits]);
 
   // Save conversation history to localStorage whenever messages change (like VS Code)
   useEffect(() => {
@@ -1448,7 +1250,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         });
 
       void chatSessionStoreRef.current
-        .persistSession(activeChatSessionId, messagesToSave as StoredChatMessage[])
+        .persistSession(activeChatSessionId, messagesToSave as StoredChatMessage[], {
+          timelineState: chatEditingSessionRef.current.getTimelineStateForPersistence(),
+        })
         .then((result) => {
           setChatSessionSummaries(result.sessions);
         })
@@ -1501,7 +1305,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [filesInContext]);
 
-  // Auto-add current file to context when it changes
+  // Auto-add current file to context when the file path changes.
+  // Cursor position updates are handled separately via a ref to avoid
+  // re-rendering the entire chat on every cursor movement in the editor.
   useEffect(() => {
     if (isDevelopment) {
       console.log("🤖 ChatBot useEffect triggered");
@@ -1532,29 +1338,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         );
 
         if (existingIndex !== -1) {
-          const existingFile = prev[existingIndex];
-
-          // Check if we need to update cursor info
-          if (
-            existingFile.cursorInfo?.line !== currentFile.cursorInfo?.line ||
-            existingFile.cursorInfo?.col !== currentFile.cursorInfo?.col ||
-            existingFile.cursorInfo?.startLine !==
-              currentFile.cursorInfo?.startLine ||
-            existingFile.cursorInfo?.endLine !== currentFile.cursorInfo?.endLine
-          ) {
-            if (isDevelopment) {
-              console.log("📝 Updating cursor info for:", currentFile.path);
-            }
-            // We need to find the index in the filtered list (newFiles)
-            const newIndex = newFiles.findIndex(
-              (f) => getContextFileId(f) === currentId,
-            );
-            if (newIndex !== -1) {
-              newFiles[newIndex] = {
-                ...newFiles[newIndex],
-                cursorInfo: currentFile.cursorInfo,
-              };
-            }
+          // File already in context — update cursor info in-place.
+          const newIndex = newFiles.findIndex(
+            (f) => getContextFileId(f) === currentId,
+          );
+          if (newIndex !== -1) {
+            newFiles[newIndex] = {
+              ...newFiles[newIndex],
+              cursorInfo: currentFile.cursorInfo,
+            };
           }
           return newFiles;
         } else {
@@ -1569,14 +1361,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       });
     }
-    }, [
-      currentFile,
-    currentFile?.path,
-    currentFile?.cursorInfo?.line,
-    currentFile?.cursorInfo?.col,
-    currentFile?.cursorInfo?.startLine,
-    currentFile?.cursorInfo?.endLine,
-  ]);
+    // Only re-run when the file path changes, not on every cursor move.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentFile?.path]);
 
   // Listen to settings changes and update internal state
   useEffect(() => {
@@ -1771,132 +1558,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [isGenerating]);
 
-  // Simulate streaming by progressively displaying text character by character
-  const simulateStreaming = async (
-    text: string,
-    newMessages: ChatMessagePayload[],
-    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
-    thoughtSteps: string[] = [],
-    autoFixAttempted = false,
-    autoFixFailureCount = 0,
-    reflectionAttemptCount = 0,
-    gitSafety: GitSafetyPayload | undefined = undefined,
-  ) => {
-    const shouldAnimateTyping = false;
-    if (!shouldAnimateTyping) {
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: text,
-          thoughtSteps,
-          autoFixAttempted,
-          autoFixFailureCount,
-          reflectionAttemptCount,
-          gitSafety,
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: false,
-          isStreaming: false,
-        },
-      ]);
-      return;
-    }
-
-    const chars = text.split("");
-    const chunkSize = 3; // Display 3 characters at a time for smooth, fluid appearance
-    const delayMs = 20; // Balanced delay for natural typing feel
-
-    let displayedText = "";
-
-    for (let i = 0; i < chars.length; i += chunkSize) {
-      const chunk = chars.slice(i, i + chunkSize).join("");
-      displayedText += chunk;
-
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: displayedText + (i + chunkSize < chars.length ? "▋" : ""), // Add cursor while streaming
-          thoughtSteps,
-          autoFixAttempted,
-          autoFixFailureCount,
-          reflectionAttemptCount,
-          gitSafety,
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-
-      // Small delay to create typing effect
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-
-    // Final update without cursor
-    setMessagesFn([
-      ...newMessages.slice(0, newMessages.length - 1),
-      {
-        message: text,
-        thoughtSteps,
-        autoFixAttempted,
-        autoFixFailureCount,
-        reflectionAttemptCount,
-        gitSafety,
-        isUserSubmitted: false,
-        isComplete: false,
-        isLoading: false,
-        isStreaming: false,
-      },
-    ]);
-  };
-
-  const simulateThoughtStepsStreaming = async (
-    thoughtSteps: string[],
-    newMessages: ChatMessagePayload[],
-    setMessagesFn: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
-  ) => {
-    if (!thoughtSteps || thoughtSteps.length === 0) {
-      return;
-    }
-
-    const shouldAnimateThoughtSteps = false;
-    if (!shouldAnimateThoughtSteps) {
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: "",
-          thoughtSteps: [...thoughtSteps],
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-      return;
-    }
-
-    const delayMs = 180;
-    const streamedThoughts: string[] = [];
-
-    for (const step of thoughtSteps) {
-      streamedThoughts.push(step);
-
-      setMessagesFn([
-        ...newMessages.slice(0, newMessages.length - 1),
-        {
-          message: "",
-          thoughtSteps: [...streamedThoughts],
-          isUserSubmitted: false,
-          isComplete: false,
-          isLoading: true,
-          isStreaming: true,
-        },
-      ]);
-
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  };
-
   // Add this function to handle iterative AI conversations with tool execution
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const handleAIConversationWithTools = async (
@@ -1908,110 +1569,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     abortSignal: AbortSignal,
     setMessages: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     newMessages: ChatMessagePayload[],
+    incomingToolResults?: ChatToolResult[],
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
-    if (isLocalModelId(modelId)) {
-      const { baseUrl, apiKey } = getLocalRuntimeConfigFromStorage();
-      const health = await checkLocalRuntimeConnectionCached(baseUrl, apiKey);
-
-      if (!health.ok) {
-        console.warn("⚠️ Local runtime preflight failed", health);
-        console.groupEnd();
-        return {
-          success: false,
-          error:
-            "⚠️ **Local model runtime is unreachable.**\n\n" +
-            `Model: ${modelId}\n` +
-            `Probe: ${health.probeUrl}\n` +
-            `Details: ${health.message}\n\n` +
-            "Start your USB local runtime (code-stick launcher), verify the Local Model Base URL in Settings, then try again.",
-        };
-      }
+    const preflight = await runModelProviderPreflight(modelId);
+    if (!preflight.success) {
+      console.groupEnd();
+      return {
+        success: false,
+        error: preflight.error,
+      };
     }
-
-    // Helper function to extract tool results from conversation history
-    const extractToolResults = (conversationMessages: AnyRecord[]) => {
-      const toolResultsToReturn: ChatToolResult[] = [];
-      // Look through conversation history for the last tool execution
-      for (let i = conversationMessages.length - 1; i >= 0; i--) {
-        const msg = conversationMessages[i];
-        if (
-          msg.role === "assistant" &&
-          msg.toolCalls &&
-          msg.toolCalls.length > 0
-        ) {
-          // Found the tool calls - extract results if they exist
-          msg.toolCalls.forEach((tc: AnyRecord) => {
-            if (tc && tc.result) {
-              // Tool call structure: {name, args/arguments, result}
-              const toolName = tc.name || tc.function?.name;
-              const toolArgs =
-                tc.args || tc.arguments || tc.function?.arguments;
-
-              if (toolName) {
-                toolResultsToReturn.push({
-                  tool: toolName,
-                  name: toolName,
-                  args:
-                    typeof toolArgs === "string"
-                      ? JSON.parse(toolArgs)
-                      : toolArgs,
-                  result: tc.result,
-                });
-              }
-            }
-          });
-          break;
-        }
-      }
-      return toolResultsToReturn;
-    };
 
     // Build conversation history from existing messages state
     // This maintains context across multiple user interactions (like VS Code)
-    let conversationMessages: AnyRecord[] = [];
-
-    // Track if the previous assistant message was waiting for user input
-    // If so, we should NOT trigger clarification detection again for direct responses
-    let previousWasWaitingForInput = false;
-
-    // Extract conversation history from messages state
-    // Skip the last message (current loading placeholder) and the new user message
-    const existingMessages = newMessages.slice(0, -2);
-    for (const msg of existingMessages) {
-      if (msg.isUserSubmitted) {
-        conversationMessages.push({
-          role: "user",
-          content: msg.message,
-        });
-      } else if (!msg.isLoading && msg.message) {
-        // Add assistant responses (skip loading placeholders)
-        conversationMessages.push({
-          role: "assistant",
-          content: msg.message,
-          toolCalls: msg.toolCalls || [],
-        });
-
-        // Check if this message was waiting for user input
-        // If isComplete is false and it's the last assistant message, it was waiting
-        if (
-          msg.isComplete === false &&
-          msg.toolResults &&
-          msg.toolResults.length > 0
-        ) {
-          previousWasWaitingForInput = true;
-        }
-      }
-    }
+    const {
+      conversationMessages,
+      previousWasWaitingForInput: previousWaitingState,
+    } = buildConversationHistoryFromMessages(newMessages);
+    let previousWasWaitingForInput = previousWaitingState;
 
     // Check if the current user message is a NEW question vs a response to clarification
     // If it's a new question (contains action verbs, longer message), reset the flag
-    const isNewQuestion =
-      initialMessage.length > 30 ||
-      /\b(add|create|refactor|update|change|fix|build|implement|make|write|generate|show|explain|how|what|why)\b/i.test(
-        initialMessage,
-      );
+    const isNewQuestion = shouldTreatAsNewQuestion(initialMessage);
 
     if (isNewQuestion) {
       // User is asking a new question, not just responding to file selection
@@ -2024,73 +1605,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       );
     }
 
-    // Add the current user message
-    conversationMessages.push({
-      role: "user",
-      content: initialMessage,
-    });
+    const normalizedInitialMessage =
+      typeof initialMessage === "string" ? initialMessage.trim() : "";
 
-    const isHuggingFaceModel = (candidateModelId: string): boolean => {
-      const normalized = (candidateModelId || "").toLowerCase();
-      if (!normalized) return false;
-      if (normalized.startsWith("huggingface/")) return true;
-      return normalized.endsWith(":fireworks-ai");
-    };
-
-    const isOpenRouterModel = (candidateModelId: string): boolean => {
-      const normalized = (candidateModelId || "").toLowerCase();
-      if (!normalized) return false;
-      if (normalized.startsWith("openrouter/")) return true;
-      if (!normalized.includes("/")) return false;
-      if (isHuggingFaceModel(normalized)) return false;
-      if (normalized.startsWith("google/")) return false;
-      if (normalized.startsWith("ollama/")) return false;
-      if (normalized.startsWith("local/")) return false;
-      return true;
-    };
-
-    // In desktop mode, refresh backend env vars from local key storage before
-    // the first request. This prevents stale "Not synced" keys from causing
-    // provider failures mid-chat.
-    if (isTauri()) {
-      try {
-        await initDesktopConnection();
-        const settingsModule = await import("../components/Settings");
-        await settingsModule.syncApiKeysToBackend?.();
-
-        if (isOpenRouterModel(modelId) || isHuggingFaceModel(modelId)) {
-          const keyStatusRes = await fetch(resolveApiUrl("/api/agent/keys"), {
-            headers: agentHeaders(),
-          });
-          if (keyStatusRes.ok) {
-            const keyStatus = await keyStatusRes.json();
-            const hasOpenRouterKey = Boolean(keyStatus?.keys?.OPENROUTER_API_KEY);
-            const hasHuggingFaceToken = Boolean(keyStatus?.keys?.HF_TOKEN);
-
-            if (isHuggingFaceModel(modelId) && !hasHuggingFaceToken) {
-              throw new Error(
-                "HuggingFace token is not synced. Open Settings > API Keys and click Save API Keys.",
-              );
-            }
-
-            if (isOpenRouterModel(modelId) && !hasOpenRouterKey) {
-              throw new Error(
-                "OpenRouter API key is not synced. Open Settings > API Keys and click Save API Keys.",
-              );
-            }
-          }
-        }
-      } catch (syncError) {
-        const message =
-          syncError instanceof Error
-            ? syncError.message
-            : "Failed to sync API keys before sending request.";
-        console.warn("[chat] API key preflight failed:", message);
-        return {
-          success: false,
-          error: message,
-        };
-      }
+    if (normalizedInitialMessage.length > 0) {
+      conversationMessages.push({
+        role: "user",
+        content: initialMessage,
+      });
     }
 
     if (isDevelopment) {
@@ -2111,64 +1633,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     // Get or initialize context store
     const contextStore = contextStoreRef.current;
 
-    // Helper function to accumulate important context from tool results
-    const accumulateContext = (toolResults: ChatToolResult[]) => {
-      if (!contextStore) return;
-
-      for (const tr of toolResults) {
-        const { tool, result } = tr;
-
-        // Accumulate file discoveries
-        if (tool === "searchFiles" && result?.files?.length > 0) {
-          const fileList = (result?.files || [])
-            .map((f: AnyRecord) => f.path)
-            .join(", ");
-          contextStore.add(
-            `discovered_files_${tool}`,
-            `Found ${(result?.files || []).length} files: ${fileList}`,
-            { tool, timestamp: Date.now() },
-          );
-        }
-
-        // Accumulate workspace structure
-        if (tool === "getWorkspaceInfo" && result?.tree) {
-          contextStore.add("workspace_structure", JSON.stringify(result.tree), {
-            tool,
-            timestamp: Date.now(),
-          });
-        }
-
-        // Accumulate file contents for important files
-        if (tool === "readFile" && result?.content) {
-          const filePath = tr.args?.filePath || "unknown";
-          // Only store if it's a configuration or important file
-          if (
-            /package\.json|tsconfig|webpack|vite|\.config\./i.test(filePath)
-          ) {
-            contextStore.add(
-              `file_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
-              result.content.substring(0, 5000), // Limit size
-              { tool, filePath, timestamp: Date.now() },
-            );
-          }
-        }
-
-        // Accumulate LSP information (symbols, definitions)
-        if (tool === "getSymbolsLSP" && result?.symbols) {
-          const filePath = tr.args?.filePath || "unknown";
-          contextStore.add(
-            `symbols_${filePath.replace(/[^a-zA-Z0-9]/g, "_")}`,
-            JSON.stringify(result.symbols),
-            { tool, filePath, timestamp: Date.now() },
-          );
-        }
-      }
-
-      // Log accumulated contexts
-      if (contextStore.size() > 0) {
-        console.log(`📦 Context store now has ${contextStore.size()} entries`);
-      }
-    };
+    if (Array.isArray(incomingToolResults) && incomingToolResults.length > 0) {
+      accumulateContextFromToolResults(contextStore, incomingToolResults);
+      appendToolResultsToConversation(conversationMessages, incomingToolResults);
+    }
 
     let continueLoop = true;
     let iterationCount = 0;
@@ -2245,6 +1713,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         const currentQuestion =
           conversationMessages[conversationMessages.length - 1]?.content || "";
+        const currentMessageIsToolResultsContinuation =
+          isToolResultsContinuationMessage(
+            conversationMessages[conversationMessages.length - 1],
+          );
         const relatedFilePaths = (filesInContext || [])
           .map((file) => (typeof file?.path === "string" ? file.path : ""))
           .filter((filePath) => filePath.length > 0);
@@ -2254,11 +1726,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         const uniqueRelatedFilePaths = Array.from(new Set(relatedFilePaths));
-        const questionKnowledgeContext = buildQuestionKnowledgeGraphContext({
-          question: currentQuestion,
-          anchorId: currentFile?.path,
-          relatedFiles: uniqueRelatedFilePaths,
-        });
+        const questionKnowledgeContext = currentMessageIsToolResultsContinuation
+          ? []
+          : buildQuestionKnowledgeGraphContext({
+              question: currentQuestion,
+              anchorId: currentFile?.path,
+              relatedFiles: uniqueRelatedFilePaths,
+            });
 
         if (questionKnowledgeContext.length > 0) {
           eventBus.emit(Events.CONTEXT_QUERY, {
@@ -2332,105 +1806,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (isSse && _agentRes.body) {
           usedLiveSseRendering = true;
-          let streamState = createInitialStreamReducerState();
-          let streamRenderTimer: number | null = null;
-          let streamRenderRaf: number | null = null;
-          let firstQueuedAt = 0;
-
-          const STREAM_RENDER_INTERVAL_MS = 80;
-          const STREAM_RENDER_MAX_LATENCY_MS = 200;
-
-          const renderStreamMessage = () => {
-            streamRenderTimer = null;
-            streamRenderRaf = null;
-            firstQueuedAt = 0;
-            setMessages((prev: ChatMessagePayload[]) => {
-              return applyStreamStateToMessageList(prev, streamState);
-            });
-          };
-
-          const scheduleStreamRender = () => {
-            if (streamRenderTimer !== null) {
-              if (
-                firstQueuedAt > 0 &&
-                Date.now() - firstQueuedAt >= STREAM_RENDER_MAX_LATENCY_MS
-              ) {
-                window.clearTimeout(streamRenderTimer);
-                streamRenderTimer = null;
-                if (streamRenderRaf !== null) {
-                  cancelAnimationFrame(streamRenderRaf);
-                  streamRenderRaf = null;
-                }
-                streamRenderRaf = requestAnimationFrame(renderStreamMessage);
-              }
-              return;
-            }
-
-            if (firstQueuedAt === 0) {
-              firstQueuedAt = Date.now();
-            }
-
-            streamRenderTimer = window.setTimeout(() => {
-              streamRenderTimer = null;
-              streamRenderRaf = requestAnimationFrame(renderStreamMessage);
-            }, STREAM_RENDER_INTERVAL_MS);
-          };
-
-          const flushStreamRender = () => {
-            if (streamRenderTimer !== null) {
-              window.clearTimeout(streamRenderTimer);
-              streamRenderTimer = null;
-            }
-            if (streamRenderRaf !== null) {
-              cancelAnimationFrame(streamRenderRaf);
-              streamRenderRaf = null;
-            }
-            renderStreamMessage();
-          };
-
-          // Coalesce token deltas so streaming text updates at a steadier visual cadence.
-          const streamDeltaChunk = async (chunk: string, isThought: boolean) => {
-            streamState = applyStreamEventToState(streamState, {
-              type: isThought ? "thought_delta" : "text_delta",
-              text: chunk,
-            });
-
-            scheduleStreamRender();
-          };
-
-          responseData = await consumeAgentChatSse(_agentRes as SseResponseLike, {
-            onThoughtDelta: async (delta: string) => {
-              await streamDeltaChunk(delta, true);
-            },
-            onTextDelta: async (delta: string) => {
-              await streamDeltaChunk(delta, false);
-            },
-            onToolCall: async (payload: AnyRecord) => {
-              streamState = applyStreamEventToState(streamState, {
-                type: "tool_call",
-                payload,
-              });
-              scheduleStreamRender();
-            },
-            onToolResult: async (payload: AnyRecord) => {
-              streamState = applyStreamEventToState(streamState, {
-                type: "tool_result",
-                payload,
-              });
-              scheduleStreamRender();
-            },
+          responseData = await orchestrateAgentSseStream<ChatMessagePayload>({
+            agentResponse: _agentRes,
+            setMessages,
           });
-
-          if (Array.isArray(responseData?.executedToolResults)) {
-            responseData.executedToolResults = responseData.executedToolResults.map(
-              (tool: AnyRecord) => ({
-                ...tool,
-                status: toToolStatus(tool?.status || "completed"),
-              }),
-            );
-          }
-
-          flushStreamRender();
         } else {
           responseData = await _agentRes.json().catch(() => ({}));
         }
@@ -2493,9 +1872,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           };
         }
 
-        // Check if response requires user confirmation for commands
-        if (response.data.requiresConfirmation) {
-          const confirmations = response.data.pendingConfirmations || [];
+        const handlePendingConfirmations = async (confirmations: AnyRecord[]) => {
+          if (!Array.isArray(confirmations) || confirmations.length === 0) {
+            return null;
+          }
 
           // In non-default modes, automatically approve and execute pending commands.
           if (approvalMode !== "Default Approvals") {
@@ -2508,7 +1888,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   confirmation,
                   terminalRef,
                   onOpenTerminal,
-                  abortSignal,
+                  abortSignal: abortControllerRef.current?.signal,
+                  onCommand: (e) => {
+                    e.preventDefault();
+                  },
                 });
                 autoExecutedToolResults.push({
                   tool: confirmation.toolName,
@@ -2532,7 +1915,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               }
             }
 
-            accumulateContext(autoExecutedToolResults);
+            accumulateContextFromToolResults(contextStore, autoExecutedToolResults);
 
             const successfulCount = confirmations.length - failedApprovals;
             const autoModeLabel =
@@ -2552,19 +1935,49 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
 
           // Default mode: show approval cards and wait for user action.
+          // STRICT: only one command confirmation is shown at a time.
+          const resolvedConfirmationResults: ChatToolResult[] = [];
+          let skippedAnyConfirmation = false;
 
-          // Create all confirmation messages
-          const confirmationMessages = confirmations.map(
-            (confirmation: AnyRecord, index: number) => {
-              // Use crypto.randomUUID() if available, fallback to Date.now() + random + index
-              const confirmationId =
-                typeof crypto !== "undefined" && crypto.randomUUID
-                  ? `confirm-${crypto.randomUUID()}`
-                  : `confirm-${Date.now()}-${index}-${Math.random()
-                      .toString(36)
-                      .slice(2, 11)}`;
+          const resumeAfterConfirmations = async (continuationMessageId?: string) => {
+            if (resolvedConfirmationResults.length === 0 || skippedAnyConfirmation) {
+              return;
+            }
 
-              return {
+            await onSendMessage("", true, {
+              ...(continuationMessageId
+                ? { continuationMessageId }
+                : { preserveLastMessage: true }),
+              toolResults: resolvedConfirmationResults,
+            });
+          };
+
+          const showConfirmationAtIndex = (index: number) => {
+            const confirmation = confirmations[index];
+            if (!confirmation) {
+              return;
+            }
+
+            const confirmationId =
+              typeof crypto !== "undefined" && crypto.randomUUID
+                ? `confirm-${crypto.randomUUID()}`
+                : `confirm-${Date.now()}-${index}-${Math.random()
+                    .toString(36)
+                    .slice(2, 11)}`;
+
+            const queueNext = async (continuationMessageId?: string) => {
+              const nextIndex = index + 1;
+              if (nextIndex < confirmations.length) {
+                showConfirmationAtIndex(nextIndex);
+                return;
+              }
+
+              await resumeAfterConfirmations(continuationMessageId);
+            };
+
+            setMessages((prev: ChatMessagePayload[]) => [
+              ...prev,
+              {
                 id: confirmationId,
                 type: "command_confirmation",
                 sender: "system",
@@ -2573,9 +1986,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 target: confirmation.target,
                 confirmationData: confirmation,
                 onApprove: async () => {
-                  // Remove the confirmation message first
-                  setMessages((prev: ChatMessagePayload[]) =>
-                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
+                  // Transition this step from interactive approval to running.
+                  setMessages((messagesPrev: ChatMessagePayload[]) =>
+                    messagesPrev.map((msg: ChatMessagePayload) =>
+                      msg.id === confirmationId
+                        ? {
+                            ...msg,
+                            type: undefined,
+                            command: undefined,
+                            confirmationMode: undefined,
+                            onApprove: undefined,
+                            onSkip: undefined,
+                            message: `Running command: \`${confirmation.command}\``,
+                            isLoading: true,
+                            isStreaming: false,
+                            isComplete: false,
+                          }
+                        : msg,
+                    ),
                   );
 
                   try {
@@ -2587,103 +2015,250 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     });
 
                     if (isTauriMode) {
-                      setMessages((prev: ChatMessagePayload[]) => [
-                        ...prev,
-                        {
-                          id: `result-${Date.now()}`,
-                          sender: "assistant",
-                          message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                          isComplete: true,
-                          toolResults: [
-                            {
-                              name: confirmation.toolName,
-                              args: confirmation.toolArgs,
-                              result: execData.result,
-                            },
-                          ],
-                        },
-                      ]);
+                      resolvedConfirmationResults.push({
+                        tool: confirmation.toolName,
+                        name: confirmation.toolName,
+                        args: confirmation.toolArgs,
+                        status: "completed",
+                        result: execData.result,
+                      });
+
+                      setMessages((messagesPrev: ChatMessagePayload[]) =>
+                        messagesPrev.map((msg: ChatMessagePayload) =>
+                          msg.id === confirmationId
+                            ? {
+                                ...msg,
+                                message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
+                                isLoading: false,
+                                isStreaming: false,
+                                isComplete: true,
+                                toolResults: [
+                                  {
+                                    name: confirmation.toolName,
+                                    args: confirmation.toolArgs,
+                                    result: execData.result,
+                                  },
+                                ],
+                              }
+                            : msg,
+                        ),
+                      );
                     } else {
                       const output =
                         execData.result?.output || "Command executed successfully";
                       const exitCode = execData.result?.exitCode;
 
-                      setMessages((prev: ChatMessagePayload[]) => [
-                        ...prev,
-                        {
-                          id: `result-${Date.now()}`,
-                          sender: "assistant",
-                          message: `**Command:** \`${
-                            confirmation.command
-                          }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
-                            exitCode !== undefined
-                              ? `\n\n**Exit code:** ${exitCode}`
-                              : ""
-                          }`,
-                          isComplete: true,
-                          toolResults: [
-                            {
-                              name: confirmation.toolName,
-                              args: confirmation.toolArgs,
-                              result: execData.result,
-                            },
-                          ],
-                        },
-                      ]);
+                      resolvedConfirmationResults.push({
+                        tool: confirmation.toolName,
+                        name: confirmation.toolName,
+                        args: confirmation.toolArgs,
+                        status: "completed",
+                        result: execData.result,
+                      });
+
+                      setMessages((messagesPrev: ChatMessagePayload[]) =>
+                        messagesPrev.map((msg: ChatMessagePayload) =>
+                          msg.id === confirmationId
+                            ? {
+                                ...msg,
+                                message: `**Command:** \`${
+                                  confirmation.command
+                                }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                                  exitCode !== undefined
+                                    ? `\n\n**Exit code:** ${exitCode}`
+                                    : ""
+                                }`,
+                                isLoading: false,
+                                isStreaming: false,
+                                isComplete: true,
+                                toolResults: [
+                                  {
+                                    name: confirmation.toolName,
+                                    args: confirmation.toolArgs,
+                                    result: execData.result,
+                                  },
+                                ],
+                              }
+                            : msg,
+                        ),
+                      );
                     }
                   } catch (error: unknown) {
                     console.error("❌ Command execution failed:", error);
                     const err = error as AnyRecord;
-                    setMessages((prev: ChatMessagePayload[]) => [
-                      ...prev,
-                      {
-                        id: `error-${Date.now()}`,
-                        sender: "assistant",
-                        message: `Command execution failed: ${err.message}`,
-                        isComplete: true,
+
+                    resolvedConfirmationResults.push({
+                      tool: confirmation.toolName,
+                      name: confirmation.toolName,
+                      args: confirmation.toolArgs,
+                      status: "failed",
+                      result: {
+                        success: false,
+                        error: err.message || "Command execution failed",
                       },
-                    ]);
+                    });
+
+                    setMessages((messagesPrev: ChatMessagePayload[]) =>
+                      messagesPrev.map((msg: ChatMessagePayload) =>
+                        msg.id === confirmationId
+                          ? {
+                              ...msg,
+                              message: `Command execution failed: ${err.message}`,
+                              isLoading: false,
+                              isStreaming: false,
+                              isComplete: true,
+                            }
+                          : msg,
+                      ),
+                    );
+                  } finally {
+                    await queueNext(confirmationId);
                   }
                 },
                 onSkip: () => {
-                  // Remove the confirmation message
-                  setMessages((prev: ChatMessagePayload[]) =>
-                    prev.filter((msg: ChatMessagePayload) => msg.id !== confirmationId),
+                  skippedAnyConfirmation = true;
+
+                  resolvedConfirmationResults.push({
+                    tool: confirmation.toolName,
+                    name: confirmation.toolName,
+                    args: confirmation.toolArgs,
+                    status: "completed",
+                    result: {
+                      success: true,
+                      skipped: true,
+                      output: "Command execution skipped by user",
+                    },
+                  });
+
+                  setMessages((messagesPrev: ChatMessagePayload[]) =>
+                    messagesPrev.map((msg: ChatMessagePayload) =>
+                      msg.id === confirmationId
+                        ? {
+                            ...msg,
+                            type: undefined,
+                            command: undefined,
+                            confirmationMode: undefined,
+                            onApprove: undefined,
+                            onSkip: undefined,
+                            message: "Command execution skipped",
+                            isLoading: false,
+                            isStreaming: false,
+                            isComplete: true,
+                          }
+                        : msg,
+                    ),
                   );
 
-                  // Add skip message
-                  setMessages((prev: ChatMessagePayload[]) => [
-                    ...prev,
-                    {
-                      id: `skip-${Date.now()}`,
-                      sender: "assistant",
-                      message: "Command execution skipped",
-                      isComplete: true,
-                    },
-                  ]);
+                  void queueNext(confirmationId);
                 },
                 isUserSubmitted: false,
                 isComplete: true,
-              };
-            },
-          );
+              },
+            ]);
+          };
 
-          // Add all confirmation messages at once, removing the loading placeholder
-          setMessages((prev: ChatMessagePayload[]) => {
-            // Remove the last loading message (empty message with isLoading: true)
-            const withoutLoading = prev.filter(
-              (msg: ChatMessagePayload, index: number) =>
-                !(
-                  index === prev.length - 1 &&
-                  msg.isLoading &&
-                  msg.message === ""
-                ),
-            );
-            return [...withoutLoading, ...confirmationMessages];
-          });
+          // Remove assistant loading placeholders before first confirmation.
+          setMessages((prev: ChatMessagePayload[]) =>
+            prev.filter(
+              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            ),
+          );
+          showConfirmationAtIndex(0);
 
           // Stop here - don't continue processing
           return { success: true, requiresConfirmation: true };
+        };
+
+        const extractPendingConfirmationsFromExecutedTools = (
+          executed: AnyRecord[],
+        ): AnyRecord[] => {
+          if (!Array.isArray(executed) || executed.length === 0) {
+            return [];
+          }
+
+          return executed
+            .filter((toolResult: AnyRecord) => {
+              const directStatus =
+                typeof toolResult?.status === "string"
+                  ? toolResult.status.toLowerCase()
+                  : "";
+
+              const resultPayload =
+                toolResult?.result && typeof toolResult.result === "object"
+                  ? toolResult.result.value && typeof toolResult.result.value === "object"
+                    ? toolResult.result.value
+                    : toolResult.result
+                  : null;
+
+              const nestedStatus =
+                typeof resultPayload?.status === "string"
+                  ? resultPayload.status.toLowerCase()
+                  : "";
+
+              return (
+                directStatus === "pending_confirmation" ||
+                nestedStatus === "pending_confirmation"
+              );
+            })
+            .map((toolResult: AnyRecord) => {
+              const resultPayload =
+                toolResult?.result && typeof toolResult.result === "object"
+                  ? toolResult.result.value && typeof toolResult.result.value === "object"
+                    ? toolResult.result.value
+                    : toolResult.result
+                  : {};
+
+              return {
+                confirmationId:
+                  typeof resultPayload.confirmationId === "string"
+                    ? resultPayload.confirmationId
+                    : undefined,
+                command:
+                  typeof resultPayload.command === "string"
+                    ? resultPayload.command
+                    : undefined,
+                action:
+                  typeof resultPayload.action === "string"
+                    ? resultPayload.action
+                    : undefined,
+                target:
+                  typeof resultPayload.target === "string"
+                    ? resultPayload.target
+                    : undefined,
+                toolName:
+                  typeof toolResult?.name === "string" && toolResult.name.length > 0
+                    ? toolResult.name
+                    : "executeCommand",
+                toolArgs:
+                  toolResult?.args && typeof toolResult.args === "object"
+                    ? toolResult.args
+                    : {},
+              };
+            })
+            .filter((confirmation: AnyRecord) =>
+              typeof confirmation.command === "string" && confirmation.command.trim().length > 0,
+            );
+        };
+
+        // Check if response requires user confirmation for commands
+        if (response.data.requiresConfirmation) {
+          const confirmations = response.data.pendingConfirmations || [];
+          const handled = await handlePendingConfirmations(confirmations);
+          if (handled) {
+            return handled;
+          }
+        }
+
+        // Streaming fallback: command tools may arrive as executedToolResults with
+        // pending_confirmation status without top-level requiresConfirmation.
+        const pendingFromExecutedTools = extractPendingConfirmationsFromExecutedTools(
+          response.data.executedToolResults || [],
+        );
+        if (pendingFromExecutedTools.length > 0) {
+          const handled = await handlePendingConfirmations(pendingFromExecutedTools);
+          if (handled) {
+            return handled;
+          }
         }
 
         let aiResponse: string = response.data.response;
@@ -2716,7 +2291,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Always track the latest AI response
-        const displayResponse = formatAssistantDisplayMessage(aiResponse);
+        const displayResponse = typeof aiResponse === "string" ? aiResponse : "";
 
         if (displayResponse && displayResponse.trim().length > 0) {
           lastAIResponse = displayResponse;
@@ -2751,7 +2326,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               autoFixFailureCount,
               reflectionAttemptCount,
               gitSafety,
-              isComplete: false,
+              isComplete: true,
               isLoading: false,
               isStreaming: false,
             };
@@ -2796,10 +2371,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 : typeof suspendPayload.title === "string" &&
                     suspendPayload.title.trim().length > 0
                   ? `${suspendPayload.title}${
-                      typeof suspendPayload.plan === "string" &&
-                      suspendPayload.plan.trim().length > 0
-                        ? `\n\n${suspendPayload.plan}`
-                        : ""
+                      typeof suspendPayload.plan === "string"
+                        && suspendPayload.plan.trim().length > 0
+                          ? `\n\n${suspendPayload.plan}`
+                          : ""
                     }`
                   : fallbackPrompt;
 
@@ -2807,6 +2382,45 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             typeof aiResponse === "string" && aiResponse.trim().length > 0
               ? aiResponse
               : suspensionPrompt;
+
+          const isKeepUndoSuspension = isLikelyKeepUndoSuspension(firstSuspension);
+          if (isKeepUndoSuspension) {
+            pendingKeepUndoResumeRef.current = {
+              active: true,
+              requestId:
+                typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
+                  ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+                  : `assistant-${Date.now()}`,
+              pendingToolResults: allExecutedToolResults,
+              shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
+            };
+
+            return {
+              success: true,
+              response: finalSuspensionResponse,
+              conversationHistory: conversationMessages,
+              waitingForUserInput: false,
+              isMaxStepsPrompt: false,
+              suspendedTools,
+              toolResults: allExecutedToolResults,
+              deferredKeepUndoResume: true,
+            };
+          }
+
+          const selectableRunValue =
+            typeof suspendPayload.runValue === "string" &&
+            suspendPayload.runValue.trim().length > 0
+              ? suspendPayload.runValue.trim()
+              : typeof suspendPayload.defaultValue === "string" &&
+                  suspendPayload.defaultValue.trim().length > 0
+                ? suspendPayload.defaultValue.trim()
+                : "run";
+
+          const selectableSkipValue =
+            typeof suspendPayload.skipValue === "string" &&
+            suspendPayload.skipValue.trim().length > 0
+              ? suspendPayload.skipValue.trim()
+              : "skip";
 
           conversationMessages.push({
             role: "assistant",
@@ -2822,6 +2436,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             response: finalSuspensionResponse,
             conversationHistory: conversationMessages,
             waitingForUserInput: true,
+            isMaxStepsPrompt: true,
             toolResults: allExecutedToolResults,
           };
         }
@@ -2884,54 +2499,36 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Add AI response if available
           if (aiResponse && aiResponse.trim().length > 0) {
-            // Update last message with AI response
-            setMessages((prev: ChatMessagePayload[]) => {
-              const updated = [...prev];
-              updated[updated.length - 1] = {
-                message: aiResponse,
-                isUserSubmitted: false,
-                isComplete: false,
-                timestamp: new Date().toISOString(),
-              };
-              return updated;
-            });
+            lastAIResponse = aiResponse;
           }
 
           // Prompt user to start a new turn from the current context.
           const continueMessage =
             "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
 
-          setMessages((prev: ChatMessagePayload[]) => [
-            ...prev,
-            {
-              message: continueMessage,
-              isUserSubmitted: false,
-              isComplete: false,
-              timestamp: new Date().toISOString(),
-              isMaxStepsPrompt: true, // Mark this as a special prompt
-            },
-          ]);
-
-          setIsGenerating(false);
-          return { success: true };
+          return {
+            success: true,
+            response:
+              lastAIResponse && lastAIResponse.trim().length > 0
+                ? `${lastAIResponse}\n\n${continueMessage}`
+                : continueMessage,
+            waitingForUserInput: true,
+            isMaxStepsPrompt: true,
+            conversationHistory: conversationMessages,
+            toolResults: allExecutedToolResults,
+          };
         }
 
         // Check if previous message contained tool results
         const previousMessage =
           conversationMessages[conversationMessages.length - 1];
-        const previousHadToolResults =
-          previousMessage &&
-          previousMessage.role === "user" &&
-          previousMessage.content.includes("Tool execution results:");
+        const previousHadToolResults = isToolResultsContinuationMessage(previousMessage);
 
         // Track if we're overriding to ask for clarification
         let needsUserClarification = false;
 
         // Check if the original user question implies they want to DO something (not just ask about files)
-        const userWantsToAct =
-          /\b(work on|edit|fix|update|change|refactor|add to|modify|debug|improve|implement in|create in|build)\b/i.test(
-            initialMessage,
-          );
+        const userWantsToAct = shouldTreatUserRequestAsAction(initialMessage);
 
         console.log(
           "🎯 userWantsToAct:",
@@ -2946,12 +2543,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         // 1. User just responded to a previous clarification request, OR
         // 2. User's question is just asking ABOUT files (what/show/find/list), not asking to work on them
         if (
-          !previousWasWaitingForInput && // Don't ask again if user just responded
-          userWantsToAct && // Only ask for clarification if user wants to DO something
-          previousHadToolResults &&
-          toolCalls &&
-          toolCalls.length > 0 &&
-          (!aiResponse || aiResponse.trim().length < 10)
+          shouldOverrideEmptyToolResponseToClarification({
+            previousWasWaitingForInput,
+            userWantsToAct,
+            previousHadToolResults,
+            toolCalls,
+            aiResponse,
+          })
         ) {
           console.warn(
             "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed",
@@ -2973,41 +2571,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           });
         }
 
-        // ✨ Simulate streaming only for non-SSE responses
+        // ✨ For non-SSE responses, set the message directly (no animation)
         if (!usedLiveSseRendering) {
-          await simulateThoughtStepsStreaming(
-            normalizedThoughtSteps,
-            newMessages,
-            setMessages,
-          );
-
-          await simulateStreaming(
-            displayResponse,
-            newMessages,
-            setMessages,
-            normalizedThoughtSteps,
-            autoFixAttempted,
-            autoFixFailureCount,
-            reflectionAttemptCount,
-            gitSafety,
-          );
+          setMessages([
+            ...newMessages.slice(0, newMessages.length - 1),
+            {
+              message: displayResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              autoFixAttempted,
+              autoFixFailureCount,
+              reflectionAttemptCount,
+              gitSafety,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: false,
+              isStreaming: false,
+            },
+          ]);
         }
 
         // Check if agent is asking the user to choose or providing options
         // Keywords that indicate user input is needed
         // BUT: Only stop if the user actually wants to DO something (not just asking about files)
-        const isAskingForChoice =
-          needsUserClarification || // We overrode the response to ask for clarification
-          (userWantsToAct && // Only treat as question if user wants to act
-            aiResponse &&
-            (/which (one|file|option|index)/i.test(aiResponse) ||
-              /please (choose|select|specify|clarify|tell me)/i.test(
-                aiResponse,
-              ) ||
-              /would you like (me )?to/i.test(aiResponse) ||
-              /do you want/i.test(aiResponse) ||
-              /can you (clarify|specify|tell me)/i.test(aiResponse) ||
-              /\?\s*$/m.test(aiResponse))); // Ends with a question mark
+        const isAskingForChoice = isAssistantAskingForChoice({
+          needsUserClarification,
+          userWantsToAct,
+          aiResponse,
+        });
 
         console.log(
           "❓ isAskingForChoice:",
@@ -3070,7 +2660,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             response: aiResponse,
             conversationHistory: conversationMessages,
             waitingForUserInput: true, // Flag to indicate we're waiting for user
-            toolResults: extractToolResults(conversationMessages),
+            toolResults: extractToolResultsFromConversation(conversationMessages),
           };
         }
 
@@ -3105,38 +2695,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
             // For informational questions, don't wait for user input
             // Just return the response (the tool results are already shown)
-            const shouldWaitForInput = userWantsToAct; // Only wait if user wants to DO something
-
-            // If AI didn't provide a response, construct one from the tool results for informational questions
-            let finalResponse = aiResponse;
-            if (!finalResponse || finalResponse.trim().length < 10) {
-              if (!userWantsToAct) {
-                // For informational questions, construct a helpful response from the tool results
-                const toolResults = extractToolResults(conversationMessages);
-                if (toolResults.length > 0 && toolResults[0].result?.files) {
-                  const files = toolResults[0].result.files;
-                  const fileList = files.map((f: AnyRecord) => `- ${f.path}`).join("\n");
-                  finalResponse = `I found ${files.length} index file${
-                    files.length > 1 ? "s" : ""
-                  } in the repository:\n\n${fileList}\n\nThese are typically entry points for different modules or packages in the codebase.`;
-                } else {
-                  finalResponse =
-                    "Based on the search results above, those are the files found. Let me know if you need more information!";
-                }
-              } else {
-                // For action requests, ask for clarification
-                finalResponse = "Please clarify what you'd like me to do.";
-              }
-            }
+            const { finalResponse, shouldWaitForInput, toolResults } =
+              buildForcedLoopStopResponse({
+                aiResponse,
+                userWantsToAct,
+                conversationMessages,
+                extractToolResults: extractToolResultsFromConversation,
+              });
 
             return {
               success: true,
               response: finalResponse,
               conversationHistory: conversationMessages,
               waitingForUserInput: shouldWaitForInput, // Only wait if user wants to act
-              toolResults: shouldWaitForInput
-                ? extractToolResults(conversationMessages)
-                : [], // Only preserve if waiting
+              toolResults,
             };
           }
         } else {
@@ -3382,20 +2954,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         // Accumulate important context from tool results
-        accumulateContext(toolResults);
+        accumulateContextFromToolResults(contextStore, toolResults);
 
         // Add tool results to conversation
-        const toolResultsMessage = toolResults
-          .map(
-            (tr) =>
-              `Tool: ${tr.tool}\nResult: ${JSON.stringify(tr.result, null, 2)}`,
-          )
-          .join("\n\n");
-
-        conversationMessages.push({
-          role: "user",
-          content: `Tool execution results:\n\n${toolResultsMessage}`,
-        });
+        appendToolResultsToConversation(conversationMessages, toolResults);
 
         // Update the assistant message with tool results (for UI display)
         const lastAssistantIndex = conversationMessages.length - 2; // The assistant message we just added
@@ -3458,15 +3020,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   };
 
   const onSendMessage = useCallback(
-    async (message, isRegeneration = false) => {
+    async (
+      message: string,
+      isRegeneration = false,
+      options?: {
+        preserveLastMessage?: boolean;
+        continuationMessageId?: string;
+        toolResults?: ChatToolResult[];
+      },
+    ) => {
       console.group("🚀 onSendMessage Called");
       console.log("📝 Message:", message);
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
+      const currentMessages = messagesRef.current;
+
       const normalizedMessage =
         typeof message === "string" ? message.trimEnd() : "";
-      if (!normalizedMessage.trim()) {
+      const incomingToolResults = Array.isArray(options?.toolResults)
+        ? options.toolResults
+        : [];
+      const hasIncomingToolResults = incomingToolResults.length > 0;
+
+      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
         console.groupEnd();
         return;
       }
@@ -3485,14 +3062,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       // Clear previous diffs when sending a new message
       // Only keep the latest output's diffs
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      clearAllDiffs();
 
       const { isAuthenticated } = auth;
 
       if (!isAuthenticated) {
         console.warn("⚠️ User not authenticated - showing login message");
         setMessages([
-          ...messages,
+          ...currentMessages,
           { message, isUserSubmitted: true, isComplete: true },
           {
             message: "You must be logged in to use the chatbot.",
@@ -3506,28 +3083,63 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       console.log("✅ User authenticated - proceeding...");
 
+      const preserveLastMessage = options?.preserveLastMessage === true;
+      const continuationMessageId =
+        typeof options?.continuationMessageId === "string"
+          && options.continuationMessageId.length > 0
+          ? options.continuationMessageId
+          : null;
+
       const newMessages = isRegeneration
-        ? [
-            ...messages.slice(0, messages.length - 1),
-            {
-              id: createMessageId("assistant"),
-              message: "",
-              isUserSubmitted: false,
-              isComplete: false,
-              isLoading: true,
-            },
-          ]
+        ? continuationMessageId
+          ? currentMessages.map((msg: ChatMessagePayload) =>
+              msg.id === continuationMessageId
+                ? {
+                    ...msg,
+                    type: undefined,
+                    command: undefined,
+                    confirmationMode: undefined,
+                    onApprove: undefined,
+                    onSkip: undefined,
+                    isUserSubmitted: false,
+                    isComplete: false,
+                    isLoading: true,
+                    isStreaming: true,
+                    thoughtSteps: [],
+                    toolResults: [],
+                    timestamp: new Date().toISOString(),
+                  }
+                : msg,
+            )
+          : [
+              ...(preserveLastMessage
+                ? currentMessages
+                : currentMessages.slice(0, currentMessages.length - 1)),
+              {
+                id: createMessageId("assistant"),
+                message: "",
+                modelId: selectedModel,
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+              },
+            ]
         : [
-            ...messages,
-            {
-              id: createMessageId("user"),
-              message: normalizedMessage,
-              isUserSubmitted: true,
-              isComplete: false,
-            },
+          ...currentMessages,
+            ...(!hasIncomingToolResults
+              ? [
+                  {
+                    id: createMessageId("user"),
+                    message: normalizedMessage,
+                    isUserSubmitted: true,
+                    isComplete: false,
+                  },
+                ]
+              : []),
             {
               id: createMessageId("assistant"),
               message: "",
+              modelId: selectedModel,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: true,
@@ -3903,24 +3515,102 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           abortController.signal,
           setMessages,
           newMessages,
+          incomingToolResults,
         );
+        const resultData = result as AnyRecord;
+        const responseModelId =
+          typeof resultData.model === "string" && resultData.model.trim().length > 0
+            ? resultData.model.trim()
+            : undefined;
 
         // If commands require confirmation, stop here and don't update messages
         // The confirmation handler already added the confirmation messages
-        if (result.requiresConfirmation) {
+        if (resultData.requiresConfirmation) {
           return;
         }
 
-        if (result.success) {
+        const hasSuspendedTools =
+          Array.isArray(resultData.suspendedTools) && resultData.suspendedTools.length > 0;
+
+        if (
+          resultData.requiresQuestionConfirmation ||
+          (resultData.waitingForUserInput === true && hasSuspendedTools)
+        ) {
+          const firstSuspension = hasSuspendedTools ? resultData.suspendedTools[0] || {} : {};
+          const suspendPayload =
+            firstSuspension.suspendPayload &&
+            typeof firstSuspension.suspendPayload === "object"
+              ? firstSuspension.suspendPayload
+              : {};
+          const questionText =
+            typeof resultData.response === "string" && resultData.response.trim().length > 0
+              ? resultData.response.trim()
+              : "Additional input is required to continue.";
+          const runValue =
+            typeof resultData.questionRunValue === "string" &&
+            resultData.questionRunValue.trim().length > 0
+              ? resultData.questionRunValue.trim()
+              : typeof suspendPayload.runValue === "string" &&
+                  suspendPayload.runValue.trim().length > 0
+                ? suspendPayload.runValue.trim()
+                : typeof suspendPayload.defaultValue === "string" &&
+                    suspendPayload.defaultValue.trim().length > 0
+                  ? suspendPayload.defaultValue.trim()
+              : "run";
+          const skipValue =
+            typeof resultData.questionSkipValue === "string" &&
+            resultData.questionSkipValue.trim().length > 0
+              ? resultData.questionSkipValue.trim()
+              : typeof suspendPayload.skipValue === "string" &&
+                  suspendPayload.skipValue.trim().length > 0
+                ? suspendPayload.skipValue.trim()
+              : "skip";
+
+          const confirmationId = `question-confirm-${Date.now()}`;
+
+          setMessages((prev: ChatMessagePayload[]) => {
+            // Clear stale assistant loading rows before rendering question
+            // confirmation actions so the process tree stays single-threaded.
+            const withoutLoading = prev.filter(
+              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            );
+
+            return [
+              ...withoutLoading,
+              {
+                id: confirmationId,
+                type: "command_confirmation",
+                command: questionText,
+                confirmationMode: "question",
+                onApprove: async () => {
+                  await onSendMessage(runValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                onSkip: () => {
+                  void onSendMessage(skipValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                isUserSubmitted: false,
+                isComplete: true,
+              },
+            ];
+          });
+
+          return;
+        }
+
+        if (resultData.success) {
           let responseText =
-            typeof result.response === "string" ? result.response : "";
+            typeof resultData.response === "string" ? resultData.response : "";
 
           if (responseText.trim().length === 0) {
             const quotaLikeError =
-              typeof result.error === "string" &&
-              /insufficient_quota|exceeded your current quota|quota/i.test(
-                result.error,
-              );
+              typeof resultData.error === "string"
+                && /insufficient_quota|exceeded your current quota|quota/i.test(
+                  resultData.error,
+                );
 
             responseText = quotaLikeError
               ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
@@ -3931,10 +3621,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           // The AI response already incorporates the tool results naturally
 
           // If waiting for user input, keep message interactive (not complete)
-          const isWaitingForInput = result.waitingForUserInput === true;
+          const isWaitingForInput = resultData.waitingForUserInput === true;
 
           // Get tool results from the function return value
-          const existingToolResults = result.toolResults || [];
+          const existingToolResults = resultData.toolResults || [];
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -3944,17 +3634,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           );
 
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: responseText,
-              isUserSubmitted: false,
-              isComplete: !isWaitingForInput, // Keep interactive if waiting for input
-              isLoading: false,
-              toolResults: existingToolResults, // Preserve tool results from return value
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        modelId: responseModelId || msg.modelId,
+                        message: responseText,
+                        isUserSubmitted: false,
+                        isComplete: true,
+                        isLoading: false,
+                        isStreaming: false,
+                        waitingForUserInput: isWaitingForInput,
+                        isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
+                        toolResults: existingToolResults,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: responseText,
+                    modelId: responseModelId || selectedModel,
+                    isUserSubmitted: false,
+                    isComplete: true,
+                    isLoading: false,
+                    waitingForUserInput: isWaitingForInput,
+                    isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
+                    toolResults: existingToolResults, // Preserve tool results from return value
+                  },
+                ]),
           ]);
         } else {
-          throw new Error(result.error);
+          throw new Error(resultData.error);
         }
       } catch (error: unknown) {
         const err = error as AnyRecord;
@@ -3965,13 +3677,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         if (err.name === "AbortError" || err.name === "CanceledError") {
           console.warn("🛑 Request was cancelled by user");
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: "_Response cancelled by user._",
-              isUserSubmitted: false,
-              isComplete: true,
-              isLoading: false,
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        modelId: msg.modelId,
+                        message: "_Response cancelled by user._",
+                        isUserSubmitted: false,
+                        isComplete: true,
+                        isLoading: false,
+                        isStreaming: false,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: "_Response cancelled by user._",
+                    modelId: selectedModel,
+                    isUserSubmitted: false,
+                    isComplete: true,
+                    isLoading: false,
+                  },
+                ]),
           ]);
         } else {
           console.error("💥 Unexpected error:", error);
@@ -3987,13 +3716,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             : `Error: ${err.message || "Failed to generate response"}`;
 
           setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
-              message: errorMessage,
-              isUserSubmitted: false,
-              isComplete: true,
-              isLoading: false,
-            },
+            ...(continuationMessageId
+              ? newMessages.map((msg: ChatMessagePayload) =>
+                  msg.id === continuationMessageId
+                    ? {
+                        ...msg,
+                        modelId: msg.modelId,
+                        message: errorMessage,
+                        isUserSubmitted: false,
+                        isComplete: true,
+                        isLoading: false,
+                        isStreaming: false,
+                      }
+                    : msg,
+                )
+              : [
+                  ...newMessages.slice(0, newMessages.length - 1),
+                  {
+                    message: errorMessage,
+                    modelId: selectedModel,
+                    isUserSubmitted: false,
+                    isComplete: true,
+                    isLoading: false,
+                  },
+                ]),
           ]);
         }
         console.groupEnd();
@@ -4007,7 +3753,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
-      messages,
       auth,
       isGenerating,
       workspaceRoot,
@@ -4045,120 +3790,136 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
+  const resetChatEditingUi = useCallback(() => {
+    setCurrentFileChanges([]);
+    setFileEntryStates({});
+    setEditLifecycleModel(createEditLifecycleModel());
+    setIsComposerEditListExpanded(true);
+    clearAllDiffs();
+  }, []);
+
   const handleOpenChatSession = useCallback(async (sessionId: string) => {
     const store = chatSessionStoreRef.current;
-    if (!store || !sessionId) {
-      return;
-    }
-
     try {
-      const result = await store.openSession(sessionId, { preferRemote: true });
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages(result.messages as ChatMessagePayload[]);
-      setCurrentFileChanges([]);
-      setAreChangesAccepted(false);
-      setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      await openChatSessionAction({
+        store,
+        sessionId,
+        onApplyResult: (result) => {
+          applySessionResultToView({
+            result,
+            setActiveChatSessionId,
+            setSelectedChatSessionId,
+            setChatSessionSummaries,
+            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            restoreTimelineState,
+            resetChatEditingUi,
+          });
+        },
+      });
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
-  }, []);
+  }, [resetChatEditingUi, restoreTimelineState]);
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
-    if (!store) {
-      return;
-    }
-
     try {
-      const result = await store.createSession();
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages([]);
-      setCurrentFileChanges([]);
-      setAreChangesAccepted(false);
-      setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      await createChatSessionAction({
+        store,
+        onApplyResult: (result) => {
+          setActiveChatSessionId(result.activeSessionId);
+          setSelectedChatSessionId(result.activeSessionId);
+          setChatSessionSummaries(result.sessions);
+          setMessages([]);
+          restoreTimelineState(undefined);
+          resetChatEditingUi();
+        },
+      });
     } catch (error) {
       console.error("Failed to create chat session:", error);
     }
-  }, []);
+  }, [resetChatEditingUi, restoreTimelineState]);
 
   const handleDeleteChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
     const targetSessionId = selectedChatSessionId || activeChatSessionId;
-    if (!store || !targetSessionId) {
-      return;
-    }
-
-    const selectedSession = chatSessionSummaries.find(
-      (session) => session.id === targetSessionId,
-    );
-    const title = selectedSession?.title || "this chat session";
-    const confirmed = await dialog.confirm(
-      `Delete ${title}? This action cannot be undone.`,
-      { title: "Confirm Delete Session" },
-    );
-
-    if (!confirmed) {
-      return;
-    }
 
     try {
-      const result = await store.deleteSession(targetSessionId);
-      setActiveChatSessionId(result.activeSessionId);
-      setSelectedChatSessionId(result.activeSessionId);
-      setChatSessionSummaries(result.sessions);
-      setMessages(result.messages as ChatMessagePayload[]);
-      setCurrentFileChanges([]);
-      setAreChangesAccepted(false);
-      setIsComposerEditListExpanded(true);
-      eventBus.emit(Events.CLEAR_ALL_DIFFS);
+      await deleteChatSessionAction({
+        store,
+        targetSessionId,
+        chatSessionSummaries,
+        confirmDelete: async (title) =>
+          dialog.confirm(`Delete ${title}? This action cannot be undone.`, {
+            title: "Confirm Delete Session",
+          }),
+        onApplyResult: (result) => {
+          applySessionResultToView({
+            result,
+            setActiveChatSessionId,
+            setSelectedChatSessionId,
+            setChatSessionSummaries,
+            setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+            restoreTimelineState,
+            resetChatEditingUi,
+          });
+        },
+      });
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }
-  }, [activeChatSessionId, selectedChatSessionId, chatSessionSummaries]);
+  }, [
+    activeChatSessionId,
+    chatSessionSummaries,
+    resetChatEditingUi,
+    restoreTimelineState,
+    selectedChatSessionId,
+  ]);
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
+    if (typeof lastQuery !== "string") {
+      return;
+    }
     onSendMessage(lastQuery, true);
   }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
 
   const onClearChat = useCallback(async () => {
-    if (activeChatSessionId && chatSessionStoreRef.current) {
-      try {
-        const result = await chatSessionStoreRef.current.persistSession(
-          activeChatSessionId,
-          [],
-        );
-        setChatSessionSummaries(result.sessions);
-      } catch (error) {
-        console.error("Failed to clear active chat session:", error);
-      }
+    try {
+      await clearActiveChatAction({
+        activeChatSessionId,
+        store: chatSessionStoreRef.current,
+        getTimelineStateForPersistence: () =>
+          chatEditingSessionRef.current.getTimelineStateForPersistence(),
+        setChatSessionSummaries,
+        restoreTimelineState,
+        setMessages: (value) => setMessages(value as ChatMessagePayload[]),
+        setFileEntryStates,
+        clearAllDiffs,
+      });
+      console.log("🗑️ Active conversation cleared");
+      console.log("🗑️ All diff tabs cleared (VS Code style)");
+    } catch (error) {
+      console.error("Failed to clear active chat session:", error);
     }
+  }, [activeChatSessionId, restoreTimelineState]);
 
-    setMessages([]);
-    console.log("🗑️ Active conversation cleared");
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.CHAT_CLEAR, () => {
+      // Workspace switch should start a fresh agent chat session,
+      // not just wipe messages inside the currently selected session.
+      void handleCreateChatSession();
+    });
 
-    // VS Code style: Clear diff tabs via event (session-only, no IndexedDB)
-    eventBus.emit(Events.CLEAR_ALL_DIFFS);
-    console.log("🗑️ All diff tabs cleared (VS Code style)");
-  }, [activeChatSessionId]);
-
-  const onContinueAction = useCallback(
-    (action, data) => {
-      console.log("Continue action:", action, data);
-      // Send the action as a new message to the AI
-      onSendMessage(action, false);
-    },
-    [onSendMessage],
-  );
+    return () => {
+      unsubscribe();
+    };
+  }, [handleCreateChatSession]);
 
   // Handle clicking on file references in chat messages
-  const handleFileClick = useCallback((filePath, lineInfo) => {
+  const handleFileClick = useCallback<
+    (filePath: string, lineInfo?: string | number | null) => void
+  >((filePath, lineInfo) => {
     console.log("📂 File clicked:", filePath, "line:", lineInfo);
 
     const parsedLine =
@@ -4191,17 +3952,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const renderChatMessages = useCallback(() => {
-    console.log("🎬 renderChatMessages - Total messages:", messages.length);
-    console.log(
-      "📋 Message types:",
-      messages.map(
-        (m, i) =>
-          `${i}: type=${m.type}, isLoading=${
-            m.isLoading
-          }, hasCommand=${!!m.command}`,
-      ),
-    );
-
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);
       const {
@@ -4222,21 +3972,28 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         command,
         onApprove,
         onSkip,
+        confirmationMode,
       } = messagePayload;
 
       // Handle command confirmation messages
       if (type === "command_confirmation") {
+        const safeCommand = typeof command === "string" ? command : "";
+        const safeOnApprove =
+          typeof onApprove === "function" ? onApprove : async () => undefined;
+        const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
         const confirmationData = {
           type: "command_confirmation",
-          command,
-          onApprove,
-          onSkip,
+          command: safeCommand,
+          onApprove: safeOnApprove,
+          onSkip: safeOnSkip,
+          mode: confirmationMode,
         } as const;
 
         return (
           <ChatMessage
             key={id || `msg-${index}`}
             turn={turn}
+            modelId={messagePayload.modelId}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -4251,6 +4008,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <ChatMessage
           key={id || `msg-${index}`}
           turn={turn}
+          modelId={messagePayload.modelId}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
@@ -4263,7 +4021,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onRegenerateResponse={onRegenerateResponse}
           toolResults={toolResults}
           codeReferences={codeReferences}
-          onContinueAction={onContinueAction}
           onFileClick={handleFileClick}
           isStreaming={isStreaming}
         >
@@ -4271,7 +4028,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         </ChatMessage>
       );
     });
-  }, [messages, onRegenerateResponse, onContinueAction, handleFileClick]);
+  }, [messages, onRegenerateResponse, handleFileClick]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
@@ -4285,7 +4042,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const handleRemoveFile = useCallback((index) => {
+  const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
@@ -4295,7 +4052,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, [revokeTrackedBlobUrl]);
 
-  const handleAddFile = useCallback((file) => {
+  const handleAddFile = useCallback((file: AnyRecord | null | undefined) => {
     if (!file?.path || !file?.name) {
       return;
     }
@@ -4305,7 +4062,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     setFilesInContext((prev) => {
-      const incoming = file.id ? file : { ...file, id: getContextFileId(file) };
+      const incoming = file.id
+        ? file
+        : { ...file, id: getContextFileId(file) };
       const incomingId = incoming.id;
       const existingIndex = prev.findIndex(
         (f) => getContextFileId(f) === incomingId,
@@ -4358,7 +4117,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handlePickFiles = useCallback(async () => {
     try {
-      let filesToAdd = [];
+      let filesToAdd: AnyRecord[] = [];
 
       if (isTauri()) {
         const selected = await dialog.open({
@@ -4452,30 +4211,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const handleQuickAddContext = useCallback(() => {
-    if (!currentFile?.path) {
+    const file = currentFileRef.current;
+    if (!file?.path) {
       handlePickFiles();
       return;
     }
 
-    if (isExcludedContextEntry(currentFile)) {
+    if (isExcludedContextEntry(file)) {
       return;
     }
 
     setFilesInContext((prev) => {
-      const targetId = getContextFileId(currentFile);
+      const targetId = getContextFileId(file);
       const alreadyExists = prev.some(
-        (file) => getContextFileId(file) === targetId,
+        (f) => getContextFileId(f) === targetId,
       );
       if (alreadyExists) {
         return prev;
       }
 
-      return [...prev, { ...currentFile, id: targetId }];
+      return [...prev, { ...file, id: targetId }];
     });
-  }, [currentFile, handlePickFiles]);
+  }, [handlePickFiles]);
 
-  const handleComposerChangeClick = useCallback((file) => {
-    eventBus.emit(Events.OPEN_DIFF_TAB, {
+  const handleComposerChangeClick = useCallback((file: AnyRecord) => {
+    const currentFile = currentFileRef.current;
+    openDiffTab({
       filePath: file.filePath,
       diffContent: file.diff,
       linesAdded: file.linesAdded,
@@ -4491,101 +4252,108 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     });
   }, []);
 
-  const handleComposerKeepAll = useCallback(() => {
-    currentFileChanges.forEach((file) => {
-      eventBus.emit(Events.CLOSE_DIFF_TAB, {
-        filePath: file.filePath,
-        accept: true,
-        newContent: file.newContent || "",
-      });
+  const waitForKeepUndoNavigationAndResume = useCallback(async () => {
+    await waitForKeepUndoNavigationAndResumeAction({
+      pendingKeepUndoResumeRef,
+      currentFileRef,
+      onSendMessage,
     });
+  }, [onSendMessage]);
 
-    setAreChangesAccepted(true);
-    setCurrentFileChanges([]);
-    eventBus.emit(Events.CHANGES_ACCEPTED);
-  }, [currentFileChanges]);
+  // Listen for per-hunk resolution that completes all hunks in a file.
+  // When the DiffEditor resolves the last hunk, it emits CHAT_FILE_RESOLVED
+  // so the composer can update currentFileChanges and close the edit session.
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(
+      Events.CHAT_FILE_RESOLVED,
+      (payload: any) => {
+        handleChatFileResolvedPayload({
+          payload,
+          session: chatEditingSessionRef.current,
+          setFileEntryStates,
+          setCurrentFileChanges,
+          setEditLifecycleModel,
+        });
+      },
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, []);
+
+  const handleComposerKeepAll = useCallback(() => {
+    handleComposerKeepAllAction({
+      session: chatEditingSessionRef.current,
+      currentFileChanges,
+      setFileEntryStates,
+      setCurrentFileChanges,
+      setEditLifecycleModel,
+      pendingKeepUndoResumeRef,
+      waitForKeepUndoNavigationAndResume,
+    });
+  }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
 
   const handleComposerUndoAll = useCallback(() => {
-    if (currentFileChanges.length === 0) {
-      return;
-    }
-
-    const pendingFiles = [...currentFileChanges];
-    let completedCount = 0;
-    const failedPaths = new Set<string>();
-
-    pendingFiles.forEach((file) => {
-      eventBus.emit(
-        Events.CLOSE_DIFF_TAB,
-        createUndoCloseDiffPayload(file, (result) => {
-          completedCount += 1;
-
-          if (!result?.success) {
-            failedPaths.add(file.filePath);
-          }
-
-          if (completedCount !== pendingFiles.length) {
-            return;
-          }
-
-          setCurrentFileChanges((prev) => {
-            const next = prev.filter(
-              (change) => !pendingFiles.some(
-                (pending) => pending.filePath === change.filePath && !failedPaths.has(pending.filePath),
-              ),
-            );
-
-            if (failedPaths.size === 0) {
-              setAreChangesAccepted(true);
-              eventBus.emit(Events.CHANGES_UNDONE);
-              return [];
-            }
-
-            setAreChangesAccepted(next.length === 0);
-            eventBus.emit(Events.EDITOR_ALERT, {
-              message:
-                failedPaths.size === 1
-                  ? "One file failed to undo. It was kept in the pending list so you can retry."
-                  : `${failedPaths.size} files failed to undo. They were kept in the pending list so you can retry.`,
-            });
-            return next;
-          });
-        }),
-      );
+    handleComposerUndoAllAction({
+      session: chatEditingSessionRef.current,
+      currentFileChanges,
+      setFileEntryStates,
+      setCurrentFileChanges,
+      setEditLifecycleModel,
+      pendingKeepUndoResumeRef,
+      waitForKeepUndoNavigationAndResume,
     });
-  }, [currentFileChanges]);
+  }, [currentFileChanges, waitForKeepUndoNavigationAndResume]);
+
+  useEffect(() => {
+    const unsubscribeHunkResolved = eventBus.subscribe(
+      Events.CHAT_HUNK_RESOLVED,
+      (payload: any) => {
+        handleChatHunkResolvedPayload({
+          payload,
+          setFileEntryStates,
+          setCurrentFileChanges,
+        });
+      },
+    );
+
+    const unsubscribeKeepAll = eventBus.subscribe(Events.CHAT_KEEP_ALL_CHANGES, () => {
+      handleComposerKeepAll();
+    });
+
+    const unsubscribeUndoAll = eventBus.subscribe(Events.CHAT_UNDO_ALL_CHANGES, () => {
+      handleComposerUndoAll();
+    });
+
+    return () => {
+      unsubscribeHunkResolved();
+      unsubscribeKeepAll();
+      unsubscribeUndoAll();
+    };
+  }, [handleComposerKeepAll, handleComposerUndoAll]);
 
   const handleComposerUndoFile = useCallback(
     (filePath: string) => {
-      const targetFile = currentFileChanges.find((file) => file.filePath === filePath);
-      if (!targetFile) {
-        return;
-      }
-
-      eventBus.emit(
-        Events.CLOSE_DIFF_TAB,
-        createUndoCloseDiffPayload(targetFile, (result) => {
-          if (!result?.success) {
-            return;
-          }
-
-          setCurrentFileChanges((prev) => {
-            const { nextChanges, allUndone } = applyUndoCloseDiffCompletion(
-              prev,
-              filePath,
-              result,
-            );
-            if (allUndone) {
-              setAreChangesAccepted(true);
-              eventBus.emit(Events.CHANGES_UNDONE);
-            }
-            return nextChanges;
-          });
-        }),
-      );
+      handleComposerUndoFileAction({
+        filePath,
+        session: chatEditingSessionRef.current,
+        currentFileChanges,
+        setFileEntryStates,
+        setCurrentFileChanges,
+        setEditLifecycleModel,
+        pendingKeepUndoResumeRef,
+        waitForKeepUndoNavigationAndResume,
+      });
     },
-    [currentFileChanges],
+    [currentFileChanges, waitForKeepUndoNavigationAndResume],
   );
+
+  useEffect(() => {
+    return () => {
+      pendingKeepUndoResumeRef.current = null;
+    };
+  }, []);
 
   const prevMessageCountRef = useRef(0);
 
@@ -4679,8 +4447,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     };
   }, []);
 
-  const hasPendingComposerEdits =
-    currentFileChanges.length > 0 && !areChangesAccepted;
+  const editLifecycleState: EditLifecycleState = editLifecycleModel.summary;
+  const hasPendingComposerEdits = editLifecycleState === "pending-acceptance";
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
     "chatbot-composer-area",
@@ -4824,6 +4592,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const totalComposerLinesRemoved = currentFileChanges.reduce(
     (sum, file) => sum + (file.linesRemoved || 0),
     0,
+  );
+  const composerStateSummary = currentFileChanges.reduce(
+    (acc, file) => {
+      const state = fileEntryStates[file.filePath] || "modified";
+      if (state === "accepted") {
+        acc.accepted += 1;
+      } else if (state === "rejected") {
+        acc.rejected += 1;
+      } else {
+        acc.modified += 1;
+      }
+      return acc;
+    },
+    { modified: 0, accepted: 0, rejected: 0 },
   );
 
   const getSendButtonModifier = (generating: boolean, ready: boolean) =>
@@ -5086,6 +4868,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                           {currentFileChanges.length} file
                           {currentFileChanges.length !== 1 ? "s" : ""} changed
                         </span>
+                        <span className="chatbot-edit-session-stats">
+                          {composerStateSummary.modified > 0 ? (
+                            <span className="chatbot-edit-session-stat">
+                              {composerStateSummary.modified} pending
+                            </span>
+                          ) : null}
+                          {composerStateSummary.accepted > 0 ? (
+                            <span className="chatbot-edit-session-stat added">
+                              {composerStateSummary.accepted} kept
+                            </span>
+                          ) : null}
+                          {composerStateSummary.rejected > 0 ? (
+                            <span className="chatbot-edit-session-stat removed">
+                              {composerStateSummary.rejected} undone
+                            </span>
+                          ) : null}
+                        </span>
                         {(totalComposerLinesAdded > 0 ||
                           totalComposerLinesRemoved > 0) && (
                           <span className="chatbot-edit-session-stats">
@@ -5165,6 +4964,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       <div className="chatbot-edit-session-file-list">
                         {currentFileChanges.map((file, index) => {
                           const fileName = file.filePath.split(/[\\/]/).pop();
+                          const entryState = fileEntryStates[file.filePath] || "modified";
 
                           return (
                             <div
@@ -5179,6 +4979,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                               >
                                 <span className="chatbot-edit-session-file-name">
                                   {fileName}
+                                </span>
+                                <span className="chatbot-edit-session-stat">
+                                  {entryState}
                                 </span>
                                 <span className="chatbot-edit-session-file-stats">
                                   {(file.linesAdded ?? 0) > 0 ? (
@@ -5491,7 +5294,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   role="radiogroup"
                   aria-labelledby={approvalMenuIdsRef.current.buttonId}
                 >
-                  {approvalModes.map((mode) => (
+                  {visibleApprovalModes.map((mode) => (
                     <button
                       key={mode}
                       ref={(node) => {

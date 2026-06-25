@@ -14,10 +14,11 @@
 .resize-handle {
   position: absolute;
   top: 0;
-  height: 100%;
+  bottom: 0;
+  height: auto;
   width: 4px;
   cursor: col-resize;
-  z-index: 10;
+  z-index: 220;
   display: flex;
   align-items: center;
   justify-content: center;

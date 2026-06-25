@@ -20,35 +20,11 @@ jest.mock("../src/components/CodeReference", () => ({
   default: () => null,
   CodeReferenceGroup: () => null,
 }));
-jest.mock("../src/components/FileChangesSummary", () => () => null);
+jest.mock("../src/components/FileChangesSummary", () => () => null, { virtual: true });
 jest.mock("../src/components/CommandConfirmation", () => ({
   CommandConfirmationMessage: () => null,
 }));
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
-
-// framer-motion ships ESM and uses browser APIs that are noisy under jsdom.
-// Replace motion.* elements and AnimatePresence with simple pass-through hosts
-// so the timeline still renders its text content for assertions.
-jest.mock("framer-motion", () => {
-  const React = require("react");
-  const passthrough = (tag: string) =>
-    React.forwardRef((props: any, ref: any) => {
-      const { children, className } = props;
-      return React.createElement(tag, { ref, className }, children);
-    });
-  const motion = new Proxy(
-    {},
-    {
-      get: (_target, key: string) => passthrough(String(key)),
-    },
-  );
-  return {
-    __esModule: true,
-    motion,
-    AnimatePresence: ({ children }: any) =>
-      React.createElement(React.Fragment, null, children),
-  };
-});
 
 // react-virtuoso is not exercised while streaming, but mock it defensively so
 // the import resolves cleanly in the test environment.
@@ -258,4 +234,75 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).toContain("ChatBot.tsx, lines 1 to 12");
     expect(text).not.toContain("Processing");
   });
+
+  it("collapses thinking summary once the turn is complete", async () => {
+    const streamingTurn: ChatTurn = {
+      id: "t-loop-guard",
+      role: "assistant",
+      state: "streaming",
+      timeline: {
+        events: [
+          {
+            id: "e-read-live",
+            kind: "read",
+            label: "Reading",
+            detail: "README.md",
+            status: "running",
+          },
+        ],
+        thinking: ["Inspecting repository files"],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn: streamingTurn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    let text = container.textContent || "";
+    expect(text).toContain("Thinking");
+    expect(text).toContain("Processing");
+
+    const completedTurn: ChatTurn = {
+      ...streamingTurn,
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-read-live",
+            kind: "read",
+            label: "Read",
+            detail: "README.md",
+            status: "done",
+          },
+        ],
+        thinking: ["Inspecting repository files"],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn: completedTurn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    text = container.textContent || "";
+    expect(text).toContain("Thought for a moment");
+    expect(text).not.toContain("Thinking");
+    expect(text).not.toContain("Processing");
+  });
+
 });

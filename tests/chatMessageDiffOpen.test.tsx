@@ -20,33 +20,19 @@ jest.mock("../src/components/CodeReference", () => ({
   default: () => null,
   CodeReferenceGroup: () => null,
 }));
-jest.mock("../src/components/FileChangesSummary", () => () => null);
+jest.mock("../src/components/FileChangesSummary", () => () => null, { virtual: true });
 jest.mock("../src/components/CommandConfirmation", () => ({
   CommandConfirmationMessage: () => null,
 }));
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
 
-// framer-motion and react-virtuoso are used by AgentTimeline (imported by ChatMessage)
-jest.mock("framer-motion", () => {
-  const React = require("react");
-  const passthrough = (tag: string) =>
-    React.forwardRef((props: any, ref: any) => {
-      const { children, className } = props;
-      return React.createElement(tag, { ref, className }, children);
-    });
-  const motion = new Proxy(
-    {},
-    {
-      get: (_target, key: string) => passthrough(String(key)),
-    },
-  );
-  return {
-    __esModule: true,
-    motion,
-    AnimatePresence: ({ children }: any) =>
-      React.createElement(React.Fragment, null, children),
-  };
-});
+// ChatMessage no longer imports eventBus directly — it uses diffEventBridge.
+jest.mock("../src/library/diff/diffEventBridge", () => ({
+  __esModule: true,
+  openDiffTab: jest.fn(),
+  closeDiffTab: jest.fn(),
+  clearAllDiffs: jest.fn(),
+}));
 
 jest.mock("react-virtuoso", () => {
   const React = require("react");
@@ -64,7 +50,7 @@ jest.mock("react-virtuoso", () => {
 });
 
 import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
-import { eventBus, Events } from "../src/library/eventBus";
+import { openDiffTab } from "../src/library/diff";
 
 describe("ChatMessage diff auto-open", () => {
   let container: HTMLDivElement;
@@ -83,7 +69,7 @@ describe("ChatMessage diff auto-open", () => {
   });
 
   it("emits OPEN_DIFF_TAB when applyDiff returns a successful diff", async () => {
-    const emitSpy = jest.spyOn(eventBus, "emit");
+    const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
       ReactDOM.render(
@@ -109,8 +95,7 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    expect(emitSpy).toHaveBeenCalledWith(
-      Events.OPEN_DIFF_TAB,
+    expect(openDiffTabSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         filePath: "src/example.ts",
         originalContent: "const a = 1;\n",
@@ -120,7 +105,7 @@ describe("ChatMessage diff auto-open", () => {
   });
 
   it("emits OPEN_DIFF_TAB again for a second distinct diff on the same file", async () => {
-    const emitSpy = jest.spyOn(eventBus, "emit");
+    const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
       ReactDOM.render(
@@ -170,15 +155,11 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    const openDiffCalls = emitSpy.mock.calls.filter(
-      (call) => call[0] === Events.OPEN_DIFF_TAB,
-    );
-
-    expect(openDiffCalls.length).toBe(2);
+    expect(openDiffTabSpy).toHaveBeenCalledTimes(3);
   });
 
   it("emits OPEN_DIFF_TAB when diff payload omits success flag", async () => {
-    const emitSpy = jest.spyOn(eventBus, "emit");
+    const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
       ReactDOM.render(
@@ -203,8 +184,7 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    expect(emitSpy).toHaveBeenCalledWith(
-      Events.OPEN_DIFF_TAB,
+    expect(openDiffTabSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         filePath: "src/example.ts",
       }),
@@ -212,7 +192,7 @@ describe("ChatMessage diff auto-open", () => {
   });
 
   it("emits OPEN_DIFF_TAB for string-only edit_file results using args fallback", async () => {
-    const emitSpy = jest.spyOn(eventBus, "emit");
+    const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
       ReactDOM.render(
@@ -240,8 +220,7 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    expect(emitSpy).toHaveBeenCalledWith(
-      Events.OPEN_DIFF_TAB,
+    expect(openDiffTabSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         filePath: "README.md",
         originalContent: "old section\n",

@@ -215,18 +215,38 @@
 }
 
 .open-folder-link {
-  background-color: var(--color-primary);
-  color: white;
-  border: none;
+  background-color: color-mix(in srgb, var(--color-primary) 88%, var(--color-bg-secondary) 12%);
+  color: var(--color-text-on-accent, #fff);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 76%, var(--color-border) 24%);
   padding: 6px 12px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: var(--app-sidebar-font-size);
+  font-weight: 600;
+  line-height: 1.2;
   cursor: pointer;
-  transition: opacity 0.2s ease;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-shadow) 24%, transparent);
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.08s ease, box-shadow 0.15s ease;
 }
 
 .open-folder-link:hover {
-  opacity: 0.85;
+  background-color: color-mix(in srgb, var(--color-primary) 78%, var(--color-bg-secondary) 22%);
+  border-color: color-mix(in srgb, var(--color-primary) 88%, var(--color-border) 12%);
+}
+
+.open-folder-link:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+.open-folder-link:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-accent, #0078d4) 72%, var(--color-border) 28%);
+  outline-offset: 2px;
+}
+
+.open-folder-link:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .loading-overlay {

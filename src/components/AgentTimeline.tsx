@@ -1,7 +1,10 @@
 import React, { memo, useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
+import { TimelineKindIcon } from "./icons/TimelineKindIcon";
+import {
+  maybePickFunWorkingMessage,
+} from "../library/chatWorkingPhrases";
 import "../styles/AgentTimeline.css";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -31,6 +34,8 @@ export interface TimelineEvent {
 interface AgentTimelineProps {
   events: TimelineEvent[];
   isStreaming?: boolean;
+  /** Whether the session is fully complete (composer send indicator is back) */
+  isComplete?: boolean;
   /** Agent reasoning steps shown as a collapsible "Thinking" row first */
   thinking?: string[];
   /** Use virtual list once this many events are present (0 = never) */
@@ -39,43 +44,57 @@ interface AgentTimelineProps {
 
 // ─── Icon / label maps ────────────────────────────────────────────────────────
 
-const KIND_ICON: Record<TimelineEventKind, string> = {
-  thinking: "◌",
-  read:     "□",
-  edit:     "✎",
-  create:   "✚",
-  delete:   "✕",
-  search:   "⌕",
-  command:  "❯",
-  diff:     "⊕",
-  tool:     "⚙",
-};
-
-// ─── Animation variants ───────────────────────────────────────────────────────
-
-const rowVariants = {
-  hidden:  { opacity: 0, x: -6 },
-  visible: { opacity: 1, x: 0,  transition: { duration: 0.18, ease: "easeOut" } },
-  exit:    { opacity: 0, x:  6, transition: { duration: 0.12 } },
-};
-
-// When a node transitions from running → done, give it a quick pop.
-const nodeVariants = {
-  running: { scale: 1,    opacity: 0.65 },
-  done:    { scale: [1, 1.35, 1], opacity: 1,   transition: { duration: 0.28 } },
-  failed:  { scale: 1,    opacity: 1 },
-  pending: { scale: 1,    opacity: 0.45 },
+// Kind icons are now SVG components — see icons/TimelineKindIcon.tsx
+const KIND_TITLE: Record<TimelineEventKind, string> = {
+  thinking: "Thinking step",
+  read: "Read operation",
+  edit: "Edit operation",
+  create: "Create operation",
+  delete: "Delete operation",
+  search: "Search operation",
+  command: "Command execution",
+  diff: "Diff operation",
+  tool: "Tool operation",
 };
 
 // ─── Spinner for running nodes ────────────────────────────────────────────────
 
-const Spinner = () => (
-  <motion.span
-    className="atl-spinner"
-    animate={{ rotate: 360 }}
-    transition={{ repeat: Infinity, duration: 1.1, ease: "linear" }}
-  />
+const Spinner = ({ reducedMotion = false }: { reducedMotion?: boolean }) => (
+  <span className={`atl-spinner${reducedMotion ? " atl-spinner--static" : ""}`} />
 );
+
+const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) => (
+  <span className={`atl-dots${reducedMotion ? " atl-dots--static" : ""}`} aria-hidden>
+    <span />
+    <span />
+    <span />
+  </span>
+);
+
+const usePrefersReducedMotion = (): boolean => {
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setPrefersReducedMotion(mediaQuery.matches);
+
+    update();
+
+    if (typeof mediaQuery.addEventListener === "function") {
+      mediaQuery.addEventListener("change", update);
+      return () => mediaQuery.removeEventListener("change", update);
+    }
+
+    mediaQuery.addListener(update);
+    return () => mediaQuery.removeListener(update);
+  }, []);
+
+  return prefersReducedMotion;
+};
 
 // ─── Single animated row ──────────────────────────────────────────────────────
 
@@ -92,39 +111,43 @@ const TimelineRow = memo(({
   const isDone    = status === "done";
 
   return (
-    <motion.div
+    <div
       className={[
         "atl-row",
         isRunning ? "atl-row--running" : "",
         isFailed  ? "atl-row--failed"  : "",
         isDone    ? "atl-row--done"    : "",
       ].filter(Boolean).join(" ")}
-      variants={rowVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
-      layout
     >
       {/* ── rail ── */}
       <div className="atl-rail">
-        <motion.div
-          className={`atl-node atl-node--${status}`}
-          variants={nodeVariants}
-          animate={status}
+        <div
+          className={`atl-node atl-node--${status} atl-node--kind-${kind}`}
+          title={KIND_TITLE[kind]}
+          aria-label={`${KIND_TITLE[kind]} (${status})`}
         >
-          {isFailed  ? <Warning  width={9}  height={9} /> :
-           isDone    ? <CheckMark width={9} height={9} /> :
-           isRunning ? <Spinner /> :
-           <span className="atl-node-icon">{KIND_ICON[kind]}</span>}
-        </motion.div>
+          {/* Always show the kind icon so users can distinguish tool types */}
+          <span className="atl-node-icon" aria-hidden="true">
+            <TimelineKindIcon kind={kind} width={11} height={11} />
+          </span>
+          {/* Spinner overlay while running */}
+          {isRunning && !isFailed && <Spinner />}
+          {/* Checkmark badge when done */}
+          {isDone && (
+            <span className="atl-node-check" aria-hidden="true">
+              <CheckMark width={8} height={8} />
+            </span>
+          )}
+          {/* Warning overlay when failed */}
+          {isFailed && (
+            <span className="atl-node-warn" aria-hidden="true">
+              <Warning width={9} height={9} />
+            </span>
+          )}
+        </div>
 
         {!isLast && (
-          <motion.div
-            className="atl-connector"
-            initial={{ scaleY: 0, originY: 0 }}
-            animate={{ scaleY: 1 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-          />
+          <div className="atl-connector atl-connector--visible" />
         )}
       </div>
 
@@ -133,45 +156,111 @@ const TimelineRow = memo(({
         <span className="atl-verb">{label}</span>
         {detail && <span className="atl-detail">{detail}</span>}
         {badge && (
-          <motion.span
-            className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}
-            initial={{ opacity: 0, scale: 0.8 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.18 }}
-          >
+          <span className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}>
             {badge}
-          </motion.span>
+          </span>
         )}
       </div>
-    </motion.div>
+    </div>
   );
 });
 
 // ─── Streaming tail ───────────────────────────────────────────────────────────
 
-const StreamingTail = () => (
-  <motion.div
-    className="atl-row atl-row--running"
-    variants={rowVariants}
-    initial="hidden"
-    animate="visible"
-    exit="exit"
-  >
-    <div className="atl-rail">
-      <div className="atl-node atl-node--running">
-        <Spinner />
+const StreamingTail = () => {
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  return (
+    <div className="atl-row atl-row--running">
+      <div className="atl-rail">
+        <div className="atl-node atl-node--running">
+          <Spinner reducedMotion={prefersReducedMotion} />
+        </div>
+      </div>
+      <div className="atl-content">
+        <span className="atl-verb">Processing</span>
+        <AnimatedDots reducedMotion={prefersReducedMotion} />
       </div>
     </div>
-    <div className="atl-content">
-      <span className="atl-verb">Processing</span>
-      <span className="atl-dots" aria-hidden>
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
-        <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
-      </span>
+  );
+};
+
+// ─── Action group row (collapsible wrapper for all action rows) ─────────────
+
+const ActionGroupRow = memo(({
+  count,
+  active,
+  complete,
+  summary,
+  showTopFade,
+  showBottomFade,
+  children,
+}: {
+  count: number;
+  active: boolean;
+  complete: boolean;
+  summary?: string;
+  showTopFade: boolean;
+  showBottomFade: boolean;
+  children: React.ReactNode;
+}) => {
+  const [open, setOpen] = useState(true);
+
+  useEffect(() => {
+    if (active) {
+      setOpen(true);
+    }
+  }, [active]);
+
+  return (
+    <div className="atl-task-group">
+      <div className={`atl-row atl-row--task ${active ? "atl-row--running" : "atl-row--done"}`}>
+        <div className="atl-rail">
+          <div className={`atl-node atl-node--${active ? "running" : "done"} atl-node--kind-tool`}>
+            <span className="atl-node-icon" aria-hidden="true">
+              <TimelineKindIcon kind="tool" width={11} height={11} />
+            </span>
+            {active ? (
+              <Spinner />
+            ) : (
+              <span className="atl-node-check" aria-hidden="true">
+                <CheckMark width={8} height={8} />
+              </span>
+            )}
+          </div>
+          <div className="atl-connector atl-connector--visible" />
+        </div>
+
+        <div className="atl-content atl-content--task">
+          <button
+            type="button"
+            className="atl-task-toggle"
+            onClick={() => setOpen((p) => !p)}
+            aria-expanded={open}
+          >
+            <span className="atl-verb">{active ? "Current task" : complete ? "Task" : "Current task"}</span>
+            <span className="atl-detail">
+              {active
+                ? (summary || `${count} step${count === 1 ? "" : "s"}`)
+                : complete
+                  ? `Finished with ${count} step${count === 1 ? "" : "s"}`
+                  : `${count} step${count === 1 ? "" : "s"}`}
+            </span>
+            <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div
+          className={`atl-task-items${showTopFade ? " atl-task-items--fade-top" : ""}${showBottomFade ? " atl-task-items--fade-bottom" : ""}`}
+        >
+          {children}
+        </div>
+      )}
     </div>
-  </motion.div>
-);
+  );
+});
 
 // ─── Thinking row (collapsible reasoning, shown first) ────────────────────────
 
@@ -184,37 +273,166 @@ const ThinkingRow = memo(({
   active: boolean;
   hasFollowing: boolean;
 }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(active);
+  const [funLabel, setFunLabel] = useState<string | undefined>(undefined);
+  const [showTopFade, setShowTopFade] = useState(false);
+  const [showBottomFade, setShowBottomFade] = useState(false);
+  const thinkLinesRef = useRef<HTMLDivElement | null>(null);
+  const pendingFadeRafRef = useRef<number | null>(null);
+  const topFadeRef = useRef(false);
+  const bottomFadeRef = useRef(false);
+  const prefersReducedMotion = usePrefersReducedMotion();
+
+  const updateThinkScrollFades = () => {
+    const el = thinkLinesRef.current;
+    if (!el) {
+      if (topFadeRef.current) {
+        topFadeRef.current = false;
+        setShowTopFade(false);
+      }
+      if (bottomFadeRef.current) {
+        bottomFadeRef.current = false;
+        setShowBottomFade(false);
+      }
+      return;
+    }
+
+    const maxScrollTop = el.scrollHeight - el.clientHeight;
+    if (maxScrollTop <= 0) {
+      if (topFadeRef.current) {
+        topFadeRef.current = false;
+        setShowTopFade(false);
+      }
+      if (bottomFadeRef.current) {
+        bottomFadeRef.current = false;
+        setShowBottomFade(false);
+      }
+      return;
+    }
+
+    const threshold = 4;
+    const nextTopFade = el.scrollTop > threshold;
+    const nextBottomFade = el.scrollTop < maxScrollTop - threshold;
+
+    if (nextTopFade !== topFadeRef.current) {
+      topFadeRef.current = nextTopFade;
+      setShowTopFade(nextTopFade);
+    }
+    if (nextBottomFade !== bottomFadeRef.current) {
+      bottomFadeRef.current = nextBottomFade;
+      setShowBottomFade(nextBottomFade);
+    }
+  };
+
+  const scheduleThinkScrollFades = () => {
+    if (pendingFadeRafRef.current !== null) {
+      return;
+    }
+
+    pendingFadeRafRef.current = window.requestAnimationFrame(() => {
+      pendingFadeRafRef.current = null;
+      updateThinkScrollFades();
+    });
+  };
+
+  useEffect(() => {
+    if (!active) {
+      setFunLabel(undefined);
+      return;
+    }
+
+    setFunLabel(maybePickFunWorkingMessage());
+  }, [active]);
+
+  // Auto-scroll to the last added thinking line while actively streaming.
+  // This keeps the cursor pinned to the newest content, like a terminal.
+  useEffect(() => {
+    if (!active || !open || steps.length === 0) return;
+
+    const rafId = requestAnimationFrame(() => {
+      const el = thinkLinesRef.current;
+      if (!el) return;
+
+      // The scroll container is the inner element when .atl-think-lines--active
+      const scrollEl = el.querySelector(".atl-think-lines-inner") as HTMLElement | null;
+      if (scrollEl) {
+        scrollEl.scrollTop = scrollEl.scrollHeight;
+      } else {
+        el.scrollTop = el.scrollHeight;
+      }
+      // Update fade indicators after programmatic scroll.
+      scheduleThinkScrollFades();
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [active, open, steps]);
+
+  useEffect(() => {
+    // VS Code-like behavior: expand while actively thinking, collapse when done.
+    setOpen(active);
+  }, [active]);
+
+  useEffect(() => {
+    if (!open) {
+      if (pendingFadeRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingFadeRafRef.current);
+        pendingFadeRafRef.current = null;
+      }
+      topFadeRef.current = false;
+      bottomFadeRef.current = false;
+      setShowTopFade(false);
+      setShowBottomFade(false);
+      return;
+    }
+
+    scheduleThinkScrollFades();
+
+    const el = thinkLinesRef.current;
+    if (!el || typeof ResizeObserver === "undefined") {
+      return () => {
+        if (pendingFadeRafRef.current !== null) {
+          window.cancelAnimationFrame(pendingFadeRafRef.current);
+          pendingFadeRafRef.current = null;
+        }
+      };
+    }
+
+    const observer = new ResizeObserver(() => {
+      scheduleThinkScrollFades();
+    });
+    observer.observe(el);
+
+    return () => {
+      if (pendingFadeRafRef.current !== null) {
+        window.cancelAnimationFrame(pendingFadeRafRef.current);
+        pendingFadeRafRef.current = null;
+      }
+      observer.disconnect();
+    };
+  }, [open, active]);
   const status: TimelineEventStatus = active ? "running" : "done";
-  const summary =
-    steps.length === 1
-      ? "Thought for a moment"
-      : `Thought through ${steps.length} steps`;
+  const summary = active ? "Thinking" : "Thought for a moment";
 
   return (
-    <motion.div
+    <div
       className={`atl-row atl-row--thinking ${active ? "atl-row--running" : "atl-row--done"}`}
-      variants={rowVariants}
-      initial="hidden"
-      animate="visible"
-      exit="exit"
-      layout
     >
       <div className="atl-rail">
-        <motion.div
-          className={`atl-node atl-node--${status}`}
-          variants={nodeVariants}
-          animate={status}
+        <div
+          className={`atl-node atl-node--${status} atl-node--kind-thinking`}
         >
-          {active ? <Spinner /> : <span className="atl-node-icon">✦</span>}
-        </motion.div>
+          <span className="atl-node-icon" aria-hidden="true">
+            <TimelineKindIcon kind="thinking" width={11} height={11} />
+          </span>
+          {active && <Spinner reducedMotion={prefersReducedMotion} />}
+          {!active && (
+            <span className="atl-node-check" aria-hidden="true">
+              <CheckMark width={8} height={8} />
+            </span>
+          )}
+        </div>
         {hasFollowing && (
-          <motion.div
-            className="atl-connector"
-            initial={{ scaleY: 0, originY: 0 }}
-            animate={{ scaleY: 1 }}
-            transition={{ duration: 0.22, ease: "easeOut" }}
-          />
+          <div className="atl-connector atl-connector--visible" />
         )}
       </div>
 
@@ -225,36 +443,36 @@ const ThinkingRow = memo(({
           onClick={() => setOpen((p) => !p)}
           aria-expanded={open}
         >
-          <span className="atl-verb">{active ? "Thinking" : summary}</span>
+          <span className="atl-verb">
+            {active
+              ? funLabel
+                ? `${funLabel}`
+                : "Thinking"
+              : summary}
+          </span>
           {active && (
-            <span className="atl-dots" aria-hidden>
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0 }} />
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.2 }} />
-              <motion.span animate={{ opacity: [0.3, 1, 0.3] }} transition={{ repeat: Infinity, duration: 1.2, delay: 0.4 }} />
-            </span>
+            <AnimatedDots reducedMotion={prefersReducedMotion} />
           )}
           {steps.length > 0 && (
             <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
           )}
         </button>
 
-        <AnimatePresence initial={false}>
-          {open && steps.length > 0 && (
-            <motion.ol
-              className="atl-think-list"
-              initial={{ height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={{ height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-            >
+        {steps.length > 0 && (
+          <div
+            ref={open ? thinkLinesRef : null}
+            className={`atl-think-lines-wrap${open ? " atl-think-lines-wrap--open" : ""}${active ? " atl-think-lines--active" : ""}${showTopFade ? " atl-think-lines--fade-top" : ""}${showBottomFade ? " atl-think-lines--fade-bottom" : ""}`}
+            onScroll={scheduleThinkScrollFades}
+          >
+            <div className="atl-think-lines-inner">
               {steps.map((s, i) => (
-                <li key={`think-${i}`} className="atl-think-item">{s}</li>
+                <div key={`think-${i}`} className="atl-think-line">{s}</div>
               ))}
-            </motion.ol>
-          )}
-        </AnimatePresence>
+            </div>
+          </div>
+        )}
       </div>
-    </motion.div>
+    </div>
   );
 });
 
@@ -263,65 +481,135 @@ const ThinkingRow = memo(({
 export const AgentTimeline = memo(({
   events,
   isStreaming = false,
+  isComplete = false,
   thinking = [],
   virtualizeAfter = 30,
 }: AgentTimelineProps) => {
   const virtuosoRef = useRef<any>(null);
+  const itemsRef = useRef<HTMLDivElement | null>(null);
   const prevLen = useRef(events.length);
-
-  // Auto-scroll to bottom whenever a new event appears.
-  useEffect(() => {
-    if (events.length > prevLen.current && virtuosoRef.current) {
-      virtuosoRef.current.scrollToIndex({
-        index: events.length - 1,
-        behavior: "smooth",
-      });
-    }
-    prevLen.current = events.length;
-  }, [events.length]);
+  const prevStreaming = useRef(isStreaming);
+  const stickToBottomRef = useRef(true);
+  const [showTaskTopFade, setShowTaskTopFade] = useState(false);
+  const [showTaskBottomFade, setShowTaskBottomFade] = useState(false);
 
   const cleanThinking = thinking
     .map((t) => (typeof t === "string" ? t.trim() : ""))
     .filter((t) => t.length > 0);
-  // Keep thought steps expanded by default for readability.
-  const showThinkingDetail = true;
-  const thinkingEvents: TimelineEvent[] = cleanThinking.map((step, index) => ({
-    // Keep IDs stable while text streams; changing IDs causes remount jitter.
-    id: `thinking-${index}`,
-    kind: "thinking",
-    label:
-      isStreaming && index === cleanThinking.length - 1
-        ? "Thinking"
-        : `Thought ${index + 1}`,
-    detail: showThinkingDetail ? step : undefined,
-    status:
-      isStreaming && index === cleanThinking.length - 1 ? "running" : "done",
-  }));
+  const hasThinking = cleanThinking.length > 0;
+  const mergedEvents: TimelineEvent[] = [...events];
 
-  const mergedEvents: TimelineEvent[] = [...thinkingEvents, ...events];
+  // Safety: if isStreaming is true but all events are done/failed, the
+  // stream has effectively finished — don't show the streaming tail.
+  const allEventsResolved =
+    mergedEvents.length > 0 &&
+    mergedEvents.every((e) => e.status === "done" || e.status === "failed");
+  const effectiveStreaming = isStreaming && !allEventsResolved;
 
-  if (mergedEvents.length === 0) {
-    if (!isStreaming) return null;
+  // Auto-scroll to latest when list grows or tail toggles, while user is at bottom.
+  useEffect(() => {
+    const grew = events.length > prevLen.current;
+    const streamingChanged = effectiveStreaming !== prevStreaming.current;
+    prevLen.current = events.length;
+    prevStreaming.current = effectiveStreaming;
+
+    if (!grew && !streamingChanged) return;
+    if (!stickToBottomRef.current) return;
+
+    const lastIndex = effectiveStreaming ? events.length : events.length - 1;
+    if (lastIndex < 0) return;
+
+    // Defer to next frame so new rows are committed to DOM before scrolling.
+    // Use instant (auto) scroll during streaming to avoid competing smooth
+    // animations that cause jank when events arrive in rapid succession.
+    const rafId = requestAnimationFrame(() => {
+      if (virtuosoRef.current) {
+        virtuosoRef.current.scrollToIndex({
+          index: lastIndex,
+          behavior: "auto",
+        });
+        return;
+      }
+
+      const el = itemsRef.current;
+      if (el && typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [events.length, effectiveStreaming]);
+
+  if (mergedEvents.length === 0 && !hasThinking) {
+    if (!effectiveStreaming) return null;
     return (
       <div className="atl-root">
-        <AnimatePresence>
-          <StreamingTail key="tail" />
-        </AnimatePresence>
+        <StreamingTail key="tail" />
       </div>
     );
   }
 
-  // Items include events + optional streaming tail
+  // Items include tool events + optional streaming tail.
+  // Thinking is rendered as its own leading collapsible row.
   const allItems: Array<TimelineEvent | "tail"> = [
-    ...mergedEvents,
-    ...(isStreaming ? (["tail"] as const) : []),
+    ...events,
+    ...(effectiveStreaming ? (["tail"] as const) : []),
   ];
+  const activeAction = [...events]
+    .reverse()
+    .find((e) => e.status === "running" || e.status === "pending");
+  const taskSummary = activeAction?.label;
   // Only virtualize large, settled feeds. While streaming we always use the
   // animated path so the connector "rail" links rows and Framer Motion layout
   // animations run smoothly in real time (Virtuoso absolutely-positions each
   // row, which breaks the connecting line and entrance animations).
   const useVirtual =
-    !isStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
+    !effectiveStreaming && virtualizeAfter > 0 && mergedEvents.length >= virtualizeAfter;
+
+  // Keep the task list pinned to the latest step while streaming.
+  // Re-runs whenever events grow or streaming state changes.
+  useEffect(() => {
+    if (!effectiveStreaming || allItems.length === 0) return;
+    if (!stickToBottomRef.current) return;
+
+    const rafId = requestAnimationFrame(() => {
+      if (virtuosoRef.current) {
+        virtuosoRef.current.scrollToIndex({
+          index: allItems.length - 1,
+          behavior: "auto",
+        });
+        return;
+      }
+
+      const el = itemsRef.current;
+      if (el && typeof el.scrollTo === "function") {
+        el.scrollTo({ top: el.scrollHeight, behavior: "auto" });
+      }
+    });
+
+    return () => cancelAnimationFrame(rafId);
+  }, [effectiveStreaming, allItems.length]);
+
+  useEffect(() => {
+    if (useVirtual) {
+      // Virtuoso provides top/bottom state callbacks; initialize with bottom fade.
+      setShowTaskTopFade(false);
+      setShowTaskBottomFade(allItems.length > 0);
+      return;
+    }
+
+    const el = itemsRef.current;
+    if (!el) {
+      setShowTaskTopFade(false);
+      setShowTaskBottomFade(false);
+      return;
+    }
+
+    const maxTop = el.scrollHeight - el.clientHeight;
+    const threshold = 4;
+    setShowTaskTopFade(el.scrollTop > threshold);
+    setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
+  }, [useVirtual, allItems.length]);
 
   const renderItem = (index: number, item: TimelineEvent | "tail") => {
     if (item === "tail") return <StreamingTail key="tail" />;
@@ -336,18 +624,55 @@ export const AgentTimeline = memo(({
 
   return (
     <div className="atl-root">
-      {useVirtual ? (
-        <Virtuoso
-          ref={virtuosoRef}
-          style={{ height: Math.min(mergedEvents.length * 32 + 8, 320) }}
-          totalCount={allItems.length}
-          itemContent={(index) => renderItem(index, allItems[index])}
-          followOutput="smooth"
+      {hasThinking && (
+        <ThinkingRow
+          steps={cleanThinking}
+          active={effectiveStreaming}
+          hasFollowing={allItems.length > 0}
         />
-      ) : (
-        <AnimatePresence initial={false}>
-          {allItems.map((item, i) => renderItem(i, item))}
-        </AnimatePresence>
+      )}
+      {allItems.length > 0 && (
+        <ActionGroupRow
+          count={events.length}
+          active={effectiveStreaming}
+          complete={isComplete}
+          summary={taskSummary}
+          showTopFade={showTaskTopFade}
+          showBottomFade={showTaskBottomFade}
+        >
+          {useVirtual ? (
+            <Virtuoso
+              ref={virtuosoRef}
+              style={{ height: "100%" }}
+              totalCount={allItems.length}
+              itemContent={(index) => renderItem(index, allItems[index])}
+              followOutput="smooth"
+              increaseViewportBy={{ top: 64, bottom: 64 }}
+              atTopStateChange={(atTop) => {
+                setShowTaskTopFade(!atTop);
+              }}
+              atBottomStateChange={(atBottom) => {
+                stickToBottomRef.current = atBottom;
+                setShowTaskBottomFade(!atBottom);
+              }}
+            />
+          ) : (
+            <div
+              className="atl-items"
+              ref={itemsRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const maxTop = el.scrollHeight - el.clientHeight;
+                const threshold = 4;
+                stickToBottomRef.current = maxTop <= 0 || el.scrollTop >= maxTop - 4;
+                setShowTaskTopFade(el.scrollTop > threshold);
+                setShowTaskBottomFade(maxTop > 0 && el.scrollTop < maxTop - threshold);
+              }}
+            >
+              {allItems.map((item, i) => renderItem(i, item))}
+            </div>
+          )}
+        </ActionGroupRow>
       )}
     </div>
   );

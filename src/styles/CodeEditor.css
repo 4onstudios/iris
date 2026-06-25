@@ -95,6 +95,27 @@
   background: var(--color-bg-primary);
 }
 
+.monaco-loading-spinner {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg-primary);
+  color: var(--color-text-secondary);
+}
+
+.monaco-loading-spinner-arc {
+  transform-origin: 10px 10px;
+  animation: monaco-spinner-spin 0.8s linear infinite;
+}
+
+@keyframes monaco-spinner-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .monaco-inline-overlay {
   position: absolute;
   inset: 0;
@@ -215,16 +236,49 @@
 }
 
 .diff-nav-btn.accept {
-  color: #4f7fd6;
+  background: var(--color-git-added);
+  color: var(--color-text-inverse);
 }
 
 .diff-nav-btn.accept:hover {
-  background: rgba(79, 127, 214, 0.15);
-  color: #5f90ea;
+  background: color-mix(in srgb, var(--color-git-added) 82%, black 18%);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.reject {
+  background: var(--color-git-deleted);
+  color: var(--color-text-inverse);
 }
 
 .diff-nav-btn.reject:hover {
-  background: rgba(255, 255, 255, 0.06);
+  background: color-mix(in srgb, var(--color-git-deleted) 82%, black 18%);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.accept:focus-visible,
+.diff-nav-btn.reject:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 1px;
+}
+
+.diff-nav-btn.active {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.active:hover {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-accepted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-git-added);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 0 4px;
 }
 
 .diff-nav-pos {
@@ -234,6 +288,58 @@
   font-size: 11px;
   font-weight: 600;
   padding: 0 2px;
+}
+
+/* ── Review toolbar (VS Code-style grouped layout) ── */
+.diff-review-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.diff-toolbar-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border: 1px solid var(--color-border-light);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-bg-secondary) 60%, transparent);
+}
+
+.diff-toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--color-border-light);
+  margin: 0 2px;
+}
+
+.diff-toolbar-actions {
+  gap: 3px;
+}
+
+.diff-nav-btn.accept-all {
+  background: var(--color-primary);
+  color: var(--color-text-inverse);
+  font-weight: 600;
+}
+
+.diff-nav-btn.accept-all:hover {
+  background: var(--color-button-primary-hover);
+  color: var(--color-text-inverse);
+}
+
+.diff-nav-btn.reject-all {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border-light);
+}
+
+.diff-nav-btn.reject-all:hover {
+  background: color-mix(in srgb, var(--color-git-deleted) 15%, transparent);
+  color: var(--color-git-deleted);
+  border-color: var(--color-git-deleted);
 }
 
 #codeMirrorContainer,
@@ -336,7 +442,7 @@ body > .context-view {
 
 /* fixedOverflowWidgets:true — Monaco wraps the hover in a .monaco-editor
    scoping div appended directly to <body>. Target both that path and the
-   in-editor path (.overflowingContentWidgets) for fallback / DiffViewer. */
+  in-editor path (.overflowingContentWidgets) for fallback / DiffEditor. */
 .monaco-editor.overflowingContentWidgets-root,
 .overflowingContentWidgets {
   z-index: 2147483200 !important;
@@ -939,7 +1045,7 @@ body {
 .cm-inline-diff-line-added {
   background-color: var(
     --iris-diffEditor-insertedLineBackground,
-    var(--color-diff-added-bg, rgba(46, 160, 67, 0.12))
+    var(--color-diff-added-bg)
   );
 }
 

@@ -11,6 +11,8 @@ jest.mock("../src/styles/CommandConfirmation.css", () => ({}), { virtual: true }
 jest.mock("../src/components/icons", () => ({
   __esModule: true,
   Warning: () => null,
+  CheckMark: () => null,
+  Close: () => null,
 }));
 
 jest.mock("../src/library/iconSizes", () => ({
@@ -36,7 +38,7 @@ describe("CommandConfirmationMessage", () => {
     jest.clearAllMocks();
   });
 
-  it("renders Run, Try Again, and Skip actions", async () => {
+  it("renders Allow and Skip actions for command mode", async () => {
     await act(async () => {
       ReactDOM.render(
         <CommandConfirmationMessage
@@ -49,12 +51,11 @@ describe("CommandConfirmationMessage", () => {
     });
 
     const text = container.textContent || "";
-    expect(text).toContain("Run");
-    expect(text).toContain("Try Again");
+    expect(text).toContain("Allow");
     expect(text).toContain("Skip");
   });
 
-  it("uses the same approve flow for Run and Try Again", async () => {
+  it("calls onApprove when Allow is clicked", async () => {
     const onApprove = jest.fn(async () => undefined);
 
     await act(async () => {
@@ -68,26 +69,36 @@ describe("CommandConfirmationMessage", () => {
       );
     });
 
-    const runButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Run",
+    const allowButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Allow",
     ) as HTMLButtonElement;
 
-    const tryAgainButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Try Again",
-    ) as HTMLButtonElement;
-
-    expect(runButton).toBeTruthy();
-    expect(tryAgainButton).toBeTruthy();
+    expect(allowButton).toBeTruthy();
 
     await act(async () => {
-      runButton.click();
+      allowButton.click();
     });
 
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders Run and Skip in question mode", async () => {
     await act(async () => {
-      tryAgainButton.click();
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="Which file should I use?"
+          onApprove={async () => undefined}
+          onSkip={async () => undefined}
+          mode="question"
+        />,
+        container,
+      );
     });
 
-    expect(onApprove).toHaveBeenCalledTimes(2);
+    const text = container.textContent || "";
+    expect(text).toContain("Run");
+    expect(text).toContain("Skip");
+    expect(text).not.toContain("Allow");
   });
 
   it("calls onSkip when Skip is clicked", async () => {

@@ -70,7 +70,8 @@ const getTodoList = (sessionId: string): TodoList => {
       updatedAt: Date.now(),
     });
   }
-  return todoStore.get(sessionId);
+  const todoList = todoStore.get(sessionId)!;
+  return todoList;
 };
 
 const todoManagerTool = createTool({

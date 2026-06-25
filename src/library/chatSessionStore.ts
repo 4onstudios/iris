@@ -1,3 +1,5 @@
+import type { TimelineState } from "./chatEditingTimeline";
+
 export const LEGACY_CHAT_HISTORY_KEY = "iris_conversation_history";
 export const CHAT_SESSION_INDEX_KEY = "iris_chat_sessions_index_v1";
 export const CHAT_SESSION_ACTIVE_KEY = "iris_chat_sessions_active_v1";
@@ -24,6 +26,7 @@ type ChatSessionDocument = {
   createdAt: number;
   updatedAt: number;
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
   remoteSyncedAt?: number;
 };
 
@@ -36,12 +39,14 @@ type BootstrapResult = {
   activeSessionId: string;
   sessions: ChatSessionSummary[];
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
 };
 
 type OpenResult = {
   activeSessionId: string;
   sessions: ChatSessionSummary[];
   messages: StoredChatMessage[];
+  timelineState?: TimelineState;
 };
 
 type PersistResult = {
@@ -66,13 +71,18 @@ export type ChatSessionStore = {
   bootstrap: () => Promise<BootstrapResult>;
   createSession: () => Promise<OpenResult>;
   openSession: (sessionId: string, options?: { preferRemote?: boolean }) => Promise<OpenResult>;
-  persistSession: (sessionId: string, messages: StoredChatMessage[]) => Promise<PersistResult>;
+  persistSession: (
+    sessionId: string,
+    messages: StoredChatMessage[],
+    options?: { timelineState?: TimelineState },
+  ) => Promise<PersistResult>;
   deleteSession: (sessionId: string) => Promise<OpenResult>;
   clearAllLocal: () => void;
 };
 
 type StoreOptions = {
   remoteAdapter?: ChatSessionRemoteAdapter;
+  disableRemoteSync?: boolean;
 };
 
 const now = () => Date.now();
@@ -341,13 +351,15 @@ export const createHttpChatSessionRemoteAdapter = (options: {
 };
 
 export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionStore => {
-  const { remoteAdapter } = options;
+  const { remoteAdapter, disableRemoteSync = false } = options;
+
+  const canUseRemote = !disableRemoteSync && !!remoteAdapter;
 
   const persistDocument = async (doc: ChatSessionDocument) => {
     saveSessionDocument(doc);
     let sessions = upsertSummary(loadIndex(), buildSummaryFromDocument(doc));
 
-    if (remoteAdapter) {
+    if (canUseRemote && remoteAdapter) {
       const sync = await remoteAdapter.saveSession(toSessionPayload(doc));
       if (sync?.syncedAt) {
         const syncedDoc = { ...doc, remoteSyncedAt: sync.syncedAt };
@@ -423,6 +435,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         activeSessionId: doc.id,
         sessions,
         messages: [],
+        timelineState: undefined,
       };
     },
 
@@ -430,7 +443,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
       const preferRemote = options?.preferRemote ?? false;
       let localDoc = await openLocalDocument(sessionId);
 
-      if (preferRemote && remoteAdapter) {
+      if (preferRemote && canUseRemote && remoteAdapter) {
         const remoteDoc = await remoteAdapter.openSession(sessionId);
         if (remoteDoc && Array.isArray(remoteDoc.messages)) {
           const localUpdatedAt = localDoc?.updatedAt ?? 0;
@@ -467,10 +480,11 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         activeSessionId: localDoc.id,
         sessions,
         messages: localDoc.messages,
+        timelineState: localDoc.timelineState,
       };
     },
 
-    async persistSession(sessionId, messages) {
+    async persistSession(sessionId, messages, options) {
       const existing = loadSessionDocument(sessionId);
       const current = existing || {
         ...createEmptySessionDocument(),
@@ -483,6 +497,10 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         title: deriveSessionTitle(normalizedMessages),
         updatedAt: now(),
         messages: normalizedMessages,
+        timelineState:
+          options && Object.prototype.hasOwnProperty.call(options, "timelineState")
+            ? options.timelineState
+            : current.timelineState,
       };
 
       const sessions = await persistDocument(updatedDoc);
@@ -495,7 +513,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
       const remainingSessions = loadIndex().filter((session) => session.id !== sessionId);
       saveIndex(remainingSessions);
 
-      if (remoteAdapter) {
+      if (canUseRemote && remoteAdapter) {
         void remoteAdapter.deleteSession(sessionId);
       }
 

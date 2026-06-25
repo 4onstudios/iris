@@ -20,6 +20,12 @@ import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
+import type {
+  ExecuteInTerminalResult,
+  TerminalBridgeHandle,
+  WaitForCommandOutputParams,
+  WaitForCommandOutputResult,
+} from "../types/terminalBridge";
 import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
@@ -102,6 +108,8 @@ const getTerminalFontFamily = () => {
 
 const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
 const TERMINAL_INIT_TIMEOUT_MS = 90000;
+const MAX_TERMINAL_OUTPUT_CHUNKS = 1200;
+const MAX_TERMINAL_CAPTURE_CHARS = 12000;
 
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
@@ -169,6 +177,22 @@ const isTerminalInitTimeoutError = (error: unknown) => {
   return message.includes("Terminal initialization timed out");
 };
 
+const stripAnsiSequences = (value: string): string => {
+  return value
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, "")
+    .replace(/\u001b[@-_]/g, "");
+};
+
+const sanitizeTerminalOutput = (value: string): string => {
+  const stripped = stripAnsiSequences(value);
+  return stripped
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .replace(/\u0000/g, "")
+    .replace(/[\u0008\u000B\u000C]/g, "");
+};
+
 // Helper to convert relative paths to absolute
 const toAbsolutePath = (cwd: string | null, filePath: string): string => {
   const normalized = filePath.trim();
@@ -200,7 +224,7 @@ const TerminalPanel = forwardRef(
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [currentDir, setCurrentDir] = useState("");
   const [connected, setConnected] = useState(false);
-  const [useRealTerminal, setUseRealTerminal] = useState(true);
+  const [useRealTerminal, setUseRealTerminal] = useState(() => isTauri());
   const [workingDir, setWorkingDir] = useState<string | null>(null);
   const workingDirRef = useRef<string | null>(workingDir);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
@@ -221,6 +245,25 @@ const TerminalPanel = forwardRef(
   const terminalRef = useRef<HTMLDivElement | null>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const terminalOutputChunksRef = useRef<
+    Array<{ id: number; text: string; timestamp: number }>
+  >([]);
+  const nextTerminalOutputChunkIdRef = useRef(1);
+
+  const appendTerminalOutputChunk = useCallback((text: string) => {
+    if (typeof text !== "string" || text.length === 0) {
+      return;
+    }
+
+    const id = nextTerminalOutputChunkIdRef.current++;
+    const chunks = terminalOutputChunksRef.current;
+    chunks.push({ id, text, timestamp: Date.now() });
+
+    if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
+      const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
+      chunks.splice(0, overflow);
+    }
+  }, []);
 
   // Guard fit() calls to prevent ResizeObserver loops when the terminal
   // container is detached or has zero dimensions (e.g. during workspace switch).
@@ -259,7 +302,7 @@ const TerminalPanel = forwardRef(
     safeFit();
   }, [uiZoom, safeFit]);
 
-  const addOutput = useCallback((content, type = "output") => {
+  const addOutput = useCallback((content: string, type = "output") => {
     setHistory((prev) => [
       ...prev,
       {
@@ -359,8 +402,8 @@ const TerminalPanel = forwardRef(
   // Expose method to execute commands in terminal via ref
   useImperativeHandle(
     ref,
-    () => ({
-      executeInTerminal: async (command: string) => {
+    (): TerminalBridgeHandle => ({
+      executeInTerminal: async (command: string): Promise<ExecuteInTerminalResult> => {
         console.log("📡 executeInTerminal called with command:", command);
         console.log("📡 useRealTerminal:", useRealTerminal, "isOpen:", isOpen);
 
@@ -386,17 +429,73 @@ const TerminalPanel = forwardRef(
 
         try {
           console.log("✍️ Writing to terminal:", session.terminalId);
+          const commandMarkerId = nextTerminalOutputChunkIdRef.current;
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId: session.terminalId,
             data: command + "\n",
           });
           console.log("✅ Command successfully sent to terminal");
-          return { success: true };
+          return { success: true, commandMarkerId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
           return { success: false, error: (error instanceof Error ? error.message : String(error)) };
         }
+      },
+      waitForCommandOutput: async ({
+        sinceChunkId,
+        timeoutMs = 25000,
+        pollIntervalMs = 180,
+        idleThresholdMs = 900,
+        noOutputSettleMs = 1200,
+      }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
+        const startTime = Date.now();
+        let lastObservedCount = 0;
+        let lastOutputAt = 0;
+
+        while (Date.now() - startTime < timeoutMs) {
+          const chunks = terminalOutputChunksRef.current.filter(
+            (chunk) => chunk.id >= sinceChunkId,
+          );
+          const hasOutput = chunks.length > 0;
+
+          if (chunks.length !== lastObservedCount) {
+            lastObservedCount = chunks.length;
+            lastOutputAt = Date.now();
+          }
+
+          const elapsed = Date.now() - startTime;
+          const idleFor = lastOutputAt > 0 ? Date.now() - lastOutputAt : 0;
+
+          if (hasOutput && idleFor >= idleThresholdMs) {
+            break;
+          }
+
+          if (!hasOutput && elapsed >= noOutputSettleMs) {
+            break;
+          }
+
+          await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+        }
+
+        const matchedChunks = terminalOutputChunksRef.current.filter(
+          (chunk) => chunk.id >= sinceChunkId,
+        );
+        const combined = sanitizeTerminalOutput(
+          matchedChunks.map((chunk) => chunk.text).join(""),
+        );
+        const trimmed = combined.trim();
+        const output =
+          trimmed.length > MAX_TERMINAL_CAPTURE_CHARS
+            ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
+            : trimmed;
+
+        return {
+          success: true,
+          output,
+          chunkCount: matchedChunks.length,
+          timedOut: Date.now() - startTime >= timeoutMs,
+        };
       },
       isTerminalReady: () => {
         const sessionKey = workingDir || "default";
@@ -491,7 +590,7 @@ const TerminalPanel = forwardRef(
 
   // Initialize terminal with Tauri backend - memoized to prevent closure issues
   const initializeTerminal = useCallback(
-    async (term) => {
+    async (term: Terminal) => {
       let id: string | null = null;
       let unlisten = null;
       let onDataDisposable = null;
@@ -535,13 +634,13 @@ const TerminalPanel = forwardRef(
             workingDir: currentWorkingDir,
           });
           term.writeln("✓ Terminal ready");
-          term.writeln("⚠️  Warning: Full shell access enabled");
         }
 
         setConnected(true);
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
+          appendTerminalOutputChunk(event.payload);
           term.write(event.payload);
         });
 
@@ -693,11 +792,11 @@ const TerminalPanel = forwardRef(
         return null;
       }
     },
-    [addOutput],
+    [addOutput, appendTerminalOutputChunk],
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session
-  const cleanupTerminalSession = useCallback(async (sessionKey) => {
+  const cleanupTerminalSession = useCallback(async (sessionKey: string) => {
     const session = terminalSessions.get(sessionKey);
 
     // Always clear the creation lock so the next init attempt isn't blocked
@@ -1281,7 +1380,14 @@ const TerminalPanel = forwardRef(
         break;
 
       case "real":
-        setUseRealTerminal(true);
+        if (isTauri()) {
+          setUseRealTerminal(true);
+        } else {
+          addOutput(
+            "Real terminal is only available in the desktop app. Staying in simulated mode.",
+            "system",
+          );
+        }
         break;
 
       case "clear":
@@ -1443,7 +1549,7 @@ const TerminalPanel = forwardRef(
           </div>
         </div>
         <div className="terminal-controls">
-          {!useRealTerminal && (
+          {!useRealTerminal && isTauri() && (
             <button
               className="terminal-control-btn"
               title="Switch to Real Terminal"

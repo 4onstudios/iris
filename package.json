@@ -1,6 +1,6 @@
 {
   "name": "iris",
-  "version": "0.0.1",
+  "version": "0.7.4",
   "private": true,
   "type": "module",
   "engines": {
@@ -21,7 +21,6 @@
     "@tauri-apps/api": "^1.5.3",
     "@tauri-apps/plugin-sql": "^2.3.1",
     "diff": "^5.2.2",
-    "framer-motion": "^5.3.3",
     "glob": "^13.0.0",
     "isomorphic-git": "^1.38.4",
     "mixpanel-browser": "^2.45.0",
@@ -81,6 +80,7 @@
       "<rootDir>/tests/dist/"
     ],
     "moduleNameMapper": {
+      "\\.(css|less|scss|sass)$": "<rootDir>/tests/mocks/styleMock.ts",
       "^react-markdown$": "<rootDir>/tests/mocks/react-markdown.tsx",
       "^remark-breaks$": "<rootDir>/tests/mocks/remark-plugin.ts",
       "^remark-gfm$": "<rootDir>/tests/mocks/remark-plugin.ts",
@@ -112,7 +112,7 @@
   },
   "homepage": "https://github.com/osimuka/iris#readme",
   "devDependencies": {
-    "@babel/core": "^7.21.0",
+    "@babel/core": "^7.29.6",
     "@babel/plugin-transform-runtime": "^7.28.5",
     "@babel/preset-env": "^7.20.2",
     "@babel/preset-react": "^7.18.6",
@@ -147,7 +147,7 @@
     "typescript": "^5.9.3",
     "webpack": "^5.106.2",
     "webpack-cli": "^5.0.1",
-    "webpack-dev-server": "^5.2.4",
+    "webpack-dev-server": "^5.2.5",
     "webpack-manifest-plugin": "^5.0.0",
     "webpack-nano": "^1.1.1"
   }

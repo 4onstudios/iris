@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { getNextActiveDiffHunkId } from "../src/library/diffSession";
+import { getNextActiveDiffHunkId } from "../src/library/diff";
 
 describe("getNextActiveDiffHunkId", () => {
   it("advances to the next unresolved hunk after resolving the current one", () => {

@@ -1,4 +1,4 @@
-declare module "../styles/DiffViewer.css" {
+declare module "../styles/DiffEditor.css" {
   const styles: string;
   export default styles;
 }

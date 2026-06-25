@@ -132,6 +132,10 @@ Use this when you need to:
         const uri = ref.uri;
         const range = ref.range;
 
+        if (!uri || !range?.start || !range?.end) {
+          continue;
+        }
+
         // Convert file:// URI to path
         const refPath = uri.replace("file://", "");
 
@@ -139,7 +143,7 @@ Use this when you need to:
           referencesByFile.set(refPath, []);
         }
 
-        referencesByFile.get(refPath).push({
+        referencesByFile.get(refPath)!.push({
           line: range.start.line + 1, // Convert to 1-based
           character: range.start.character + 1,
           endLine: range.end.line + 1,

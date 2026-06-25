@@ -118,22 +118,38 @@ type ReadFileResult = ReadFileSuccessResult | ReadFileErrorResult;
  * Detect language from file extension
  */
 function detectLanguage(filePath: string): string {
-  const ext = filePath.split(".").pop()?.toLowerCase();
-  const langMap = {
-    js: "javascript",
-    jsx: "jsx",
-    ts: "typescript",
-    tsx: "tsx",
-    py: "python",
-    java: "java",
-    go: "go",
-    cpp: "cpp",
-    c: "c",
-    cs: "csharp",
-    rb: "ruby",
-    php: "php",
-  };
-  return langMap[ext] || "text";
+  const ext = path.extname(filePath).toLowerCase().replace(/^\./, "");
+  if (!ext) {
+    return "text";
+  }
+  switch (ext) {
+    case "js":
+      return "javascript";
+    case "jsx":
+      return "jsx";
+    case "ts":
+      return "typescript";
+    case "tsx":
+      return "tsx";
+    case "py":
+      return "python";
+    case "java":
+      return "java";
+    case "go":
+      return "go";
+    case "cpp":
+      return "cpp";
+    case "c":
+      return "c";
+    case "cs":
+      return "csharp";
+    case "rb":
+      return "ruby";
+    case "php":
+      return "php";
+    default:
+      return "text";
+  }
 }
 
 /**
@@ -225,21 +241,22 @@ export async function readFile({
         // Get code summary from knowledge graph
         const node = knowledgeGraph.nodes.get(readablePath);
         if (node) {
-          const components = [];
-          knowledgeGraph.nodes.forEach((n) => {
-            if (n.metadata.filePath === readablePath && n.id !== readablePath) {
-              components.push({
-                type: n.type,
-                name: String(n.metadata.name || n.id.split(":").pop() || ""),
-                line: n.metadata.startLine,
-              });
-            }
-          });
+          const parsedComponents: ReadFileComponent[] = Array.from(
+            knowledgeGraph.nodes.values(),
+          )
+            .filter(
+              (n) => n.metadata.filePath === readablePath && n.id !== readablePath,
+            )
+            .map((n) => ({
+              type: n.type,
+              name: String(n.metadata.name || n.id.split(":").pop() || ""),
+              line: n.metadata.startLine,
+            }));
 
           parseResult = {
             parsed: true,
             language,
-            components,
+            components: parsedComponents,
             tokenCount: node.tokenCount,
             relationships: Array.from(node.relationships).map((rel) => ({
               type: rel.type,

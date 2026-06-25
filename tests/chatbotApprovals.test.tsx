@@ -49,7 +49,21 @@ jest.mock("../src/containers/ChatMessage", () => ({
   __esModule: true,
   default: ({ children }: { children?: any }) => {
     if (children && typeof children === "object" && children.type === "command_confirmation") {
-      return <div data-testid="confirmation-message">{children.command}</div>;
+      return (
+        <div data-testid="confirmation-message">
+          <div data-testid="confirmation-command">{children.command}</div>
+          {typeof children.onApprove === "function" ? (
+            <button data-testid="confirm-allow" onClick={() => void children.onApprove()}>
+              Allow
+            </button>
+          ) : null}
+          {typeof children.onSkip === "function" ? (
+            <button data-testid="confirm-skip" onClick={() => children.onSkip()}>
+              Skip
+            </button>
+          ) : null}
+        </div>
+      );
     }
 
     return <div data-testid="chat-message">{typeof children === "string" ? children : ""}</div>;
@@ -146,7 +160,7 @@ jest.mock("../src/library/mcpSettings", () => ({
   getEnabledMcpServersFromStorage: () => [],
 }));
 
-jest.mock("../src/library/closeDiffTabUndo", () => ({
+jest.mock("../src/library/diff/closeDiffTabUndo", () => ({
   __esModule: true,
   applyUndoCloseDiffCompletion: jest.fn(),
   createUndoCloseDiffPayload: jest.fn(),
@@ -169,6 +183,7 @@ jest.mock("../src/addons/extensions", () => ({
 
 import ChatBot from "../src/containers/ChatBot";
 import { isTauri } from "../src/library/tauri";
+import { consumeAgentChatSse } from "../src/containers/utils/chatSseStream";
 
 type FetchJson = {
   ok: boolean;
@@ -249,22 +264,43 @@ describe("ChatBot approval modes", () => {
   });
 
   it("keeps confirmation prompt flow in Default Approvals mode", async () => {
-    fetchMock.mockResolvedValueOnce(
-      makeJsonResponse({
-        success: true,
-        requiresConfirmation: true,
-        pendingConfirmations: [
-          {
-            confirmationId: "conf-default-1",
-            command: "echo hello",
-            action: "run",
-            target: "terminal",
-            toolName: "runTerminalCommand",
-            toolArgs: { command: "echo hello" },
-          },
-        ],
-      }),
-    );
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-default-approvals",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-default-1",
+              command: "echo hello",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "echo hello" },
+            },
+          ],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
 
@@ -296,9 +332,26 @@ describe("ChatBot approval modes", () => {
       bypassOption.click();
     });
 
-    fetchMock
-      .mockResolvedValueOnce(
-        makeJsonResponse({
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-bypass-approvals",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
           success: true,
           requiresConfirmation: true,
           pendingConfirmations: [
@@ -311,17 +364,21 @@ describe("ChatBot approval modes", () => {
               toolArgs: { command: "echo bypass" },
             },
           ],
-        }),
-      )
-      .mockResolvedValueOnce(
-        makeJsonResponse({
+        });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
           success: true,
           result: {
             output: "bypassed",
             exitCode: 0,
           },
-        }),
-      );
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
 
     const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
 
@@ -337,7 +394,7 @@ describe("ChatBot approval modes", () => {
     expect(calledUrls).toContain("/api/agent/command-confirmation");
   });
 
-  it("uses Tauri terminal execution for bypass auto-approval", async () => {
+  it("keeps explicit confirmation flow in Tauri mode", async () => {
     const executeInTerminal = jest.fn(async () => ({ success: true }));
     const terminalRef = {
       current: {
@@ -368,13 +425,8 @@ describe("ChatBot approval modes", () => {
       approvalsButton.click();
     });
 
-    const bypassOption = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Bypass Approvals"),
-    ) as HTMLButtonElement;
-
-    await act(async () => {
-      bypassOption.click();
-    });
+    expect(container.textContent).not.toContain("Bypass Approvals");
+    expect(container.textContent).not.toContain("Autopilot (Preview)");
 
     fetchMock.mockImplementation(async (url: string) => {
       const requestUrl = String(url);
@@ -410,11 +462,457 @@ describe("ChatBot approval modes", () => {
     });
     await flush(5);
 
-    expect(container.textContent).toContain("Bypass Approvals auto-approved 1 command");
-    expect(executeInTerminal).toHaveBeenCalledWith("echo tauri bypass");
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "echo tauri bypass",
+    );
+    expect(executeInTerminal).not.toHaveBeenCalled();
 
     const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
     expect(calledUrls).toContain("/api/agent/chat");
     expect(calledUrls).not.toContain("/api/agent/command-confirmation");
+  });
+
+  it("captures polled terminal output for tauri approval continuation", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 17,
+    }));
+    const waitForCommandOutput = jest.fn(async () => ({
+      success: true,
+      output: "build ok\nall tests passed",
+    }));
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+      },
+    };
+
+    ReactDOM.unmountComponentAtNode(container);
+    await act(async () => {
+      ReactDOM.render(
+        <ChatBot
+          auth={{ isAuthenticated: true }}
+          isExpanded={true}
+          terminalRef={terminalRef}
+        />,
+        container,
+      );
+    });
+
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        return makeJsonResponse({
+          id: "session-tauri-poll",
+          title: "New Chat",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [],
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-tauri-poll-1",
+                command: "npm test",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "npm test" },
+              },
+            ],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Follow-up complete",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    expect(executeInTerminal).toHaveBeenCalledWith("npm test");
+    expect(waitForCommandOutput).toHaveBeenCalledWith({ sinceChunkId: 17 });
+
+    const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
+    expect(chatCalls).toHaveLength(2);
+
+    const continuationBody = JSON.parse(String(chatCalls[1][1]?.body || "{}"));
+    expect(String(continuationBody.message)).toContain("Tool execution results:");
+    expect(String(continuationBody.message)).toContain("build ok");
+    expect(String(continuationBody.message)).toContain("all tests passed");
+  });
+
+  it("shows confirmation prompt when streamed response returns pending_confirmation in executed tools", async () => {
+    (consumeAgentChatSse as jest.Mock).mockResolvedValueOnce({
+      success: true,
+      response: "Please approve to continue",
+      executedToolResults: [
+        {
+          name: "executeCommand",
+          args: { action: "run", target: "git status" },
+          status: "pending_confirmation",
+          result: {
+            status: "pending_confirmation",
+            confirmationId: "conf-stream-1",
+            command: "git status",
+            action: "run",
+            target: "git status",
+          },
+        },
+      ],
+      toolCalls: [],
+      suspendedTools: [],
+    });
+
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-stream-confirmation",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return {
+          ok: true,
+          status: 200,
+          headers: {
+            get: (name: string) =>
+              name.toLowerCase() === "content-type" ? "text/event-stream" : null,
+          },
+          body: {
+            getReader: () => ({
+              read: async () => ({ done: true, value: undefined }),
+            }),
+          },
+          json: async () => ({}),
+        };
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "git status",
+    );
+  });
+
+  it("resumes after approval with structured tool results continuation", async () => {
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-test",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "approved",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-resume-1",
+                command: "echo approved",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "echo approved" },
+              },
+            ],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Continuation complete",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
+    expect(chatCalls).toHaveLength(2);
+
+    const continuationBody = JSON.parse(String(chatCalls[1][1]?.body || "{}"));
+    expect(String(continuationBody.message)).toContain("Tool execution results:");
+    expect(String(continuationBody.message)).toContain("runTerminalCommand");
+    expect(Array.isArray(continuationBody.conversationHistory)).toBe(true);
+    const lastHistoryEntry = continuationBody.conversationHistory[
+      continuationBody.conversationHistory.length - 1
+    ];
+    expect(lastHistoryEntry.role).toBe("user");
+    expect(String(lastHistoryEntry.content)).toContain("Tool execution results:");
+    expect(String(lastHistoryEntry.content)).toContain("runTerminalCommand");
+    expect(String(lastHistoryEntry.content)).toContain("approved");
+  });
+
+  it("keeps newer chat turns when approving an older confirmation", async () => {
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-test-stale-closure",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "approved older prompt",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-old-1",
+                command: "echo from old turn",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "echo from old turn" },
+              },
+            ],
+          });
+        }
+
+        if (chatRequestCount === 2) {
+          return makeJsonResponse({
+            success: true,
+            response: "Second response",
+            toolCalls: [],
+            executedToolResults: [],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Continuation after old confirmation",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    // First turn -> renders command confirmation card.
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
+      "echo from old turn",
+    );
+
+    // Newer turn while old confirmation is still visible.
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(6);
+
+    expect(container.textContent).toContain("Second response");
+
+    // Approve old confirmation; this must NOT wipe newer turns.
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    expect(container.textContent).toContain("Second response");
+    expect(container.textContent).toContain("Continuation after old confirmation");
+  });
+
+  it("does not continue agent turn when confirmation is skipped", async () => {
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-test-skip",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-skip-1",
+                command: "echo skip me",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "echo skip me" },
+              },
+            ],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Unexpected continuation",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const skipButton = container.querySelector('[data-testid="confirm-skip"]') as HTMLButtonElement;
+    expect(skipButton).toBeTruthy();
+
+    await act(async () => {
+      skipButton.click();
+    });
+    await flush(8);
+
+    const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
+    expect(chatCalls).toHaveLength(1);
+    expect(container.textContent).toContain("Command execution skipped");
   });
 });

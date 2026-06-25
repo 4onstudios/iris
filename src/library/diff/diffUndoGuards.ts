@@ -58,7 +58,33 @@ export const clearDiffDedupKeysForFile = (
 export const removePendingFileChange = <T extends { filePath: string }>(
   changes: T[],
   filePath: string,
-): T[] => changes.filter((change) => change.filePath !== filePath);
+): T[] => {
+  const normalizePathForCompare = (value: string): string => {
+    const withoutUri = value.replace(/^file:\/\//, "");
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(withoutUri);
+      } catch {
+        return withoutUri;
+      }
+    })();
+
+    return decoded
+      .replace(/\\/g, "/")
+      .replace(/\/{2,}/g, "/")
+      .replace(/\/$/, "");
+  };
+
+  const normalizedTarget = normalizePathForCompare(filePath);
+
+  return changes.filter((change) => {
+    if (change.filePath === filePath) {
+      return false;
+    }
+
+    return normalizePathForCompare(change.filePath) !== normalizedTarget;
+  });
+};
 
 export const removeDiffTabEntry = <T extends Record<string, unknown>>(
   diffTabs: T,

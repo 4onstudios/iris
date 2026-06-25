@@ -1,34 +1,40 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import MonacoEditor, { DiffEditor, useMonaco } from "@monaco-editor/react";
+import { DiffEditor, useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
-import { type DiffSessionHunk } from "../library/diffSession";
+import { type DiffSessionHunk } from "../library/diff";
 import {
   type EditorThemeId,
-  EDITOR_THEMES,
   resolveEditorTheme,
   getStoredEditorTheme,
   normalizeEditorTheme,
 } from "../library/editorTheme";
 import { getSettings } from "../components/Settings";
-import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
-import { toMonacoColor } from "../library/monacoColors";
+import { getTheme, normalizeThemeMode } from "../library/theme";
+import {
+  getThemeName,
+  defineMonacoThemes,
+} from "../library/monacoTheme";
+import {
+  getStoredDiffCollapseUnchangedRegions,
+  getStoredDiffShowMovedBlocks,
+} from "../library/diff";
+import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 import { useTheme } from "../contexts/ThemeContext";
 import RateLimitMessage from "./RateLimitMessage";
 import Alert from "../components/Alert";
 import { eventBus, Events } from "../library/eventBus";
 import { editorZoomLevelToScale } from "../library/appZoom";
-import { ICON_SIZE } from "../library/iconSizes";
-import { CheckMark } from "../components/icons";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { tauriImport } from "../library/tauriImport";
 import { isTauri } from "../library/tauri";
 import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
+import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
 
 type LanguageOption = {
   label: string;
@@ -396,18 +402,6 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const LIGHT_MONACO_THEMES: Set<string> = new Set([
-  THEME_MODES.light,
-  THEME_MODES.quietLight,
-  THEME_MODES.prismLight,
-  THEME_MODES.coy,
-  THEME_MODES.solarizedLight,
-  THEME_MODES.tomorrow,
-]);
-
-const getMonacoThemeId = (themeMode: string) =>
-  `iris-${normalizeThemeMode(themeMode)}`;
-
 const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
 
 const getCodeFontSizeBasePx = (): number => {
@@ -584,6 +578,36 @@ const detectLanguageFromFilename = (filename?: string | null): LanguageOption =>
 
 export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
 
+/**
+ * Shared Monaco editor options used across CodeEditor, DiffEditor, and
+ * GitDiffEditor so font, scrollbar, padding, and rendering features are
+ * visually consistent everywhere.
+ */
+export const getSharedMonacoEditorOptions = (editorZoom = 0): Record<string, unknown> => ({
+  fontFamily: "monospace",
+  fontSize: getCodeEditorFontSizePx(editorZoom),
+  scrollbar: {
+    vertical: "auto",
+    horizontal: "auto",
+    verticalScrollbarSize: 8,
+    horizontalScrollbarSize: 8,
+    useShadows: false,
+    alwaysConsumeMouseWheel: false,
+  },
+  padding: { top: 10, bottom: 10 },
+  renderLineHighlight: "all",
+  bracketPairColorization: { enabled: true },
+  folding: true,
+  guides: { indentation: true, bracketPairs: true },
+  stickyScroll: { enabled: true, defaultModel: "outlineModel" },
+  smoothScrolling: true,
+  cursorBlinking: "blink",
+  cursorSmoothCaretAnimation: "on",
+  fontLigatures: true,
+  renderFinalNewline: "on",
+  semanticHighlighting: { enabled: true },
+});
+
 export const getMonacoOverflowWidgetOptions = (): {
   fixedOverflowWidgets: boolean;
   overflowWidgetsDomNode?: HTMLElement;
@@ -632,196 +656,6 @@ const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
 const LSP_MARKER_OWNER = "lsp-diagnostics";
 const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
-
-const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
-  if (resolvedTheme === EDITOR_THEMES.iris) {
-    return getMonacoThemeId(appThemeMode);
-  }
-
-  return getMonacoThemeId(resolvedTheme);
-};
-
-const defineGenericMonacoLanguage = (monaco: Monaco) => {
-  if (!monaco.languages.getLanguages().some((language: { id: string; }) => language.id === GENERIC_MONACO_LANGUAGE_ID)) {
-    monaco.languages.register({ id: GENERIC_MONACO_LANGUAGE_ID });
-  }
-
-  monaco.languages.setLanguageConfiguration(GENERIC_MONACO_LANGUAGE_ID, {
-    comments: {
-      lineComment: "//",
-      blockComment: ["/*", "*/"],
-    },
-    autoClosingPairs: [
-      { open: "{", close: "}" },
-      { open: "[", close: "]" },
-      { open: "(", close: ")" },
-      { open: '"', close: '"' },
-      { open: "'", close: "'" },
-      { open: "`", close: "`" },
-    ],
-    surroundingPairs: [
-      { open: "{", close: "}" },
-      { open: "[", close: "]" },
-      { open: "(", close: ")" },
-      { open: '"', close: '"' },
-      { open: "'", close: "'" },
-      { open: "`", close: "`" },
-    ],
-  });
-
-  monaco.languages.setMonarchTokensProvider(GENERIC_MONACO_LANGUAGE_ID, {
-    defaultToken: "",
-    tokenPostfix: ".generic",
-    keywords: [
-      "if", "else", "for", "while", "do", "switch", "case", "default", "break", "continue", "return",
-      "func", "function", "fn", "def", "class", "struct", "enum", "interface", "trait", "extends", "implements",
-      "var", "let", "const", "static", "public", "private", "protected", "internal", "export", "import", "from",
-      "async", "await", "yield", "try", "catch", "finally", "throw", "new", "true", "false", "null", "nil", "void",
-    ],
-    operators: [
-      "=", ">", "<", "!", "~", "?", ":", "==", "<=", ">=", "!=", "&&", "||", "++", "--", "+", "-", "*", "/", "&", "|", "^", "%", "<<", ">>", ">>>", "+=", "-=", "*=", "/=", "%=",
-    ],
-    symbols: /[=><!~?:&|+\-*\/\^%]+/,
-    escapes: /\\(?:[abfnrtv\\"'`]|x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4})/,
-    tokenizer: {
-      root: [
-        [/#[^\n]*/, "comment"],
-        [/\/\/.*$/, "comment"],
-        [/\/\*/, "comment", "@comment"],
-        [/[{}()[\]]/, "delimiter.bracket"],
-        [/[;,\.]/, "delimiter"],
-        [/\b(@?[A-Z][\w$]*)\b/, "type"],
-        [/\b(@?[a-zA-Z_][\w$]*)\b(?=\s*\()/, "function"],
-        [/[a-zA-Z_$][\w$]*/, {
-          cases: {
-            "@keywords": "keyword",
-            "@default": "variable",
-          },
-        }],
-        [/[0-9]+(?:\.[0-9]+)?/, "number"],
-        [/"([^"\\]|\\.)*$/, "string.invalid"],
-        [/'([^'\\]|\\.)*$/, "string.invalid"],
-        [/"/, "string", "@stringDouble"],
-        [/'/, "string", "@stringSingle"],
-        [/`/, "string", "@stringBacktick"],
-        [/@symbols/, {
-          cases: {
-            "@operators": "operator",
-            "@default": "delimiter",
-          },
-        }],
-      ],
-      comment: [
-        [/[^/*]+/, "comment"],
-        [/\*\//, "comment", "@pop"],
-        [/[/*]/, "comment"],
-      ],
-      stringDouble: [
-        [/[^\\"]+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/"/, "string", "@pop"],
-      ],
-      stringSingle: [
-        [/[^\\']+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/'/, "string", "@pop"],
-      ],
-      stringBacktick: [
-        [/[^\\`]+/, "string"],
-        [/@escapes/, "string.escape"],
-        [/\\./, "string.escape.invalid"],
-        [/`/, "string", "@pop"],
-      ],
-    },
-  } as any);
-};
-
-const defineMonacoThemes = (monaco: Monaco) => {
-  defineGenericMonacoLanguage(monaco);
-  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
-    const normalizedThemeMode = normalizeThemeMode(themeMode);
-    const theme = getTheme(normalizedThemeMode);
-    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
-    const functionColor = toMonacoColor(theme.syntax.function);
-    const keywordColor = toMonacoColor(theme.syntax.keyword);
-    const variableColor = toMonacoColor(theme.syntax.variable);
-    const propertyColor = toMonacoColor(theme.syntax.property);
-    const stringColor = toMonacoColor(theme.syntax.string);
-    const numberColor = toMonacoColor(theme.syntax.number);
-
-    const monacoTheme: any = {
-      base: isLightTheme ? "vs" : "vs-dark",
-      inherit: true,
-      semanticHighlighting: true,
-      rules: [
-        { token: "keyword", foreground: keywordColor },
-        { token: "storage", foreground: keywordColor },
-        { token: "function", foreground: functionColor },
-        { token: "type", foreground: functionColor },
-        { token: "class", foreground: functionColor },
-        { token: "interface", foreground: functionColor },
-        { token: "enum", foreground: functionColor },
-        { token: "enumMember", foreground: numberColor },
-        { token: "parameter", foreground: variableColor },
-        { token: "variable", foreground: variableColor },
-        { token: "property", foreground: propertyColor },
-        { token: "string", foreground: stringColor },
-        { token: "number", foreground: numberColor },
-        { token: "regexp", foreground: stringColor },
-        { token: "delimiter", foreground: variableColor },
-      ],
-      semanticTokenColors: {
-        function: { foreground: functionColor },
-        method: { foreground: functionColor },
-        class: { foreground: functionColor },
-        interface: { foreground: functionColor },
-        type: { foreground: functionColor },
-        enum: { foreground: functionColor },
-        enumMember: { foreground: numberColor },
-        parameter: { foreground: variableColor },
-        property: { foreground: propertyColor },
-        variable: { foreground: variableColor },
-        string: { foreground: stringColor },
-        number: { foreground: numberColor },
-        keyword: { foreground: keywordColor },
-        namespace: { foreground: functionColor },
-        operator: { foreground: variableColor },
-      },
-      colors: {
-        "editor.background": theme.bg.primary,
-        "editor.foreground": theme.text.primary,
-        "editorGutter.background": theme.bg.secondary,
-        "editorGutter.addedBackground": theme.git.added,
-        "editorGutter.deletedBackground": theme.git.deleted,
-        "editorGutter.modifiedBackground": theme.git.modified,
-        "diffEditor.insertedLineBackground": theme.diff.addedBg,
-        "diffEditor.removedLineBackground": theme.diff.removedBg,
-        "minimap.background": theme.bg.primary,
-        "scrollbar.shadow": "#00000000",
-        "scrollbarSlider.background": `${theme.text.tertiary}b3`,
-        "scrollbarSlider.hoverBackground": `${theme.text.secondary}d9`,
-        "scrollbarSlider.activeBackground": `${theme.text.primary}f0`,
-        "editorHoverWidget.background": theme.bg.secondary,
-        "editorHoverWidget.foreground": theme.text.primary,
-        "editorHoverWidget.border": theme.border,
-        "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
-        "menu.background": theme.bg.secondary,
-        "menu.foreground": theme.text.primary,
-        "menu.border": theme.border,
-        "menu.selectionBackground": theme.bg.hover ?? theme.bg.tertiary,
-        "menu.selectionForeground": theme.text.primary,
-        "menu.separatorBackground": theme.border,
-        "editorWidget.background": theme.bg.secondary,
-        "editorWidget.foreground": theme.text.primary,
-        "editorWidget.border": theme.border,
-      },
-    };
-
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), monacoTheme);
-  });
-};
 
 const createInlineWidget = (
   hunk: DiffSessionHunk,
@@ -917,6 +751,12 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [gitTerminalDiffs, setGitTerminalDiffs] = useState<DiffSessionHunk[]>([]);
   const [gitDiffRefreshVersion, setGitDiffRefreshVersion] = useState(0);
   const [gitDiffPollBackoffLevel, setGitDiffPollBackoffLevel] = useState(0);
+  const [diffCollapseUnchangedRegions, setDiffCollapseUnchangedRegions] = useState<boolean>(() =>
+    getStoredDiffCollapseUnchangedRegions(false),
+  );
+  const [diffShowMovedBlocks, setDiffShowMovedBlocks] = useState<boolean>(() =>
+    getStoredDiffShowMovedBlocks(false),
+  );
 
   const activeMonacoTheme = useMemo(
     () => getThemeName(resolveEditorTheme(editorThemeId, appThemeMode), appThemeMode),
@@ -968,6 +808,18 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
+
+  // Memoize derived strings so they aren't recomputed on every render.
+  // These are used by effects and JSX below; computing them once per content
+  // change avoids redundant string joins and Monaco re-syncs.
+  const markdownContent = useMemo(
+    () => (Array.isArray(code) ? code.join("\n") : code || ""),
+    [code],
+  );
+  const monacoLanguage = useMemo(
+    () => mapLanguageToMonaco(language.value),
+    [language.value],
+  );
 
   const refreshGitTerminalDiffs = useCallback(() => {
     setGitDiffRefreshVersion((version) => version + 1);
@@ -1180,7 +1032,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     lspNavigationProvidersRef.current.forEach((provider) => provider.dispose());
 
     const definitionProvider = monacoNs.languages.registerDefinitionProvider(monacoLanguage, {
-      provideDefinition: async (model, position) => {
+      provideDefinition: async (
+        model: MonacoType.editor.ITextModel,
+        position: MonacoType.Position,
+      ) => {
         const filePath = currentFileRef.current?.path;
         if (!filePath || !isLspTrackablePath(filePath)) {
           return [];
@@ -1203,7 +1058,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }).registerDeclarationProvider;
 
     const declarationProvider = declarationProviderRegistration?.call(monacoNs.languages, monacoLanguage, {
-      provideDeclaration: async (model, position) => {
+      provideDeclaration: async (
+        model: MonacoType.editor.ITextModel,
+        position: MonacoType.Position,
+      ) => {
         const filePath = currentFileRef.current?.path;
         if (!filePath || !isLspTrackablePath(filePath)) {
           return [];
@@ -1812,6 +1670,14 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (key === "composerInsertSpaces") {
         setInsertSpaces(Boolean(value));
       }
+
+      if (key === "diffCollapseUnchangedRegions") {
+        setDiffCollapseUnchangedRegions(value === true);
+      }
+
+      if (key === "diffShowMovedBlocks") {
+        setDiffShowMovedBlocks(value === true);
+      }
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
@@ -1921,10 +1787,20 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    const newCode = Array.isArray(code) ? code.join("\n") : code || "";
+    const newCode = markdownContent;
     const model = editor.getModel();
     if (!model) return;
-    if (model.getValue() !== newCode && initialContentRef.current !== newCode) {
+    // Skip the expensive pushEditOperations when the model already has the
+    // correct content — @monaco-editor/react's `value` prop already handles
+    // syncing, so this effect only needs to run for path changes / external
+    // overrides. Checking model.getValue() first avoids a full-document
+    // replace on every keystroke-driven re-render.
+    if (model.getValue() === newCode) {
+      scheduleDeclarationNameDecorations();
+      updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
+      return;
+    }
+    if (initialContentRef.current !== newCode) {
       const activeModel = editor.getModel();
       if (!activeModel) return;
       suppressChangeRef.current = true;
@@ -1935,7 +1811,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     }
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
-  }, [code, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
+  }, [markdownContent, currentFile?.path, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -2756,43 +2632,24 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const renderPaywall = () => (isRateLimited ? <RateLimitMessage className="debugPaywall" /> : null);
 
-  const overflowWidgetOptions = getMonacoOverflowWidgetOptions();
+  const overflowWidgetOptions = useMemo(() => getMonacoOverflowWidgetOptions(), []);
 
-  const editorOptions: any = {
+  const editorOptions: any = useMemo(() => ({
+    ...getSharedMonacoEditorOptions(editorZoom ?? 0),
     automaticLayout: true,
-    fontFamily: "monospace",
-    fontSize: getCodeEditorFontSizePx(editorZoom ?? 0),
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
-    scrollbar: {
-      vertical: "auto",
-      horizontal: "auto",
-      verticalScrollbarSize: 8,
-      horizontalScrollbarSize: 8,
-      useShadows: false,
-      alwaysConsumeMouseWheel: false,
-    },
     overviewRulerLanes: 3,
     scrollBeyondLastLine: true,
-    padding: { top: 10, bottom: 10 },
-    renderLineHighlight: "all",
     wordWrap,
     contextmenu: true,
-    bracketPairColorization: { enabled: true },
-    folding: true,
-    guides: { indentation: true, bracketPairs: true },
     rulers: showRuler ? [80] : [],
     readOnly: Boolean(isRateLimited || currentFile?.readOnly),
-    stickyScroll: { enabled: true, defaultModel: "outlineModel" },
-    smoothScrolling: true,
     linkedEditing: true,
     dragAndDrop: true,
     lightbulb: { enabled: "onCode" as MonacoType.editor.ShowLightbulbIconMode },
     ...overflowWidgetOptions,
-    cursorBlinking: "blink",
-    cursorSmoothCaretAnimation: "on",
-    fontLigatures: true,
     formatOnPaste: true,
     snippetSuggestions: "top",
     tabCompletion: "on",
@@ -2800,7 +2657,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     inlayHints: { enabled: "on" },
     autoIndent: "full",
     accessibilitySupport: "auto",
-    renderFinalNewline: "on",
     occurrencesHighlight: "singleFile",
     selectionHighlight: true,
     matchBrackets: "always",
@@ -2811,8 +2667,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     cursorStyle: overtypeMode ? "block" : "line",
     tabSize,
     insertSpaces,
-    semanticHighlighting: { enabled: true },
-  };
+  }), [editorZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
 
   const previewSrc =
     currentFile?.content ||
@@ -2820,7 +2675,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     currentFile?.imageUrl ||
     currentFile?.blobUrl;
 
-  const markdownContent = Array.isArray(code) ? code.join("\n") : code || "";
   const inlineDiffData = useMemo(() => {
     if (!currentDiffData || typeof currentDiffData !== "object") {
       return null;
@@ -3006,31 +2860,39 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
                     key={`inline-diff-${currentFile?.path || "untitled"}`}
                     original={inlineDiffData.originalContent}
                     modified={inlineDiffData.modifiedContent}
-                    language={mapLanguageToMonaco(language.value)}
+                    language={monacoLanguage}
                     theme={activeMonacoTheme}
                     beforeMount={handleEditorBeforeMount}
                     onMount={handleDiffEditorMount}
-                    options={{
-                      ...editorOptions,
+                    loading={MONACO_LOADING_SPINNER}
+                    options={getSharedMonacoDiffEditorOptions(editorOptions, {
                       renderSideBySide: true,
                       renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-                      hideUnchangedRegions: { enabled: false },
+                      hideUnchangedRegions: {
+                        enabled: diffCollapseUnchangedRegions,
+                        contextLineCount: 3,
+                        minimumLineCount: 3,
+                        revealLineCount: 12,
+                      },
+                      experimental: {
+                        showMoves: diffShowMovedBlocks,
+                      },
                       readOnly: Boolean(isRateLimited || currentFile?.readOnly),
                       originalEditable: false,
-                    }}
+                    })}
                   />
                 ) : (
                   <>
-                    <MonacoEditor
-                      path={currentFile?.path || "untitled://editor"}
-                      language={mapLanguageToMonaco(language.value)}
+                    <MonacoTabEditor
+                      tabPath={currentFile?.path || "untitled://editor"}
+                      language={monacoLanguage}
                       theme={activeMonacoTheme}
                       beforeMount={handleEditorBeforeMount}
                       value={markdownContent}
                       onMount={handleEditorMount}
                       options={editorOptions}
                       keepCurrentModel={true}
-                      loading={<div className="monaco-loading-fallback" aria-label="Loading editor" />}
+                      loading={MONACO_LOADING_SPINNER}
                     />
                     <div ref={overlayRef} className="cm-inline-diff-overlay-layer monaco-inline-overlay" />
                   </>

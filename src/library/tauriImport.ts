@@ -6,6 +6,47 @@
 
 export const tauriImport = (moduleName: string): Promise<any> => {
   const CHUNK_RETRY_KEY = "iris:chunk-retry";
+  const importCache = ((tauriImport as any).__cache ||= new Map<string, Promise<any>>()) as Map<string, Promise<any>>;
+
+  const getGlobalTauriModule = (name: string): any | null => {
+    if (typeof window === "undefined") {
+      return null;
+    }
+
+    const tauriGlobal = (window as any).__TAURI__;
+    if (!tauriGlobal || typeof tauriGlobal !== "object") {
+      return null;
+    }
+
+    switch (name) {
+      case "@tauri-apps/api": {
+        const invoke = tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        return typeof invoke === "function" ? { invoke } : null;
+      }
+      case "@tauri-apps/api/fs":
+        return tauriGlobal.fs || null;
+      case "@tauri-apps/api/dialog":
+        return tauriGlobal.dialog || null;
+      case "@tauri-apps/api/shell":
+        return tauriGlobal.shell || null;
+      case "@tauri-apps/api/clipboard":
+        return tauriGlobal.clipboard || null;
+      case "@tauri-apps/api/notification":
+        return tauriGlobal.notification || null;
+      case "@tauri-apps/api/path":
+        return tauriGlobal.path || null;
+      case "@tauri-apps/api/window":
+        return tauriGlobal.window || null;
+      case "@tauri-apps/api/app":
+        return tauriGlobal.app || null;
+      case "@tauri-apps/api/tauri": {
+        const invoke = tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        return typeof invoke === "function" ? { invoke } : null;
+      }
+      default:
+        return null;
+    }
+  };
 
   const isChunkLoadError = (error: unknown): boolean => {
     const message =
@@ -15,7 +56,18 @@ export const tauriImport = (moduleName: string): Promise<any> => {
           ? error
           : "";
 
-    return message.includes("Loading chunk") || message.includes("ChunkLoadError");
+    const lower = message.toLowerCase();
+
+    return (
+      lower.includes("loading chunk") ||
+      lower.includes("chunkloaderror") ||
+      lower.includes("failed to fetch dynamically imported module") ||
+      lower.includes("importing a module script failed") ||
+      (lower.includes("load failed") &&
+        (lower.includes("module") ||
+          lower.includes("script") ||
+          lower.includes("chunk")))
+    );
   };
 
   const importWithChunkRetry = <T>(loader: () => Promise<T>): Promise<T> => {
@@ -32,11 +84,18 @@ export const tauriImport = (moduleName: string): Promise<any> => {
           isChunkLoadError(error) &&
           !window.sessionStorage.getItem(CHUNK_RETRY_KEY)
         ) {
+          const fallback = getGlobalTauriModule(moduleName);
+          if (fallback) {
+            window.sessionStorage.removeItem(CHUNK_RETRY_KEY);
+            return fallback as T;
+          }
+
           window.sessionStorage.setItem(CHUNK_RETRY_KEY, "1");
           window.location.reload();
-          return new Promise<T>(() => {
-            // Keep pending until reload tears down this context.
-          });
+          // Do not keep the promise pending forever. If reload is blocked or
+          // delayed, callers would remain stuck in loading states and the app
+          // can appear dead. Trigger reload and fail fast so callers can recover.
+          throw error;
         }
 
         if (typeof window !== "undefined") {
@@ -48,26 +107,56 @@ export const tauriImport = (moduleName: string): Promise<any> => {
 
   // Check if we're in a Tauri environment
   if (typeof window !== "undefined" && window.__TAURI__) {
+    const globalModule = getGlobalTauriModule(moduleName);
+    if (globalModule) {
+      return Promise.resolve(globalModule);
+    }
+
+    const cached = importCache.get(moduleName);
+    if (cached) {
+      return cached;
+    }
+
     // In Tauri desktop app - use direct dynamic import for native modules
+    const cache = <T>(promise: Promise<T>): Promise<T> => {
+      importCache.set(moduleName, promise as Promise<any>);
+      return promise.catch((error) => {
+        importCache.delete(moduleName);
+        throw error;
+      });
+    };
+
     switch (moduleName) {
+      case "@tauri-apps/api":
+        return cache(
+          importWithChunkRetry(() =>
+            import("@tauri-apps/api/tauri").then(({ invoke }) => ({ invoke })),
+          ),
+        );
       case "@tauri-apps/api/fs":
-        return importWithChunkRetry(() => import("@tauri-apps/api/fs"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/fs")));
       case "@tauri-apps/api/dialog":
-        return importWithChunkRetry(() => import("@tauri-apps/api/dialog"));
+        return cache(
+          importWithChunkRetry(() => import("@tauri-apps/api/dialog")),
+        );
       case "@tauri-apps/api/shell":
-        return importWithChunkRetry(() => import("@tauri-apps/api/shell"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/shell")));
       case "@tauri-apps/api/clipboard":
-        return importWithChunkRetry(() => import("@tauri-apps/api/clipboard"));
+        return cache(
+          importWithChunkRetry(() => import("@tauri-apps/api/clipboard")),
+        );
       case "@tauri-apps/api/notification":
-        return importWithChunkRetry(() => import("@tauri-apps/api/notification"));
+        return cache(
+          importWithChunkRetry(() => import("@tauri-apps/api/notification")),
+        );
       case "@tauri-apps/api/path":
-        return importWithChunkRetry(() => import("@tauri-apps/api/path"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/path")));
       case "@tauri-apps/api/window":
-        return importWithChunkRetry(() => import("@tauri-apps/api/window"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/window")));
       case "@tauri-apps/api/app":
-        return importWithChunkRetry(() => import("@tauri-apps/api/app"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/app")));
       case "@tauri-apps/api/tauri":
-        return importWithChunkRetry(() => import("@tauri-apps/api/tauri"));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/tauri")));
       default:
         return Promise.reject(new Error(`Unknown Tauri module: ${moduleName}`));
     }
@@ -77,4 +166,23 @@ export const tauriImport = (moduleName: string): Promise<any> => {
   return Promise.reject(
     new Error(`Module ${moduleName} not available in web mode`)
   );
+};
+
+export const preloadTauriImports = async (): Promise<void> => {
+  if (typeof window === "undefined" || !window.__TAURI__) {
+    return;
+  }
+
+  await Promise.allSettled([
+    tauriImport("@tauri-apps/api"),
+    tauriImport("@tauri-apps/api/fs"),
+    tauriImport("@tauri-apps/api/dialog"),
+    tauriImport("@tauri-apps/api/shell"),
+    tauriImport("@tauri-apps/api/clipboard"),
+    tauriImport("@tauri-apps/api/notification"),
+    tauriImport("@tauri-apps/api/path"),
+    tauriImport("@tauri-apps/api/window"),
+    tauriImport("@tauri-apps/api/app"),
+    tauriImport("@tauri-apps/api/tauri"),
+  ]);
 };

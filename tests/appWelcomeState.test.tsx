@@ -53,7 +53,7 @@ jest.mock("../src/components/ResizablePanel", () => ({
   default: ({ children }: { children?: React.ReactNode }) => children || null,
 }));
 
-jest.mock("../src/components/DiffViewer", () => ({
+jest.mock("../src/components/DiffEditor", () => ({
   __esModule: true,
   default: () => null,
 }));
@@ -112,7 +112,7 @@ jest.mock("../src/library/constants", () => ({
   },
 }));
 
-jest.mock("../src/library/diffSession", () => ({
+jest.mock("../src/library/diff/diffSession", () => ({
   __esModule: true,
   createDiffSession: jest.fn(),
   resolveDiffHunk: jest.fn(),
@@ -144,8 +144,6 @@ jest.mock("../src/library/eventBus", () => ({
     REQUEST_FILE_CONTENTS: "REQUEST_FILE_CONTENTS",
     FILE_CONTENTS_RESPONSE: "FILE_CONTENTS_RESPONSE",
     FILE_LOADED: "FILE_LOADED",
-    CLOSE_DIFF_TAB: "CLOSE_DIFF_TAB",
-    CLEAR_ALL_DIFFS: "CLEAR_ALL_DIFFS",
     OPEN_DIFF_TAB: "OPEN_DIFF_TAB",
     TAB_SWITCH: "TAB_SWITCH",
     FILE_SELECT: "FILE_SELECT",
@@ -175,7 +173,7 @@ jest.mock("../src/containers/ChatMessage", () => ({
   globalOpenedDiffs: new Set<string>(),
 }));
 
-jest.mock("../src/library/diffUndoGuards", () => ({
+jest.mock("../src/library/diff/diffUndoGuards", () => ({
   __esModule: true,
   clearDiffDedupKeysForFile: jest.fn(),
   shouldOpenDiffTab: () => true,

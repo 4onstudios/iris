@@ -1,37 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DiffEditor, useMonaco } from "@monaco-editor/react";
-import type { Monaco } from "@monaco-editor/react";
 import type { MonacoDiffEditor } from "@monaco-editor/react";
+import { MONACO_LOADING_SPINNER } from "./MonacoTabEditor";
 import {
-  EDITOR_THEMES,
   type EditorThemeId,
   getStoredEditorTheme,
   normalizeEditorTheme,
   resolveEditorTheme,
 } from "../library/editorTheme";
+import { getSharedMonacoEditorOptions, getCodeEditorFontSizePx } from "../containers/CodeEditor";
 import { useTheme } from "../contexts/ThemeContext";
-import { getTheme, normalizeThemeMode, THEME_MODES } from "../library/theme";
-import { toMonacoColor } from "../library/monacoColors";
-
-const LIGHT_MONACO_THEMES: Set<string> = new Set([
-  THEME_MODES.light,
-  THEME_MODES.quietLight,
-  THEME_MODES.prismLight,
-  THEME_MODES.coy,
-  THEME_MODES.solarizedLight,
-  THEME_MODES.tomorrow,
-]);
-
-const getMonacoThemeId = (themeMode: string) =>
-  `iris-diff-${normalizeThemeMode(themeMode)}`;
-
-const getThemeName = (resolvedTheme: string, appThemeMode: string): string => {
-  if (resolvedTheme === EDITOR_THEMES.iris) {
-    return getMonacoThemeId(appThemeMode);
-  }
-
-  return getMonacoThemeId(resolvedTheme);
-};
+import {
+  getThemeName,
+  defineMonacoThemes,
+} from "../library/monacoTheme";
+import {
+  getStoredDiffCollapseUnchangedRegions,
+  getStoredDiffShowMovedBlocks,
+} from "../library/diff";
+import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 
 const mapLanguageFromPath = (filePath = "") => {
   const extension = filePath.split(".").pop()?.toLowerCase();
@@ -69,93 +63,6 @@ const mapLanguageFromPath = (filePath = "") => {
   return map[extension] || "plaintext";
 };
 
-const defineMonacoThemes = (monaco: Monaco): void => {
-  (Object.values(THEME_MODES) as string[]).forEach((themeMode) => {
-    const normalizedThemeMode = normalizeThemeMode(themeMode);
-    const theme = getTheme(normalizedThemeMode);
-    const isLightTheme = LIGHT_MONACO_THEMES.has(normalizedThemeMode);
-    const functionColor = toMonacoColor(theme.syntax.function);
-    const keywordColor = toMonacoColor(theme.syntax.keyword);
-    const variableColor = toMonacoColor(theme.syntax.variable);
-    const propertyColor = toMonacoColor(theme.syntax.property);
-    const stringColor = toMonacoColor(theme.syntax.string);
-    const numberColor = toMonacoColor(theme.syntax.number);
-    const diffAddedLine = isLightTheme ? "#DCFCE780" : "#14532D66";
-    const diffRemovedLine = isLightTheme ? "#FEE2E280" : "#7F1D1D66";
-    // Inline text highlights: stronger than the line background so unchanged
-    // characters within a modified line are distinguishable from actually-changed ones.
-    // Make changed character ranges clearly visible for quick scan/review.
-    const diffAddedText = isLightTheme ? "#16A34A66" : "#22C55E88";
-    const diffRemovedText = isLightTheme ? "#DC262666" : "#F8717188";
-    const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
-    const overviewRemoved = isLightTheme ? "#DC2626" : "#F87171";
-
-    const monacoTheme: any = {
-      base: isLightTheme ? "vs" : "vs-dark",
-      inherit: true,
-      semanticHighlighting: true,
-      rules: [
-        { token: "keyword", foreground: keywordColor },
-        { token: "storage", foreground: keywordColor },
-        { token: "function", foreground: functionColor },
-        { token: "type", foreground: functionColor },
-        { token: "class", foreground: functionColor },
-        { token: "interface", foreground: functionColor },
-        { token: "enum", foreground: functionColor },
-        { token: "enumMember", foreground: numberColor },
-        { token: "parameter", foreground: variableColor },
-        { token: "variable", foreground: variableColor },
-        { token: "property", foreground: propertyColor },
-        { token: "string", foreground: stringColor },
-        { token: "number", foreground: numberColor },
-        { token: "regexp", foreground: stringColor },
-        { token: "delimiter", foreground: variableColor },
-      ],
-      semanticTokenColors: {
-        function: { foreground: functionColor },
-        method: { foreground: functionColor },
-        class: { foreground: functionColor },
-        interface: { foreground: functionColor },
-        type: { foreground: functionColor },
-        enum: { foreground: functionColor },
-        enumMember: { foreground: numberColor },
-        parameter: { foreground: variableColor },
-        property: { foreground: propertyColor },
-        variable: { foreground: variableColor },
-        string: { foreground: stringColor },
-        number: { foreground: numberColor },
-        keyword: { foreground: keywordColor },
-        namespace: { foreground: functionColor },
-        operator: { foreground: variableColor },
-      },
-      colors: {
-        "editor.background": theme.bg.primary,
-        "editor.foreground": theme.text.primary,
-        "editorGutter.background": theme.bg.secondary,
-        "diffEditor.insertedTextBackground": diffAddedText,
-        "diffEditor.removedTextBackground": diffRemovedText,
-        "diffEditor.insertedLineBackground": diffAddedLine,
-        "diffEditor.removedLineBackground": diffRemovedLine,
-        "diffEditorGutter.insertedLineBackground": diffAddedLine,
-        "diffEditorGutter.removedLineBackground": diffRemovedLine,
-        "diffEditorOverview.insertedForeground": overviewAdded,
-        "diffEditorOverview.removedForeground": overviewRemoved,
-        "diffEditor.diagonalFill": "#444444",
-        "editorOverviewRuler.addedForeground": overviewAdded,
-        "editorOverviewRuler.deletedForeground": overviewRemoved,
-        "editor.selectionBackground": "#264F78",
-        "minimap.background": theme.bg.primary,
-        "editorHoverWidget.background": theme.bg.secondary,
-        "editorHoverWidget.foreground": theme.text.primary,
-        "editorHoverWidget.border": theme.border,
-        "editorHoverWidget.statusBarBackground": theme.bg.tertiary,
-      },
-    };
-
-    monaco.editor.defineTheme(getMonacoThemeId(normalizedThemeMode), monacoTheme);
-  });
-};
-
 type GitDiffEditorProps = {
   oldCode?: string;
   newCode?: string;
@@ -174,7 +81,60 @@ export default function GitDiffEditor({
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
+    getStoredDiffCollapseUnchangedRegions(false),
+  );
+  const [showMovedBlocks, setShowMovedBlocks] = useState<boolean>(() =>
+    getStoredDiffShowMovedBlocks(false),
+  );
+  const diffEditorRef = useRef<MonacoDiffEditor | null>(null);
+  const modelInstanceIdRef = useRef(
+    `m${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  );
   const modifiedChangeListenerRef = useRef<{ dispose: () => void } | null>(null);
+
+  const diffStats = useMemo(() => {
+    if (!oldCode && !newCode) return null;
+    const oldLines = oldCode.split("\n");
+    const newLines = newCode.split("\n");
+
+    // Simple line-based diff stats
+    let added = 0;
+    let removed = 0;
+
+    // Use LCS-based diff for accurate counts
+    const m = oldLines.length;
+    const n = newLines.length;
+    const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        if (oldLines[i - 1] === newLines[j - 1]) {
+          dp[i][j] = dp[i - 1][j - 1] + 1;
+        } else {
+          dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+        }
+      }
+    }
+
+    // Backtrack to count added/removed
+    let i = m;
+    let j = n;
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
+        i--;
+        j--;
+      } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+        added++;
+        j--;
+      } else {
+        removed++;
+        i--;
+      }
+    }
+
+    return { added, removed };
+  }, [oldCode, newCode]);
 
   const monacoThemeName = useMemo(() => {
     const resolvedTheme = resolveEditorTheme(editorThemeId, appThemeMode);
@@ -187,17 +147,24 @@ export default function GitDiffEditor({
   );
 
   const originalModelPath = useMemo(
-    () => (filePath ? `${filePath}#original` : "inmemory://diff/original"),
+    () =>
+      filePath
+        ? `${filePath}#original:${modelInstanceIdRef.current}`
+        : `inmemory://diff/original:${modelInstanceIdRef.current}`,
     [filePath],
   );
 
   const modifiedModelPath = useMemo(
-    () => (filePath ? `${filePath}#modified` : "inmemory://diff/modified"),
+    () =>
+      filePath
+        ? `${filePath}#modified:${modelInstanceIdRef.current}`
+        : `inmemory://diff/modified:${modelInstanceIdRef.current}`,
     [filePath],
   );
 
   const handleDiffEditorMount = useCallback(
     (editor: MonacoDiffEditor) => {
+      diffEditorRef.current = editor;
       modifiedChangeListenerRef.current?.dispose();
       modifiedChangeListenerRef.current = null;
 
@@ -228,59 +195,152 @@ export default function GitDiffEditor({
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
-      const settingsEvent = event as CustomEvent<{ key?: string; value?: string }>;
+      const settingsEvent = event as CustomEvent<{ key?: string; value?: string | boolean }>;
       const nextThemeId =
         settingsEvent?.detail?.key === "editorTheme"
-          ? normalizeEditorTheme(settingsEvent.detail.value)
+          ? normalizeEditorTheme(
+              typeof settingsEvent.detail.value === "string"
+                ? settingsEvent.detail.value
+                : undefined,
+            )
           : getStoredEditorTheme();
 
       setEditorThemeId(nextThemeId);
+
+      if (settingsEvent?.detail?.key === "diffCollapseUnchangedRegions") {
+        setHideUnchangedRegions(settingsEvent.detail.value === true);
+      }
+
+      if (settingsEvent?.detail?.key === "diffShowMovedBlocks") {
+        setShowMovedBlocks(settingsEvent.detail.value === true);
+      }
+
+      // Re-read font size from the CSS variable on every settings change.
+      const nextFontSize = getCodeEditorFontSizePx();
+      setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
 
-  useEffect(() => () => {
-    modifiedChangeListenerRef.current?.dispose();
-    modifiedChangeListenerRef.current = null;
-  }, []);
+  // Push font-size updates to the live editor when settings change.
+  useEffect(() => {
+    const diffEditor = diffEditorRef.current;
+    if (!diffEditor) return;
+    diffEditor.getModifiedEditor().updateOptions({ fontSize });
+    diffEditor.getOriginalEditor().updateOptions({ fontSize });
+  }, [fontSize]);
+
+  useLayoutEffect(
+    () => () => {
+      // Reset models before unmount to avoid Monaco race:
+      // "TextModel got disposed before DiffEditorWidget model got reset".
+      const diffEditor = diffEditorRef.current;
+
+      try {
+        if (diffEditor) {
+          const originalEditor = diffEditor.getOriginalEditor?.();
+          const modifiedEditor = diffEditor.getModifiedEditor?.();
+
+          if (originalEditor && typeof originalEditor.setModel === "function") {
+            try {
+              originalEditor.setModel(null);
+            } catch {
+              // Best effort.
+            }
+          }
+
+          if (modifiedEditor && typeof modifiedEditor.setModel === "function") {
+            try {
+              modifiedEditor.setModel(null);
+            } catch {
+              // Best effort.
+            }
+          }
+
+          if (typeof diffEditor.setModel === "function") {
+            diffEditor.setModel(null);
+          }
+        }
+      } catch {
+        // Best effort.
+      }
+
+      modifiedChangeListenerRef.current?.dispose();
+      modifiedChangeListenerRef.current = null;
+      diffEditorRef.current = null;
+    },
+    [],
+  );
 
   return (
-    <DiffEditor
-      height="100%"
-      language={editorLanguage}
-      theme={monacoThemeName}
-      original={oldCode}
-      modified={newCode}
-      originalModelPath={originalModelPath}
-      modifiedModelPath={modifiedModelPath}
-      onMount={handleDiffEditorMount}
-      options={{
-        renderSideBySide: true,
-        renderIndicators: true,
-        renderMarginRevertIcon: true,
-        enableSplitViewResizing: true,
-        useInlineViewWhenSpaceIsLimited: false,
-        renderSideBySideInlineBreakpoint: Number.MAX_SAFE_INTEGER,
-        hideUnchangedRegions: { enabled: false },
-        ignoreTrimWhitespace: true,
-        diffWordWrap: "on",
-        originalAriaLabel: "Original file content",
-        modifiedAriaLabel: "Modified file content",
-        readOnly: false,
-        originalEditable: false,
-        wordWrap: "on",
-        lineNumbers: "on",
-        automaticLayout: true,
-        scrollBeyondLastLine: true,
-        minimap: {
-          enabled: true,
-          renderCharacters: false,
-          showSlider: "mouseover",
-          size: "proportional",
-        },
-      }}
-    />
+    <div className="codeEditorContainer">
+      <div id="codeEditorContainerWithAlert">
+        <div id="codeEditorSubContainer">
+          {filePath && (
+            <div className="codeEditorHeader">
+              <div className="editor-breadcrumb">
+                {(() => {
+                  const parts = filePath.replace(/\\/g, "/").split("/").filter(Boolean);
+                  return parts.map((part: string, i: number) => (
+                    <span key={i} className="breadcrumb-segment">
+                      {i < parts.length - 1 ? (
+                        <span className="breadcrumb-dir">{part}</span>
+                      ) : (
+                        <span className="breadcrumb-file">
+                          {part}
+                          {diffStats && (
+                            <span className="breadcrumb-diff-stats">
+                              {diffStats.added > 0 && <span className="stat-added">+{diffStats.added}</span>}
+                              {diffStats.removed > 0 && <span className="stat-removed">-{diffStats.removed}</span>}
+                            </span>
+                          )}
+                        </span>
+                      )}
+                      {i < parts.length - 1 && <span className="breadcrumb-sep">&gt;</span>}
+                    </span>
+                  ));
+                })()}
+              </div>
+            </div>
+          )}
+          <div id="codeMirrorContainer">
+            <div
+              className="codeEditor cm6-editor monaco-editor-host"
+              style={{ height: "100%", width: "100%", position: "relative" }}
+            >
+              <DiffEditor
+                height="100%"
+                language={editorLanguage}
+                theme={monacoThemeName}
+                original={oldCode}
+                modified={newCode}
+                originalModelPath={originalModelPath}
+                modifiedModelPath={modifiedModelPath}
+                onMount={handleDiffEditorMount}
+                loading={MONACO_LOADING_SPINNER}
+                options={getSharedMonacoDiffEditorOptions(
+                  getSharedMonacoEditorOptions(),
+                  {
+                    originalAriaLabel: "Original file content",
+                    modifiedAriaLabel: "Modified file content",
+                    hideUnchangedRegions: {
+                      enabled: hideUnchangedRegions,
+                      contextLineCount: 3,
+                      minimumLineCount: 3,
+                      revealLineCount: 12,
+                    },
+                    experimental: {
+                      showMoves: showMovedBlocks,
+                    },
+                  },
+                )}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

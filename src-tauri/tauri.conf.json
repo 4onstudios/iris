@@ -8,7 +8,7 @@
   },
   "package": {
     "productName": "AIRIS",
-    "version": "0.1.0"
+    "version": "0.7.4"
   },
   "tauri": {
     "allowlist": {
@@ -47,6 +47,18 @@
       },
       "path": {
         "all": true
+      },
+      "http": {
+        "all": true,
+        "request": true,
+        "scope": [
+          "http://localhost/**",
+          "http://127.0.0.1/**",
+          "https://localhost/**",
+          "https://127.0.0.1/**",
+          "http://**",
+          "https://**"
+        ]
       },
       "protocol": {
         "asset": false

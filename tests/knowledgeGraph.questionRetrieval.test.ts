@@ -41,7 +41,7 @@ export function loadUser() {
 
     expect(result.success).toBe(true);
     if (!result.success) {
-      throw new Error(result.error);
+      throw new Error("queryKnowledgeGraph failed");
     }
 
     expect(result.queryType).toBe("question");
@@ -86,7 +86,7 @@ export const answer = 42;
 
     expect(result.success).toBe(true);
     if (!result.success) {
-      throw new Error(result.error);
+      throw new Error("queryKnowledgeGraph failed");
     }
 
     const data = result.data as {

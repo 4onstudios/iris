@@ -112,4 +112,92 @@ describe("consumeAgentChatSse", () => {
     ]);
     expect(finalPayload).toMatchObject({ success: true, response: "ok" });
   });
+
+  it("throws when stream stalls beyond timeout", async () => {
+    const response: SseResponseLike = {
+      body: {
+        getReader: () => ({
+          read: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            return { done: false, value: undefined };
+          },
+        }),
+      },
+    };
+
+    await expect(
+      consumeAgentChatSse(response, {}, { readTimeoutMs: 20 }),
+    ).rejects.toThrow(/timed out/i);
+  });
+
+  it("returns partial streamed payload on timeout after deltas", async () => {
+    let readCount = 0;
+    const response: SseResponseLike = {
+      body: {
+        getReader: () => ({
+          read: async () => {
+            readCount += 1;
+
+            if (readCount === 1) {
+              return {
+                done: false,
+                value: encode('event: thought_delta\ndata: {"text":"Plan"}\n\n'),
+              };
+            }
+
+            if (readCount === 2) {
+              return {
+                done: false,
+                value: encode('event: text_delta\ndata: {"text":"Partial answer"}\n\n'),
+              };
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            return { done: false, value: undefined };
+          },
+        }),
+      },
+    };
+
+    const finalPayload = await consumeAgentChatSse(
+      response,
+      {},
+      { readTimeoutMs: 20 },
+    );
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Partial answer",
+      streamTimeout: true,
+    });
+    expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
+  });
+
+  it("returns streamed payload when stream closes without done event", async () => {
+    const response = createMockSseResponse([
+      'event: thought_delta\ndata: {"text":"Plan"}\n\n',
+      'event: text_delta\ndata: {"text":"Hello"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Hello",
+      streamEndedWithoutDone: true,
+    });
+    expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
+  });
+
+  it("returns failure when stream closes without done and without deltas", async () => {
+    const response = createMockSseResponse([]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload).toMatchObject({
+      success: false,
+      error: "Stream ended before final payload",
+      streamEndedWithoutDone: true,
+    });
+  });
 });

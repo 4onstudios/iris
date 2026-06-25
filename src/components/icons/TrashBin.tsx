@@ -19,44 +19,42 @@ const TrashBin = ({
     width={width}
     height={height}
     viewBox="0 0 24 24"
-    fill="none"
     xmlns="http://www.w3.org/2000/svg"
+    fill="none"
     {...props}
   >
     <path
-      d="M5.5 7H18.5"
+      d="M4 7H20"
       stroke={color}
       strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
-      d="M9 7V5.8C9 5.35817 9.35817 5 9.8 5H14.2C14.6418 5 15 5.35817 15 5.8V7"
+      d="M18.5 7L17.8 18.2C17.73 19.2 16.9 20 15.9 20H8.1C7.1 20 6.27 19.2 6.2 18.2L5.5 7"
       stroke={color}
       strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
-      d="M8.2 9.2V17.4C8.2 18.2837 8.91635 19 9.8 19H14.2C15.0837 19 15.8 18.2837 15.8 17.4V9.2"
+      d="M9.5 7V5.5C9.5 4.67 10.17 4 11 4H13C13.83 4 14.5 4.67 14.5 5.5V7"
       stroke={color}
       strokeWidth="1.75"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
     <path
-      d="M10.8 11.2V16.2"
+      d="M10 11V16"
       stroke={color}
       strokeWidth="1.75"
       strokeLinecap="round"
-      strokeLinejoin="round"
     />
     <path
-      d="M13.2 11.2V16.2"
+      d="M14 11V16"
       stroke={color}
       strokeWidth="1.75"
       strokeLinecap="round"
-      strokeLinejoin="round"
     />
   </svg>
 );

@@ -156,7 +156,6 @@ const FileExplorer = () => {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
-
   useLayoutEffect(() => {
     if (!contextMenu) {
       setContextMenuPosition(null);
@@ -1191,6 +1190,7 @@ const FileExplorer = () => {
           if (closeAllTabs) {
             closeAllTabs();
           }
+          eventBus.emit(Events.CHAT_CLEAR);
           await loadTauriFolder(selected);
         }
       } catch (err) {
@@ -1228,6 +1228,7 @@ const FileExplorer = () => {
         if (closeAllTabs) {
           closeAllTabs();
         }
+        eventBus.emit(Events.CHAT_CLEAR);
         updateWorkspace(null, null);
         await new Promise((resolve) => setTimeout(resolve, 100));
         await clearPersistedData();
@@ -1618,6 +1619,15 @@ const FileExplorer = () => {
   };
 
   const isFileSystemAccessSupported = "showDirectoryPicker" in window;
+  const openFolderLabel = isTauriApp
+    ? "Open Folder"
+    : isFileSystemAccessSupported
+      ? "Open Folder"
+      : "Open Folder (File Input)";
+
+  const triggerOpenFolder = useCallback(() => {
+    void handleFolderSelect();
+  }, [handleFolderSelect]);
 
   const refreshFileStructure = async () => {
     if (isTauriApp && directoryPath) {
@@ -1878,14 +1888,9 @@ const FileExplorer = () => {
           </button>
           <button
             className="open-folder-btn"
-            onClick={() => {
-              if (isTauriApp || isFileSystemAccessSupported) {
-                handleFolderSelect();
-              } else {
-                folderInputRef.current?.click();
-              }
-            }}
-            title={isTauriApp ? "Open Folder (Native)" : "Open Folder"}
+            onClick={triggerOpenFolder}
+            title={openFolderLabel}
+            aria-label={openFolderLabel}
             disabled={isLoading}
           >
             <Folder width={ICON_SIZE.control} height={ICON_SIZE.control} />
@@ -1919,15 +1924,12 @@ const FileExplorer = () => {
             <p>No folder opened</p>
             <button
               className="open-folder-link"
-              onClick={() => {
-                if (isTauriApp || isFileSystemAccessSupported) {
-                  handleFolderSelect();
-                } else {
-                  folderInputRef.current?.click();
-                }
-              }}
+              onClick={triggerOpenFolder}
+              title={openFolderLabel}
+              aria-label={openFolderLabel}
+              disabled={isLoading}
             >
-              {isTauriApp ? "Open Folder (Native)" : "Open Folder"}
+              {openFolderLabel}
             </button>
           </div>
         )}

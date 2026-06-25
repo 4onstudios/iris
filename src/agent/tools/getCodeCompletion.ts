@@ -168,7 +168,7 @@ Use this when you need to:
       }
 
       // Parse completion items
-      const completionKindNames = {
+      const completionKindNames: Record<number, string> = {
         1: "Text",
         2: "Method",
         3: "Function",
@@ -206,12 +206,15 @@ Use this when you need to:
             newText: item.textEdit.newText || item.textEdit.insert?.newText,
             range: item.textEdit.range || item.textEdit.insert?.range,
           };
-          insertText = textEdit.newText;
+          insertText = textEdit.newText ?? insertText;
         }
 
         return {
           label: item.label,
-          kind: completionKindNames[item.kind] || "Unknown",
+          kind:
+            item.kind !== undefined
+              ? completionKindNames[item.kind] || "Unknown"
+              : "Unknown",
           detail: item.detail || undefined,
           documentation:
             typeof item.documentation === "string"

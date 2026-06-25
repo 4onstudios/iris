@@ -200,8 +200,8 @@ describe("GitDiffEditor side assignment", () => {
     const props = mockDiffEditorSpy.mock.calls[0][0] as Record<string, unknown>;
     const options = props.options as Record<string, unknown>;
 
-    expect(props.originalModelPath).toBe("README.md#original");
-    expect(props.modifiedModelPath).toBe("README.md#modified");
+    expect(props.originalModelPath).toMatch(/^README\.md#original:/);
+    expect(props.modifiedModelPath).toMatch(/^README\.md#modified:/);
 
     // DX defaults: clearer gutter markers, better split control, and reduced
     // whitespace-only diff noise.
@@ -210,7 +210,7 @@ describe("GitDiffEditor side assignment", () => {
     expect(options.enableSplitViewResizing).toBe(true);
     expect(options.ignoreTrimWhitespace).toBe(true);
     expect(options.diffWordWrap).toBe("on");
-    expect(options.readOnly).toBe(false);
+    expect(options.readOnly).toBe(true);
     expect(options.originalEditable).toBe(false);
     expect(typeof props.onMount).toBe("function");
   });
