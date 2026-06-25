@@ -43,6 +43,7 @@ import {
   isPathWithinRoot,
 } from "../library/workspaceAccess";
 import { resolveApiUrl } from "../library/agentApi";
+import { platform } from '@tauri-apps/api/os';
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -96,6 +97,7 @@ const loadExpandedFoldersFromStorage = (): Set<string> => {
 };
 
 const FileExplorer = () => {
+  const isTauriApp = isTauri();
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [contextMenuPosition, setContextMenuPosition] = useState<{
     x: number;
@@ -126,6 +128,15 @@ const FileExplorer = () => {
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const [osPlatform, setOsPlatform] = useState<string>("");
+
+  useEffect(() => {
+    if (isTauriApp) {
+      tauriImport("@tauri-apps/api/os").then(({ platform }) => {
+        platform().then((p: string) => setOsPlatform(p));
+      });
+    }
+  }, [isTauriApp]);
 
   useEffect(() => {
     if (renamingPath && renameInputRef.current) {
@@ -144,7 +155,7 @@ const FileExplorer = () => {
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
-  const isTauriApp = isTauri();
+
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -1750,13 +1761,25 @@ const FileExplorer = () => {
 
   const handleRevealInFinder = async (filePath: string) => {
     if (!isTauriApp) return;
+
     try {
       const { invoke } = await tauriImport("@tauri-apps/api/tauri");
       await invoke("reveal_in_finder", { path: filePath });
     } catch {
-      const { open } = await tauriImport("@tauri-apps/api/shell");
-      const parentPath = filePath.substring(0, filePath.lastIndexOf("/"));
-      await open(parentPath || filePath);
+      // fallback — try the new Tauri v2 shell path first, then v1
+      try {
+        const shell = await tauriImport("@tauri-apps/plugin-shell");
+        const parentPath = filePath.substring(0, filePath.lastIndexOf("/")) || filePath;
+        await shell.open(parentPath);
+      } catch {
+        try {
+          const { open } = await tauriImport("@tauri-apps/api/shell");
+          const parentPath = filePath.substring(0, filePath.lastIndexOf("/")) || filePath;
+          await open(parentPath);
+        } catch (err) {
+          console.error("Reveal failed:", err);
+        }
+      }
     }
   };
 
