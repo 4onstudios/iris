@@ -15,6 +15,8 @@ const mockOpenDesktopWorkspaceWindow = jest.fn();
 const mockGetDesktopWorkspacePath = jest.fn(() => null as string | null);
 const mockTauriReadDir = jest.fn();
 const mockTauriReadFile = jest.fn();
+const mockTauriImport = jest.fn();
+const mockInvoke = jest.fn();
 
 jest.mock("../src/styles/FileExplorer.css", () => ({}), { virtual: true });
 
@@ -86,7 +88,7 @@ jest.mock("../src/library/fileOpenErrors", () => ({
 }));
 
 jest.mock("../src/library/tauriImport", () => ({
-  tauriImport: jest.fn(),
+  tauriImport: (...args: unknown[]) => mockTauriImport(...args),
 }));
 
 jest.mock("../src/library/eventBus", () => ({
@@ -143,6 +145,51 @@ describe("FileExplorer refresh bootstrap", () => {
     mockTauriReadDir.mockReset();
     mockTauriReadDir.mockResolvedValue([]);
     mockTauriReadFile.mockReset();
+    mockTauriImport.mockReset();
+    mockInvoke.mockReset();
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "list_workspace_tree") {
+        const cwd = typeof args?.cwd === "string" ? args.cwd : "/workspace";
+        return Promise.resolve([
+          {
+            name: "hello.ts",
+            path: `${cwd}/hello.ts`,
+            isDirectory: false,
+            isFile: true,
+            hasChildren: false,
+          },
+        ]);
+      }
+
+      if (command === "list_workspace_dir") {
+        const pathArg = typeof args?.path === "string" ? args.path : "/workspace";
+        return Promise.resolve([
+          {
+            name: "hello.ts",
+            path: `${pathArg}/hello.ts`,
+            isDirectory: false,
+            isFile: true,
+            hasChildren: false,
+          },
+        ]);
+      }
+
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+
+      return Promise.resolve(undefined);
+    });
+
+    mockTauriImport.mockImplementation((moduleName: unknown) => {
+      if (moduleName === "@tauri-apps/api/tauri") {
+        return Promise.resolve({ invoke: mockInvoke });
+      }
+      if (moduleName === "@tauri-apps/api/os") {
+        return Promise.resolve({ platform: async () => "macos" });
+      }
+      return Promise.resolve({});
+    });
     localStorage.clear();
 
     mockLoadDirectoryHandle.mockResolvedValue(null);
@@ -239,10 +286,17 @@ describe("FileExplorer refresh bootstrap", () => {
       directory: true,
       multiple: false,
       title: "Select Folder",
+      defaultPath: undefined,
+      canCreateDirectories: false,
+      fileAccessMode: "scoped",
+      recursive: true,
     });
     expect(mockOpenDesktopWorkspaceWindow).not.toHaveBeenCalled();
     expect(closeAllTabs).toHaveBeenCalledTimes(1);
-    expect(mockTauriReadDir).toHaveBeenCalledWith("/Users/test/project");
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_tree", {
+      cwd: "/Users/test/project",
+      maxDepth: 2,
+    });
   });
 
   it("opens a new desktop window when a workspace is already open", async () => {
@@ -282,6 +336,10 @@ describe("FileExplorer refresh bootstrap", () => {
       directory: true,
       multiple: false,
       title: "Select Folder",
+      defaultPath: "/Users/test/existing-workspace",
+      canCreateDirectories: false,
+      fileAccessMode: "scoped",
+      recursive: true,
     });
     expect(mockOpenDesktopWorkspaceWindow).toHaveBeenCalledWith(
       "/Users/test/project",

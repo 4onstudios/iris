@@ -34,12 +34,15 @@ export const resolveApiUrl = (path: string): string => {
   const protocol = window.location.protocol;
   const isTauriWebviewHost = isTauriWebview();
 
-  if ((protocol === "http:" || protocol === "https:") && !isTauriWebviewHost) {
-    return path;
-  }
-
+  // IMPORTANT: In tauri dev, the webview URL is often http://localhost:3000.
+  // We must still route API calls directly to the sidecar backend port,
+  // not to the webpack proxy (which usually targets :8080 and can fail auth).
   if (isTauri() || isTauriWebviewHost) {
     return `http://127.0.0.1:${_agentPort ?? DEFAULT_AGENT_PORT}${path}`;
+  }
+
+  if ((protocol === "http:" || protocol === "https:") && !isTauriWebviewHost) {
+    return path;
   }
 
   return path;
@@ -65,7 +68,9 @@ export const initDesktopConnection = async (): Promise<void> => {
       // dynamic-import chunk failures that can happen in packaged builds.
       const globalInvoke =
         typeof window !== "undefined"
-          ? (window as any)?.__TAURI__?.tauri?.invoke
+          ? (window as any)?.__TAURI__?.core?.invoke ||
+            (window as any)?.__TAURI__?.tauri?.invoke ||
+            (window as any)?.__TAURI__?.invoke
           : undefined;
 
       const invoke: TauriInvoke =
@@ -95,6 +100,17 @@ export const initDesktopConnection = async (): Promise<void> => {
 };
 
 export const initDesktopToken = async (): Promise<void> => {
+  await initDesktopConnection();
+};
+
+export const resetDesktopConnection = (): void => {
+  _agentPort = null;
+  _desktopToken = null;
+  _desktopConnectionPromise = null;
+};
+
+export const refreshDesktopConnection = async (): Promise<void> => {
+  resetDesktopConnection();
   await initDesktopConnection();
 };
 
