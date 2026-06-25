@@ -43,7 +43,6 @@ import {
   isPathWithinRoot,
 } from "../library/workspaceAccess";
 import { resolveApiUrl } from "../library/agentApi";
-import { platform } from '@tauri-apps/api/os';
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -131,11 +130,31 @@ const FileExplorer = () => {
   const [osPlatform, setOsPlatform] = useState<string>("");
 
   useEffect(() => {
-    if (isTauriApp) {
-      tauriImport("@tauri-apps/api/os").then(({ platform }) => {
-        platform().then((p: string) => setOsPlatform(p));
-      });
-    }
+    if (!isTauriApp) return;
+
+    let active = true;
+
+    void (async () => {
+      try {
+        const osApi = await tauriImport("@tauri-apps/api/os");
+        const platformFn = (osApi as { platform?: () => Promise<string> } | undefined)?.platform;
+
+        if (typeof platformFn !== "function") {
+          return;
+        }
+
+        const detected = await platformFn();
+        if (active) {
+          setOsPlatform(detected);
+        }
+      } catch {
+        // Ignore platform detection failures in tests/non-Tauri environments.
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
   }, [isTauriApp]);
 
   useEffect(() => {

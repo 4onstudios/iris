@@ -431,6 +431,15 @@ describe("ChatBot approval modes", () => {
     fetchMock.mockImplementation(async (url: string) => {
       const requestUrl = String(url);
 
+      if (requestUrl.includes("/api/agent/keys")) {
+        return makeJsonResponse({
+          success: true,
+          keys: {
+            OPENROUTER_API_KEY: true,
+          },
+        });
+      }
+
       if (requestUrl.includes("/api/agent/chat")) {
         return makeJsonResponse({
           success: true,
@@ -543,6 +552,15 @@ describe("ChatBot approval modes", () => {
           response: "Follow-up complete",
           toolCalls: [],
           executedToolResults: [],
+        });
+      }
+
+      if (requestUrl.includes("/api/agent/keys")) {
+        return makeJsonResponse({
+          success: true,
+          keys: {
+            OPENROUTER_API_KEY: true,
+          },
         });
       }
 
