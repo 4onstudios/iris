@@ -136,6 +136,7 @@ type ChatMessageProps = {
   isLoading?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
   isUserSubmitted?: boolean;
+  modelId?: string;
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
@@ -520,10 +521,45 @@ const COPY_BUTTON_LABEL = "Copy";
 const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
 const COPY_BUTTON_ERROR_LABEL = "Copy failed";
 
+const formatModelIdLabel = (
+  modelId?: string,
+): { model: string; provider?: string } | null => {
+  if (typeof modelId !== "string" || modelId.trim().length === 0) {
+    return null;
+  }
+
+  const normalized = modelId.trim();
+
+  if (normalized.startsWith("openrouter/")) {
+    const slug = normalized.slice("openrouter/".length);
+    return { model: slug, provider: "OpenRouter" };
+  }
+
+  if (normalized.startsWith("huggingface/")) {
+    const slug = normalized.slice("huggingface/".length);
+    return { model: slug, provider: "HuggingFace" };
+  }
+
+  if (/^claude/i.test(normalized)) {
+    return { model: normalized, provider: "Anthropic" };
+  }
+
+  if (/^gemini/i.test(normalized)) {
+    return { model: normalized, provider: "Google" };
+  }
+
+  if (/^gpt/i.test(normalized)) {
+    return { model: normalized, provider: "OpenAI" };
+  }
+
+  return { model: normalized };
+};
+
 const ChatMessage = ({
   isLoading = false,
   children,
   isUserSubmitted = false,
+  modelId,
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
@@ -1192,6 +1228,7 @@ const ChatMessage = ({
         : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
+    const modelDisplay = formatModelIdLabel(modelId);
 
     if (
       !isUserSubmitted &&
@@ -1228,6 +1265,21 @@ const ChatMessage = ({
             >
               <Files width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
+          ) : null}
+          {modelDisplay ? (
+            <span
+              className="chat-message-model-used"
+              title={
+                modelDisplay.provider
+                  ? `${modelDisplay.model} · ${modelDisplay.provider}`
+                  : modelDisplay.model
+              }
+            >
+              <span className="chat-message-model-used-id">{modelDisplay.model}</span>
+              {modelDisplay.provider ? (
+                <span className="chat-message-model-provider">{modelDisplay.provider}</span>
+              ) : null}
+            </span>
           ) : null}
         </div>
       );

@@ -139,6 +139,7 @@ type GitSafetyPayload = {
 type ChatMessagePayload = {
   id?: string;
   message?: string;
+  modelId?: string;
   thoughtSteps?: string[];
   isUserSubmitted?: boolean;
   isComplete?: boolean;
@@ -3117,6 +3118,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               {
                 id: createMessageId("assistant"),
                 message: "",
+                modelId: selectedModel,
                 isUserSubmitted: false,
                 isComplete: false,
                 isLoading: true,
@@ -3137,6 +3139,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             {
               id: createMessageId("assistant"),
               message: "",
+              modelId: selectedModel,
               isUserSubmitted: false,
               isComplete: false,
               isLoading: true,
@@ -3515,6 +3518,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           incomingToolResults,
         );
         const resultData = result as AnyRecord;
+        const responseModelId =
+          typeof resultData.model === "string" && resultData.model.trim().length > 0
+            ? resultData.model.trim()
+            : undefined;
 
         // If commands require confirmation, stop here and don't update messages
         // The confirmation handler already added the confirmation messages
@@ -3632,6 +3639,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   msg.id === continuationMessageId
                     ? {
                         ...msg,
+                        modelId: responseModelId || msg.modelId,
                         message: responseText,
                         isUserSubmitted: false,
                         isComplete: true,
@@ -3647,6 +3655,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ...newMessages.slice(0, newMessages.length - 1),
                   {
                     message: responseText,
+                    modelId: responseModelId || selectedModel,
                     isUserSubmitted: false,
                     isComplete: true,
                     isLoading: false,
@@ -3673,6 +3682,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   msg.id === continuationMessageId
                     ? {
                         ...msg,
+                        modelId: msg.modelId,
                         message: "_Response cancelled by user._",
                         isUserSubmitted: false,
                         isComplete: true,
@@ -3685,6 +3695,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ...newMessages.slice(0, newMessages.length - 1),
                   {
                     message: "_Response cancelled by user._",
+                    modelId: selectedModel,
                     isUserSubmitted: false,
                     isComplete: true,
                     isLoading: false,
@@ -3710,6 +3721,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   msg.id === continuationMessageId
                     ? {
                         ...msg,
+                        modelId: msg.modelId,
                         message: errorMessage,
                         isUserSubmitted: false,
                         isComplete: true,
@@ -3722,6 +3734,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   ...newMessages.slice(0, newMessages.length - 1),
                   {
                     message: errorMessage,
+                    modelId: selectedModel,
                     isUserSubmitted: false,
                     isComplete: true,
                     isLoading: false,
@@ -3980,6 +3993,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           <ChatMessage
             key={id || `msg-${index}`}
             turn={turn}
+            modelId={messagePayload.modelId}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -3994,6 +4008,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <ChatMessage
           key={id || `msg-${index}`}
           turn={turn}
+          modelId={messagePayload.modelId}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}

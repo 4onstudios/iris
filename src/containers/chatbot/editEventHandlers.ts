@@ -4,7 +4,6 @@ import {
   applyUndoCloseDiffCompletion,
   dispatchKeepFileChange,
   dispatchUndoFileChange,
-  removePendingFileChange,
   type PendingFileChange,
 } from "../../library/diff";
 import { revealNextPendingChatEdit } from "../../library/chatEditingCodeEditorIntegration";

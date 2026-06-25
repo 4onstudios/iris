@@ -127,6 +127,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "1M",
   },
   {
+    id: "openrouter/openai/gpt-5.3-codex",
+    name: "GPT-5.3-Codex (via OpenRouter)",
+    description: "OpenAI GPT-5.3-Codex routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "400K",
+  },
+  {
     id: "openrouter/anthropic/claude-haiku-4.5",
     name: "Claude Haiku 4.5 (via OpenRouter)",
     description: "Anthropic Claude Haiku 4.5 routed through OpenRouter",
