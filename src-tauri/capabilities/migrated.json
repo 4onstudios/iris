@@ -105,6 +105,7 @@
     "dialog:default",
     "shell:default",
     "fs:default",
-    "http:default"
+    "http:default",
+    "sql:default"
   ]
 }

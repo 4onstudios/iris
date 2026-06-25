@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import Database from "@tauri-apps/plugin-sql";
 import { Edit, AiAgent, Close, Lightbulb, Key } from "./icons";
 import {
   APP_EDITOR_ZOOM_CONFIG,
@@ -13,7 +14,12 @@ import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
 import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../library/desktopWorkspace";
 import { isTauri, dialog } from "../library/tauri";
-import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
+import {
+  resolveApiUrl,
+  agentHeaders,
+  initDesktopConnection,
+  refreshDesktopConnection,
+} from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 import { clearAllDiffs } from "../library/diff";
 import {
@@ -161,6 +167,18 @@ const API_KEY_PROVIDERS: ProviderConfigField[] = [
 ];
 
 const LOCAL_RUNTIME_LAST_TESTED_KEY = "settings.localRuntimeLastTestedAt";
+const DESKTOP_KEYS_DB_URL = "sqlite:iris_settings.db";
+const DESKTOP_KEYS_ROW_KEY = "api_keys";
+
+const hasDesktopInvokeBridge = (): boolean => {
+  if (typeof window === "undefined") return false;
+  const tauriGlobal = (window as any).__TAURI__;
+  const invoke =
+    tauriGlobal?.core?.invoke ||
+    tauriGlobal?.tauri?.invoke ||
+    tauriGlobal?.invoke;
+  return typeof invoke === "function";
+};
 const COLOR_THEME_OPTIONS = [
   {
     group: "Dark Themes",
@@ -389,6 +407,76 @@ const loadApiKeys = (): Record<string, string> => {
 
 const persistApiKeys = (keys: Record<string, string>) => {
   localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+  if (isTauri()) {
+    void persistApiKeysToDesktopDb(keys);
+  }
+};
+
+const ensureDesktopKeysTable = async (db: Database): Promise<void> => {
+  await db.execute(
+    `CREATE TABLE IF NOT EXISTS app_kv (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )`,
+  );
+};
+
+const loadApiKeysFromDesktopDb = async (): Promise<Record<string, string> | null> => {
+  if (!isTauri() || !hasDesktopInvokeBridge()) return null;
+
+  try {
+    const db = await Database.load(DESKTOP_KEYS_DB_URL);
+    await ensureDesktopKeysTable(db);
+    const rows = await db.select<Array<{ value: string }>>(
+      "SELECT value FROM app_kv WHERE key = $1 LIMIT 1",
+      [DESKTOP_KEYS_ROW_KEY],
+    );
+
+    const raw = rows?.[0]?.value;
+    if (!raw) {
+      return {};
+    }
+
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object"
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch (err) {
+    console.warn("Failed to load API keys from desktop database:", err);
+    return null;
+  }
+};
+
+const persistApiKeysToDesktopDb = async (keys: Record<string, string>): Promise<void> => {
+  if (!isTauri() || !hasDesktopInvokeBridge()) return;
+
+  try {
+    const db = await Database.load(DESKTOP_KEYS_DB_URL);
+    await ensureDesktopKeysTable(db);
+    await db.execute(
+      `INSERT INTO app_kv (key, value, updated_at)
+       VALUES ($1, $2, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [DESKTOP_KEYS_ROW_KEY, JSON.stringify(keys)],
+    );
+  } catch (err) {
+    console.warn("Failed to persist API keys to desktop database:", err);
+  }
+};
+
+const clearApiKeysInDesktopDb = async (): Promise<void> => {
+  if (!isTauri() || !hasDesktopInvokeBridge()) return;
+
+  try {
+    const db = await Database.load(DESKTOP_KEYS_DB_URL);
+    await ensureDesktopKeysTable(db);
+    await db.execute("DELETE FROM app_kv WHERE key = $1", [DESKTOP_KEYS_ROW_KEY]);
+  } catch (err) {
+    console.warn("Failed to clear API keys from desktop database:", err);
+  }
 };
 
 const loadLocalRuntimeLastTestedAt = (): string => {
@@ -407,6 +495,59 @@ const persistLocalRuntimeLastTestedAt = (value: string) => {
   }
 };
 
+const ensureDesktopAuthHeaders = async (): Promise<Record<string, string>> => {
+  if (!hasDesktopInvokeBridge()) {
+    return {};
+  }
+
+  await initDesktopConnection();
+  let headers = agentHeaders();
+
+  if (headers["X-Desktop-Token"]) {
+    return headers;
+  }
+
+  if (typeof refreshDesktopConnection === "function") {
+    await refreshDesktopConnection();
+  } else {
+    await initDesktopConnection();
+  }
+  headers = agentHeaders();
+  if (headers["X-Desktop-Token"]) {
+    return headers;
+  }
+
+  return {};
+};
+
+const fetchDesktopAgent = async (
+  path: string,
+  init?: RequestInit,
+): Promise<Response> => {
+  const execute = async () => {
+    const desktopHeaders = await ensureDesktopAuthHeaders();
+    return fetch(resolveApiUrl(path), {
+      ...init,
+      headers: {
+        ...(init?.headers || {}),
+        ...desktopHeaders,
+      },
+    });
+  };
+
+  let response = await execute();
+  if (response.status === 403) {
+    if (typeof refreshDesktopConnection === "function") {
+      await refreshDesktopConnection();
+    } else {
+      await initDesktopConnection();
+    }
+    response = await execute();
+  }
+
+  return response;
+};
+
 /**
  * Push saved keys to the backend so process.env gets updated.
  *
@@ -416,7 +557,6 @@ const persistLocalRuntimeLastTestedAt = (value: string) => {
  */
 export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
-  await initDesktopConnection();
 
   const keys = loadApiKeys();
   // Send all known provider keys. Empty values tell the backend to unset
@@ -424,23 +564,19 @@ export const syncApiKeysToBackend = async () => {
   const payload = Object.fromEntries(
     API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
   );
-  try {
-    const response = await fetch(resolveApiUrl("/api/agent/keys"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...agentHeaders() },
-      body: JSON.stringify({ keys: payload }),
-    });
+  const response = await fetchDesktopAgent("/api/agent/keys", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ keys: payload }),
+  });
 
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      const message =
-        typeof body?.error === "string" && body.error.trim().length > 0
-          ? body.error
-          : `HTTP ${response.status}`;
-      throw new Error(`Failed to sync API keys: ${message}`);
-    }
-  } catch (err) {
-    console.warn("Failed to sync API keys to backend:", err);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const message =
+      typeof body?.error === "string" && body.error.trim().length > 0
+        ? body.error
+        : `HTTP ${response.status}`;
+    throw new Error(`Failed to sync API keys: ${message}`);
   }
 };
 
@@ -489,7 +625,7 @@ const Settings = ({
     setBackendKeyStatusState("loading");
     setBackendKeyStatusMessage("");
 
-    const attempts = 2;
+    const attempts = 3;
     let lastError: string | null = null;
 
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -500,9 +636,7 @@ const Settings = ({
           await syncApiKeysToBackend();
         }
 
-        const res = await fetch(resolveApiUrl("/api/agent/keys"), {
-          headers: agentHeaders(),
-        });
+        const res = await fetchDesktopAgent("/api/agent/keys");
 
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -540,6 +674,11 @@ const Settings = ({
       setSettings(loaded);
       if (isTauri()) {
         setApiKeys(loadApiKeys());
+        void loadApiKeysFromDesktopDb().then((dbKeys) => {
+          if (!dbKeys) return;
+          setApiKeys(dbKeys);
+          localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(dbKeys));
+        });
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
         // On initial open, only fetch the backend status — don't sync first.
@@ -883,6 +1022,7 @@ const Settings = ({
       }
 
       clearLocalChatSessionStorage();
+      await clearApiKeysInDesktopDb();
 
       localStorage.removeItem(MCP_SERVERS_STORAGE_KEY);
 
@@ -1222,15 +1362,15 @@ const Settings = ({
     setKeySyncMessage("");
     try {
       // Ensure the desktop connection details are available before calling authenticated endpoints
-      await initDesktopConnection();
+      await ensureDesktopAuthHeaders();
       // Send all known provider keys. Empty values tell the backend to unset
       // the corresponding env var so a cleared key is actually removed.
       const payload = Object.fromEntries(
         API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      const syncResponse = await fetch(resolveApiUrl("/api/agent/keys"), {
+      const syncResponse = await fetchDesktopAgent("/api/agent/keys", {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...agentHeaders() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ keys: payload }),
       });
 

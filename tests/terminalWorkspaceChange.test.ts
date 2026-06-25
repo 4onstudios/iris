@@ -51,7 +51,7 @@ jest.mock("xterm-addon-web-links", () => ({
   WebLinksAddon: jest.fn().mockImplementation(() => ({})),
 }));
 
-jest.mock("@tauri-apps/api/tauri", () => ({
+jest.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => mockFns.invoke(...args),
 }));
 
