@@ -123,6 +123,16 @@ const FileExplorer = () => {
   const [newFolderParentPath, setNewFolderParentPath] = useState<string | null>(null);
   const [newFolderName, setNewFolderName] = useState("");
   const newFolderInputRef = useRef<HTMLInputElement | null>(null);
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (renamingPath && renameInputRef.current) {
+      renameInputRef.current.focus();
+      renameInputRef.current.select();
+    }
+  }, [renamingPath]);
 
   const { openFile, openFileAsPreview, closeAllTabs, dirtyByPath = {} } =
     useContext(FileContext) as {
@@ -1432,7 +1442,22 @@ const FileExplorer = () => {
               return <Icon width={ICON_SIZE.compact} height={ICON_SIZE.compact} color={fileConfig.color} />;
             })()}
           </span>
-          <span className="file-name">{node.name}</span>
+          {renamingPath === node.path ? (
+            <input
+              ref={renameInputRef}
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") confirmRename();
+                if (e.key === "Escape") { setRenamingPath(null); setRenameValue(""); }
+              }}
+              onBlur={() => { setRenamingPath(null); setRenameValue(""); }}
+              className="inline-input"
+              onClick={(e) => e.stopPropagation()}
+            />
+          ) : (
+            <span className="file-name">{node.name}</span>
+          )}
           {(() => {
             const status = getNodeStatus(node);
 
@@ -1476,16 +1501,33 @@ const FileExplorer = () => {
           />
           <FolderIcon className="folder-icon" width={ICON_SIZE.control} height={ICON_SIZE.control} />
           <span className="folder-name">
-            {node.name}
-            {isLoading && (
-              <span className="loading-indicator" aria-hidden="true">
-                <svg viewBox="0 0 16 16" focusable="false">
-                  <path
-                    d="M4 2h8v2c0 1.5-.86 2.87-2.22 3.53L8.9 8l.88.47C11.14 9.13 12 10.5 12 12v2H4v-2c0-1.5.86-2.87 2.22-3.53L7.1 8l-.88-.47C4.86 6.87 4 5.5 4 4V2Zm1.5 1.5V4c0 .95.55 1.83 1.42 2.27L8 6.83l1.08-.56A2.56 2.56 0 0 0 10.5 4v-.5h-5Zm5 9V12c0-.95-.55-1.83-1.42-2.27L8 9.17l-1.08.56A2.56 2.56 0 0 0 5.5 12v.5h5Z"
-                    fill="currentColor"
-                  />
-                </svg>
-              </span>
+            {renamingPath === node.path ? (
+              <input
+                ref={renameInputRef}
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") confirmRename();
+                  if (e.key === "Escape") { setRenamingPath(null); setRenameValue(""); }
+                }}
+                onBlur={() => { setRenamingPath(null); setRenameValue(""); }}
+                className="inline-input"
+                onClick={(e) => e.stopPropagation()}
+              />
+            ) : (
+              <>
+                {node.name}
+                {isLoading && (
+                  <span className="loading-indicator" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" focusable="false">
+                      <path
+                        d="M4 2h8v2c0 1.5-.86 2.87-2.22 3.53L8.9 8l.88.47C11.14 9.13 12 10.5 12 12v2H4v-2c0-1.5.86-2.87 2.22-3.53L7.1 8l-.88-.47C4.86 6.87 4 5.5 4 4V2Zm1.5 1.5V4c0 .95.55 1.83 1.42 2.27L8 6.83l1.08-.56A2.56 2.56 0 0 0 10.5 4v-.5h-5Zm5 9V12c0-.95-.55-1.83-1.42-2.27L8 9.17l-1.08.56A2.56 2.56 0 0 0 5.5 12v.5h5Z"
+                        fill="currentColor"
+                      />
+                    </svg>
+                  </span>
+                )}
+              </>
             )}
           </span>
           {folderStatus.isDirty ? (
@@ -1509,7 +1551,8 @@ const FileExplorer = () => {
                 }}
                 onBlur={() => { setNewFileParentPath(null); setNewFileName(""); }}
                 placeholder="filename.ts"
-                style={{ fontSize: "13px", padding: "2px 4px", width: "75%", marginLeft: "50px" }}
+                style={{ marginLeft: "50px" }}
+                className="inline-input"
               />
             )}
             {node.path === newFolderParentPath && (
@@ -1523,7 +1566,8 @@ const FileExplorer = () => {
                 }}
                 onBlur={() => { setNewFolderParentPath(null); setNewFolderName(""); }}
                 placeholder="folder-name"
-                style={{ fontSize: "13px", padding: "2px 4px", width: "75%", marginLeft: "50px" }}
+                style={{ marginLeft: "50px" }}
+                className="inline-input"
               />
             )}
 
@@ -1665,22 +1709,38 @@ const FileExplorer = () => {
     }
   };
 
-  const handleRename = async (oldPath: string, isFolder: boolean) => {
-    const oldName = oldPath.split(/[\\/]/).pop() || "";
-    const newName = prompt("Enter new name:", oldName);
-    if (!newName || newName === oldName) return;
+  const confirmRename = async () => {
+    if (!renameValue.trim() || !renamingPath) return;
 
-    const parentPath = oldPath.substring(0, oldPath.length - oldName.length - 1);
-    const newPath = parentPath ? `${parentPath}/${newName}` : newName;
+    const oldName = renamingPath.split(/[\\/]/).pop() || "";
+    if (renameValue.trim() === oldName) {
+      setRenamingPath(null);
+      setRenameValue("");
+      return;
+    }
+
+    const parentPath = renamingPath.substring(0, renamingPath.length - oldName.length - 1);
+    const newPath = parentPath ? `${parentPath}/${renameValue.trim()}` : renameValue.trim();
 
     if (isTauriApp) {
       const { renameFile } = await tauriImport("@tauri-apps/api/fs");
-      await renameFile(oldPath, newPath);
+      await renameFile(renamingPath, newPath);
       await refreshFileStructure();
     } else {
       alert("Rename is only supported in the desktop application.");
     }
+
+    setRenamingPath(null);
+    setRenameValue("");
   };
+
+  const handleRename = (oldPath: string, isFolder: boolean) => {
+    const oldName = oldPath.split(/[\\/]/).pop() || "";
+    setRenamingPath(oldPath);
+    setRenameValue(oldName); // pre-fill with current name
+    setContextMenu(null);
+  };
+
 
   const handleCopyPath = (filePath: string) => {
     navigator.clipboard.writeText(filePath).catch(() => {
