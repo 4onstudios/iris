@@ -159,6 +159,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
     contextWindow: "1M",
   },
   {
+    id: "openrouter/z-ai/glm-5.2",
+    name: "GLM 5.2 (via OpenRouter)",
+    description: "Z.AI GLM 5.2 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "128K",
+  },
+  {
     id: "openrouter/openrouter/free",
     name: "OpenRouter Free Router",
     description: "Automatic free-tier model routing via OpenRouter",

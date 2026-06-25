@@ -764,7 +764,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
 
-  const [selectedModel, setSelectedModel] = useState("gpt-5.3-codex");
+  const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [approvalMode, setApprovalMode] = useState<
