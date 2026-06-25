@@ -1,4 +1,4 @@
-import { isTauri } from "./tauri";
+import { isTauri, fileSystem as tauriFs } from "./tauri";
 import { tauriImport } from "./tauriImport";
 
 const DESKTOP_WORKSPACE_STORAGE_KEY = "tauriDirectoryPath";
@@ -106,67 +106,64 @@ export const openDesktopWorkspaceWindow = async (
     return false;
   }
 
-  // Check if this workspace is already open in another window
-  const existingWindowId = findExistingWindowForWorkspace(trimmedPath);
-  if (existingWindowId) {
-    console.log(
-      `✨ Workspace already open in window ${existingWindowId}, focusing it...`,
-    );
-    // In Tauri v1, we can't directly focus by window ID
-    // The next best thing is to log this and let the user manually switch
-    // In a future upgrade to Tauri v2, we could use WebviewWindowExt::set_focus()
-    // For now, we'll still open a new window but warn the user
-    // TODO: When upgrading Tauri, implement window focusing via IPC
-  }
+  // Prefer Rust-side window creation in Tauri v2 so window lifecycle and URL
+  // routing are handled by WebviewWindowBuilder.
+  try {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    const typedInvoke = invoke as (
+      command: string,
+      args?: unknown,
+    ) => Promise<boolean>;
 
-  const { WebviewWindow } = await tauriImport("@tauri-apps/api/window");
-  const folderName =
-    trimmedPath.split(/[\\/]/).filter(Boolean).pop() || "Workspace";
-  const query = new URLSearchParams({
-    [DESKTOP_WORKSPACE_QUERY_KEY]: trimmedPath,
-  });
-  const label = `workspace-${Date.now()}-${Math.random()
-    .toString(36)
-    .slice(2, 8)}`;
-
-  return await new Promise<boolean>((resolve) => {
-    const nextWindow = new WebviewWindow(label, {
-      url: `/?${query.toString()}`,
-      title: `AIRIS - ${folderName}`,
-      center: true,
-      width: 1400,
-      height: 900,
-      minWidth: 1024,
-      minHeight: 680,
-      resizable: true,
-      fullscreen: false,
-      titleBarStyle: "Overlay",
-      hiddenTitle: true,
-      fileDropEnabled: false,
+    console.log("[workspace-launch] Attempting Rust window open:", trimmedPath);
+    const openedViaRust = await typedInvoke("open_workspace_window", {
+      workspacePath: trimmedPath,
     });
 
-    let settled = false;
-    const finish = (result: boolean, error?: unknown) => {
-      if (settled) {
-        return;
-      }
+    if (openedViaRust) {
+      console.log("[workspace-launch] Rust window open succeeded");
+      return true;
+    }
 
-      settled = true;
-      if (result) {
-        resolve(true);
-        return;
-      }
+    console.warn("[workspace-launch] Rust window open returned false");
+    return false;
+  } catch (error) {
+    console.warn("Rust window open command failed:", error);
+    return false;
+  }
+};
 
-      console.warn(
-        "Failed to open workspace window:",
-        error instanceof Error ? error.message : String(error),
-      );
-      resolve(false);
-    };
+/**
+ * Open a workspace in a brand new desktop app instance (process).
+ * This is used for "Open ... in New Window" semantics where users expect
+ * a separate app instance, not just another webview window in the same process.
+ */
+export const openDesktopWorkspaceInNewInstance = async (
+  workspacePath: string,
+): Promise<boolean> => {
+  if (!isTauri()) {
+    return false;
+  }
 
-    nextWindow.once("tauri://created", () => finish(true));
-    nextWindow.once("tauri://error", (event) => finish(false, event.payload));
-  });
+  const trimmedPath = workspacePath.trim();
+  if (!trimmedPath) {
+    return false;
+  }
+
+  try {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    const typedInvoke = invoke as (
+      cmd: string,
+      args?: unknown,
+    ) => Promise<boolean>;
+
+    return await typedInvoke("open_workspace_in_new_instance", {
+      workspacePath: trimmedPath,
+    });
+  } catch (error) {
+    console.warn("Failed to open workspace in new instance:", error);
+    return false;
+  }
 };
 
 /**
@@ -243,6 +240,214 @@ const getWindowRegistry = (): WindowRegistry => {
   }
 };
 
+/**
+ * Parse workspace path from CLI args or from configured file associations.
+ * Supports:
+ * - AIRIS /path/to/workspace
+ * - AIRIS --workspace /path/to/workspace
+ * - AIRIS file:///path/to/workspace
+ */
+const normalizeCliValue = (value: unknown): string | null => {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const collectCliStringValues = (input: unknown): string[] => {
+  if (Array.isArray(input)) {
+    return input
+      .map((item) => normalizeCliValue(item))
+      .filter((item): item is string => Boolean(item));
+  }
+
+  if (input && typeof input === "object") {
+    const values: string[] = [];
+
+    Object.values(input as Record<string, unknown>).forEach((value) => {
+      if (typeof value === "string") {
+        const normalized = normalizeCliValue(value);
+        if (normalized) {
+          values.push(normalized);
+        }
+        return;
+      }
+
+      if (Array.isArray(value)) {
+        values.push(...collectCliStringValues(value));
+        return;
+      }
+
+      if (value && typeof value === "object") {
+        // Tauri CLI often wraps values under { value: ... }
+        const wrappedValue = (value as { value?: unknown }).value;
+        if (typeof wrappedValue === "string") {
+          const normalizedWrappedValue = normalizeCliValue(wrappedValue);
+          if (normalizedWrappedValue) {
+            values.push(normalizedWrappedValue);
+          }
+        } else if (Array.isArray(wrappedValue)) {
+          values.push(...collectCliStringValues(wrappedValue));
+        }
+
+        values.push(...collectCliStringValues(value));
+      }
+    });
+
+    return values;
+  }
+
+  return [];
+};
+
+const parseWorkspacePathFromArgs = (args: unknown): string | null => {
+  const isLikelyExecutablePath = (value: string): boolean => {
+    const normalized = value.replace(/\\/g, "/").toLowerCase();
+
+    if (normalized.includes(".app/contents/macos/")) {
+      return true;
+    }
+
+    const segments = normalized.split("/").filter(Boolean);
+    const leaf = segments[segments.length - 1] || "";
+
+    return (
+      leaf === "airis" ||
+      leaf === "airis.exe" ||
+      leaf === "app" ||
+      leaf === "app.exe"
+    );
+  };
+
+  const values = collectCliStringValues(args)
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .filter((value) => !/^\.?airis$/i.test(value))
+    .filter((value) => !isLikelyExecutablePath(value));
+
+  if (values.length === 0) {
+    return null;
+  }
+
+  const workspaceFlagIndex = values.findIndex(
+    (value) => value === "--workspace" || value === "-w",
+  );
+  if (workspaceFlagIndex >= 0 && values[workspaceFlagIndex + 1]) {
+    return values[workspaceFlagIndex + 1];
+  }
+
+  for (const value of values) {
+    if (value.startsWith("file://")) {
+      try {
+        return decodeURIComponent(new URL(value).pathname);
+      } catch {
+        return value.replace(/^file:\/\//, "");
+      }
+    }
+  }
+
+  const likelyPath = [...values].reverse().find((value) => {
+    if (value.startsWith("-")) return false;
+    return value.includes("/") || value.includes("\\") || /^[A-Za-z]:/.test(value);
+  });
+
+  return likelyPath || null;
+};
+
+const resolveWorkspaceFromLaunchCandidate = async (
+  candidatePath: string,
+): Promise<string | null> => {
+  const trimmed = candidatePath.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  try {
+    await tauriFs.readDir(trimmed);
+    return trimmed;
+  } catch {
+    // Candidate is likely a file path (e.g., file association); try parent folder.
+  }
+
+  const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (separatorIndex <= 0) {
+    return null;
+  }
+
+  const parentPath = trimmed.slice(0, separatorIndex);
+  if (!parentPath) {
+    return null;
+  }
+
+  try {
+    await tauriFs.readDir(parentPath);
+    return parentPath;
+  } catch {
+    return null;
+  }
+};
+
+export const primeDesktopWorkspaceFromOsLaunch = async (): Promise<void> => {
+  if (!isTauri() || typeof window === "undefined") {
+    return;
+  }
+
+  try {
+    const cliModule = await tauriImport("@tauri-apps/plugin-cli").catch(() => null);
+
+    const getMatches = (cliModule as { getMatches?: () => Promise<any> } | null)
+      ?.getMatches;
+
+    if (typeof getMatches !== "function") {
+      return;
+    }
+
+    const matches = await getMatches();
+    const candidatePath =
+      parseWorkspacePathFromArgs(matches?.args) ||
+      parseWorkspacePathFromArgs((matches as { argv?: unknown })?.argv) ||
+      parseWorkspacePathFromArgs((matches as { raw?: unknown })?.raw);
+    const normalizedPath = candidatePath?.trim();
+
+    if (!normalizedPath) {
+      return;
+    }
+
+    const launchWorkspacePath = await resolveWorkspaceFromLaunchCandidate(normalizedPath);
+    if (!launchWorkspacePath) {
+      return;
+    }
+
+    const isDevMode =
+      typeof process !== "undefined" &&
+      typeof process.env !== "undefined" &&
+      process.env.NODE_ENV !== "production";
+    if (isDevMode) {
+      console.log("[workspace-launch] Resolved workspace path:", launchWorkspacePath);
+    }
+
+    setDesktopWorkspacePath(launchWorkspacePath);
+
+    if (canUseSessionStorage()) {
+      window.sessionStorage.setItem(DESKTOP_FRESH_WORKSPACE_KEY, "true");
+    }
+
+    const currentUrl = new URL(window.location.href);
+    if (!currentUrl.searchParams.get(DESKTOP_WORKSPACE_QUERY_KEY)) {
+      currentUrl.searchParams.set(DESKTOP_WORKSPACE_QUERY_KEY, launchWorkspacePath);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${currentUrl.pathname}?${currentUrl.searchParams.toString()}${currentUrl.hash}`,
+      );
+    }
+  } catch (error) {
+    console.warn("Unable to prime desktop workspace from OS launch args:", error);
+  }
+};
+
 const saveWindowRegistry = (registry: WindowRegistry) => {
   if (!canUseLocalStorage()) {
     return;
@@ -282,6 +487,9 @@ export const registerWindowWorkspace = (workspacePath: string): void => {
 
   const normalizedPath = workspacePath.trim();
   const windowId = getWindowId();
+  if (!windowId) {
+    return;
+  }
   const registry = getWindowRegistry();
 
   registry[normalizedPath] = windowId;
@@ -335,7 +543,9 @@ export const focusWindowByLabel = async (
       return false;
     }
 
-    const targetWindow = allWindows.find((w) => w.label === label);
+    const targetWindow = allWindows.find(
+      (w: { label?: string }) => w.label === label,
+    );
     if (!targetWindow) {
       return false;
     }

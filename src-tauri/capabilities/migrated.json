@@ -3,7 +3,8 @@
   "description": "permissions that were migrated from v1",
   "local": true,
   "windows": [
-    "main"
+    "main",
+    "workspace-*"
   ],
   "permissions": [
     "core:default",
@@ -61,6 +62,7 @@
     "core:window:allow-set-cursor-position",
     "core:window:allow-set-ignore-cursor-events",
     "core:window:allow-start-dragging",
+    "core:webview:allow-create-webview-window",
     "core:webview:allow-print",
     {
       "identifier": "shell:allow-execute",

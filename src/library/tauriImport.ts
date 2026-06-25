@@ -61,6 +61,10 @@ export const tauriImport = (moduleName: string): Promise<any> => {
         const invoke = tauriGlobal.core?.invoke || tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
         return typeof invoke === "function" ? { invoke } : null;
       }
+      case "@tauri-apps/api/core": {
+        const invoke = tauriGlobal.core?.invoke || tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        return typeof invoke === "function" ? { invoke } : null;
+      }
       case "@tauri-apps/api/fs":
         return tauriGlobal.fs || null;
       case "@tauri-apps/api/dialog":
@@ -84,6 +88,25 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       default:
         return null;
     }
+  };
+
+  const loadInvokeModule = async (): Promise<{ invoke: (...args: any[]) => Promise<any> }> => {
+    try {
+      const coreMod = await import("@tauri-apps/api/core");
+      if (typeof coreMod.invoke === "function") {
+        return { invoke: coreMod.invoke };
+      }
+    } catch {
+      // Fall through to legacy top-level api import for mixed dependency trees.
+    }
+
+    const apiMod = await import("@tauri-apps/api");
+    const invoke = (apiMod as { invoke?: (...args: any[]) => Promise<any> }).invoke;
+    if (typeof invoke === "function") {
+      return { invoke };
+    }
+
+    throw new Error("Tauri invoke API not available");
   };
 
   const isChunkLoadError = (error: unknown): boolean => {
@@ -166,11 +189,9 @@ export const tauriImport = (moduleName: string): Promise<any> => {
 
     switch (moduleName) {
       case "@tauri-apps/api":
-        return cache(
-          importWithChunkRetry(() =>
-            import("@tauri-apps/api/core").then(({ invoke }) => ({ invoke })),
-          ),
-        );
+        return cache(importWithChunkRetry(() => loadInvokeModule()));
+      case "@tauri-apps/api/core":
+        return cache(importWithChunkRetry(() => loadInvokeModule()));
       case "@tauri-apps/api/fs":
         return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-fs")));
       case "@tauri-apps/api/dialog":
@@ -181,16 +202,20 @@ export const tauriImport = (moduleName: string): Promise<any> => {
         return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-shell")));
       case "@tauri-apps/api/clipboard":
         return cache(Promise.resolve(createClipboardFallbackModule()));
+      case "@tauri-apps/plugin-cli":
+        return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-cli")));
       case "@tauri-apps/api/notification":
         return cache(Promise.resolve(createNotificationFallbackModule()));
       case "@tauri-apps/api/path":
         return cache(importWithChunkRetry(() => import("@tauri-apps/api/path")));
       case "@tauri-apps/api/window":
         return cache(importWithChunkRetry(() => import("@tauri-apps/api/window")));
+      case "@tauri-apps/api/webviewWindow":
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/webviewWindow")));
       case "@tauri-apps/api/app":
         return cache(importWithChunkRetry(() => import("@tauri-apps/api/app")));
       case "@tauri-apps/api/tauri":
-        return cache(importWithChunkRetry(() => import("@tauri-apps/api/core").then(({ invoke }) => ({ invoke }))));
+        return cache(importWithChunkRetry(() => loadInvokeModule()));
       default:
         return Promise.reject(new Error(`Unknown Tauri module: ${moduleName}`));
     }
@@ -213,9 +238,11 @@ export const preloadTauriImports = async (): Promise<void> => {
     tauriImport("@tauri-apps/api/dialog"),
     tauriImport("@tauri-apps/api/shell"),
     tauriImport("@tauri-apps/api/clipboard"),
+    tauriImport("@tauri-apps/plugin-cli"),
     tauriImport("@tauri-apps/api/notification"),
     tauriImport("@tauri-apps/api/path"),
     tauriImport("@tauri-apps/api/window"),
+    tauriImport("@tauri-apps/api/webviewWindow"),
     tauriImport("@tauri-apps/api/app"),
     tauriImport("@tauri-apps/api/tauri"),
   ]);

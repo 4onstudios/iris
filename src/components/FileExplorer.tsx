@@ -31,9 +31,15 @@ import {
 import {
   clearDesktopWorkspacePath,
   getDesktopWorkspacePath,
+  openDesktopWorkspaceInNewInstance,
   openDesktopWorkspaceWindow,
   setDesktopWorkspacePath,
 } from "../library/desktopWorkspace";
+import {
+  saveRecentWorkspace,
+  getRecentWorkspaces,
+  workspacePathExists,
+} from "../library/workspaceRecents";
 import { tauriPath } from "../library/tauri";
 import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
 import { tauriImport } from "../library/tauriImport";
@@ -123,6 +129,10 @@ const FileExplorer = () => {
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const [osPlatform, setOsPlatform] = useState<string>("");
+  const [isFileMenuOpen, setIsFileMenuOpen] = useState(false);
+  const [recentWorkspaces, setRecentWorkspaces] = useState<
+    Array<{ id: number; path: string; name: string | null; last_opened: number }>
+  >([]);
 
   useEffect(() => {
     if (!isTauriApp) return;
@@ -169,6 +179,7 @@ const FileExplorer = () => {
   const { updateWorkspace } = useWorkspace();
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const fileMenuRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -380,6 +391,29 @@ const FileExplorer = () => {
             clearDesktopWorkspacePath();
           }
         } else {
+          // Fallback to SQLite recent workspaces when no in-memory launch path exists.
+          // This covers full app relaunch and restart scenarios.
+          try {
+            const { getMostRecentWorkspacePath, removeRecentWorkspace } = await import(
+              "../library/workspaceRecents"
+            );
+            const recentPath = await getMostRecentWorkspacePath();
+            if (recentPath) {
+              const exists = await workspacePathExists(recentPath);
+              if (!exists) {
+                await removeRecentWorkspace(recentPath);
+                return;
+              }
+
+              if (await ensureTauriWorkspaceSelectionAllowed(recentPath)) {
+                await loadTauriFolder(recentPath);
+                return;
+              }
+            }
+          } catch (error) {
+            console.warn("Unable to restore recent workspace:", error);
+          }
+
           console.log("❌ No saved Tauri folder");
         }
 
@@ -591,6 +625,7 @@ const FileExplorer = () => {
         );
 
         setDesktopWorkspacePath(folderPath);
+        await saveRecentWorkspace(folderPath);
         window.dispatchEvent(
           new CustomEvent("workspaceChanged", {
             detail: { path: folderPath },
@@ -723,6 +758,7 @@ const FileExplorer = () => {
       );
 
       setDesktopWorkspacePath(folderPath);
+      await saveRecentWorkspace(folderPath);
 
       // Dispatch custom event for same-tab components (more efficient than polling)
       window.dispatchEvent(
@@ -1180,6 +1216,32 @@ const FileExplorer = () => {
     await loadFolderFromHandle(targetHandle);
   };
 
+  const refreshRecentWorkspaceMenu = useCallback(async () => {
+    if (!isTauriApp) {
+      setRecentWorkspaces([]);
+      return;
+    }
+
+    const recents = await getRecentWorkspaces(8);
+    setRecentWorkspaces(recents);
+  }, [isTauriApp]);
+
+  useEffect(() => {
+    if (!isTauriApp) {
+      return;
+    }
+
+    void refreshRecentWorkspaceMenu();
+    const handleWorkspaceChanged = () => {
+      void refreshRecentWorkspaceMenu();
+    };
+
+    window.addEventListener("workspaceChanged", handleWorkspaceChanged);
+    return () => {
+      window.removeEventListener("workspaceChanged", handleWorkspaceChanged);
+    };
+  }, [isTauriApp, refreshRecentWorkspaceMenu]);
+
   useEffect(() => {
     const findFileNodeByPath = (
       node: ExplorerNode | null,
@@ -1240,6 +1302,82 @@ const FileExplorer = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileStructure, isTauriApp]);
 
+  const closeWorkspace = useCallback(() => {
+    if (!isTauriApp) {
+      return;
+    }
+
+    if (closeAllTabs) {
+      closeAllTabs();
+    }
+    eventBus.emit(Events.CHAT_CLEAR);
+    updateWorkspace(null, null);
+    clearDesktopWorkspacePath();
+    setDirectoryPath(null);
+    setDirectoryHandle(null);
+    setFileStructure(null);
+    setSelectedFile(null);
+    setFileHandleCache({});
+    setGitStatusByPath({});
+    window.workspaceStructure = null;
+    window.tauriWorkspaceStructure = null;
+    window.workspaceRoot = undefined;
+    window.dispatchEvent(
+      new CustomEvent("workspaceChanged", {
+        detail: { path: null },
+      }),
+    );
+  }, [isTauriApp, closeAllTabs, updateWorkspace]);
+
+  useEffect(() => {
+    const unsubscribeOpenWorkspacePath = eventBus.subscribe(
+      Events.OPEN_WORKSPACE_PATH,
+      (payload) => {
+        const workspacePath =
+          payload && typeof payload === "object"
+            ? (payload as { path?: string }).path
+            : undefined;
+
+        if (!workspacePath || !isTauriApp) {
+          return;
+        }
+
+        void (async () => {
+          if (!(await ensureTauriWorkspaceSelectionAllowed(workspacePath))) {
+            return;
+          }
+
+          if (closeAllTabs) {
+            closeAllTabs();
+          }
+          eventBus.emit(Events.CHAT_CLEAR);
+          await loadTauriFolder(workspacePath);
+        })();
+      },
+    );
+
+    const unsubscribeCloseWorkspace = eventBus.subscribe(
+      Events.CLOSE_WORKSPACE,
+      () => {
+        closeWorkspace();
+      },
+    );
+
+    const unsubscribeOpenWorkspaceDialog = eventBus.subscribe(
+      Events.OPEN_WORKSPACE_DIALOG,
+      () => {
+        void handleFolderSelect();
+      },
+    );
+
+    return () => {
+      unsubscribeOpenWorkspacePath();
+      unsubscribeCloseWorkspace();
+      unsubscribeOpenWorkspaceDialog();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isTauriApp, closeAllTabs, closeWorkspace, updateWorkspace]);
+
   const handleFolderSelect = async (
     event?: React.ChangeEvent<HTMLInputElement>
   ) => {
@@ -1283,12 +1421,12 @@ const FileExplorer = () => {
             return;
           }
 
-          // Close all open tabs when opening new folder
-          if (closeAllTabs) {
-            closeAllTabs();
+          const openedInNewInstance = await openDesktopWorkspaceInNewInstance(selected);
+          if (openedInNewInstance) {
+            return;
           }
-          eventBus.emit(Events.CHAT_CLEAR);
-          await loadTauriFolder(selected);
+
+          alert("Could not open the workspace in a new window.");
         }
       } catch (err) {
         console.error("Error:", err);
@@ -1349,6 +1487,56 @@ const FileExplorer = () => {
         }
       }
     }
+  };
+
+  const openWorkspaceInCurrentWindow = async (workspacePath: string) => {
+    if (!isTauriApp) {
+      return;
+    }
+
+    if (!(await ensureTauriWorkspaceSelectionAllowed(workspacePath))) {
+      return;
+    }
+
+    if (closeAllTabs) {
+      closeAllTabs();
+    }
+    eventBus.emit(Events.CHAT_CLEAR);
+    await loadTauriFolder(workspacePath);
+  };
+
+  const openFolderInNewWindow = async () => {
+    if (!isTauriApp) {
+      return;
+    }
+
+    const initialFolder =
+      directoryPath || getDesktopWorkspacePath() || fileStructure?.path || undefined;
+
+    const selected = await dialog.open({
+      directory: true,
+      multiple: false,
+      title: "Select Folder",
+      defaultPath: initialFolder,
+      canCreateDirectories: false,
+      fileAccessMode: "scoped",
+      recursive: true,
+    });
+
+    if (!selected || typeof selected !== "string") {
+      return;
+    }
+
+    if (!(await ensureTauriWorkspaceSelectionAllowed(selected))) {
+      return;
+    }
+
+    const opened = await openDesktopWorkspaceWindow(selected);
+    if (opened) {
+      return;
+    }
+
+    alert("Could not open the workspace in a new window.");
   };
 
   const loadFolderFromHandle = async (dirHandle: FileSystemDirectoryHandle) => {
@@ -1968,6 +2156,20 @@ const FileExplorer = () => {
     );
   };
 
+  useEffect(() => {
+    if (!isFileMenuOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (fileMenuRef.current && !fileMenuRef.current.contains(e.target as Node)) {
+        setIsFileMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [isFileMenuOpen]);
+
+  const rootWorkspacePath =
+    directoryPath || getDesktopWorkspacePath() || fileStructure?.path || null;
+
   return (
     <div className="file-explorer">
       {renderContextMenu()}
@@ -1975,6 +2177,102 @@ const FileExplorer = () => {
         <span className="file-explorer-title">EXPLORER</span>
 
         <div className="file-explorer-buttons">
+          {isTauriApp && (
+            <div className="explorer-file-menu" ref={fileMenuRef}>
+              <button
+                className="explorer-file-menu-btn"
+                onClick={() => setIsFileMenuOpen((prev) => !prev)}
+                title="File menu"
+                aria-label="File menu"
+                type="button"
+              >
+                File ▾
+              </button>
+
+              {isFileMenuOpen && (
+                <div className="explorer-file-menu-list" role="menu">
+                  <button
+                    className="explorer-file-menu-item"
+                    type="button"
+                    disabled={!rootWorkspacePath}
+                    onClick={() => {
+                      if (rootWorkspacePath) {
+                        handleCreateNewFile(rootWorkspacePath);
+                      }
+                      setIsFileMenuOpen(false);
+                    }}
+                  >
+                    New File
+                  </button>
+                  <button
+                    className="explorer-file-menu-item"
+                    type="button"
+                    disabled={!rootWorkspacePath}
+                    onClick={() => {
+                      if (rootWorkspacePath) {
+                        handleCreateNewFolder(rootWorkspacePath);
+                      }
+                      setIsFileMenuOpen(false);
+                    }}
+                  >
+                    New Folder
+                  </button>
+                  <div className="explorer-file-menu-divider" />
+                  <button
+                    className="explorer-file-menu-item"
+                    type="button"
+                    onClick={() => {
+                      setIsFileMenuOpen(false);
+                      void handleFolderSelect();
+                    }}
+                  >
+                    Open Folder…
+                  </button>
+                  <button
+                    className="explorer-file-menu-item"
+                    type="button"
+                    onClick={() => {
+                      setIsFileMenuOpen(false);
+                      void openFolderInNewWindow();
+                    }}
+                  >
+                    Open Folder in New Window…
+                  </button>
+                  <div className="explorer-file-menu-divider" />
+                  <div className="explorer-file-menu-section-title">Open Recent</div>
+                  {recentWorkspaces.length === 0 ? (
+                    <div className="explorer-file-menu-empty">No recent workspaces</div>
+                  ) : (
+                    recentWorkspaces.map((workspace) => (
+                      <button
+                        key={`${workspace.id}-${workspace.path}`}
+                        className="explorer-file-menu-item"
+                        type="button"
+                        title={workspace.path}
+                        onClick={() => {
+                          setIsFileMenuOpen(false);
+                          void openWorkspaceInCurrentWindow(workspace.path);
+                        }}
+                      >
+                        {workspace.name || workspace.path}
+                      </button>
+                    ))
+                  )}
+                  <div className="explorer-file-menu-divider" />
+                  <button
+                    className="explorer-file-menu-item"
+                    type="button"
+                    onClick={() => {
+                      setIsFileMenuOpen(false);
+                      closeWorkspace();
+                    }}
+                  >
+                    Close Workspace
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           <button
             className="refresh-btn"
             onClick={refreshCurrentFolder}

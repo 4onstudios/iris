@@ -140,6 +140,11 @@
       flex-direction: column;
     }
 
+    .sidebar-icons .icon-button:last-child {
+      margin-top: auto;
+      border-top: 1px solid var(--color-border);
+    }
+
     .icon-button {
       padding: 12px;
       background: none;
@@ -349,6 +354,43 @@
       top: 0;
       z-index: 4;
     }
+
+.accounts-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.accounts-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.accounts-action-btn {
+  border: 1px solid var(--color-primary);
+  background: rgba(25, 118, 210, 0.2);
+  color: #7fb5ff;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.accounts-action-btn:hover {
+  background: rgba(25, 118, 210, 0.28);
+}
+
+.accounts-action-btn-secondary {
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  background: var(--color-bg-secondary);
+}
+
+.accounts-action-btn-secondary:hover {
+  background: var(--color-bg-hover);
+}
 
     .source-count-badge {
       min-width: 20px;

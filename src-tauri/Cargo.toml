@@ -32,6 +32,7 @@ tauri-plugin-shell = "2"
 tauri-plugin-fs = "2"
 tauri-plugin-http = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+tauri-plugin-cli = "2"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

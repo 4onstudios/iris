@@ -11,6 +11,7 @@ import ThemeToggle from "../components/ThemeToggle";
 import {
   AiAgent,
   Gear,
+  Menu,
   Terminal,
   Search,
   Logout,
@@ -42,6 +43,42 @@ type WorkspaceNode = {
   children?: WorkspaceNode[];
 };
 
+const LeftArrowIcon = ({ className = "" }: { className?: string }) => (
+  <svg
+    className={className}
+    viewBox="0 0 24 24"
+    width="16"
+    height="16"
+    fill="none"
+    xmlns="http://www.w3.org/2000/svg"
+    aria-hidden="true"
+  >
+    <polyline
+      points="10 19 3 12 10 5"
+      style={{
+        fill: "none",
+        stroke: "currentColor",
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        strokeWidth: 1.75,
+      }}
+    />
+    <line
+      x1="3"
+      y1="12"
+      x2="21"
+      y2="12"
+      style={{
+        fill: "none",
+        stroke: "currentColor",
+        strokeLinecap: "round",
+        strokeLinejoin: "round",
+        strokeWidth: 1.75,
+      }}
+    />
+  </svg>
+);
+
 const Header = ({
   isTransparent = false,
   onToggleChatBot = undefined,
@@ -52,6 +89,14 @@ const Header = ({
 }: HeaderProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const isDesktopShell = isTauri();
+  const isWorkspaceChildWindow = React.useMemo(() => {
+    if (!isDesktopShell || typeof window === "undefined") {
+      return false;
+    }
+
+    const label = (window as { __TAURI_LABEL__?: unknown }).__TAURI_LABEL__;
+    return typeof label === "string" && label.startsWith("workspace-");
+  }, [isDesktopShell]);
   const [headerSearchQuery, setHeaderSearchQuery] = React.useState("");
   const [isQuickOpenVisible, setIsQuickOpenVisible] = React.useState(false);
   const [highlightedResultIndex, setHighlightedResultIndex] =
@@ -246,6 +291,10 @@ const Header = ({
   }, [headerSearchQuery, workspaceFiles]);
 
   const workspacePlaceholder = React.useMemo(() => {
+    if (isWorkspaceChildWindow) {
+      return "Workspace";
+    }
+
     const root = (window.workspaceStructure ||
       window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
 
@@ -262,7 +311,7 @@ const Header = ({
 
     const segments = normalized.split(/[\\/]/).filter(Boolean);
     return segments[segments.length - 1] || "Workspace";
-  }, [workspaceFiles]);
+  }, [isWorkspaceChildWindow, workspaceFiles]);
 
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
@@ -373,15 +422,6 @@ const Header = ({
 
       <div className="header-center" data-tauri-drag-region={isDesktopShell ? "" : undefined}>
         {isDesktopShell && (
-          <div
-            className="header-window-title"
-            title={workspacePlaceholder}
-            data-tauri-drag-region
-          >
-            {workspacePlaceholder}
-          </div>
-        )}
-        {isDesktopShell && (
           <div className="header-desktop-nav" aria-label="Navigation history">
             <button
               className="header-nav-btn"
@@ -391,7 +431,7 @@ const Header = ({
               aria-label="Back"
               disabled={!navigationState.canBack}
             >
-              ←
+              <LeftArrowIcon />
             </button>
             <button
               className="header-nav-btn"
@@ -401,7 +441,7 @@ const Header = ({
               aria-label="Forward"
               disabled={!navigationState.canForward}
             >
-              →
+              <LeftArrowIcon className="header-nav-icon-forward" />
             </button>
           </div>
         )}
@@ -479,22 +519,42 @@ const Header = ({
             document.body,
           )}
         </div>
-        {isDesktopShell && onToggleChatBot && (
-          <button
-            className="code-agent-btn"
-            onClick={onToggleChatBot}
-            title="Toggle AI Assistant (⌘J / Ctrl+J)"
-            aria-label="Toggle AI Assistant"
-          >
-            <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
-          </button>
-        )}
       </div>
 
       <div className="buttons">
         <div className="desktop-toolbar-left">
           {!isDesktopShell && <ThemeToggle />}
-          {isDesktopShell && onToggleSettings && (
+          {!isWorkspaceChildWindow && isDesktopShell && onToggleSidebar && (
+            <button
+              className="sidebar-toggle-btn"
+              onClick={onToggleSidebar}
+              title="Toggle primary side bar (⌘B / Ctrl+B)"
+              aria-label="Toggle primary side bar"
+            >
+              <Menu width={ICON_SIZE.section} height={ICON_SIZE.section} />
+            </button>
+          )}
+          {!isWorkspaceChildWindow && isDesktopShell && onToggleTerminal && (
+            <button
+              className="terminal-toggle-btn"
+              onClick={onToggleTerminal}
+              title="Toggle panel (⌘` / Ctrl+`)"
+              aria-label="Toggle panel"
+            >
+              <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
+            </button>
+          )}
+          {!isWorkspaceChildWindow && isDesktopShell && onToggleChatBot && (
+            <button
+              className="secondary-sidebar-toggle-btn"
+              onClick={onToggleChatBot}
+              title="Toggle secondary side bar (⌘J / Ctrl+J)"
+              aria-label="Toggle secondary side bar"
+            >
+              <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
+            </button>
+          )}
+          {!isWorkspaceChildWindow && isDesktopShell && onToggleSettings && (
             <button
               className="settings-toggle-btn"
               onClick={onToggleSettings}
@@ -504,19 +564,9 @@ const Header = ({
               <Gear width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
-          {isDesktopShell && onToggleTerminal && (
-            <button
-              className="terminal-toggle-btn"
-              onClick={onToggleTerminal}
-              title="Toggle Terminal (⌘` / Ctrl+`)"
-              aria-label="Toggle Terminal"
-            >
-              <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
-            </button>
-          )}
         </div>
         <div className="desktop-toolbar-right">
-          {isDesktopShell && onUpdateApp && (
+          {!isWorkspaceChildWindow && isDesktopShell && onUpdateApp && (
             <button
               className="update-app-btn"
               onClick={onUpdateApp}
@@ -524,16 +574,6 @@ const Header = ({
               aria-label="Open latest AIRIS release"
             >
               Update
-            </button>
-          )}
-          {isDesktopShell && isAuthenticated && (
-            <button
-              className="logout-icon-btn"
-              onClick={onLogout}
-              title="Logout"
-              aria-label="Logout"
-            >
-              <Logout width={ICON_SIZE.section} height={ICON_SIZE.section} />
             </button>
           )}
           {!isDesktopShell && (

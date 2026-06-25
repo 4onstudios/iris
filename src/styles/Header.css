@@ -98,20 +98,6 @@
   outline-offset: 1px;
 }
 
-.header-window-title {
-  flex: 0 0 auto;
-  max-width: 220px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--color-titlebar-text);
-  opacity: 0.72;
-  -webkit-app-region: drag;
-}
-
 .header-desktop-nav {
   display: inline-flex;
   align-items: center;
@@ -128,7 +114,7 @@
 }
 
 .header-desktop .header-left,
-.header-desktop .header-window-title {
+.header-desktop .header-left {
   -webkit-app-region: drag;
 }
 
@@ -211,24 +197,37 @@
 }
 
 .header-nav-btn {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   border: none;
   background: transparent;
-  color: var(--color-titlebar-search-placeholder);
-  opacity: 0.92;
-  border-radius: 5px;
+  color: var(--color-titlebar-text);
+  opacity: 1;
+  border-radius: 7px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
 
+.header-nav-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.header-nav-icon-forward {
+  transform: rotate(180deg);
+}
+
 .header-desktop .header-nav-btn:hover {
-  background: var(--color-titlebar-chrome-hover);
+  background: color-mix(in srgb, var(--color-titlebar-chrome-hover) 86%, var(--color-bg-hover) 14%);
   color: var(--color-titlebar-text);
+}
+
+.header-desktop .header-nav-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-titlebar-text) 34%, transparent);
+  outline-offset: 1px;
 }
 
 .header-nav-btn:disabled {
@@ -264,7 +263,9 @@
 }
 
 .desktop-toolbar-left .settings-toggle-btn,
+.desktop-toolbar-left .sidebar-toggle-btn,
 .desktop-toolbar-left .terminal-toggle-btn,
+.desktop-toolbar-left .secondary-sidebar-toggle-btn,
 .desktop-toolbar-right .code-agent-btn,
 .desktop-toolbar-right .logout-icon-btn,
 .desktop-toolbar-right .update-app-btn {
@@ -311,7 +312,9 @@
 }
 
 .desktop-toolbar-left .settings-toggle-btn:focus-visible,
+.desktop-toolbar-left .sidebar-toggle-btn:focus-visible,
 .desktop-toolbar-left .terminal-toggle-btn:focus-visible,
+.desktop-toolbar-left .secondary-sidebar-toggle-btn:focus-visible,
 .desktop-toolbar-right .code-agent-btn:focus-visible,
 .desktop-toolbar-right .logout-icon-btn:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-titlebar-text) 32%, transparent);
@@ -319,7 +322,9 @@
 }
 
 .desktop-toolbar-left .settings-toggle-btn:active,
+.desktop-toolbar-left .sidebar-toggle-btn:active,
 .desktop-toolbar-left .terminal-toggle-btn:active,
+.desktop-toolbar-left .secondary-sidebar-toggle-btn:active,
 .desktop-toolbar-right .code-agent-btn:active,
 .desktop-toolbar-right .logout-icon-btn:active,
 .desktop-toolbar-right .update-app-btn:active {
@@ -327,7 +332,9 @@
 }
 
 .desktop-toolbar-left .settings-toggle-btn:hover,
+.desktop-toolbar-left .sidebar-toggle-btn:hover,
 .desktop-toolbar-left .terminal-toggle-btn:hover,
+.desktop-toolbar-left .secondary-sidebar-toggle-btn:hover,
 .desktop-toolbar-right .update-app-btn:hover,
 .desktop-toolbar-right .code-agent-btn:hover,
 .desktop-toolbar-right .logout-icon-btn:hover {
@@ -349,14 +356,18 @@
 }
 
 .header-desktop .settings-toggle-btn,
+.header-desktop .sidebar-toggle-btn,
 .header-desktop .terminal-toggle-btn,
+.header-desktop .secondary-sidebar-toggle-btn,
 .header-desktop .logout-icon-btn,
 .header-desktop .code-agent-btn {
   display: inline-flex;
 }
 
 .header-desktop .settings-toggle-btn svg,
+.header-desktop .sidebar-toggle-btn svg,
 .header-desktop .terminal-toggle-btn svg,
+.header-desktop .secondary-sidebar-toggle-btn svg,
 .header-desktop .logout-icon-btn svg,
 .header-desktop .code-agent-btn svg {
   width: 16px;

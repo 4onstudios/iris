@@ -14,7 +14,10 @@ loader.config({ monaco });
 import AuthProviderWithHistory from "./auth/AuthProviderWithHistory";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { WorkspaceProvider } from "./contexts/WorkspaceContext";
-import { primeDesktopWorkspaceFromLaunch } from "./library/desktopWorkspace";
+import {
+  primeDesktopWorkspaceFromLaunch,
+  primeDesktopWorkspaceFromOsLaunch,
+} from "./library/desktopWorkspace";
 import { applyInitialZoomCssVariables } from "./library/appZoom";
 import { preloadTauriImports } from "./library/tauriImport";
 import App from "./routes/App";
@@ -197,6 +200,7 @@ if (!rootElement) {
 }
 
 primeDesktopWorkspaceFromLaunch();
+void primeDesktopWorkspaceFromOsLaunch();
 
 // Apply app zoom CSS variables before mounting React to prevent layout shift
 // This must happen synchronously before React renders to avoid flickering

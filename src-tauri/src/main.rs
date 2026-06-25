@@ -6,8 +6,11 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, Manager};
+use tauri::{path::BaseDirectory, Manager, WebviewUrl, WebviewWindowBuilder};
 use uuid::Uuid;
+
+#[cfg(target_os = "macos")]
+use tauri::TitleBarStyle;
 
 mod git;
 mod search;
@@ -40,6 +43,117 @@ fn get_desktop_token(state: tauri::State<DesktopTokenState>) -> String {
 #[tauri::command]
 fn get_agent_port(state: tauri::State<AgentPortState>) -> u16 {
     state.0
+}
+
+#[tauri::command]
+fn open_workspace_in_new_instance(workspace_path: String) -> Result<bool, String> {
+    let trimmed_path = workspace_path.trim();
+    if trimmed_path.is_empty() {
+        return Err("Workspace path is required".to_string());
+    }
+
+    println!(
+        "[workspace-launch] open_workspace_in_new_instance path={} ",
+        trimmed_path
+    );
+
+    let exe_path = std::env::current_exe()
+        .map_err(|err| format!("Unable to resolve current executable: {}", err))?;
+
+    #[cfg(target_os = "macos")]
+    {
+        let exe_str = exe_path.to_string_lossy();
+        if let Some(index) = exe_str.find(".app/Contents/MacOS/") {
+            let app_bundle = format!("{}.app", &exe_str[..index]);
+
+            std::process::Command::new("open")
+                .args(["-n", &app_bundle, "--args", "--workspace", trimmed_path])
+                .spawn()
+                .map_err(|err| format!("Failed to spawn new app instance: {}", err))?;
+
+            return Ok(true);
+        }
+    }
+
+    std::process::Command::new(exe_path)
+        .arg("--workspace")
+        .arg(trimmed_path)
+        .spawn()
+        .map_err(|err| format!("Failed to spawn new app instance: {}", err))?;
+
+    Ok(true)
+}
+
+fn encode_query_component(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+
+    for &b in value.as_bytes() {
+        let is_unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+
+        if is_unreserved {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+
+    out
+}
+
+#[tauri::command]
+fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Result<bool, String> {
+    let trimmed_path = workspace_path.trim();
+    if trimmed_path.is_empty() {
+        return Err("Workspace path is required".to_string());
+    }
+
+    println!(
+        "[workspace-launch] open_workspace_window path={} ",
+        trimmed_path
+    );
+
+    let label = format!(
+        "workspace-{}-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0),
+        &Uuid::new_v4().to_string()[..8]
+    );
+
+    let encoded_path = encode_query_component(trimmed_path);
+    let window_url = format!("/playground?workspacePath={}", encoded_path);
+    println!(
+        "[workspace-launch] creating webview label={} url={}",
+        label, window_url
+    );
+
+    let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(window_url.into()))
+        .title("AIRIS")
+        .center()
+        .inner_size(1400.0, 900.0)
+        .min_inner_size(1024.0, 680.0)
+        .focused(true)
+        .visible(true)
+        .resizable(true);
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder
+            .title_bar_style(TitleBarStyle::Overlay)
+            .hidden_title(true);
+    }
+
+    builder
+        .build()
+        .map_err(|error| format!("Failed to create workspace window: {}", error))?;
+
+    println!("[workspace-launch] workspace window created successfully");
+
+    Ok(true)
 }
 
 fn check_server_running(port: u16) -> bool {
@@ -202,6 +316,7 @@ fn main() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_cli::init())
         .manage(Arc::new(TerminalManager::new()))
         .setup(move |app| {
             // Generate a per-launch secret and register it in Tauri managed state
@@ -273,6 +388,8 @@ fn main() {
             greet,
             get_desktop_token,
             get_agent_port,
+            open_workspace_window,
+            open_workspace_in_new_instance,
             search::search_files,
             search::list_workspace_files,
             search::quick_open_files,
