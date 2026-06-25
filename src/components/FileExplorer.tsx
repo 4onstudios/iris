@@ -43,6 +43,12 @@ import {
   isPathWithinRoot,
 } from "../library/workspaceAccess";
 import { resolveApiUrl } from "../library/agentApi";
+import {
+  getErrorMessage,
+  isTauriDirectoryEntry,
+  resolveTauriEntryPath,
+  type TauriDirectoryEntry,
+} from "../library/fileInteractionCore";
 
 type ExplorerNodeType = "file" | "folder";
 
@@ -69,18 +75,7 @@ type OpenFileOptions = {
   allowOutsideWorkspace?: boolean;
 };
 
-type TauriDirEntry = {
-  name: string;
-  path: string;
-  children?: unknown;
-};
-
 type CachedHandle = File | FileSystemDirectoryHandle | FileSystemFileHandle;
-
-const getErrorMessage = (err: unknown): string => {
-  if (err instanceof Error) return err.message;
-  return String(err);
-};
 
 const loadExpandedFoldersFromStorage = (): Set<string> => {
   const saved = localStorage.getItem("expandedFolders");
@@ -498,6 +493,36 @@ const FileExplorer = () => {
   const shouldTreatAsBinaryPreview = (filename: string): boolean =>
     isBinaryPreviewFile(filename) && !isSvgFilename(filename);
 
+  const mapRustTreeToExplorerNodes = (entries: TauriDirectoryEntry[]): ExplorerNode[] => {
+    const mapped = entries.map((entry) => {
+      const isDirectory = isTauriDirectoryEntry(entry);
+      const entryPath = resolveTauriEntryPath("", entry);
+      const rawChildren = Array.isArray(entry.children)
+        ? (entry.children as TauriDirectoryEntry[])
+        : [];
+      const children = rawChildren.length > 0
+        ? mapRustTreeToExplorerNodes(rawChildren)
+        : [];
+
+      return {
+        name: entry.name,
+        path: entryPath,
+        type: isDirectory ? "folder" : "file",
+        children: isDirectory ? children : undefined,
+        _needsLoad: isDirectory
+          ? Boolean(entry.hasChildren) && children.length === 0
+          : undefined,
+      } as ExplorerNode;
+    });
+
+    mapped.sort((a, b) => {
+      if (a.type === b.type) return a.name.localeCompare(b.name);
+      return a.type === "folder" ? -1 : 1;
+    });
+
+    return mapped;
+  };
+
   const loadTauriFolder = async (folderPath: string) => {
     // console.group("📂 loadTauriFolder");
     // console.log("🎯 Target path:", folderPath);
@@ -513,32 +538,97 @@ const FileExplorer = () => {
       let fileCount = 0;
       let folderCount = 0;
 
+      if (isTauriApp) {
+        const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+        type ListWorkspaceTreeCommand = (
+          command: "list_workspace_tree",
+          args: { cwd: string; maxDepth: number },
+        ) => Promise<TauriDirectoryEntry[]>;
+
+        const listWorkspaceTree = invoke as ListWorkspaceTreeCommand;
+
+        const startTime = Date.now();
+        const entries = await listWorkspaceTree("list_workspace_tree", {
+          cwd: folderPath,
+          maxDepth: 2,
+        });
+
+        const children = mapRustTreeToExplorerNodes(entries);
+
+        const countNodes = (nodes: ExplorerNode[]) => {
+          for (const node of nodes) {
+            if (node.type === "folder") {
+              folderCount += 1;
+              if (Array.isArray(node.children) && node.children.length > 0) {
+                countNodes(node.children);
+              }
+            } else {
+              fileCount += 1;
+            }
+          }
+        };
+        countNodes(children);
+
+        const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
+        const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+        const rootStructure = {
+          name: folderName,
+          path: folderPath,
+          type: "folder" as const,
+          children,
+        };
+
+        setFileStructure(rootStructure);
+        window.workspaceStructure = rootStructure;
+        window.tauriWorkspaceStructure = rootStructure;
+
+        const savedSet = loadExpandedFoldersFromStorage();
+        savedSet.add(folderPath);
+        setExpandedFolders(savedSet);
+        setLoadingMessage(
+          `✅ Ready! (${folderCount} folders, ${fileCount} files in ${scanTime}s)`,
+        );
+
+        setDesktopWorkspacePath(folderPath);
+        window.dispatchEvent(
+          new CustomEvent("workspaceChanged", {
+            detail: { path: folderPath },
+          }),
+        );
+
+        setTimeout(() => setIsLoading(false), 1200);
+        return;
+      }
+
       const readDirectory = async (path: string, depth = 0): Promise<ExplorerNode[]> => {
         try {
-          const entries = (await tauriFS.readDir(path)) as TauriDirEntry[];
+          const entries = (await tauriFS.readDir(path)) as TauriDirectoryEntry[];
           // console.log(`✅ Found ${entries.length} entries`);
 
           const children: ExplorerNode[] = [];
 
           for (const entry of entries) {
+            const entryPath = resolveTauriEntryPath(path, entry);
+            const isDirectory = isTauriDirectoryEntry(entry);
+
             // Skip ignored folders
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.children) {
+            if (IGNORE_FOLDERS.includes(entry.name) && isDirectory) {
               console.log(`⏭️ Skipping: ${entry.name}`);
               continue;
             }
 
-            // ✅ KEY FIX: entry.children EXISTS = folder, NO children = file
-            if (entry.children) {
+            if (isDirectory) {
               // It's a FOLDER
               folderCount++;
               console.log(`  📁 ${entry.name}`);
 
               if (depth < 2) {
                 // Deep scan
-                const subChildren = await readDirectory(entry.path, depth + 1);
+                const subChildren = await readDirectory(entryPath, depth + 1);
                 children.push({
                   name: entry.name,
-                  path: entry.path,
+                  path: entryPath,
                   type: "folder",
                   children: subChildren,
                 });
@@ -546,7 +636,7 @@ const FileExplorer = () => {
                 // Lazy load
                 children.push({
                   name: entry.name,
-                  path: entry.path,
+                  path: entryPath,
                   type: "folder",
                   children: [],
                   _needsLoad: true,
@@ -565,7 +655,7 @@ const FileExplorer = () => {
 
               children.push({
                 name: entry.name,
-                path: entry.path,
+                path: entryPath,
                 type: "file",
               });
 
@@ -712,38 +802,19 @@ const FileExplorer = () => {
         let entries: ExplorerNode[] = [];
 
         if (isTauriApp) {
-          console.log("🖥️ Using Tauri readDir");
+          console.log("🖥️ Using Rust workspace dir list");
 
-          const dirEntries = (await tauriFS.readDir(path)) as TauriDirEntry[];
+          const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+          type ListWorkspaceDirCommand = (
+            command: "list_workspace_dir",
+            args: { path: string },
+          ) => Promise<TauriDirectoryEntry[]>;
+
+          const listWorkspaceDir = invoke as ListWorkspaceDirCommand;
+          const dirEntries = await listWorkspaceDir("list_workspace_dir", { path });
           console.log(`✅ Got ${dirEntries.length} entries`);
 
-          for (const entry of dirEntries) {
-            // Skip ignored
-            if (IGNORE_FOLDERS.includes(entry.name) && entry.children) {
-              continue;
-            }
-
-            // ✅ Check if folder by looking for children property
-            if (entry.children) {
-              // Folder
-              console.log(`  📁 ${entry.name}`);
-              entries.push({
-                name: entry.name,
-                path: entry.path, // ✅ Full path from Tauri
-                type: "folder",
-                children: [],
-                _needsLoad: true,
-              });
-            } else {
-              // File
-              console.log(`  📄 ${entry.name}`);
-              entries.push({
-                name: entry.name,
-                path: entry.path, // ✅ Full path from Tauri
-                type: "file",
-              });
-            }
-          }
+          entries = mapRustTreeToExplorerNodes(dirEntries);
         } else if (folder._handle) {
           // Web mode
           for await (const entry of iterateDirectoryHandles(folder._handle)) {
@@ -1174,10 +1245,17 @@ const FileExplorer = () => {
   ) => {
     if (isTauriApp) {
       try {
+        const initialFolder =
+          directoryPath || getDesktopWorkspacePath() || fileStructure?.path || undefined;
+
         const selected = await dialog.open({
           directory: true,
           multiple: false,
           title: "Select Folder",
+          defaultPath: initialFolder,
+          canCreateDirectories: false,
+          fileAccessMode: "scoped",
+          recursive: true,
         });
 
         if (selected && typeof selected === "string") {

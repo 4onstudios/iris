@@ -66,7 +66,6 @@ const Header = ({
   const quickOpenRef = React.useRef<HTMLDivElement | null>(null);
   const quickOpenInputRef = React.useRef<HTMLInputElement | null>(null);
   const dropdownRef = React.useRef<HTMLDivElement | null>(null);
-  const dragStartTimerRef = React.useRef<number | null>(null);
   const [dropdownRect, setDropdownRect] = React.useState<{
     top: number;
     left: number;
@@ -94,7 +93,11 @@ const Header = ({
           .then(({ invoke }) => {
             type ListResult = { files: Array<{ name: string; path: string; relativePath: string }> };
             const typedInvoke = invoke as (cmd: string, args?: unknown) => Promise<ListResult>;
-            return typedInvoke("list_workspace_files", { cwd: workspaceRoot });
+            return typedInvoke("quick_open_files", {
+              cwd: workspaceRoot,
+              query: headerSearchQuery.trim(),
+              limit: headerSearchQuery.trim() ? 120 : 60,
+            });
           })
           .then((res) => {
             setWorkspaceFiles(
@@ -148,7 +151,7 @@ const Header = ({
       walk(root);
       setWorkspaceFiles(files);
     }
-  }, []);
+  }, [headerSearchQuery]);
 
   React.useEffect(() => {
     refreshWorkspaceFiles();
@@ -355,95 +358,12 @@ const Header = ({
     window.history.forward();
   }, [isDesktopShell]);
 
-  const handleHeaderMouseDownCapture = React.useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!isDesktopShell) return;
-      if (event.button !== 0) return;
-
-      const target = event.target as HTMLElement | null;
-      if (!target) return;
-
-      // Ignore interactive controls; only treat titlebar chrome as draggable/maximizable.
-      const interactiveAncestor = target.closest(
-        "button, input, textarea, select, a, [role='listbox'], [role='option']",
-      );
-      if (interactiveAncestor) {
-        return;
-      }
-
-      if (dragStartTimerRef.current !== null) {
-        window.clearTimeout(dragStartTimerRef.current);
-        dragStartTimerRef.current = null;
-      }
-
-      void tauriImport("@tauri-apps/api/window")
-        .then(({ appWindow }) => {
-          // Delay drag start so a second click can convert this into double-click maximize.
-          dragStartTimerRef.current = window.setTimeout(() => {
-            void appWindow.startDragging();
-            dragStartTimerRef.current = null;
-          }, 320);
-          return Promise.resolve();
-        })
-        .catch(() => {
-          // no-op in non-Tauri or when API is unavailable
-        });
-    },
-    [isDesktopShell],
-  );
-
-  const handleHeaderDoubleClickCapture = React.useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (!isDesktopShell) return;
-
-      const target = event.target as HTMLElement | null;
-      if (!target) return;
-
-      const interactiveAncestor = target.closest(
-        "button, input, textarea, select, a, [role='listbox'], [role='option']",
-      );
-      if (interactiveAncestor) {
-        return;
-      }
-
-      if (dragStartTimerRef.current !== null) {
-        window.clearTimeout(dragStartTimerRef.current);
-        dragStartTimerRef.current = null;
-      }
-
-      void tauriImport("@tauri-apps/api/window")
-        .then(async ({ appWindow }) => {
-          const maximized = await appWindow.isMaximized();
-          if (maximized) {
-            await appWindow.unmaximize();
-            return;
-          }
-
-          await appWindow.maximize();
-        })
-        .catch(() => {
-          // no-op in non-Tauri or when API is unavailable
-        });
-    },
-    [isDesktopShell],
-  );
-
-  React.useEffect(() => {
-    return () => {
-      if (dragStartTimerRef.current !== null) {
-        window.clearTimeout(dragStartTimerRef.current);
-        dragStartTimerRef.current = null;
-      }
-    };
-  }, []);
-
   return (
     <div
       className={`${isTransparent ? "header transparent" : "header"} ${isDesktopShell ? "header-desktop" : "header-web"}`}
-      onMouseDownCapture={handleHeaderMouseDownCapture}
-      onDoubleClickCapture={handleHeaderDoubleClickCapture}
+      data-tauri-drag-region={isDesktopShell ? "" : undefined}
     >
-      <div className="header-left">
+      <div className="header-left" data-tauri-drag-region>
         <div className="logo">
           <Link to="/">
             <img src="./images/logo.png" />
@@ -451,9 +371,13 @@ const Header = ({
         </div>
       </div>
 
-      <div className="header-center">
+      <div className="header-center" data-tauri-drag-region={isDesktopShell ? "" : undefined}>
         {isDesktopShell && (
-          <div className="header-window-title" title={workspacePlaceholder}>
+          <div
+            className="header-window-title"
+            title={workspacePlaceholder}
+            data-tauri-drag-region
+          >
             {workspacePlaceholder}
           </div>
         )}

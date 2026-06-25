@@ -46,6 +46,145 @@ pub struct ListFilesResponse {
     pub files: Vec<WorkspaceFile>,
 }
 
+#[derive(Debug)]
+struct QuickOpenCandidate {
+    file: WorkspaceFile,
+    score: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WorkspaceTreeEntry {
+    pub name: String,
+    pub path: String,
+    #[serde(rename = "isDirectory")]
+    pub is_directory: bool,
+    #[serde(rename = "isFile")]
+    pub is_file: bool,
+    #[serde(rename = "hasChildren")]
+    pub has_children: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<WorkspaceTreeEntry>>,
+}
+
+fn should_skip_dir(path: &Path) -> bool {
+    path.file_name()
+        .map(|n| {
+            let name = n.to_string_lossy();
+            EXCLUDED_SEARCH_DIRS.iter().any(|dir| *dir == name)
+        })
+        .unwrap_or(false)
+}
+
+fn directory_has_visible_children(path: &Path) -> bool {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(_) => return false,
+    };
+
+    for entry in entries.flatten() {
+        let entry_path = entry.path();
+        if let Ok(metadata) = entry.metadata() {
+            if metadata.is_dir() && should_skip_dir(&entry_path) {
+                continue;
+            }
+            return true;
+        }
+    }
+
+    false
+}
+
+fn map_directory_entries(path: &Path, depth: usize, max_depth: usize) -> Vec<WorkspaceTreeEntry> {
+    let read_dir = match fs::read_dir(path) {
+        Ok(read_dir) => read_dir,
+        Err(_) => return Vec::new(),
+    };
+
+    let mut items: Vec<WorkspaceTreeEntry> = Vec::new();
+
+    for entry in read_dir.flatten() {
+        let entry_path = entry.path();
+        let metadata = match entry.metadata() {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+
+        if metadata.is_dir() && should_skip_dir(&entry_path) {
+            continue;
+        }
+
+        let name = entry.file_name().to_string_lossy().into_owned();
+
+        let is_directory = metadata.is_dir();
+        let is_file = metadata.is_file();
+
+        let (children, has_children) = if is_directory {
+            if depth < max_depth {
+                let children = map_directory_entries(&entry_path, depth + 1, max_depth);
+                let has_children = !children.is_empty();
+                (Some(children), has_children)
+            } else {
+                (None, directory_has_visible_children(&entry_path))
+            }
+        } else {
+            (None, false)
+        };
+
+        items.push(WorkspaceTreeEntry {
+            name,
+            path: entry_path.to_string_lossy().into_owned(),
+            is_directory,
+            is_file,
+            has_children,
+            children,
+        });
+    }
+
+    items.sort_by(|a, b| match (a.is_directory, b.is_directory) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+
+    items
+}
+
+#[tauri::command]
+pub fn list_workspace_tree(
+    cwd: String,
+    max_depth: Option<usize>,
+) -> Result<Vec<WorkspaceTreeEntry>, String> {
+    let cwd_path = Path::new(&cwd);
+
+    if !cwd_path.exists() {
+        return Err(format!("Workspace path does not exist: {}", cwd));
+    }
+
+    if !cwd_path.is_dir() {
+        return Err(format!("Workspace path is not a directory: {}", cwd));
+    }
+
+    // Keep depth bounded to prevent accidental heavy scans.
+    let bounded_depth = max_depth.unwrap_or(2).min(6);
+
+    Ok(map_directory_entries(cwd_path, 0, bounded_depth))
+}
+
+#[tauri::command]
+pub fn list_workspace_dir(path: String) -> Result<Vec<WorkspaceTreeEntry>, String> {
+    let path_ref = Path::new(&path);
+
+    if !path_ref.exists() {
+        return Err(format!("Path does not exist: {}", path));
+    }
+
+    if !path_ref.is_dir() {
+        return Err(format!("Path is not a directory: {}", path));
+    }
+
+    Ok(map_directory_entries(path_ref, 6, 6))
+}
+
 /// List every non-binary file in a workspace directory, skipping noisy
 /// folders (node_modules, .git, build outputs, etc.).
 #[tauri::command]
@@ -99,6 +238,120 @@ pub fn list_workspace_files(cwd: String) -> Result<ListFilesResponse, String> {
     }
 
     Ok(ListFilesResponse { files })
+}
+
+#[tauri::command]
+pub fn quick_open_files(
+    cwd: String,
+    query: Option<String>,
+    limit: Option<usize>,
+) -> Result<ListFilesResponse, String> {
+    let cwd_path = Path::new(&cwd);
+
+    if !cwd_path.exists() {
+        return Err(format!("Workspace path does not exist: {}", cwd));
+    }
+
+    let query_value = query.unwrap_or_default();
+    let query_lower = query_value.to_lowercase();
+    let has_query = !query_lower.trim().is_empty();
+    let max_items = limit.unwrap_or(50).clamp(1, 200);
+
+    let mut candidates: Vec<QuickOpenCandidate> = Vec::new();
+
+    for entry in WalkDir::new(cwd_path)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            if e.file_type().is_dir() {
+                return !EXCLUDED_SEARCH_DIRS.iter().any(|dir| *dir == name);
+            }
+            true
+        })
+        .filter_map(|e| e.ok())
+    {
+        if !entry.file_type().is_file() {
+            continue;
+        }
+
+        let abs_path = entry.path();
+        let name = abs_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+
+        let relative_path = abs_path
+            .strip_prefix(cwd_path)
+            .unwrap_or(abs_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        if !has_query {
+            candidates.push(QuickOpenCandidate {
+                file: WorkspaceFile {
+                    path: abs_path.to_string_lossy().into_owned(),
+                    name,
+                    relative_path,
+                },
+                score: 0,
+            });
+
+            if candidates.len() >= max_items {
+                break;
+            }
+
+            continue;
+        }
+
+        let name_lower = name.to_lowercase();
+        let rel_lower = relative_path.to_lowercase();
+
+        let score = if name_lower.starts_with(&query_lower) {
+            300
+        } else if name_lower.contains(&query_lower) {
+            200
+        } else if rel_lower.starts_with(&query_lower) {
+            120
+        } else if rel_lower.contains(&query_lower) {
+            80
+        } else {
+            0
+        };
+
+        if score == 0 {
+            continue;
+        }
+
+        candidates.push(QuickOpenCandidate {
+            file: WorkspaceFile {
+                path: abs_path.to_string_lossy().into_owned(),
+                name,
+                relative_path,
+            },
+            score,
+        });
+    }
+
+    if has_query {
+        candidates.sort_by(|a, b| {
+            b.score
+                .cmp(&a.score)
+                .then_with(|| a.file.name.to_lowercase().cmp(&b.file.name.to_lowercase()))
+                .then_with(|| {
+                    a.file
+                        .relative_path
+                        .to_lowercase()
+                        .cmp(&b.file.relative_path.to_lowercase())
+                })
+        });
+
+        candidates.truncate(max_items);
+    }
+
+    Ok(ListFilesResponse {
+        files: candidates.into_iter().map(|c| c.file).collect(),
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize)]

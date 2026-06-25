@@ -8,6 +8,44 @@ export const tauriImport = (moduleName: string): Promise<any> => {
   const CHUNK_RETRY_KEY = "iris:chunk-retry";
   const importCache = ((tauriImport as any).__cache ||= new Map<string, Promise<any>>()) as Map<string, Promise<any>>;
 
+  const createClipboardFallbackModule = () => ({
+    writeText: async (value: string) => {
+      const text = typeof value === "string" ? value : String(value ?? "");
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      throw new Error("Clipboard write unavailable");
+    },
+    readText: async () => {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+        return navigator.clipboard.readText();
+      }
+      return "";
+    },
+  });
+
+  const createNotificationFallbackModule = () => ({
+    sendNotification: async ({ title, body }: { title: string; body?: string }) => {
+      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
+        new Notification(title, { body });
+      }
+    },
+    isPermissionGranted: async () => {
+      if (typeof window === "undefined" || !("Notification" in window)) {
+        return false;
+      }
+      return Notification.permission === "granted";
+    },
+    requestPermission: async () => {
+      if (typeof window === "undefined" || !("Notification" in window)) {
+        return false;
+      }
+      const permission = await Notification.requestPermission();
+      return permission === "granted";
+    },
+  });
+
   const getGlobalTauriModule = (name: string): any | null => {
     if (typeof window === "undefined") {
       return null;
@@ -20,7 +58,7 @@ export const tauriImport = (moduleName: string): Promise<any> => {
 
     switch (name) {
       case "@tauri-apps/api": {
-        const invoke = tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        const invoke = tauriGlobal.core?.invoke || tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
         return typeof invoke === "function" ? { invoke } : null;
       }
       case "@tauri-apps/api/fs":
@@ -30,9 +68,9 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       case "@tauri-apps/api/shell":
         return tauriGlobal.shell || null;
       case "@tauri-apps/api/clipboard":
-        return tauriGlobal.clipboard || null;
+        return tauriGlobal.clipboard || createClipboardFallbackModule();
       case "@tauri-apps/api/notification":
-        return tauriGlobal.notification || null;
+        return tauriGlobal.notification || createNotificationFallbackModule();
       case "@tauri-apps/api/path":
         return tauriGlobal.path || null;
       case "@tauri-apps/api/window":
@@ -40,7 +78,7 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       case "@tauri-apps/api/app":
         return tauriGlobal.app || null;
       case "@tauri-apps/api/tauri": {
-        const invoke = tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
+        const invoke = tauriGlobal.core?.invoke || tauriGlobal.tauri?.invoke || tauriGlobal.invoke;
         return typeof invoke === "function" ? { invoke } : null;
       }
       default:
@@ -130,25 +168,21 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       case "@tauri-apps/api":
         return cache(
           importWithChunkRetry(() =>
-            import("@tauri-apps/api/tauri").then(({ invoke }) => ({ invoke })),
+            import("@tauri-apps/api/core").then(({ invoke }) => ({ invoke })),
           ),
         );
       case "@tauri-apps/api/fs":
-        return cache(importWithChunkRetry(() => import("@tauri-apps/api/fs")));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-fs")));
       case "@tauri-apps/api/dialog":
         return cache(
-          importWithChunkRetry(() => import("@tauri-apps/api/dialog")),
+          importWithChunkRetry(() => import("@tauri-apps/plugin-dialog")),
         );
       case "@tauri-apps/api/shell":
-        return cache(importWithChunkRetry(() => import("@tauri-apps/api/shell")));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-shell")));
       case "@tauri-apps/api/clipboard":
-        return cache(
-          importWithChunkRetry(() => import("@tauri-apps/api/clipboard")),
-        );
+        return cache(Promise.resolve(createClipboardFallbackModule()));
       case "@tauri-apps/api/notification":
-        return cache(
-          importWithChunkRetry(() => import("@tauri-apps/api/notification")),
-        );
+        return cache(Promise.resolve(createNotificationFallbackModule()));
       case "@tauri-apps/api/path":
         return cache(importWithChunkRetry(() => import("@tauri-apps/api/path")));
       case "@tauri-apps/api/window":
@@ -156,7 +190,7 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       case "@tauri-apps/api/app":
         return cache(importWithChunkRetry(() => import("@tauri-apps/api/app")));
       case "@tauri-apps/api/tauri":
-        return cache(importWithChunkRetry(() => import("@tauri-apps/api/tauri")));
+        return cache(importWithChunkRetry(() => import("@tauri-apps/api/core").then(({ invoke }) => ({ invoke }))));
       default:
         return Promise.reject(new Error(`Unknown Tauri module: ${moduleName}`));
     }

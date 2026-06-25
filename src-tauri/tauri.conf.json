@@ -2,103 +2,35 @@
   "build": {
     "beforeDevCommand": "npm run local",
     "beforeBuildCommand": "npm run build",
-    "devPath": "http://localhost:3000",
-    "distDir": "../dist",
-    "withGlobalTauri": true
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:3000"
   },
-  "package": {
-    "productName": "AIRIS",
-    "version": "0.7.4"
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": [
+      "resources/server-bundle.cjs",
+      "resources/node_modules",
+      "resources/skills"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/node"
+    ]
   },
-  "tauri": {
-    "allowlist": {
-      "all": false,
-      "fs": {
-        "all": true,
-        "scope": [
-          "$HOME",
-          "$HOME/*",
-          "$HOME/**",
-          "$HOME/*/.*",
-          "$HOME/*/.*/**",
-          "$HOME/**/.*",
-          "$HOME/**/.*/**"
-        ]
-      },
-      "dialog": {
-        "all": true,
-        "ask": true,
-        "confirm": true,
-        "message": true,
-        "open": true,
-        "save": true
-      },
-      "shell": {
-        "all": false,
-        "open": true,
-        "sidecar": true,
-        "scope": [
-          {
-            "name": "binaries/node",
-            "sidecar": true,
-            "args": true
-          }
-        ]
-      },
-      "path": {
-        "all": true
-      },
-      "http": {
-        "all": true,
-        "request": true,
-        "scope": [
-          "http://localhost/**",
-          "http://127.0.0.1/**",
-          "https://localhost/**",
-          "https://127.0.0.1/**",
-          "http://**",
-          "https://**"
-        ]
-      },
-      "protocol": {
-        "asset": false
-      },
-      "window": {
-        "all": true,
-        "close": true,
-        "hide": true,
-        "show": true,
-        "maximize": true,
-        "minimize": true,
-        "unmaximize": true,
-        "unminimize": true,
-        "startDragging": true,
-        "setTitle": true
-      }
-    },
-    "bundle": {
-      "active": true,
-      "targets": "all",
-      "identifier": "com.airis.dev",
-      "icon": [
-        "icons/32x32.png",
-        "icons/128x128.png",
-        "icons/128x128@2x.png",
-        "icons/icon.icns",
-        "icons/icon.ico"
-      ],
-      "externalBin": [
-        "binaries/node"
-      ],
-      "resources": [
-        "resources/server-bundle.cjs",
-        "resources/node_modules",
-        "resources/skills"
-      ]
-    },
-    "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:; frame-src 'self' http: https:; worker-src 'self' blob:;"
-    },
+  "productName": "AIRIS",
+  "mainBinaryName": "AIRIS",
+  "version": "0.7.4",
+  "identifier": "com.airis.dev",
+  "plugins": {},
+  "app": {
+    "withGlobalTauri": true,
     "windows": [
       {
         "fullscreen": false,
@@ -110,9 +42,13 @@
         "height": 900,
         "minWidth": 1024,
         "minHeight": 680,
-        "fileDropEnabled": false,
-        "url": "/playground"
+        "dragDropEnabled": false,
+        "url": "/playground",
+        "useHttpsScheme": true
       }
-    ]
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: http: https:; media-src 'self' data: blob: http: https:; font-src 'self' data: https://fonts.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; script-src 'self' 'wasm-unsafe-eval'; connect-src ipc: http://ipc.localhost 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https: wss:; frame-src 'self' http: https:; worker-src 'self' blob:;"
+    }
   }
 }

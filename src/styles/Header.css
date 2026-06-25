@@ -127,6 +127,11 @@
   z-index: 1;
 }
 
+.header-desktop .header-left,
+.header-desktop .header-window-title {
+  -webkit-app-region: drag;
+}
+
 .header-desktop button,
 .header-desktop input,
 .header-desktop textarea,
