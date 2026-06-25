@@ -11,6 +11,41 @@ type DialogOpenOptions = {
   directory?: boolean;
   multiple?: boolean;
   title?: string;
+  defaultPath?: string;
+  recursive?: boolean;
+  canCreateDirectories?: boolean;
+  fileAccessMode?: "copy" | "scoped";
+};
+
+type FileSystemApi = {
+  readFile: (path: string) => Promise<string>;
+  writeFile: (path: string, content: string) => Promise<void>;
+  readDir: (path: string, options?: FileSystemOptions) => Promise<any>;
+  exists: (path: string) => Promise<boolean>;
+  mkdir: (path: string, options?: FileSystemOptions) => Promise<any>;
+  remove: (path: string, options?: FileSystemOptions) => Promise<any>;
+  rename: (oldPath: string, newPath: string) => Promise<any>;
+};
+
+type DialogApi = {
+  open: (options?: DialogOpenOptions) => Promise<any>;
+  save: (options?: Record<string, unknown>) => Promise<any>;
+  message: (message: string, options?: Record<string, unknown>) => Promise<any>;
+  confirm: (message: string, options?: Record<string, unknown>) => Promise<any>;
+};
+
+type ShellApi = {
+  open: (url: string) => Promise<any>;
+};
+
+type ClipboardApi = {
+  writeText: (text: unknown) => Promise<boolean>;
+  readText: () => Promise<string>;
+};
+
+type NotificationsApi = {
+  send: (title: string, body?: string) => Promise<any>;
+  requestPermission: () => Promise<"granted" | "denied" | NotificationPermission>;
 };
 
 export const isTauri = () => {
@@ -35,8 +70,8 @@ export const isTauri = () => {
 /**
  * File System Operations (Tauri v1)
  */
-export const fileSystem = {
-  readFile: async (path) => {
+export const fileSystem: FileSystemApi = {
+  readFile: async (path): Promise<string> => {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
@@ -44,7 +79,7 @@ export const fileSystem = {
     return await readTextFile(path);
   },
 
-  writeFile: async (path, content) => {
+  writeFile: async (path, content): Promise<void> => {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
@@ -96,8 +131,8 @@ export const fileSystem = {
 /**
  * Dialog Operations (Tauri v1)
  */
-export const dialog = {
-  open: async (options: DialogOpenOptions = {}) => {
+export const dialog: DialogApi = {
+  open: async (options = {}) => {
     if (!isTauri()) {
       return new Promise((resolve) => {
         const input = document.createElement("input");
@@ -163,7 +198,7 @@ export const tauriPath = {
 /**
  * Shell Operations (Tauri v1)
  */
-export const shell = {
+export const shell: ShellApi = {
   open: async (url) => {
     if (!isTauri()) {
       window.open(url, "_blank");
@@ -177,7 +212,7 @@ export const shell = {
 /**
  * Clipboard Operations (Tauri v1)
  */
-export const clipboard = {
+export const clipboard: ClipboardApi = {
   writeText: async (text) => {
     const value = typeof text === "string" ? text : String(text ?? "");
 
@@ -245,7 +280,7 @@ export const clipboard = {
 /**
  * Notifications (Tauri v1)
  */
-export const notifications = {
+export const notifications: NotificationsApi = {
   send: async (title, body) => {
     if (!isTauri()) {
       if ("Notification" in window && Notification.permission === "granted") {

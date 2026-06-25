@@ -7,7 +7,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::thread;
-use tauri::Window;
+use tauri::{Emitter, Window};
 use uuid::Uuid;
 
 //

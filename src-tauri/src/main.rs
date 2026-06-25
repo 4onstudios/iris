@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::Manager;
+use tauri::{path::BaseDirectory, Manager};
 use uuid::Uuid;
 
 mod git;
@@ -111,9 +111,9 @@ fn find_node_sidecar() -> Option<PathBuf> {
 /// In production:  resolved via Tauri's resource system
 fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
     // Tauri resource resolver (works in both dev and production)
-    if let Some(path) = app
-        .path_resolver()
-        .resolve_resource("resources/server-bundle.cjs")
+    if let Ok(path) = app
+        .path()
+        .resolve("resources/server-bundle.cjs", BaseDirectory::Resource)
     {
         if path.exists() {
             return Some(path);
@@ -197,6 +197,10 @@ fn main() {
     let server_for_exit = server_process.clone();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(TerminalManager::new()))
         .setup(move |app| {
             // Generate a per-launch secret and register it in Tauri managed state
@@ -270,6 +274,9 @@ fn main() {
             get_agent_port,
             search::search_files,
             search::list_workspace_files,
+            search::quick_open_files,
+            search::list_workspace_tree,
+            search::list_workspace_dir,
             terminal::create_terminal,
             terminal::write_to_terminal,
             terminal::resize_terminal,
