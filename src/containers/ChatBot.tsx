@@ -169,6 +169,140 @@ const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boole
   return message.continuationType === "tool_results";
 };
 
+const normalizeAndDedupeToolResults = (toolResults: unknown): ChatToolResult[] => {
+  if (!Array.isArray(toolResults)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const normalized: ChatToolResult[] = [];
+
+  for (const item of toolResults) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+
+    const record = item as AnyRecord;
+    const toolName =
+      (typeof record.name === "string" && record.name.trim().length > 0
+        ? record.name
+        : typeof record.tool === "string" && record.tool.trim().length > 0
+          ? record.tool
+          : "tool") as string;
+
+    const args =
+      record.args && typeof record.args === "object" && !Array.isArray(record.args)
+        ? (record.args as AnyRecord)
+        : {};
+
+    const status = typeof record.status === "string" && record.status.trim().length > 0
+      ? record.status
+      : "completed";
+
+    const result =
+      record.result && typeof record.result === "object"
+        ? (record.result as AnyRecord)
+        : record.result ?? null;
+
+    const normalizedEntry: ChatToolResult = {
+      tool: toolName,
+      name: toolName,
+      args,
+      status,
+      result,
+    };
+
+    const dedupeKey = JSON.stringify([
+      normalizedEntry.name,
+      normalizedEntry.status,
+      normalizedEntry.args,
+      normalizedEntry.result,
+    ]);
+
+    if (seen.has(dedupeKey)) {
+      continue;
+    }
+
+    seen.add(dedupeKey);
+    normalized.push(normalizedEntry);
+  }
+
+  return normalized;
+};
+
+const summarizeToolResultsForConversation = (toolResults: ChatToolResult[]): string => {
+  if (!Array.isArray(toolResults) || toolResults.length === 0) {
+    return "✅ Done.";
+  }
+
+  const lines = toolResults.slice(0, 6).map((toolResult) => {
+    const name = toolResult.name || toolResult.tool || "tool";
+    const resultPayload =
+      toolResult.result && typeof toolResult.result === "object"
+        ? (toolResult.result as AnyRecord)
+        : null;
+
+    const isFailed = toolResult.status === "failed" || resultPayload?.success === false;
+    const isSkipped = resultPayload?.skipped === true;
+
+    const statusLabel = isFailed ? "failed" : isSkipped ? "skipped" : "done";
+
+    const detail =
+      typeof resultPayload?.filePath === "string" && resultPayload.filePath.trim().length > 0
+        ? ` (${resultPayload.filePath})`
+        : typeof resultPayload?.output === "string" && resultPayload.output.trim().length > 0
+          ? ` (${resultPayload.output.trim().slice(0, 120)})`
+          : typeof resultPayload?.error === "string" && resultPayload.error.trim().length > 0
+            ? ` (${resultPayload.error.trim().slice(0, 120)})`
+            : "";
+
+    return `- ${name}: ${statusLabel}${detail}`;
+  });
+
+  const remaining = toolResults.length - lines.length;
+  const suffix = remaining > 0 ? `\n- ...and ${remaining} more tool action(s)` : "";
+
+  return `✅ Tool action${toolResults.length === 1 ? "" : "s"} completed:\n${lines.join("\n")}${suffix}`;
+};
+
+const patchAssistantMessage = (
+  messages: ChatMessagePayload[],
+  patch: Partial<ChatMessagePayload>,
+  continuationMessageId?: string | null,
+): ChatMessagePayload[] => {
+  if (!Array.isArray(messages)) {
+    return messages;
+  }
+
+  if (continuationMessageId) {
+    return messages.map((msg) =>
+      msg.id === continuationMessageId
+        ? {
+            ...msg,
+            ...patch,
+            isUserSubmitted: false,
+          }
+        : msg,
+    );
+  }
+
+  const updated = [...messages];
+  for (let index = updated.length - 1; index >= 0; index -= 1) {
+    if (updated[index]?.isUserSubmitted) {
+      continue;
+    }
+
+    updated[index] = {
+      ...updated[index],
+      ...patch,
+      isUserSubmitted: false,
+    };
+    return updated;
+  }
+
+  return [...updated, { ...patch, isUserSubmitted: false } as ChatMessagePayload];
+};
+
 const mapStatusToTurnState = (
   isLoading?: boolean,
   isStreaming?: boolean,
@@ -2428,29 +2562,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             JSON.stringify(executedToolResults, null, 2),
           );
 
+          const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+          if (isDevelopment && normalizedExecutedToolResults.length !== executedToolResults.length) {
+            console.log("🧪 toolResults normalized during stream", {
+              rawCount: executedToolResults.length,
+              normalizedCount: normalizedExecutedToolResults.length,
+            });
+          }
+
           // Add to cumulative array for return value
           allExecutedToolResults.push(
-            ...executedToolResults.map((tr: AnyRecord) => ({
-              name: tr.name,
-              args: tr.args,
-              status: tr.status,
-              result: tr.result,
-            })),
+            ...normalizedExecutedToolResults,
           );
 
           setMessages((prev: ChatMessagePayload[]) => {
             const updated = [...prev];
             const lastIdx = updated.length - 1;
             if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
-              const newToolResults = [
+              const newToolResults = normalizeAndDedupeToolResults([
                 ...(updated[lastIdx].toolResults || []),
-                ...executedToolResults.map((tr: AnyRecord) => ({
-                  name: tr.name,
-                  args: tr.args,
-                  status: tr.status,
-                  result: tr.result,
-                })),
-              ];
+                ...executedToolResults,
+              ]);
               console.log("📊 Setting toolResults on message:", newToolResults);
               updated[lastIdx] = {
                 ...updated[lastIdx],
@@ -2551,21 +2683,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // ✨ For non-SSE responses, set the message directly (no animation)
         if (!usedLiveSseRendering) {
-          setMessages([
-            ...newMessages.slice(0, newMessages.length - 1),
-            {
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(prev, {
               message: displayResponse,
               thoughtSteps: normalizedThoughtSteps,
               autoFixAttempted,
               autoFixFailureCount,
               reflectionAttemptCount,
               gitSafety,
-              isUserSubmitted: false,
               isComplete: false,
               isLoading: false,
               isStreaming: false,
-            },
-          ]);
+            }),
+          );
         }
 
         // Check if agent is asking the user to choose or providing options
@@ -3012,8 +3142,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       console.log("🔄 Is Regeneration:", isRegeneration);
       console.log("👤 Auth Status:", auth.isAuthenticated);
 
-      const currentMessages = messagesRef.current;
-
       const normalizedMessage =
         typeof message === "string" ? message.trimEnd() : "";
       const incomingToolResults = Array.isArray(options?.toolResults)
@@ -3046,8 +3174,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
       if (!isAuthenticated) {
         console.warn("⚠️ User not authenticated - showing login message");
-        setMessages([
-          ...currentMessages,
+        setMessages((prev: ChatMessagePayload[]) => [
+          ...prev,
           { message, isUserSubmitted: true, isComplete: true },
           {
             message: "You must be logged in to use the chatbot.",
@@ -3068,31 +3196,53 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           ? options.continuationMessageId
           : null;
 
-      const newMessages = isRegeneration
-        ? continuationMessageId
-          ? currentMessages.map((msg: ChatMessagePayload) =>
-              msg.id === continuationMessageId
-                ? {
-                    ...msg,
-                    type: undefined,
-                    command: undefined,
-                    confirmationMode: undefined,
-                    onApprove: undefined,
-                    onSkip: undefined,
-                    isUserSubmitted: false,
-                    isComplete: false,
-                    isLoading: true,
-                    isStreaming: true,
-                    thoughtSteps: [],
-                    toolResults: [],
-                    timestamp: new Date().toISOString(),
-                  }
-                : msg,
-            )
+      const buildPendingMessages = (baseMessages: ChatMessagePayload[]): ChatMessagePayload[] =>
+        isRegeneration
+          ? continuationMessageId
+            ? baseMessages.map((msg: ChatMessagePayload) =>
+                msg.id === continuationMessageId
+                  ? {
+                      ...msg,
+                      type: undefined,
+                      command: undefined,
+                      confirmationMode: undefined,
+                      onApprove: undefined,
+                      onSkip: undefined,
+                      isUserSubmitted: false,
+                      isComplete: false,
+                      isLoading: true,
+                      isStreaming: true,
+                      thoughtSteps: [],
+                      toolResults: [],
+                      timestamp: new Date().toISOString(),
+                    }
+                  : msg,
+              )
+            : [
+                ...(preserveLastMessage
+                  ? baseMessages
+                  : baseMessages.slice(0, baseMessages.length - 1)),
+                {
+                  id: createMessageId("assistant"),
+                  message: "",
+                  modelId: selectedModel,
+                  isUserSubmitted: false,
+                  isComplete: false,
+                  isLoading: true,
+                },
+              ]
           : [
-              ...(preserveLastMessage
-                ? currentMessages
-                : currentMessages.slice(0, currentMessages.length - 1)),
+              ...baseMessages,
+              ...(!hasIncomingToolResults
+                ? [
+                    {
+                      id: createMessageId("user"),
+                      message: normalizedMessage,
+                      isUserSubmitted: true,
+                      isComplete: false,
+                    },
+                  ]
+                : []),
               {
                 id: createMessageId("assistant"),
                 message: "",
@@ -3101,32 +3251,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 isComplete: false,
                 isLoading: true,
               },
-            ]
-        : [
-          ...currentMessages,
-            ...(!hasIncomingToolResults
-              ? [
-                  {
-                    id: createMessageId("user"),
-                    message: normalizedMessage,
-                    isUserSubmitted: true,
-                    isComplete: false,
-                  },
-                ]
-              : []),
-            {
-              id: createMessageId("assistant"),
-              message: "",
-              modelId: selectedModel,
-              isUserSubmitted: false,
-              isComplete: false,
-              isLoading: true,
-            },
-          ];
+            ];
+
+      let stagedMessages: ChatMessagePayload[] = [];
+      setMessages((prev: ChatMessagePayload[]) => {
+        const next = buildPendingMessages(prev);
+        stagedMessages = next;
+        return next;
+      });
+      const newMessages =
+        stagedMessages.length > 0
+          ? stagedMessages
+          : buildPendingMessages(messagesRef.current);
 
       console.log("📨 New messages array length:", newMessages.length);
 
-      setMessages(newMessages);
       setIsGenerating(true);
 
       const abortController = new AbortController();
@@ -3580,6 +3719,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         if (resultData.success) {
+          const rawToolResults = Array.isArray(resultData.toolResults)
+            ? resultData.toolResults
+            : [];
+          const existingToolResults = normalizeAndDedupeToolResults(rawToolResults);
+
+          if (isDevelopment && rawToolResults.length !== existingToolResults.length) {
+            console.log("🧪 toolResults normalized in success payload", {
+              rawCount: rawToolResults.length,
+              normalizedCount: existingToolResults.length,
+            });
+          }
+
           let responseText =
             typeof resultData.response === "string" ? resultData.response : "";
 
@@ -3590,9 +3741,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   resultData.error,
                 );
 
+            const hasToolResults = existingToolResults.length > 0;
+
             responseText = quotaLikeError
               ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
-              : "⚠️ I couldn't render a response from the agent stream. Please try again.";
+              : hasToolResults
+                ? summarizeToolResultsForConversation(existingToolResults)
+                : "⚠️ I couldn't render a response from the agent stream. Please try again.";
           }
 
           // Don't show tool execution details - keep it clean and human-friendly
@@ -3602,7 +3757,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           const isWaitingForInput = resultData.waitingForUserInput === true;
 
           // Get tool results from the function return value
-          const existingToolResults = resultData.toolResults || [];
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -3611,38 +3765,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             existingToolResults.length,
           );
 
-          setMessages([
-            ...(continuationMessageId
-              ? newMessages.map((msg: ChatMessagePayload) =>
-                  msg.id === continuationMessageId
-                    ? {
-                        ...msg,
-                        modelId: responseModelId || msg.modelId,
-                        message: responseText,
-                        isUserSubmitted: false,
-                        isComplete: true,
-                        isLoading: false,
-                        isStreaming: false,
-                        waitingForUserInput: isWaitingForInput,
-                        isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
-                        toolResults: existingToolResults,
-                      }
-                    : msg,
-                )
-              : [
-                  ...newMessages.slice(0, newMessages.length - 1),
-                  {
-                    message: responseText,
-                    modelId: responseModelId || selectedModel,
-                    isUserSubmitted: false,
-                    isComplete: true,
-                    isLoading: false,
-                    waitingForUserInput: isWaitingForInput,
-                    isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
-                    toolResults: existingToolResults, // Preserve tool results from return value
-                  },
-                ]),
-          ]);
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: responseModelId || selectedModel,
+                message: responseText,
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+                waitingForUserInput: isWaitingForInput,
+                isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
+                toolResults: existingToolResults,
+              },
+              continuationMessageId,
+            ),
+          );
         } else {
           throw new Error(resultData.error);
         }
@@ -3654,32 +3792,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (err.name === "AbortError" || err.name === "CanceledError") {
           console.warn("🛑 Request was cancelled by user");
-          setMessages([
-            ...(continuationMessageId
-              ? newMessages.map((msg: ChatMessagePayload) =>
-                  msg.id === continuationMessageId
-                    ? {
-                        ...msg,
-                        modelId: msg.modelId,
-                        message: "_Response cancelled by user._",
-                        isUserSubmitted: false,
-                        isComplete: true,
-                        isLoading: false,
-                        isStreaming: false,
-                      }
-                    : msg,
-                )
-              : [
-                  ...newMessages.slice(0, newMessages.length - 1),
-                  {
-                    message: "_Response cancelled by user._",
-                    modelId: selectedModel,
-                    isUserSubmitted: false,
-                    isComplete: true,
-                    isLoading: false,
-                  },
-                ]),
-          ]);
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: selectedModel,
+                message: "_Response cancelled by user._",
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+              },
+              continuationMessageId,
+            ),
+          );
         } else {
           console.error("💥 Unexpected error:", error);
 
@@ -3693,32 +3818,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
             : `Error: ${err.message || "Failed to generate response"}`;
 
-          setMessages([
-            ...(continuationMessageId
-              ? newMessages.map((msg: ChatMessagePayload) =>
-                  msg.id === continuationMessageId
-                    ? {
-                        ...msg,
-                        modelId: msg.modelId,
-                        message: errorMessage,
-                        isUserSubmitted: false,
-                        isComplete: true,
-                        isLoading: false,
-                        isStreaming: false,
-                      }
-                    : msg,
-                )
-              : [
-                  ...newMessages.slice(0, newMessages.length - 1),
-                  {
-                    message: errorMessage,
-                    modelId: selectedModel,
-                    isUserSubmitted: false,
-                    isComplete: true,
-                    isLoading: false,
-                  },
-                ]),
-          ]);
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: selectedModel,
+                message: errorMessage,
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+              },
+              continuationMessageId,
+            ),
+          );
         }
         console.groupEnd();
       } finally {
