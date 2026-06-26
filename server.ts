@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from "express";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import dotenv from "dotenv";
+import { createRequire } from "module";
 import fsNative from "fs";
 import { promises as fs } from "fs";
 import { exec, execFile } from "child_process";
@@ -51,7 +51,20 @@ type GitStatusEntry = {
   isUnstaged?: boolean;
 };
 
+type StructuredPatchLine = {
+  oldStart?: number;
+  oldLines?: number;
+  newStart?: number;
+  newLines?: number;
+  lines?: string[];
+};
+
 // Load environment variables
+const require = createRequire(import.meta.url);
+const dotenv = require("dotenv") as {
+  config: (options?: { path?: string; encoding?: string }) => { parsed?: Record<string, string> };
+};
+
 dotenv.config();
 
 // IRIS_DESKTOP_TOKEN is now generated in Rust (src-tauri/src/main.rs) and
@@ -424,7 +437,9 @@ const buildStructuredDiffHunks = (
     return [];
   }
 
-  return patch.hunks.map((hunk, index) => {
+  const hunks = patch.hunks as StructuredPatchLine[];
+
+  return hunks.map((hunk: StructuredPatchLine, index: number) => {
     const oldStart = hunk.oldStart || 0;
     const oldLines = hunk.oldLines || 0;
     const newStart = hunk.newStart || 0;
@@ -434,7 +449,7 @@ const buildStructuredDiffHunks = (
     let linesRemoved = 0;
     let preview = "";
 
-    const mappedLines = (hunk.lines || []).map((line) => {
+    const mappedLines = (hunk.lines || []).map((line: string) => {
       if (line.startsWith("+") && !line.startsWith("+++")) {
         const content = line.slice(1);
         linesAdded += 1;
