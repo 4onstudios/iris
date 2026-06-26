@@ -10,6 +10,7 @@
     "@ai-sdk/anthropic": "^2.0.53",
     "@ai-sdk/google": "^2.0.44",
     "@ai-sdk/openai": "^2.0.72",
+    "@agentclientprotocol/sdk": "^1.0.0",
     "@auth0/auth0-react": "^2.0.0",
     "@mastra/core": "^1.42.0",
     "@mastra/libsql": "^1.13.0",
@@ -75,7 +76,8 @@
     "tauri:dev": "bash scripts/cleanup-tauri-dev.sh && tauri dev",
     "tauri:dev:setup": "bash scripts/cleanup-tauri-dev.sh && npm run desktop:setup && tauri dev",
     "tauri:build": "npm run desktop:setup && tauri build",
-    "agent:dev": "tsx src/agent/run.ts"
+    "agent:dev": "tsx src/agent/run.ts",
+    "agent:acp": "tsx src/agent/acp.ts"
   },
   "jest": {
     "testEnvironment": "jsdom",
