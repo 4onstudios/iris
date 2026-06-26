@@ -533,6 +533,54 @@ const TAURI_ORIGINS = new Set([
   "https://tauri.localhost",
 ]);
 
+// Dev webview origins used by Tauri during local development.
+// These are only accepted for desktop-authenticated requests.
+const TAURI_DEV_ORIGINS = new Set([
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+  "http://localhost:1420",
+  "http://127.0.0.1:1420",
+]);
+
+const isKnownTauriOrigin = (origin: string | undefined): boolean => {
+  if (!origin) {
+    return false;
+  }
+
+  if (TAURI_ORIGINS.has(origin)) {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:")
+      && parsed.hostname === "tauri.localhost"
+    );
+  } catch {
+    return false;
+  }
+};
+
+const hasDesktopAuthCorsHeaders = (req: Request): boolean => {
+  const rawDesktopToken = req.headers["x-desktop-token"];
+  const hasDesktopToken = Array.isArray(rawDesktopToken)
+    ? rawDesktopToken.length > 0
+    : typeof rawDesktopToken === "string" && rawDesktopToken.length > 0;
+
+  const requestedHeaders = String(
+    req.headers["access-control-request-headers"] || "",
+  )
+    .toLowerCase()
+    .split(",")
+    .map((header) => header.trim())
+    .filter(Boolean);
+
+  const asksForDesktopToken = requestedHeaders.includes("x-desktop-token");
+
+  return hasDesktopToken || asksForDesktopToken;
+};
+
 // Enable CORS — restricted to Tauri webview origins in desktop builds.
 app.use((req: Request, res: Response, next: NextFunction) => {
   const origin = req.headers.origin;
@@ -541,7 +589,14 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // Desktop: only reflect the origin back if it is a known Tauri origin.
     // Everything else (browser tabs, curl, etc.) gets no ACAO header and
     // the browser will block the response.
-    if (origin && TAURI_ORIGINS.has(origin)) {
+    const allowKnownTauriOrigin = isKnownTauriOrigin(origin);
+    const allowDevOriginWithDesktopAuth = Boolean(
+      origin
+        && TAURI_DEV_ORIGINS.has(origin)
+        && hasDesktopAuthCorsHeaders(req),
+    );
+
+    if (allowKnownTauriOrigin || allowDevOriginWithDesktopAuth) {
       res.header("Access-Control-Allow-Origin", origin);
       res.header("Vary", "Origin");
     }
