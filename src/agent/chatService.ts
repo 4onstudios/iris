@@ -16,6 +16,7 @@ import {
 } from "./chat/knowledgeContext";
 import { ensureModelRuntimeReady, requestChatCompletion } from "./chat/requestClient";
 import { eventBus, Events } from "../library/eventBus";
+import { buildTerminalContextAttachment } from "./chat/terminalContext";
 
 export const handleAIConversationWithTools = async (
   params: ChatConversationParams,
@@ -30,6 +31,7 @@ export const handleAIConversationWithTools = async (
     newMessages,
     incomingToolResults,
     streamHandlers,
+    terminalContext,
   } = params;
 
   console.group("🤖 AI Conversation with Tool Execution");
@@ -114,6 +116,10 @@ export const handleAIConversationWithTools = async (
       });
     }
 
+    const terminalContextAttachment = terminalContext
+      ? buildTerminalContextAttachment(terminalContext)
+      : null;
+
     const responseData = await requestChatCompletion({
       message: currentQuestion,
       conversationHistory: conversationMessages,
@@ -122,6 +128,7 @@ export const handleAIConversationWithTools = async (
       workspaceRoot,
       workspaceStructure,
       contextSummary: questionKnowledgeContext,
+      terminalContext: terminalContextAttachment,
       abortSignal,
       streamHandlers,
     });

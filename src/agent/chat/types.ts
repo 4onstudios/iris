@@ -36,6 +36,12 @@ export type ChatConversationResult = {
   [key: string]: any;
 };
 
+export type TerminalContext = {
+  lastCommand?: string;
+  lastCommandOutput?: string;
+  selectedText?: string;
+};
+
 export type ChatConversationParams = {
   initialMessage: string;
   modelId: string;
@@ -46,4 +52,5 @@ export type ChatConversationParams = {
   newMessages: any[];
   incomingToolResults?: ChatToolResult[];
   streamHandlers?: ChatStreamHandlers;
+  terminalContext?: TerminalContext;
 };

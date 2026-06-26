@@ -108,6 +108,7 @@ export const requestChatCompletion = async ({
   workspaceRoot,
   workspaceStructure,
   contextSummary,
+  terminalContext,
   abortSignal,
   streamHandlers,
 }: {
@@ -118,6 +119,7 @@ export const requestChatCompletion = async ({
   workspaceRoot: string | null;
   workspaceStructure: AnyRecord | null;
   contextSummary?: Array<{ id: string; preview: string }> | null;
+  terminalContext?: AnyRecord | null;
   abortSignal: AbortSignal;
   streamHandlers?: ChatStreamHandlers;
 }): Promise<AnyRecord> => {
@@ -157,6 +159,7 @@ export const requestChatCompletion = async ({
       workspaceStructure,
       isTauri: isTauri(),
       contextSummary: contextSummary ?? null,
+      terminalContext: terminalContext ?? null,
       maxSteps,
       enableSlashCommands,
       mcpServers: getEnabledMcpServersFromStorage(),

@@ -114,6 +114,10 @@ import {
   shouldTreatAsNewQuestion,
   buildConversationHistoryFromMessages,
 } from "./chatbot/conversationHelpers";
+import {
+  buildTerminalContextAttachment,
+  type TerminalContext,
+} from "../agent/chat/terminalContext";
 import { orchestrateAgentSseStream } from "./chatbot/streamOrchestrator";
 import { runModelProviderPreflight } from "./chatbot/providerPreflight";
 import { accumulateContextFromToolResults } from "./chatbot/contextAccumulator";
@@ -702,18 +706,42 @@ const executeCommandConfirmation = async ({
 
     const commandMarkerId = terminalExecutionResult?.commandMarkerId;
     const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
+    const getOutput = terminalRef.current?.getOutput;
 
-    if (
-      typeof commandMarkerId === "number" &&
-      typeof waitForCommandOutput === "function"
-    ) {
-      const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
-      return {
-        result: {
-          commandMarkerId,
-          ...(polledOutput || {}),
-        },
-      };
+    if (typeof commandMarkerId === "number") {
+      if (typeof waitForCommandOutput === "function") {
+        const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
+        // If the poller returned no output (e.g. chunks arrived before the
+        // marker was recorded), fall back to a direct buffer read so the agent
+        // still gets useful context.
+        if (!polledOutput?.output && typeof getOutput === "function") {
+          const fallback = getOutput({ sinceChunkId: commandMarkerId });
+          return {
+            result: {
+              commandMarkerId,
+              ...polledOutput,
+              output: fallback.output || polledOutput.output,
+            },
+          };
+        }
+        return {
+          result: {
+            commandMarkerId,
+            ...(polledOutput || {}),
+          },
+        };
+      }
+
+      if (typeof getOutput === "function") {
+        const snapshot = getOutput({ sinceChunkId: commandMarkerId });
+        return {
+          result: {
+            commandMarkerId,
+            output: snapshot.output,
+            chunkCount: snapshot.chunkCount,
+          },
+        };
+      }
     }
 
     return {
@@ -900,6 +928,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
+  const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
   const [approvalMode, setApprovalMode] = useState<
     "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
@@ -1682,6 +1711,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setMessages: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
     newMessages: ChatMessagePayload[],
     incomingToolResults?: ChatToolResult[],
+    terminalContext?: TerminalContext,
   ) => {
     console.group("🤖 AI Conversation with Tool Execution");
 
@@ -1899,6 +1929,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             workspaceStructure,
             isTauri: isTauri(),
             contextSummary, // Include accumulated context
+            terminalContext: terminalContext
+              ? buildTerminalContextAttachment(terminalContext)
+              : null,
             maxSteps,
             enableSlashCommands,
             enabledSkills: !skillsLoading && allSkills.length > 0
@@ -2126,75 +2159,44 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       onOpenTerminal,
                     });
 
-                    if (isTauriMode) {
-                      resolvedConfirmationResults.push({
-                        tool: confirmation.toolName,
-                        name: confirmation.toolName,
-                        args: confirmation.toolArgs,
-                        status: "completed",
-                        result: execData.result,
-                      });
+                    const output =
+                      execData.result?.output || "Command executed successfully";
+                    const exitCode = execData.result?.exitCode;
 
-                      setMessages((messagesPrev: ChatMessagePayload[]) =>
-                        messagesPrev.map((msg: ChatMessagePayload) =>
-                          msg.id === confirmationId
-                            ? {
-                                ...msg,
-                                message: `**Command:** \`${confirmation.command}\`\n\n✓ Executing in terminal...`,
-                                isLoading: false,
-                                isStreaming: false,
-                                isComplete: true,
-                                toolResults: [
-                                  {
-                                    name: confirmation.toolName,
-                                    args: confirmation.toolArgs,
-                                    result: execData.result,
-                                  },
-                                ],
-                              }
-                            : msg,
-                        ),
-                      );
-                    } else {
-                      const output =
-                        execData.result?.output || "Command executed successfully";
-                      const exitCode = execData.result?.exitCode;
+                    resolvedConfirmationResults.push({
+                      tool: confirmation.toolName,
+                      name: confirmation.toolName,
+                      args: confirmation.toolArgs,
+                      status: "completed",
+                      result: execData.result,
+                    });
 
-                      resolvedConfirmationResults.push({
-                        tool: confirmation.toolName,
-                        name: confirmation.toolName,
-                        args: confirmation.toolArgs,
-                        status: "completed",
-                        result: execData.result,
-                      });
-
-                      setMessages((messagesPrev: ChatMessagePayload[]) =>
-                        messagesPrev.map((msg: ChatMessagePayload) =>
-                          msg.id === confirmationId
-                            ? {
-                                ...msg,
-                                message: `**Command:** \`${
-                                  confirmation.command
-                                }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
-                                  exitCode !== undefined
-                                    ? `\n\n**Exit code:** ${exitCode}`
-                                    : ""
-                                }`,
-                                isLoading: false,
-                                isStreaming: false,
-                                isComplete: true,
-                                toolResults: [
-                                  {
-                                    name: confirmation.toolName,
-                                    args: confirmation.toolArgs,
-                                    result: execData.result,
-                                  },
-                                ],
-                              }
-                            : msg,
-                        ),
-                      );
-                    }
+                    setMessages((messagesPrev: ChatMessagePayload[]) =>
+                      messagesPrev.map((msg: ChatMessagePayload) =>
+                        msg.id === confirmationId
+                          ? {
+                              ...msg,
+                              message: `**Command:** \`${
+                                confirmation.command
+                              }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                                exitCode !== undefined
+                                  ? `\n\n**Exit code:** ${exitCode}`
+                                  : ""
+                              }`,
+                              isLoading: false,
+                              isStreaming: false,
+                              isComplete: true,
+                              toolResults: [
+                                {
+                                  name: confirmation.toolName,
+                                  args: confirmation.toolArgs,
+                                  result: execData.result,
+                                },
+                              ],
+                            }
+                          : msg,
+                      ),
+                    );
                   } catch (error: unknown) {
                     console.error("❌ Command execution failed:", error);
                     const err = error as AnyRecord;
@@ -3622,6 +3624,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         console.log("🚀 Starting AI conversation with tool execution...");
 
+        // ✅ Collect terminal context when available (VS Code-style chat provider)
+        let terminalContext: TerminalContext | undefined;
+        if (
+          terminalContextEnabled &&
+          isTauri() &&
+          terminalRef?.current &&
+          typeof terminalRef.current.getTerminalContext === "function"
+        ) {
+          terminalContext = terminalRef.current.getTerminalContext() as TerminalContext;
+          if (isDevelopment && terminalContext?.lastCommand) {
+            console.log("🖥️ Attached terminal context to chat request");
+          }
+        }
+
         // ✅ Call the conversation handler
         const result = await handleAIConversationWithTools(
           normalizedMessage,
@@ -3633,6 +3649,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           setMessages,
           newMessages,
           incomingToolResults,
+          terminalContext,
         );
         const resultData = result as AnyRecord;
         const responseModelId =
