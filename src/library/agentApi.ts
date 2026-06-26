@@ -23,6 +23,15 @@ const isTauriWebview = (): boolean => {
   );
 };
 
+const shouldLogApiResolution = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem("iris.debugApiResolution") === "1";
+  } catch {
+    return false;
+  }
+};
+
 /**
  * Resolve a relative API path to a full URL.
  * In browser/dev mode: returns the path as-is (same-origin / webpack proxy).
@@ -33,16 +42,49 @@ export const resolveApiUrl = (path: string): string => {
 
   const protocol = window.location.protocol;
   const isTauriWebviewHost = isTauriWebview();
+  const origin = window.location.origin;
 
   // IMPORTANT: In tauri dev, the webview URL is often http://localhost:3000.
   // We must still route API calls directly to the sidecar backend port,
   // not to the webpack proxy (which usually targets :8080 and can fail auth).
   if (isTauri() || isTauriWebviewHost) {
-    return `http://127.0.0.1:${_agentPort ?? DEFAULT_AGENT_PORT}${path}`;
+    const resolved = `http://127.0.0.1:${_agentPort ?? DEFAULT_AGENT_PORT}${path}`;
+    if (shouldLogApiResolution()) {
+      console.debug("[agentApi] resolveApiUrl", {
+        path,
+        origin,
+        protocol,
+        isTauri: isTauri(),
+        isTauriWebviewHost,
+        resolved,
+      });
+    }
+    return resolved;
   }
 
   if ((protocol === "http:" || protocol === "https:") && !isTauriWebviewHost) {
+    if (shouldLogApiResolution()) {
+      console.debug("[agentApi] resolveApiUrl", {
+        path,
+        origin,
+        protocol,
+        isTauri: isTauri(),
+        isTauriWebviewHost,
+        resolved: path,
+      });
+    }
     return path;
+  }
+
+  if (shouldLogApiResolution()) {
+    console.debug("[agentApi] resolveApiUrl", {
+      path,
+      origin,
+      protocol,
+      isTauri: isTauri(),
+      isTauriWebviewHost,
+      resolved: path,
+    });
   }
 
   return path;

@@ -214,7 +214,7 @@ describe("Settings API key sync UX", () => {
     expect(saveButtonAfterSync.textContent).toContain("Save & Activate Keys");
   });
 
-  it("shows unsynced state when key is cleared locally but still active on backend", async () => {
+  it("does not show unsynced state when key is cleared locally", async () => {
     localStorage.clear();
     setupApiKeyState("", true);
 
@@ -242,21 +242,88 @@ describe("Settings API key sync UX", () => {
       Simulate.click(apiKeysTab);
     });
 
-    expect(container.textContent).toContain("Not synced");
-    expect(container.textContent).toContain("Sync now");
-    expect(container.textContent).toContain("1 unsynced key");
+    expect(container.textContent).not.toContain("Not synced");
+    expect(container.textContent).not.toContain("1 unsynced key");
+    expect(container.textContent).toContain("Save & Activate Keys");
+  });
 
-    const syncNowButton = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("Sync now"),
-    ) as HTMLButtonElement;
+  it("persists keys locally and reports local save when backend activation fails", async () => {
+    localStorage.clear();
+    setupApiKeyState("", false);
+
+    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method || "GET").toUpperCase();
+
+      if (method === "POST") {
+        return {
+          ok: false,
+          status: 500,
+          json: async () => ({ error: "backend offline" }),
+        } as Response;
+      }
+
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          keys: {
+            OPENAI_API_KEY: false,
+            ANTHROPIC_API_KEY: false,
+            GOOGLE_GENERATIVE_AI_API_KEY: false,
+            OPENROUTER_API_KEY: false,
+            OPENROUTER_BASE_URL: false,
+            OLLAMA_BASE_URL: false,
+            OLLAMA_API_KEY: false,
+            HF_TOKEN: false,
+          },
+        }),
+      } as Response;
+    }) as typeof fetch;
 
     await act(async () => {
-      Simulate.click(syncNowButton);
+      ReactDOM.render(
+        <Settings
+          isOpen
+          onClose={jest.fn()}
+          uiZoom={0}
+          editorZoom={0}
+          onUiZoomChange={jest.fn()}
+          onEditorZoomChange={jest.fn()}
+        />,
+        container,
+      );
     });
 
     await flushPromises();
 
-    expect(container.textContent).not.toContain("Not synced");
-    expect(container.textContent).not.toContain("Active");
+    const apiKeysTab = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("API Keys"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      Simulate.click(apiKeysTab);
+    });
+
+    const anthropicInput = container.querySelector(
+      'input[placeholder="sk-ant-..."]',
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      anthropicInput.value = "sk-ant-local-only";
+      Simulate.change(anthropicInput);
+    });
+
+    const saveButton = container.querySelector(".api-keys-save-btn") as HTMLButtonElement;
+
+    await act(async () => {
+      Simulate.click(saveButton);
+    });
+
+    await flushPromises();
+
+    const saved = JSON.parse(localStorage.getItem("settings.apiKeys") || "{}");
+    expect(saved.ANTHROPIC_API_KEY).toBe("sk-ant-local-only");
+    expect(container.textContent).toContain("Keys saved locally on this device, but backend activation failed");
+    expect(container.textContent).toContain("backend offline");
   });
 });

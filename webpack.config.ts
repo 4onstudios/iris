@@ -88,6 +88,8 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     }),
   ],
   devServer: {
+    host: "0.0.0.0",
+    allowedHosts: ["tauri.localhost", ".tauri.localhost", "localhost", ".localhost"],
     port: 3000,
     hot: true,
     historyApiFallback: true,

@@ -3,7 +3,7 @@
     "beforeDevCommand": "npm run local",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:3000"
+    "devUrl": "http://tauri.localhost:3000"
   },
   "bundle": {
     "active": true,
