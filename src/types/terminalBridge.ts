@@ -19,11 +19,29 @@ export type WaitForCommandOutputResult = {
   timedOut: boolean;
 };
 
+export type GetTerminalOutputParams = {
+  sinceChunkId?: number;
+  maxChars?: number;
+};
+
+export type GetTerminalOutputResult = {
+  output: string;
+  chunkCount: number;
+};
+
+export type TerminalContext = {
+  lastCommand?: string;
+  lastCommandOutput?: string;
+  selectedText?: string;
+};
+
 export type TerminalBridgeHandle = {
   executeInTerminal: (command: string) => Promise<ExecuteInTerminalResult>;
   waitForCommandOutput: (
     params: WaitForCommandOutputParams,
   ) => Promise<WaitForCommandOutputResult>;
+  getOutput: (params?: GetTerminalOutputParams) => GetTerminalOutputResult;
+  getTerminalContext: () => TerminalContext;
   isTerminalReady: () => boolean;
 };
 

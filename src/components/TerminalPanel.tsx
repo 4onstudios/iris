@@ -23,6 +23,7 @@ import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import type {
   ExecuteInTerminalResult,
   TerminalBridgeHandle,
+  TerminalContext,
   WaitForCommandOutputParams,
   WaitForCommandOutputResult,
 } from "../types/terminalBridge";
@@ -249,6 +250,7 @@ const TerminalPanel = forwardRef(
     Array<{ id: number; text: string; timestamp: number }>
   >([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
+  const lastExecutedCommandRef = useRef<string | null>(null);
 
   const appendTerminalOutputChunk = useCallback((text: string) => {
     if (typeof text !== "string" || text.length === 0) {
@@ -429,6 +431,11 @@ const TerminalPanel = forwardRef(
 
         try {
           console.log("✍️ Writing to terminal:", session.terminalId);
+          // Capture the marker *after* appending the command line so the
+          // output returned to the agent includes the command itself, matching
+          // VS Code's getTerminalOutput behavior.
+          appendTerminalOutputChunk(`${command}\n`);
+          lastExecutedCommandRef.current = command;
           const commandMarkerId = nextTerminalOutputChunkIdRef.current;
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
@@ -495,6 +502,49 @@ const TerminalPanel = forwardRef(
           output,
           chunkCount: matchedChunks.length,
           timedOut: Date.now() - startTime >= timeoutMs,
+        };
+      },
+      getOutput: ({
+        sinceChunkId,
+        maxChars = MAX_TERMINAL_CAPTURE_CHARS,
+      }: GetTerminalOutputParams = {}): GetTerminalOutputResult => {
+        const matchedChunks =
+          typeof sinceChunkId === "number"
+            ? terminalOutputChunksRef.current.filter(
+                (chunk) => chunk.id >= sinceChunkId,
+              )
+            : terminalOutputChunksRef.current.slice();
+        const combined = sanitizeTerminalOutput(
+          matchedChunks.map((chunk) => chunk.text).join(""),
+        );
+        const trimmed = combined.trim();
+        const output =
+          trimmed.length > maxChars
+            ? `${trimmed.slice(0, maxChars)}\n…[truncated]`
+            : trimmed;
+        return { output, chunkCount: matchedChunks.length };
+      },
+      getTerminalContext: (): TerminalContext => {
+        const term = xtermRef.current;
+        let selectedText = "";
+
+        if (term && typeof term.getSelection === "function") {
+          try {
+            selectedText = sanitizeTerminalOutput(term.getSelection());
+          } catch (_) {
+            selectedText = "";
+          }
+        }
+
+        const lastCommand = lastExecutedCommandRef.current || undefined;
+        const lastCommandOutput = lastCommand
+          ? getOutput({ sinceChunkId: 0 }).output
+          : undefined;
+
+        return {
+          lastCommand,
+          lastCommandOutput,
+          selectedText: selectedText || undefined,
         };
       },
       isTerminalReady: () => {

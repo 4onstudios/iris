@@ -594,6 +594,137 @@ describe("ChatBot approval modes", () => {
     expect(String(continuationBody.message)).toContain("all tests passed");
   });
 
+  it("falls back to getOutput when waitForCommandOutput returns no output in Tauri mode", async () => {
+    (isTauri as jest.Mock).mockReturnValue(true);
+
+    const executeInTerminal = jest.fn(async () => ({
+      success: true,
+      commandMarkerId: 42,
+    }));
+    const waitForCommandOutput = jest.fn(async () => ({
+      success: true,
+      output: "",
+      chunkCount: 0,
+      timedOut: false,
+    }));
+    const getOutput = jest.fn(() => ({
+      output: "fallback terminal buffer\nsecond line",
+      chunkCount: 2,
+    }));
+
+    const terminalRef = {
+      current: {
+        isTerminalReady: () => true,
+        executeInTerminal,
+        waitForCommandOutput,
+        getOutput,
+        getTerminalContext: () => ({
+          lastCommand: "git status",
+          lastCommandOutput: "fallback terminal buffer\nsecond line",
+          selectedText: "",
+        }),
+      },
+    };
+
+    ReactDOM.unmountComponentAtNode(container);
+    await act(async () => {
+      ReactDOM.render(
+        <ChatBot
+          auth={{ isAuthenticated: true }}
+          isExpanded={true}
+          terminalRef={terminalRef}
+        />,
+        container,
+      );
+    });
+
+    let chatRequestCount = 0;
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        return makeJsonResponse({
+          id: "session-tauri-fallback",
+          title: "New Chat",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [],
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        chatRequestCount += 1;
+
+        if (chatRequestCount === 1) {
+          return makeJsonResponse({
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [
+              {
+                confirmationId: "conf-tauri-fallback-1",
+                command: "git status",
+                action: "run",
+                target: "terminal",
+                toolName: "runTerminalCommand",
+                toolArgs: { command: "git status" },
+              },
+            ],
+          });
+        }
+
+        return makeJsonResponse({
+          success: true,
+          response: "Follow-up complete",
+          toolCalls: [],
+          executedToolResults: [],
+        });
+      }
+
+      if (requestUrl.includes("/api/agent/keys")) {
+        return makeJsonResponse({
+          success: true,
+          keys: {
+            OPENROUTER_API_KEY: true,
+          },
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const allowButton = container.querySelector('[data-testid="confirm-allow"]') as HTMLButtonElement;
+    expect(allowButton).toBeTruthy();
+
+    await act(async () => {
+      allowButton.click();
+    });
+    await flush(8);
+
+    expect(getOutput).toHaveBeenCalledWith({ sinceChunkId: 42 });
+
+    const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
+    expect(chatCalls).toHaveLength(2);
+
+    const continuationBody = JSON.parse(String(chatCalls[1][1]?.body || "{}"));
+    expect(String(continuationBody.message)).toContain("fallback terminal buffer");
+    expect(String(continuationBody.message)).toContain("second line");
+
+    // Terminal context should be attached to the continuation request.
+    expect(String(continuationBody.terminalContext?.content)).toContain(
+      "Last terminal command: git status",
+    );
+    expect(String(continuationBody.terminalContext?.content)).toContain(
+      "fallback terminal buffer",
+    );
+  });
+
   it("shows confirmation prompt when streamed response returns pending_confirmation in executed tools", async () => {
     (consumeAgentChatSse as jest.Mock).mockResolvedValueOnce({
       success: true,
