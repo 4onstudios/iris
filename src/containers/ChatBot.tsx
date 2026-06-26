@@ -1501,30 +1501,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [scrollToBottom]);
 
   const handleComposerValueChange = useCallback((nextValue: string) => {
-    const container = messagesScrollContainerRef.current;
-    const preservedTop = container?.scrollTop ?? 0;
-    const preservedLock = scrollLockRef.current;
-
     setComposerValue(nextValue);
-
-    // Typing in the composer should never move the chat viewport.
-    // Restore scroll position on the next frame in case footer/content
-    // relayout nudges the messages container.
-    requestAnimationFrame(() => {
-      const currentContainer = messagesScrollContainerRef.current;
-      if (!currentContainer) {
-        return;
-      }
-
-      if (Math.abs(currentContainer.scrollTop - preservedTop) < 1) {
-        return;
-      }
-
-      beginProgrammaticScroll();
-      currentContainer.scrollTop = preservedTop;
-      scrollLockRef.current = preservedLock;
-    });
-  }, [beginProgrammaticScroll]);
+  }, []);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -4356,16 +4334,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const prevMessageCountRef = useRef(0);
+  const prevLastMessageSignatureRef = useRef<string>("");
 
   useEffect(() => {
     const newCount = messages.length;
     const prevCount = prevMessageCountRef.current;
+
+    const lastMessage = newCount > 0 ? messages[newCount - 1] : null;
+    const nextLastSignature = lastMessage
+      ? [
+          typeof lastMessage.id === "string" ? lastMessage.id : "",
+          typeof lastMessage.message === "string" ? lastMessage.message : "",
+          lastMessage.isComplete ? "1" : "0",
+          lastMessage.isLoading ? "1" : "0",
+          Array.isArray(lastMessage.toolResults) ? String(lastMessage.toolResults.length) : "0",
+        ].join("|")
+      : "";
+    const prevLastSignature = prevLastMessageSignatureRef.current;
+
     prevMessageCountRef.current = newCount;
+    prevLastMessageSignatureRef.current = nextLastSignature;
 
     // Only scroll when a new message is appended or the last message
     // content changes (streaming updates). Avoid triggering on
     // unrelated state updates that re-run this effect.
     if (newCount === 0) {
+      return;
+    }
+
+    if (newCount === prevCount && nextLastSignature === prevLastSignature) {
       return;
     }
 
@@ -4403,18 +4400,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           return;
         }
 
-        // Typing in the composer can resize the footer (auto-grow textarea).
-        // Don't force-scroll the chat while the user is actively interacting
-        // with footer controls; this avoids jittery movement during typing.
-        // When the user is actively interacting with the footer (e.g.
-        // typing in the composer), skip all scroll compensation.  The
-        // auto-grow textarea triggers shrink→grow resize cycles that
-        // cause jittery upward scrolling of the chat.  The browser's
-        // own layout keeps the viewport stable without help.
         const activeElement = document.activeElement as HTMLElement | null;
         const isFooterInteraction =
           !!activeElement && !!footerRef.current?.contains(activeElement);
         if (isFooterInteraction) {
+          adjustMessagesViewportForFooterResize(heightDelta);
           return;
         }
 
