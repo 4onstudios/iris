@@ -406,7 +406,12 @@ const loadApiKeys = (): Record<string, string> => {
 };
 
 const persistApiKeys = (keys: Record<string, string>) => {
-  localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+  try {
+    localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+  } catch (err) {
+    console.warn("Failed to persist API keys to local storage:", err);
+    throw err;
+  }
   if (isTauri()) {
     void persistApiKeysToDesktopDb(keys);
   }
@@ -535,7 +540,19 @@ const fetchDesktopAgent = async (
     });
   };
 
-  let response = await execute();
+  let response: Response;
+  try {
+    response = await execute();
+  } catch {
+    // Desktop sidecar can be briefly unavailable during startup/reload.
+    // Refresh auth/session and retry once before surfacing the error.
+    if (typeof refreshDesktopConnection === "function") {
+      await refreshDesktopConnection();
+    } else {
+      await initDesktopConnection();
+    }
+    response = await execute();
+  }
   if (response.status === 403) {
     if (typeof refreshDesktopConnection === "function") {
       await refreshDesktopConnection();
@@ -546,6 +563,45 @@ const fetchDesktopAgent = async (
   }
 
   return response;
+};
+
+const syncApiKeysToBackendWithRetry = async (
+  payload: Record<string, string>,
+  attempts = 3,
+): Promise<void> => {
+  let lastError = "Failed to activate API keys";
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      // Ensure desktop auth/session is available for each attempt.
+      await ensureDesktopAuthHeaders();
+
+      const syncResponse = await fetchDesktopAgent("/api/agent/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ keys: payload }),
+      });
+
+      if (!syncResponse.ok) {
+        const body = await syncResponse.json().catch(() => ({}));
+        const message =
+          typeof body?.error === "string" && body.error.trim().length > 0
+            ? body.error
+            : `HTTP ${syncResponse.status}`;
+        throw new Error(`Key sync failed: ${message}`);
+      }
+
+      return;
+    } catch (error) {
+      const err = error as Error;
+      lastError = err.message || "Failed to activate API keys";
+      if (attempt < attempts) {
+        continue;
+      }
+    }
+  }
+
+  throw new Error(lastError);
 };
 
 /**
@@ -656,6 +712,7 @@ const Settings = ({
         const err = error as Error;
         lastError = err.message || "Unknown error";
         if (attempt < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, attempt * 250));
           continue;
         }
       }
@@ -663,7 +720,7 @@ const Settings = ({
 
     setBackendKeyStatusState("error");
     setBackendKeyStatusMessage(
-      `Unable to verify key sync status (${lastError || "request failed"}). You can still click Save & Activate Keys to retry.`,
+      `Unable to verify backend key activation status (${lastError || "request failed"}). Local keys are still saved on this device. Click Save & Activate Keys to retry backend activation.`,
     );
     return false;
   };
@@ -673,9 +730,24 @@ const Settings = ({
       const loaded = loadSettings();
       setSettings(loaded);
       if (isTauri()) {
-        setApiKeys(loadApiKeys());
+        const localKeys = loadApiKeys();
+        setApiKeys(localKeys);
         void loadApiKeysFromDesktopDb().then((dbKeys) => {
           if (!dbKeys) return;
+
+          const hasLocalKeyValue = API_KEY_PROVIDERS.some(
+            ({ id }) => (localKeys[id] || "").trim().length > 0,
+          );
+          const hasDbKeyValue = API_KEY_PROVIDERS.some(
+            ({ id }) => (dbKeys[id] || "").trim().length > 0,
+          );
+
+          // Keep local values authoritative when present. Use desktop DB only
+          // as a fallback source when local storage has no configured keys.
+          if (hasLocalKeyValue || !hasDbKeyValue) {
+            return;
+          }
+
           setApiKeys(dbKeys);
           localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(dbKeys));
         });
@@ -1357,50 +1429,56 @@ const Settings = ({
   };
 
   const handleSyncKeys = async () => {
-    if (!isTauri()) return;
     setKeySyncStatus("saving");
     setKeySyncMessage("");
+    let persistedLocally = false;
+
     try {
-      // Ensure the desktop connection details are available before calling authenticated endpoints
-      await ensureDesktopAuthHeaders();
+      // Always persist locally first so BYOK keys survive even when backend
+      // activation fails or is unavailable.
+      persistApiKeys(apiKeys);
+      persistedLocally = true;
+
+      if (!isTauri()) {
+        setKeySyncStatus("saved");
+        setKeySyncMessage("Keys saved locally.");
+        setTimeout(() => setKeySyncStatus("idle"), 2000);
+        setTimeout(() => setKeySyncMessage(""), 2500);
+        return;
+      }
+
       // Send all known provider keys. Empty values tell the backend to unset
       // the corresponding env var so a cleared key is actually removed.
       const payload = Object.fromEntries(
         API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
       );
-      const syncResponse = await fetchDesktopAgent("/api/agent/keys", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ keys: payload }),
-      });
-
-      if (!syncResponse.ok) {
-        const body = await syncResponse.json().catch(() => ({}));
-        const message =
-          typeof body?.error === "string" && body.error.trim().length > 0
-            ? body.error
-            : `HTTP ${syncResponse.status}`;
-        throw new Error(`Key sync failed: ${message}`);
-      }
+      await syncApiKeysToBackendWithRetry(payload, 3);
 
       setKeySyncStatus("saved");
-      const refreshed = await refreshBackendKeyStatus();
-      if (!refreshed) {
-        throw new Error("Saved keys but could not verify backend key status.");
-      }
-      setKeySyncMessage("Keys synced and active.");
+      // Best-effort status refresh for badges/counters; do not block successful
+      // activation on global status verification of all providers.
+      void refreshBackendKeyStatus();
+      setKeySyncMessage("Keys activated and ready to use.");
       setTimeout(() => setKeySyncStatus("idle"), 2000);
       setTimeout(() => setKeySyncMessage(""), 2500);
     } catch (error) {
       const err = error as Error;
       setKeySyncStatus("error");
-      setKeySyncMessage(err.message || "Failed to sync API keys.");
+      if (persistedLocally) {
+        const details = err.message || "Failed to activate API keys on backend.";
+        setKeySyncMessage(`Keys saved locally on this device, but backend activation failed: ${details}`);
+      } else {
+        setKeySyncMessage(err.message || "Failed to sync API keys.");
+      }
       setTimeout(() => setKeySyncStatus("idle"), 3000);
     }
   };
 
   const handleRetrySyncKeys = async () => {
-    if (!isTauri()) return;
+    if (!isTauri()) {
+      await handleSyncKeys();
+      return;
+    }
     setKeySyncStatus("saving");
     setKeySyncMessage("");
 
@@ -1428,7 +1506,7 @@ const Settings = ({
         const localValue = (apiKeys[id] || "").trim();
         const backendConfigured = Boolean(backendKeyStatus[id]);
         const hasLocalValue = localValue.length > 0;
-        return (hasLocalValue && !backendConfigured) || (!hasLocalValue && backendConfigured);
+        return hasLocalValue && !backendConfigured;
       }).length
     : 0;
 
@@ -1490,8 +1568,8 @@ const Settings = ({
                 hasLocalValue;
               const isUnsynced =
                 backendStatusLoaded &&
-                ((hasLocalValue && !Boolean(backendKeyStatus[provider.id])) ||
-                  (!hasLocalValue && Boolean(backendKeyStatus[provider.id])));
+                hasLocalValue &&
+                !Boolean(backendKeyStatus[provider.id]);
               return (
                 <div key={provider.id} className="setting-item">
                   <div className="setting-info">
@@ -1505,11 +1583,7 @@ const Settings = ({
                       {isUnsynced && (
                         <span
                           className="api-key-status pending"
-                          title={
-                            hasLocalValue
-                              ? "Key saved locally, click Sync now to activate"
-                              : "Key was cleared locally, click Sync now to remove from backend"
-                          }
+                          title="Key saved locally, click Sync now to activate"
                         >
                           Not synced
                         </span>

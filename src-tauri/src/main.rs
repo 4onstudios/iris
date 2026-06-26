@@ -165,6 +165,16 @@ fn check_server_running(port: u16) -> bool {
 }
 
 fn pick_server_port() -> std::io::Result<u16> {
+    // In dev, frequent rebuild/restart cycles can overlap briefly and trigger
+    // port collisions on a fixed backend port. Use an ephemeral loopback port
+    // to keep each app instance isolated.
+    if cfg!(debug_assertions) {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+        return Ok(port);
+    }
+
     if let Ok(listener) = TcpListener::bind("127.0.0.1:8080") {
         drop(listener);
         return Ok(SERVER_PORT);
