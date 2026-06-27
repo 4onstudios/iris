@@ -793,20 +793,30 @@ const executeCommandConfirmation = async ({
   };
 };
 
-const getConfirmationDedupeKey = (confirmation: AnyRecord): string | null => {
+const normalizeConfirmationCommand = (confirmation: AnyRecord): string => {
+  const rawCommand =
+    typeof confirmation?.command === "string" ? confirmation.command : "";
+  return rawCommand.trim().replace(/\s+/g, " ").toLowerCase();
+};
+
+const getConfirmationDedupeKeys = (confirmation: AnyRecord): string[] => {
+  const keys: string[] = [];
+
   const confirmationId =
     typeof confirmation?.confirmationId === "string"
       ? confirmation.confirmationId.trim()
       : "";
   if (confirmationId.length > 0) {
-    return `id:${confirmationId}`;
+    keys.push(`id:${confirmationId}`);
+  }
+
+  const normalizedCommand = normalizeConfirmationCommand(confirmation);
+  if (normalizedCommand.length > 0) {
+    keys.push(`command:${normalizedCommand}`);
   }
 
   const command =
     typeof confirmation?.command === "string" ? confirmation.command.trim() : "";
-  if (command.length === 0) {
-    return null;
-  }
 
   const action = typeof confirmation?.action === "string" ? confirmation.action.trim() : "";
   const target = typeof confirmation?.target === "string" ? confirmation.target.trim() : "";
@@ -817,7 +827,11 @@ const getConfirmationDedupeKey = (confirmation: AnyRecord): string | null => {
       ? JSON.stringify(confirmation.toolArgs)
       : "";
 
-  return `cmd:${command}|action:${action}|target:${target}|tool:${toolName}|args:${argsJson}`;
+  if (command.length > 0) {
+    keys.push(`cmd:${command}|action:${action}|target:${target}|tool:${toolName}|args:${argsJson}`);
+  }
+
+  return Array.from(new Set(keys));
 };
 
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
@@ -2072,14 +2086,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
 
           const confirmationsToHandle = confirmations.filter((confirmation) => {
-            const key = getConfirmationDedupeKey(confirmation);
-            if (!key) {
+            const keys = getConfirmationDedupeKeys(confirmation);
+            if (keys.length === 0) {
               return true;
             }
-            if (resolvedConfirmationKeysRef.current.has(key)) {
-              return false;
-            }
-            if (pendingConfirmationKeysRef.current.has(key)) {
+            const seen = keys.some(
+              (key) =>
+                resolvedConfirmationKeysRef.current.has(key) ||
+                pendingConfirmationKeysRef.current.has(key),
+            );
+            if (seen) {
               return false;
             }
             return true;
@@ -2099,10 +2115,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             let failedApprovals = 0;
 
             for (const confirmation of confirmationsToHandle) {
-              const confirmationKey = getConfirmationDedupeKey(confirmation);
-              if (confirmationKey) {
-                pendingConfirmationKeysRef.current.add(confirmationKey);
-              }
+              const confirmationKeys = getConfirmationDedupeKeys(confirmation);
+              confirmationKeys.forEach((key) =>
+                pendingConfirmationKeysRef.current.add(key),
+              );
 
               try {
                 const execData = await executeCommandConfirmation({
@@ -2121,9 +2137,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   status: execData.result?.success ? "completed" : "failed",
                   result: execData.result,
                 });
-                if (confirmationKey) {
-                  resolvedConfirmationKeysRef.current.add(confirmationKey);
-                }
+                confirmationKeys.forEach((key) =>
+                  resolvedConfirmationKeysRef.current.add(key),
+                );
               } catch (error) {
                 failedApprovals++;
                 autoExecutedToolResults.push({
@@ -2136,13 +2152,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     error: (error as Error).message,
                   },
                 });
-                if (confirmationKey) {
-                  resolvedConfirmationKeysRef.current.add(confirmationKey);
-                }
+                confirmationKeys.forEach((key) =>
+                  resolvedConfirmationKeysRef.current.add(key),
+                );
               } finally {
-                if (confirmationKey) {
-                  pendingConfirmationKeysRef.current.delete(confirmationKey);
-                }
+                confirmationKeys.forEach((key) =>
+                  pendingConfirmationKeysRef.current.delete(key),
+                );
               }
             }
 
@@ -2187,10 +2203,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               return;
             }
 
-            const sourceConfirmationKey = getConfirmationDedupeKey(confirmation);
-            if (sourceConfirmationKey) {
-              pendingConfirmationKeysRef.current.add(sourceConfirmationKey);
-            }
+            const sourceConfirmationKeys = getConfirmationDedupeKeys(confirmation);
+            sourceConfirmationKeys.forEach((key) =>
+              pendingConfirmationKeysRef.current.add(key),
+            );
 
             const confirmationId =
               typeof crypto !== "undefined" && crypto.randomUUID
@@ -2315,20 +2331,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       ),
                     );
                   } finally {
-                    if (sourceConfirmationKey) {
-                      pendingConfirmationKeysRef.current.delete(sourceConfirmationKey);
-                      resolvedConfirmationKeysRef.current.add(sourceConfirmationKey);
-                    }
+                    sourceConfirmationKeys.forEach((key) => {
+                      pendingConfirmationKeysRef.current.delete(key);
+                      resolvedConfirmationKeysRef.current.add(key);
+                    });
                     await queueNext(confirmationId);
                   }
                 },
                 onSkip: () => {
                   skippedAnyConfirmation = true;
 
-                  if (sourceConfirmationKey) {
-                    pendingConfirmationKeysRef.current.delete(sourceConfirmationKey);
-                    resolvedConfirmationKeysRef.current.add(sourceConfirmationKey);
-                  }
+                  sourceConfirmationKeys.forEach((key) => {
+                    pendingConfirmationKeysRef.current.delete(key);
+                    resolvedConfirmationKeysRef.current.add(key);
+                  });
 
                   resolvedConfirmationResults.push({
                     tool: confirmation.toolName,
