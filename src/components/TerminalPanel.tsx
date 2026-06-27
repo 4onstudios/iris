@@ -538,7 +538,18 @@ const TerminalPanel = forwardRef(
 
         const lastCommand = lastExecutedCommandRef.current || undefined;
         const lastCommandOutput = lastCommand
-          ? getOutput({ sinceChunkId: 0 }).output
+          ? (() => {
+              const combined = sanitizeTerminalOutput(
+                terminalOutputChunksRef.current.map((chunk) => chunk.text).join(""),
+              );
+              const trimmed = combined.trim();
+              if (trimmed.length === 0) {
+                return undefined;
+              }
+              return trimmed.length > MAX_TERMINAL_CAPTURE_CHARS
+                ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
+                : trimmed;
+            })()
           : undefined;
 
         return {

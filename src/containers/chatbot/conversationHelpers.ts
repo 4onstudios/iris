@@ -3,6 +3,7 @@ import {
   TOOL_RESULTS_CONTINUATION_PREFIX,
   UNKNOWN_TOOL_FALLBACK_LABEL,
 } from "./core";
+import { serializeToolResultsForContinuation } from "./toolResultSerialization";
 
 export const extractToolResultsFromConversation = (
   conversationMessages: AnyRecord[],
@@ -42,12 +43,10 @@ export const appendToolResultsToConversation = (
     return;
   }
 
-  const serializedToolResults = toolResults
-    .map((tr) => {
-      const toolName = tr.tool || tr.name || UNKNOWN_TOOL_FALLBACK_LABEL;
-      return `Tool: ${toolName}\nResult: ${JSON.stringify(tr.result ?? {}, null, 2)}`;
-    })
-    .join("\n\n");
+  const serializedToolResults = serializeToolResultsForContinuation(
+    toolResults,
+    UNKNOWN_TOOL_FALLBACK_LABEL,
+  );
 
   conversationMessages.push({
     role: "user",
