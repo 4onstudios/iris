@@ -228,6 +228,39 @@ const FileExplorer = () => {
     return isPathWithinRoot(targetPath, directoryPath);
   };
 
+  const normalizePathForLookup = (value: string): string =>
+    value.replace(/\\/g, "/").replace(/\/+/g, "/");
+
+  const isAbsoluteWorkspacePath = (value: string): boolean => {
+    if (!value) return false;
+    return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
+  };
+
+  const resolvePathWithinWorkspace = (targetPath: string): string => {
+    const normalizedTarget = normalizePathForLookup(targetPath.trim());
+    if (!normalizedTarget) {
+      return normalizedTarget;
+    }
+
+    if (isAbsoluteWorkspacePath(normalizedTarget)) {
+      return normalizedTarget;
+    }
+
+    const workspaceRootCandidate =
+      directoryPath ||
+      fileStructure?.path ||
+      getDesktopWorkspacePath() ||
+      "";
+
+    if (!workspaceRootCandidate) {
+      return normalizedTarget;
+    }
+
+    const normalizedRoot = normalizePathForLookup(workspaceRootCandidate).replace(/\/$/, "");
+    const trimmedTarget = normalizedTarget.replace(/^\.\//, "");
+    return `${normalizedRoot}/${trimmedTarget}`;
+  };
+
   const refreshGitStatuses = useCallback(async () => {
     const workspacePath = directoryPath || fileStructure?.path;
     if (!workspacePath) {
@@ -1266,12 +1299,16 @@ const FileExplorer = () => {
       const typedPayload = payload as
         | { path?: string; allowOutsideWorkspace?: boolean; openInNewTab?: boolean }
         | undefined;
-      const targetPath = typedPayload?.path;
+      const rawTargetPath = typedPayload?.path;
       const allowOutsideWorkspace = Boolean(typedPayload?.allowOutsideWorkspace);
       const openInNewTab = Boolean(typedPayload?.openInNewTab);
-      if (!targetPath) return;
+      if (!rawTargetPath) return;
 
-      const matchingFile = findFileNodeByPath(fileStructure, targetPath);
+      const targetPath = resolvePathWithinWorkspace(rawTargetPath);
+
+      const matchingFile =
+        findFileNodeByPath(fileStructure, targetPath) ||
+        findFileNodeByPath(fileStructure, rawTargetPath);
       if (matchingFile) {
         handleFileClick(matchingFile, {
           openInNewTab,

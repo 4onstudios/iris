@@ -394,4 +394,52 @@ describe("FileExplorer refresh bootstrap", () => {
     );
     expect(alertSpy).not.toHaveBeenCalledWith("boundary");
   });
+
+  it("resolves workspace-relative OPEN_FILE_BY_PATH payloads", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockGetDesktopWorkspacePath.mockReturnValue("/Users/test/project");
+
+    const openFile = jest.fn();
+    const subscribedHandlerRef: { current?: (payload?: unknown) => void } = {};
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "OPEN_FILE_BY_PATH") {
+        subscribedHandlerRef.current = handler as (payload?: unknown) => void;
+      }
+      return jest.fn();
+    });
+
+    mockTauriReadFile.mockResolvedValue("assert True\n");
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile,
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+    await flushPromises();
+
+    await act(async () => {
+      subscribedHandlerRef.current?.({
+        path: "web/api/tests/test_site.py",
+      });
+    });
+    await flushPromises();
+
+    expect(openFile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: "/Users/test/project/web/api/tests/test_site.py",
+        name: "test_site.py",
+      }),
+      expect.any(Object),
+    );
+  });
 });
