@@ -25,6 +25,7 @@ import {
   normalizeToolLifecycle,
   type PendingToolCall,
 } from "../src/agent/utils/toolLifecycle";
+import { serializeToolResultsForContinuation } from "../src/containers/chatbot/toolResultSerialization";
 
 const router = express.Router();
 
@@ -684,12 +685,7 @@ const serializeToolResultsForConversation = (
     return null;
   }
 
-  const body = toolResults
-    .map((tr) => {
-      const toolName = tr?.tool || tr?.name || "unknown_tool";
-      return `Tool: ${toolName}\nResult: ${JSON.stringify(tr?.result ?? {}, null, 2)}`;
-    })
-    .join("\n\n");
+  const body = serializeToolResultsForContinuation(toolResults, "unknown_tool");
 
   return `Tool execution results:\n\n${body}`;
 };

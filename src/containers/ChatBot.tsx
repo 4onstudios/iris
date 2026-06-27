@@ -241,23 +241,43 @@ const summarizeToolResultsForConversation = (toolResults: ChatToolResult[]): str
 
   const lines = toolResults.slice(0, 6).map((toolResult) => {
     const name = toolResult.name || toolResult.tool || "tool";
-    const resultPayload =
+    const rawResultPayload =
       toolResult.result && typeof toolResult.result === "object"
         ? (toolResult.result as AnyRecord)
         : null;
+    const resultPayload =
+      rawResultPayload?.value && typeof rawResultPayload.value === "object"
+        ? (rawResultPayload.value as AnyRecord)
+        : rawResultPayload;
 
     const isFailed = toolResult.status === "failed" || resultPayload?.success === false;
     const isSkipped = resultPayload?.skipped === true;
 
     const statusLabel = isFailed ? "failed" : isSkipped ? "skipped" : "done";
 
+    const outputCandidate =
+      typeof resultPayload?.output === "string"
+        ? resultPayload.output
+        : typeof resultPayload?.content === "string"
+          ? resultPayload.content
+          : typeof resultPayload?.text === "string"
+            ? resultPayload.text
+            : typeof resultPayload?.stdout === "string"
+              ? resultPayload.stdout
+              : "";
+
+    const normalizedOutput = outputCandidate.trim().replace(/\s+/g, " ");
+    const previewOutput = normalizedOutput.length > 0
+      ? normalizedOutput.slice(0, 180)
+      : "";
+
     const detail =
-      typeof resultPayload?.filePath === "string" && resultPayload.filePath.trim().length > 0
-        ? ` (${resultPayload.filePath})`
-        : typeof resultPayload?.output === "string" && resultPayload.output.trim().length > 0
-          ? ` (${resultPayload.output.trim().slice(0, 120)})`
-          : typeof resultPayload?.error === "string" && resultPayload.error.trim().length > 0
-            ? ` (${resultPayload.error.trim().slice(0, 120)})`
+      previewOutput.length > 0
+        ? ` (${previewOutput})`
+        : typeof resultPayload?.error === "string" && resultPayload.error.trim().length > 0
+          ? ` (${resultPayload.error.trim().slice(0, 180)})`
+          : typeof resultPayload?.filePath === "string" && resultPayload.filePath.trim().length > 0
+            ? ` (${resultPayload.filePath})`
             : "";
 
     return `- ${name}: ${statusLabel}${detail}`;
@@ -773,6 +793,33 @@ const executeCommandConfirmation = async ({
   };
 };
 
+const getConfirmationDedupeKey = (confirmation: AnyRecord): string | null => {
+  const confirmationId =
+    typeof confirmation?.confirmationId === "string"
+      ? confirmation.confirmationId.trim()
+      : "";
+  if (confirmationId.length > 0) {
+    return `id:${confirmationId}`;
+  }
+
+  const command =
+    typeof confirmation?.command === "string" ? confirmation.command.trim() : "";
+  if (command.length === 0) {
+    return null;
+  }
+
+  const action = typeof confirmation?.action === "string" ? confirmation.action.trim() : "";
+  const target = typeof confirmation?.target === "string" ? confirmation.target.trim() : "";
+  const toolName =
+    typeof confirmation?.toolName === "string" ? confirmation.toolName.trim() : "";
+  const argsJson =
+    confirmation?.toolArgs && typeof confirmation.toolArgs === "object"
+      ? JSON.stringify(confirmation.toolArgs)
+      : "";
+
+  return `cmd:${command}|action:${action}|target:${target}|tool:${toolName}|args:${argsJson}`;
+};
+
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
 const parseContextWindowTokens = (label: string): number => {
   const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
@@ -980,6 +1027,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const approvalMenuRef = useRef<HTMLDivElement | null>(null);
   const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
   const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const pendingConfirmationKeysRef = useRef<Set<string>>(new Set());
+  const resolvedConfirmationKeysRef = useRef<Set<string>>(new Set());
   const approvalMenuIdsRef = useRef({
     buttonId: `approval-mode-button-${Math.random().toString(36).slice(2, 10)}`,
     menuId: `approval-mode-menu-${Math.random().toString(36).slice(2, 10)}`,
@@ -2022,12 +2071,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             return null;
           }
 
+          const confirmationsToHandle = confirmations.filter((confirmation) => {
+            const key = getConfirmationDedupeKey(confirmation);
+            if (!key) {
+              return true;
+            }
+            if (resolvedConfirmationKeysRef.current.has(key)) {
+              return false;
+            }
+            if (pendingConfirmationKeysRef.current.has(key)) {
+              return false;
+            }
+            return true;
+          });
+
+          if (confirmationsToHandle.length === 0) {
+            return {
+              success: true,
+              requiresConfirmation: false,
+              response: "",
+            };
+          }
+
           // In non-default modes, automatically approve and execute pending commands.
           if (approvalMode !== "Default Approvals") {
             const autoExecutedToolResults: ChatToolResult[] = [];
             let failedApprovals = 0;
 
-            for (const confirmation of confirmations) {
+            for (const confirmation of confirmationsToHandle) {
+              const confirmationKey = getConfirmationDedupeKey(confirmation);
+              if (confirmationKey) {
+                pendingConfirmationKeysRef.current.add(confirmationKey);
+              }
+
               try {
                 const execData = await executeCommandConfirmation({
                   confirmation,
@@ -2045,6 +2121,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   status: execData.result?.success ? "completed" : "failed",
                   result: execData.result,
                 });
+                if (confirmationKey) {
+                  resolvedConfirmationKeysRef.current.add(confirmationKey);
+                }
               } catch (error) {
                 failedApprovals++;
                 autoExecutedToolResults.push({
@@ -2057,19 +2136,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     error: (error as Error).message,
                   },
                 });
+                if (confirmationKey) {
+                  resolvedConfirmationKeysRef.current.add(confirmationKey);
+                }
+              } finally {
+                if (confirmationKey) {
+                  pendingConfirmationKeysRef.current.delete(confirmationKey);
+                }
               }
             }
 
             accumulateContextFromToolResults(contextStore, autoExecutedToolResults);
 
-            const successfulCount = confirmations.length - failedApprovals;
+            const successfulCount = confirmationsToHandle.length - failedApprovals;
             const autoModeLabel =
               approvalMode === "Autopilot (Preview)"
                 ? "Autopilot (Preview)"
                 : "Bypass Approvals";
             const summary =
-              `⚡ ${autoModeLabel} auto-approved ${confirmations.length} command` +
-              `${confirmations.length === 1 ? "" : "s"}. ` +
+              `⚡ ${autoModeLabel} auto-approved ${confirmationsToHandle.length} command` +
+              `${confirmationsToHandle.length === 1 ? "" : "s"}. ` +
               `${successfulCount} executed, ${failedApprovals} failed.`;
 
             return {
@@ -2084,23 +2170,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           const resolvedConfirmationResults: ChatToolResult[] = [];
           let skippedAnyConfirmation = false;
 
-          const resumeAfterConfirmations = async (continuationMessageId?: string) => {
+          const resumeAfterConfirmations = async (_continuationMessageId?: string) => {
             if (resolvedConfirmationResults.length === 0 || skippedAnyConfirmation) {
               return;
             }
 
             await onSendMessage("", true, {
-              ...(continuationMessageId
-                ? { continuationMessageId }
-                : { preserveLastMessage: true }),
+              preserveLastMessage: true,
               toolResults: resolvedConfirmationResults,
             });
           };
 
           const showConfirmationAtIndex = (index: number) => {
-            const confirmation = confirmations[index];
+            const confirmation = confirmationsToHandle[index];
             if (!confirmation) {
               return;
+            }
+
+            const sourceConfirmationKey = getConfirmationDedupeKey(confirmation);
+            if (sourceConfirmationKey) {
+              pendingConfirmationKeysRef.current.add(sourceConfirmationKey);
             }
 
             const confirmationId =
@@ -2112,7 +2201,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
             const queueNext = async (continuationMessageId?: string) => {
               const nextIndex = index + 1;
-              if (nextIndex < confirmations.length) {
+              if (nextIndex < confirmationsToHandle.length) {
                 showConfirmationAtIndex(nextIndex);
                 return;
               }
@@ -2226,11 +2315,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       ),
                     );
                   } finally {
+                    if (sourceConfirmationKey) {
+                      pendingConfirmationKeysRef.current.delete(sourceConfirmationKey);
+                      resolvedConfirmationKeysRef.current.add(sourceConfirmationKey);
+                    }
                     await queueNext(confirmationId);
                   }
                 },
                 onSkip: () => {
                   skippedAnyConfirmation = true;
+
+                  if (sourceConfirmationKey) {
+                    pendingConfirmationKeysRef.current.delete(sourceConfirmationKey);
+                    resolvedConfirmationKeysRef.current.add(sourceConfirmationKey);
+                  }
 
                   resolvedConfirmationResults.push({
                     tool: confirmation.toolName,
@@ -2271,12 +2369,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             ]);
           };
 
-          // Remove assistant loading placeholders before first confirmation.
-          setMessages((prev: ChatMessagePayload[]) =>
-            prev.filter(
-              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
-            ),
-          );
+          // Remove only trailing empty assistant placeholders before first
+          // confirmation card so existing transcript content is preserved.
+          setMessages((prev: ChatMessagePayload[]) => {
+            const next = [...prev];
+            for (let i = next.length - 1; i >= 0; i -= 1) {
+              const candidate = next[i];
+              const messageText =
+                typeof candidate.message === "string" ? candidate.message.trim() : "";
+              const isEmptyAssistantPlaceholder =
+                !candidate.isUserSubmitted &&
+                candidate.isLoading === true &&
+                candidate.isStreaming !== true &&
+                messageText.length === 0;
+
+              if (isEmptyAssistantPlaceholder) {
+                next.splice(i, 1);
+              }
+
+              // Only strip contiguous tail placeholders.
+              if (!isEmptyAssistantPlaceholder) {
+                break;
+              }
+            }
+            return next;
+          });
           showConfirmationAtIndex(0);
 
           // Stop here - don't continue processing
@@ -3748,10 +3865,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             });
           }
 
-          let responseText =
+          const rawModelResponse =
             typeof resultData.response === "string" ? resultData.response : "";
+          const hasAnyModelText = rawModelResponse.length > 0;
+          let responseText = rawModelResponse;
 
-          if (responseText.trim().length === 0) {
+          // Only use fallback text when the model returned no text at all.
+          // If any model text exists (even minimal), preserve it unchanged.
+          if (!hasAnyModelText) {
             const quotaLikeError =
               typeof resultData.error === "string"
                 && /insufficient_quota|exceeded your current quota|quota/i.test(
