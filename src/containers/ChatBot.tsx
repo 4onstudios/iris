@@ -255,38 +255,13 @@ const summarizeToolResultsForConversation = (toolResults: ChatToolResult[]): str
 
     const statusLabel = isFailed ? "failed" : isSkipped ? "skipped" : "done";
 
-    const outputCandidate =
-      typeof resultPayload?.output === "string"
-        ? resultPayload.output
-        : typeof resultPayload?.content === "string"
-          ? resultPayload.content
-          : typeof resultPayload?.text === "string"
-            ? resultPayload.text
-            : typeof resultPayload?.stdout === "string"
-              ? resultPayload.stdout
-              : "";
-
-    const normalizedOutput = outputCandidate.trim().replace(/\s+/g, " ");
-    const previewOutput = normalizedOutput.length > 0
-      ? normalizedOutput.slice(0, 180)
-      : "";
-
-    const detail =
-      previewOutput.length > 0
-        ? ` (${previewOutput})`
-        : typeof resultPayload?.error === "string" && resultPayload.error.trim().length > 0
-          ? ` (${resultPayload.error.trim().slice(0, 180)})`
-          : typeof resultPayload?.filePath === "string" && resultPayload.filePath.trim().length > 0
-            ? ` (${resultPayload.filePath})`
-            : "";
-
-    return `- ${name}: ${statusLabel}${detail}`;
+    return `- ${name}: ${statusLabel}`;
   });
 
   const remaining = toolResults.length - lines.length;
   const suffix = remaining > 0 ? `\n- ...and ${remaining} more tool action(s)` : "";
 
-  return `✅ Tool action${toolResults.length === 1 ? "" : "s"} completed:\n${lines.join("\n")}${suffix}`;
+  return `✅ Tool action${toolResults.length === 1 ? "" : "s"} completed and handed to the model for analysis:\n${lines.join("\n")}${suffix}`;
 };
 
 const patchAssistantMessage = (
@@ -2264,8 +2239,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       onOpenTerminal,
                     });
 
-                    const output =
-                      execData.result?.output || "Command executed successfully";
                     const exitCode = execData.result?.exitCode;
 
                     resolvedConfirmationResults.push({
@@ -2283,7 +2256,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                               ...msg,
                               message: `**Command:** \`${
                                 confirmation.command
-                              }\`\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`${
+                              }\`\n\nCommand completed. Result was handed to the model for analysis.${
                                 exitCode !== undefined
                                   ? `\n\n**Exit code:** ${exitCode}`
                                   : ""
