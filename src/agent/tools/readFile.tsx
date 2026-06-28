@@ -14,6 +14,11 @@ const execFileAsync = promisify(execFile);
 const normalizeRelativeInputPath = (value: string): string =>
   value.replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\//, "");
 
+const isPathInsideBase = (basePath: string, targetPath: string): boolean => {
+  const relative = path.relative(basePath, targetPath);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+};
+
 const findFileViaTerminal = async (
   cwd: string,
   query: string,
@@ -72,6 +77,9 @@ type ReadFileParams = {
   filePath: string;
   encoding?: BufferEncoding;
   parseWithKnowledgeGraph?: boolean;
+  startLine?: number;
+  endLine?: number;
+  withLineNumbers?: boolean;
 };
 
 type ReadFileErrorResult = {
@@ -107,6 +115,9 @@ type ReadFileSuccessResult = {
   filePath: string;
   resolvedBy: "direct" | "repo_map" | "terminal_find";
   content: string;
+  startLine?: number;
+  endLine?: number;
+  totalLines?: number;
   size: number;
   lastModified: Date;
   knowledgeGraph: KnowledgeGraphParseResult | null;
@@ -164,6 +175,9 @@ export async function readFile({
   filePath,
   encoding = "utf8",
   parseWithKnowledgeGraph = true,
+  startLine,
+  endLine,
+  withLineNumbers,
 }: ReadFileParams): Promise<ReadFileResult> {
   try {
     // Validate input
@@ -174,13 +188,50 @@ export async function readFile({
       };
     }
 
+    if ((startLine === undefined) !== (endLine === undefined)) {
+      return {
+        success: false,
+        error: "Both startLine and endLine must be provided together",
+      };
+    }
+
+    if (
+      startLine !== undefined
+      && (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < 1)
+    ) {
+      return {
+        success: false,
+        error: "startLine and endLine must be positive integers",
+      };
+    }
+
+    if (
+      startLine !== undefined
+      && endLine !== undefined
+      && startLine > endLine
+    ) {
+      return {
+        success: false,
+        error: "startLine cannot be greater than endLine",
+      };
+    }
+
     // Get workspace root from environment or use current directory
     const workspaceRoot = process.cwd();
+    const absoluteWorkspaceRoot = path.resolve(workspaceRoot);
 
     // If path is already absolute, use it; otherwise resolve from workspace root
     const absolutePath = path.isAbsolute(filePath)
       ? filePath
       : path.join(workspaceRoot, filePath);
+
+    if (!isPathInsideBase(absoluteWorkspaceRoot, path.resolve(absolutePath))) {
+      return {
+        success: false,
+        error: `Security error: file path resolves outside workspace root: ${filePath}`,
+      };
+    }
+
     let readablePath = absolutePath;
     let resolvedBy: ReadFileSuccessResult["resolvedBy"] = "direct";
 
@@ -189,8 +240,13 @@ export async function readFile({
       await fs.access(readablePath, fs.constants.R_OK);
     } catch {
       const fromRepoMap = await findFilesViaRepoMap(workspaceRoot, filePath, 1);
-      const recoveredPath =
+      const recoveredPathCandidate =
         fromRepoMap[0] || (await findFileViaTerminal(workspaceRoot, filePath));
+      const recoveredPath = recoveredPathCandidate
+        && isPathInsideBase(absoluteWorkspaceRoot, path.resolve(recoveredPathCandidate))
+        ? recoveredPathCandidate
+        : null;
+
       if (!recoveredPath) {
         return {
           success: false,
@@ -214,7 +270,34 @@ export async function readFile({
     }
 
     // Read file content
-    const content = await fs.readFile(readablePath, encoding);
+    const fullContent = await fs.readFile(readablePath, encoding);
+    let content = fullContent;
+    let selectedStartLine: number | undefined;
+    let selectedEndLine: number | undefined;
+    let totalLines: number | undefined;
+
+    if (startLine !== undefined && endLine !== undefined) {
+      const lines = fullContent.split("\n");
+      totalLines = lines.length;
+
+      if (startLine > totalLines) {
+        return {
+          success: false,
+          error: `Start line ${startLine} exceeds file length (${totalLines} lines)`,
+        };
+      }
+
+      selectedStartLine = startLine;
+      selectedEndLine = Math.min(endLine, totalLines);
+
+      const selectedLines = lines.slice(selectedStartLine - 1, selectedEndLine);
+      const shouldAddLineNumbers = withLineNumbers ?? true;
+      content = shouldAddLineNumbers
+        ? selectedLines
+            .map((line, index) => `${selectedStartLine! + index}:${line}`)
+            .join("\n")
+        : selectedLines.join("\n");
+    }
 
     // Parse with knowledge graph if enabled and file is code
     let parseResult: KnowledgeGraphParseResult | null = null;
@@ -234,7 +317,7 @@ export async function readFile({
         knowledgeGraph.indexFile({
           path: readablePath,
           name: path.basename(readablePath),
-          content,
+          content: fullContent,
           language,
         });
 
@@ -279,6 +362,13 @@ export async function readFile({
       filePath: readablePath,
       resolvedBy,
       content,
+      ...(selectedStartLine !== undefined
+        ? {
+            startLine: selectedStartLine,
+            endLine: selectedEndLine,
+            totalLines,
+          }
+        : {}),
       size: stats.size,
       lastModified: stats.mtime,
       knowledgeGraph: parseResult,
@@ -306,6 +396,22 @@ export const readFileTool = {
       .enum(["utf8", "ascii", "base64", "binary", "hex"])
       .default("utf8")
       .describe("The encoding to use when reading the file"),
+    startLine: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe("First line to return (1-based, inclusive). Must be provided together with endLine"),
+    endLine: z
+      .number()
+      .int()
+      .positive()
+      .optional()
+      .describe("Last line to return (1-based, inclusive). Must be provided together with startLine"),
+    withLineNumbers: z
+      .boolean()
+      .optional()
+      .describe("Prefix each returned line with its line number. Defaults to true when a range is requested"),
     parseWithKnowledgeGraph: z
       .boolean()
       .default(true)

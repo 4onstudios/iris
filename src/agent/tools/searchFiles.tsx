@@ -16,6 +16,29 @@ const normalizeRelativeInputPath = (value: string): string =>
 
 const hasGlobMeta = (value: string): boolean => /[*?[\]{}]/.test(value);
 
+const isPathInsideBase = (basePath: string, targetPath: string): boolean => {
+  const relative = path.relative(basePath, targetPath);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+};
+
+const normalizeGlobPattern = (
+  inputPattern: string,
+): { patterns: string[]; anchoredToRoot: boolean } => {
+  const normalized = inputPattern.replace(/\\/g, "/");
+  const anchoredToRoot = normalized.startsWith("/");
+  const primary = anchoredToRoot ? normalized.slice(1) : normalized;
+  const patterns = [primary];
+
+  if (primary.startsWith("**/")) {
+    patterns.push(primary.slice(3));
+  }
+
+  return {
+    patterns: Array.from(new Set(patterns.filter(Boolean))),
+    anchoredToRoot,
+  };
+};
+
 const findFilesViaTerminal = async (
   cwd: string,
   query: string,
@@ -133,9 +156,46 @@ export async function searchFiles({
   encoding = "utf8",
 }: SearchFilesParams): Promise<SearchFilesResult> {
   try {
+    if ((startLine === undefined) !== (endLine === undefined)) {
+      return {
+        success: false,
+        error: "Both startLine and endLine must be provided together",
+      };
+    }
+
+    if (
+      startLine !== undefined
+      && (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < 1)
+    ) {
+      return {
+        success: false,
+        error: "startLine and endLine must be positive integers",
+      };
+    }
+
+    if (
+      startLine !== undefined
+      && endLine !== undefined
+      && startLine > endLine
+    ) {
+      return {
+        success: false,
+        error: "startLine cannot be greater than endLine",
+      };
+    }
+
+    const absoluteCwd = path.resolve(cwd);
+
     // If filePath is provided, read that specific file
     if (filePath) {
-      const absolutePath = path.resolve(cwd, filePath);
+      const absolutePath = path.resolve(absoluteCwd, filePath);
+      if (!isPathInsideBase(absoluteCwd, absolutePath)) {
+        return {
+          success: false,
+          error: `Security error: file path resolves outside workspace root: ${filePath}`,
+        };
+      }
+
       let readablePath = absolutePath;
       let resolvedBy: SearchFilesReadSuccessResult["resolvedBy"] = "direct";
 
@@ -148,14 +208,18 @@ export async function searchFiles({
           repoMapMatches.length > 0
             ? repoMapMatches
             : await findFilesViaTerminal(cwd, filePath);
-        if (recoveredMatches.length === 0) {
+        const safeRecoveredMatches = recoveredMatches.filter((candidate) =>
+          isPathInsideBase(absoluteCwd, path.resolve(candidate))
+        );
+
+        if (safeRecoveredMatches.length === 0) {
           return {
             success: false,
             error: `File not found or not readable: ${filePath}`,
           };
         }
 
-        readablePath = recoveredMatches[0];
+        readablePath = safeRecoveredMatches[0];
         resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
       }
 
@@ -167,9 +231,9 @@ export async function searchFiles({
       const stats = await fs.stat(readablePath);
 
       // If line range is specified, extract those lines
-      if (startLine !== undefined || endLine !== undefined) {
-        const start = Math.max(1, startLine || 1) - 1; // Convert to 0-indexed
-        const end = endLine !== undefined ? endLine : lines.length;
+      if (startLine !== undefined && endLine !== undefined) {
+        const start = startLine - 1; // Convert to 0-indexed
+        const end = endLine;
 
         if (start >= lines.length) {
           return {
@@ -210,29 +274,41 @@ export async function searchFiles({
     // If pattern is provided, search for matching files
     if (pattern) {
       let resolvedBy: SearchFilesPatternSuccessResult["resolvedBy"] = "glob";
-      const files = await glob(pattern, {
-        cwd,
-        absolute: true,
-        nodir: true,
-        dot: true,
-        matchBase: true,
-        ignore: [
-          "**/node_modules/**",
-          "**/dist/**",
-          "**/build/**",
-          "**/.git/**",
-        ],
-      });
+      const { patterns, anchoredToRoot } = normalizeGlobPattern(pattern);
+      const fileSets = await Promise.all(
+        patterns.map((singlePattern) =>
+          glob(singlePattern, {
+            cwd: absoluteCwd,
+            absolute: true,
+            nodir: true,
+            dot: true,
+            matchBase: !anchoredToRoot,
+            ignore: [
+              "**/node_modules/**",
+              "**/dist/**",
+              "**/build/**",
+              "**/.git/**",
+            ],
+          })
+        )
+      );
+
+      const files = Array.from(
+        new Set(fileSets.flat().filter((candidate) => isPathInsideBase(absoluteCwd, path.resolve(candidate))))
+      );
 
       let resolvedFiles = files;
 
       // Fallback to terminal file search for plain names/paths when glob misses.
       if (resolvedFiles.length === 0 && !hasGlobMeta(pattern)) {
         const repoMapMatches = await findFilesViaRepoMap(cwd, pattern, 50);
-        resolvedFiles =
+        const fallbackFiles =
           repoMapMatches.length > 0
             ? repoMapMatches
             : await findFilesViaTerminal(cwd, pattern);
+        resolvedFiles = fallbackFiles.filter((candidate) =>
+          isPathInsideBase(absoluteCwd, path.resolve(candidate))
+        );
         resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
       } else if (resolvedFiles.length > 1 && !hasGlobMeta(pattern)) {
         resolvedFiles = await rankFileCandidates(cwd, pattern, resolvedFiles);
@@ -256,7 +332,7 @@ export async function searchFiles({
             const stats = await fs.stat(file);
             return {
               path: file,
-              relativePath: path.relative(cwd, file),
+              relativePath: path.relative(absoluteCwd, file),
               size: stats.size,
               lastModified: stats.mtime,
             } satisfies FileSearchResult;

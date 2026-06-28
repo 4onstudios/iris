@@ -44,6 +44,7 @@ type RegexSearchResult =
       totalMatches: number;
       results: RegexSearchResultEntry[];
       suggestedActions: string[];
+      note?: string;
       metadata: {
         filesSearched: number;
         resultsShown: number;
@@ -81,16 +82,14 @@ export async function regexSearch({
 
     // Create regex
     let searchRegex;
+    let note: string | undefined;
     try {
       const flags = `g${caseSensitive ? "" : "i"}${multiline ? "m" : ""}`;
       searchRegex = new RegExp(pattern, flags);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      return {
-        success: false,
-        error: `Invalid regex pattern: ${message}`,
-        pattern,
-      };
+      const flags = `g${caseSensitive ? "" : "i"}${multiline ? "m" : ""}`;
+      searchRegex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+      note = "Pattern treated as literal text (invalid regex). Use JavaScript regex syntax for regex search.";
     }
 
     // Find matching files
@@ -189,6 +188,7 @@ export async function regexSearch({
       totalMatches,
       results,
       suggestedActions,
+      ...(note ? { note } : {}),
       metadata: {
         filesSearched: files.length,
         resultsShown: results.length,

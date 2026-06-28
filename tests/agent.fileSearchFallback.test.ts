@@ -87,4 +87,120 @@ describe("agent file tool terminal fallback", () => {
     expect(result.content).toContain("PORT=3000");
     expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
   });
+
+  it("supports readFile line ranges with default line numbers", async () => {
+    const targetPath = path.join(tempRoot, "slice.txt");
+    await fs.writeFile(targetPath, "line one\nline two\nline three\nline four\n", "utf8");
+
+    process.chdir(tempRoot);
+
+    const result = await readFileToolExecute({
+      filePath: "slice.txt",
+      parseWithKnowledgeGraph: false,
+      startLine: 2,
+      endLine: 3,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("content" in result)) {
+      throw new Error("Expected successful range read result");
+    }
+
+    expect(result.content).toBe("2:line two\n3:line three");
+    expect(result.startLine).toBe(2);
+    expect(result.endLine).toBe(3);
+    expect(result.totalLines).toBe(5);
+  });
+
+  it("requires both startLine and endLine for readFile", async () => {
+    const targetPath = path.join(tempRoot, "slice.txt");
+    await fs.writeFile(targetPath, "line one\nline two\n", "utf8");
+
+    process.chdir(tempRoot);
+
+    const result = await readFileToolExecute({
+      filePath: "slice.txt",
+      parseWithKnowledgeGraph: false,
+      startLine: 1,
+    });
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error("Expected a validation error when endLine is missing");
+    }
+
+    expect(result.error).toContain("must be provided together");
+  });
+
+  it("blocks readFile traversal outside workspace root", async () => {
+    const outsidePath = path.join(path.dirname(tempRoot), "outside-read.txt");
+    await fs.writeFile(outsidePath, "outside\n", "utf8");
+
+    process.chdir(tempRoot);
+
+    const result = await readFileToolExecute({
+      filePath: "../outside-read.txt",
+      parseWithKnowledgeGraph: false,
+    });
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error("Expected security error for traversal path");
+    }
+
+    expect(result.error).toContain("Security error");
+  });
+
+  it("blocks searchFiles traversal outside workspace root", async () => {
+    const outsidePath = path.join(path.dirname(tempRoot), "outside-search.txt");
+    await fs.writeFile(outsidePath, "outside\n", "utf8");
+
+    const result = await searchFilesToolExecute({
+      filePath: "../outside-search.txt",
+      cwd: tempRoot,
+    });
+
+    expect(result.success).toBe(false);
+    if (result.success) {
+      throw new Error("Expected security error for traversal path");
+    }
+
+    expect(result.error).toContain("Security error");
+  });
+
+  it("treats leading slash glob as root-anchored", async () => {
+    await fs.writeFile(path.join(tempRoot, "root.txt"), "root\n", "utf8");
+    await fs.mkdir(path.join(tempRoot, "nested"), { recursive: true });
+    await fs.writeFile(path.join(tempRoot, "nested", "root.txt"), "nested\n", "utf8");
+
+    const result = await searchFilesToolExecute({
+      pattern: "/root.txt",
+      cwd: tempRoot,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("files" in result)) {
+      throw new Error("Expected successful pattern result");
+    }
+
+    const relativePaths = result.files.map((file) => file.relativePath).sort();
+    expect(relativePaths).toEqual(["root.txt"]);
+  });
+
+  it("matches root file for double-star prefixed pattern", async () => {
+    await fs.writeFile(path.join(tempRoot, "foo.bat"), "@echo off\n", "utf8");
+
+    const result = await searchFilesToolExecute({
+      pattern: "**/foo.bat",
+      cwd: tempRoot,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("files" in result)) {
+      throw new Error("Expected successful pattern result");
+    }
+
+    const basenames = result.files.map((file) => path.basename(file.path));
+    expect(basenames).toContain("foo.bat");
+  });
 });

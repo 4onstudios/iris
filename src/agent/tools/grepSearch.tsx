@@ -45,9 +45,11 @@ type GrepSearchSuccessResult = {
   pattern: string;
   caseSensitive: boolean;
   regex: boolean;
+  note?: string;
   totalFiles: number;
   filesWithMatches: number;
   totalMatches: number;
+  skippedBinaryFiles: number;
   results: GrepFileResult[];
 };
 
@@ -57,6 +59,37 @@ type GrepSearchErrorResult = {
 };
 
 type GrepSearchResult = GrepSearchSuccessResult | GrepSearchErrorResult;
+
+const escapeRegexLiteral = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const isProbablyBinary = (data: Buffer): boolean => {
+  if (data.length === 0) {
+    return false;
+  }
+
+  // Null bytes are a strong signal for binary data.
+  if (data.includes(0)) {
+    return true;
+  }
+
+  const sampleLength = Math.min(data.length, 1024);
+  let suspiciousBytes = 0;
+
+  for (let i = 0; i < sampleLength; i++) {
+    const byte = data[i];
+    const isTab = byte === 9;
+    const isNewline = byte === 10;
+    const isCarriageReturn = byte === 13;
+    const isPrintableAscii = byte >= 32 && byte <= 126;
+
+    if (!isTab && !isNewline && !isCarriageReturn && !isPrintableAscii) {
+      suspiciousBytes += 1;
+    }
+  }
+
+  return suspiciousBytes / sampleLength > 0.3;
+};
 
 /**
  * Tool for searching text content across files (like grep)
@@ -94,18 +127,21 @@ export async function grepSearch({
 
     // Create search pattern
     let searchPattern: RegExp;
+    let note: string | undefined;
     if (regex) {
       try {
         searchPattern = new RegExp(searchText, caseSensitive ? "g" : "gi");
       } catch (err) {
-        const error = err as Error;
-        return {
-          success: false,
-          error: `Invalid regex pattern: ${error.message}`,
-        };
+        void err;
+        searchPattern = new RegExp(
+          escapeRegexLiteral(searchText),
+          caseSensitive ? "g" : "gi",
+        );
+        note =
+          "Search text treated as literal text (invalid regex). Use JavaScript regex syntax for regex search.";
       }
     } else {
-      const escapedText = searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const escapedText = escapeRegexLiteral(searchText);
       searchPattern = new RegExp(escapedText, caseSensitive ? "g" : "gi");
     }
 
@@ -127,13 +163,21 @@ export async function grepSearch({
 
     const results: GrepFileResult[] = [];
     let totalMatches = 0;
+    let skippedBinaryFiles = 0;
 
     // Search through each file
     for (const file of files) {
       if (totalMatches >= maxResults) break;
 
       try {
-        const content = await fs.readFile(file, "utf8");
+        const rawContent = await fs.readFile(file);
+
+        if (isProbablyBinary(rawContent)) {
+          skippedBinaryFiles += 1;
+          continue;
+        }
+
+        const content = rawContent.toString("utf8");
         const lines = content.split("\n");
         const fileMatches: GrepMatch[] = [];
 
@@ -199,9 +243,11 @@ export async function grepSearch({
       pattern: filePattern,
       caseSensitive,
       regex,
+      ...(note ? { note } : {}),
       totalFiles: files.length,
       filesWithMatches: results.length,
       totalMatches,
+      skippedBinaryFiles,
       results,
     };
   } catch (error) {
