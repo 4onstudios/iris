@@ -150,3 +150,6 @@ iris-diffs.db
 # Generated Tauri sidecar artifacts
 src-tauri/binaries/node-*
 src-tauri/resources/server-bundle.cjs
+
+# Temporary test files
+*tests/__tmp__
