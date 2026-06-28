@@ -4,6 +4,15 @@
 
 Your agent has been enhanced with **full terminal and system command execution** capabilities. It can now seamlessly interact with your development environment, similar to how OpenCode operates.
 
+## ACP Integration Mode
+
+AIRIS also ships an ACP adapter as a **standalone stdio agent entrypoint**.
+
+- Start it with `npm run agent:acp`.
+- It is meant for ACP-compatible hosts and external agent integrations.
+- It is intentionally separate from the main AIRIS HTTP server and UI routes.
+- This keeps ACP reusable when a user wants to connect another agent host without coupling that flow to the AIRIS app server.
+
 ## Summary of New Features
 
 ### Interactive User Questions via Native Suspension ✅ NEW

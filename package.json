@@ -84,6 +84,9 @@
     "setupFiles": [
       "<rootDir>/tests/mocks/setupEnv.ts"
     ],
+    "transformIgnorePatterns": [
+      "<rootDir>/node_modules/(?!@agentclientprotocol/sdk/)"
+    ],
     "testPathIgnorePatterns": [
       "<rootDir>/tests/dist/"
     ],
