@@ -174,6 +174,28 @@ $ make build
 $ make run
 ```
 
+### ACP Standalone Adapter
+
+AIRIS also exposes its coding agent as a standalone ACP entrypoint over stdio.
+
+- This is intentionally separate from the main AIRIS web and desktop server surface.
+- Use it when you want to connect an ACP-compatible host or another agent integration to the Iris coding agent.
+- Do not treat ACP as part of `/api/agent` or the browser UI contract.
+
+Run it with:
+
+```bash
+npm run agent:acp -- --model gpt-4o --workspace /absolute/workspace/path
+```
+
+Supported configuration:
+
+- `--model` or `IRIS_ACP_MODEL_ID`
+- `--workspace` or `IRIS_ACP_WORKSPACE`
+- `--name` to override the ACP agent name
+
+Desktop-saved provider keys are hydrated automatically for ACP startup when available, so the standalone ACP adapter can be reused by external ACP clients without routing through the main AIRIS server.
+
 ### Keyboard Shortcuts
 
 - `⌘B` / `Ctrl+B` - Toggle Sidebar

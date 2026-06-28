@@ -18,6 +18,9 @@ import {
 } from "./acpHelpers";
 import { sanitizeMcpServers, toStableMcpFingerprint, type McpServerConfig } from "../library/mcpSettings";
 
+// ACP is intentionally exposed as a standalone stdio entrypoint so ACP-compatible
+// hosts can reuse the Iris coding agent without depending on the main Iris HTTP server.
+
 type AgentRuntime = Awaited<ReturnType<typeof createCodingAgent>>;
 
 type AgentRuntimeWithApproval = AgentRuntime;
@@ -136,6 +139,11 @@ type AgentTurnResult = {
   assistantText: string;
 };
 
+type ResolvedAgentResult = Record<string, unknown> & {
+  text: string;
+  streamedText: string;
+};
+
 type AgentTurnOutput = {
   fullStream: ReadableStream<unknown>;
   getFullOutput: () => Promise<Record<string, unknown>>;
@@ -246,7 +254,7 @@ const resolveAgentResult = async (
   sessionId: string,
   client: AcpSessionClient,
   session: IrisSessionState,
-): Promise<Record<string, unknown>> => {
+): Promise<ResolvedAgentResult> => {
   let output = (await runtime.stream(initialMessages as any)) as unknown as AgentTurnOutput;
   let lastResult: Record<string, unknown> = {};
   let streamedText = "";
@@ -262,6 +270,7 @@ const resolveAgentResult = async (
       return {
         ...turn.result,
         text: streamedText.length > 0 ? streamedText : extractTextFromResult(turn.result),
+        streamedText,
       };
     }
 
@@ -334,6 +343,7 @@ const resolveAgentResult = async (
         ...turn.result,
         stopReason: "cancelled",
         text: streamedText.length > 0 ? streamedText : extractTextFromResult(turn.result),
+        streamedText,
       };
     }
 
@@ -349,6 +359,7 @@ const resolveAgentResult = async (
       return {
         ...turn.result,
         text: streamedText.length > 0 ? streamedText : extractTextFromResult(turn.result),
+        streamedText,
       };
     }
 
@@ -361,6 +372,7 @@ const resolveAgentResult = async (
   return {
     ...lastResult,
     text: streamedText.length > 0 ? streamedText : extractTextFromResult(lastResult),
+    streamedText,
   };
 };
 
@@ -457,7 +469,7 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
             : undefined,
         });
 
-        if (responseText.length > 0) {
+        if (responseText.length > 0 && result.streamedText.length === 0) {
           await ctx.client.notify(acp.methods.client.session.update, {
             sessionId: ctx.params.sessionId,
             update: {
@@ -530,7 +542,20 @@ const main = async (): Promise<void> => {
   });
 };
 
-if (import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+const isDirectExecution = (): boolean => {
+  const entryPath = process.argv[1]?.replace(/\\/g, "/").trim();
+  if (!entryPath) {
+    return false;
+  }
+
+  return (
+    entryPath.endsWith("/src/agent/acp.ts") ||
+    entryPath.endsWith("/src/agent/acp.js") ||
+    entryPath.endsWith("/dist/acp.js")
+  );
+};
+
+if (isDirectExecution()) {
   main().catch((error: unknown) => {
     console.error("ACP agent failed:", error);
     process.exitCode = 1;
