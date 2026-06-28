@@ -149,3 +149,140 @@ describe("suppressAutoScroll guard", () => {
     expect(scrollToBottom(false)).toBe(false);
   });
 });
+
+// ─── post-completion auto-scroll guard ───────────────────────────────────────
+
+type LastMessageShape = {
+  id?: string;
+  message?: string;
+  isUserSubmitted?: boolean;
+  isComplete?: boolean;
+  isLoading?: boolean;
+  isStreaming?: boolean;
+  toolResults?: unknown[];
+};
+
+const buildLastMessageSignature = (lastMessage: LastMessageShape | null): string => {
+  if (!lastMessage) {
+    return "";
+  }
+
+  return [
+    typeof lastMessage.id === "string" ? lastMessage.id : "",
+    typeof lastMessage.message === "string" ? lastMessage.message : "",
+    lastMessage.isComplete ? "1" : "0",
+    lastMessage.isLoading ? "1" : "0",
+    Array.isArray(lastMessage.toolResults) ? String(lastMessage.toolResults.length) : "0",
+  ].join("|");
+};
+
+const shouldAutoScrollOnMessagesEffect = ({
+  newCount,
+  prevCount,
+  nextLastSignature,
+  prevLastSignature,
+  lastMessage,
+}: {
+  newCount: number;
+  prevCount: number;
+  nextLastSignature: string;
+  prevLastSignature: string;
+  lastMessage: LastMessageShape | null;
+}): boolean => {
+  const hasNewMessage = newCount > prevCount;
+  const isActiveAssistantTurn =
+    !!lastMessage &&
+    lastMessage.isUserSubmitted !== true &&
+    (lastMessage.isStreaming === true ||
+      lastMessage.isLoading === true ||
+      lastMessage.isComplete !== true);
+
+  if (newCount === 0) {
+    return false;
+  }
+
+  if (newCount === prevCount && nextLastSignature === prevLastSignature) {
+    return false;
+  }
+
+  if (!hasNewMessage && !isActiveAssistantTurn) {
+    return false;
+  }
+
+  return true;
+};
+
+describe("post-completion auto-scroll guard", () => {
+  it("does not auto-scroll when a completed assistant turn gets metadata-only updates", () => {
+    const completedMessage: LastMessageShape = {
+      id: "assistant-1",
+      message: "Final summary",
+      isUserSubmitted: false,
+      isComplete: true,
+      isLoading: false,
+      isStreaming: false,
+      toolResults: [{ name: "readFile" }],
+    };
+
+    const prevSignature = buildLastMessageSignature(completedMessage);
+    const updatedMessage: LastMessageShape = {
+      ...completedMessage,
+      toolResults: [{ name: "readFile" }, { name: "searchFiles" }],
+    };
+    const nextSignature = buildLastMessageSignature(updatedMessage);
+
+    expect(
+      shouldAutoScrollOnMessagesEffect({
+        newCount: 3,
+        prevCount: 3,
+        prevLastSignature: prevSignature,
+        nextLastSignature: nextSignature,
+        lastMessage: updatedMessage,
+      }),
+    ).toBe(false);
+  });
+
+  it("auto-scrolls while the assistant turn is still streaming", () => {
+    const streamingMessage: LastMessageShape = {
+      id: "assistant-2",
+      message: "Working",
+      isUserSubmitted: false,
+      isComplete: false,
+      isLoading: true,
+      isStreaming: true,
+      toolResults: [{ name: "readFile" }],
+    };
+
+    expect(
+      shouldAutoScrollOnMessagesEffect({
+        newCount: 4,
+        prevCount: 4,
+        prevLastSignature: "assistant-2|Work|0|1|0",
+        nextLastSignature: buildLastMessageSignature(streamingMessage),
+        lastMessage: streamingMessage,
+      }),
+    ).toBe(true);
+  });
+
+  it("auto-scrolls when a new message is appended", () => {
+    const completedNewMessage: LastMessageShape = {
+      id: "assistant-3",
+      message: "Done",
+      isUserSubmitted: false,
+      isComplete: true,
+      isLoading: false,
+      isStreaming: false,
+      toolResults: [],
+    };
+
+    expect(
+      shouldAutoScrollOnMessagesEffect({
+        newCount: 5,
+        prevCount: 4,
+        prevLastSignature: "old",
+        nextLastSignature: buildLastMessageSignature(completedNewMessage),
+        lastMessage: completedNewMessage,
+      }),
+    ).toBe(true);
+  });
+});

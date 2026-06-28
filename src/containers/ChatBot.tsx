@@ -3856,7 +3856,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           const rawModelResponse =
             typeof resultData.response === "string" ? resultData.response : "";
-          const hasAnyModelText = rawModelResponse.length > 0;
+          const hasAnyModelText = rawModelResponse.trim().length > 0;
           let responseText = rawModelResponse;
 
           // Only use fallback text when the model returned no text at all.
@@ -4578,8 +4578,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   useEffect(() => {
     const newCount = messages.length;
     const prevCount = prevMessageCountRef.current;
+    const hasNewMessage = newCount > prevCount;
 
     const lastMessage = newCount > 0 ? messages[newCount - 1] : null;
+    const isActiveAssistantTurn =
+      !!lastMessage &&
+      lastMessage.isUserSubmitted !== true &&
+      (lastMessage.isStreaming === true ||
+        lastMessage.isLoading === true ||
+        lastMessage.isComplete !== true);
     const nextLastSignature = lastMessage
       ? [
           typeof lastMessage.id === "string" ? lastMessage.id : "",
@@ -4602,6 +4609,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     if (newCount === prevCount && nextLastSignature === prevLastSignature) {
+      return;
+    }
+
+    // Follow only when a new message arrives or the current assistant turn is
+    // still active. This prevents post-completion UI updates from pulling
+    // the viewport back to the bottom.
+    if (!hasNewMessage && !isActiveAssistantTurn) {
       return;
     }
 
