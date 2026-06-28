@@ -234,36 +234,6 @@ const normalizeAndDedupeToolResults = (toolResults: unknown): ChatToolResult[] =
   return normalized;
 };
 
-const summarizeToolResultsForConversation = (toolResults: ChatToolResult[]): string => {
-  if (!Array.isArray(toolResults) || toolResults.length === 0) {
-    return "✅ Done.";
-  }
-
-  const lines = toolResults.slice(0, 6).map((toolResult) => {
-    const name = toolResult.name || toolResult.tool || "tool";
-    const rawResultPayload =
-      toolResult.result && typeof toolResult.result === "object"
-        ? (toolResult.result as AnyRecord)
-        : null;
-    const resultPayload =
-      rawResultPayload?.value && typeof rawResultPayload.value === "object"
-        ? (rawResultPayload.value as AnyRecord)
-        : rawResultPayload;
-
-    const isFailed = toolResult.status === "failed" || resultPayload?.success === false;
-    const isSkipped = resultPayload?.skipped === true;
-
-    const statusLabel = isFailed ? "failed" : isSkipped ? "skipped" : "done";
-
-    return `- ${name}: ${statusLabel}`;
-  });
-
-  const remaining = toolResults.length - lines.length;
-  const suffix = remaining > 0 ? `\n- ...and ${remaining} more tool action(s)` : "";
-
-  return `✅ Tool action${toolResults.length === 1 ? "" : "s"} completed and handed to the model for analysis:\n${lines.join("\n")}${suffix}`;
-};
-
 const patchAssistantMessage = (
   messages: ChatMessagePayload[],
   patch: Partial<ChatMessagePayload>,
@@ -1822,6 +1792,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     let iterationCount = 0;
     const maxIterations = 10; // Reasonable limit to prevent infinite loops
     let toolResultIterations = 0; // Track iterations after tool results
+    let emptyPostToolResponseRetries = 0; // Retry once when tool output exists but model text is empty
     let lastAIResponse = ""; // Track the last valid AI response
     let allExecutedToolResults = []; // Track ALL executed tool results across iterations
 
@@ -2826,6 +2797,27 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // If no tool calls, we're done
         if (!toolCalls || toolCalls.length === 0) {
+          const hasAnyAiText = typeof aiResponse === "string" && aiResponse.trim().length > 0;
+
+          // If the previous iteration produced tool results but the model returned
+          // no answer text, force exactly one follow-up turn so the user gets a
+          // direct response to the original question instead of a generic fallback.
+          if (!hasAnyAiText && previousHadToolResults && emptyPostToolResponseRetries < 1) {
+            emptyPostToolResponseRetries += 1;
+
+            conversationMessages.push({
+              role: "user",
+              content:
+                "Please provide the final answer to the original user question using the available tool results. Respond directly and do not call additional tools unless absolutely necessary.",
+            });
+
+            console.warn(
+              "⚠️ Empty post-tool assistant text detected. Triggering one retry for a direct final answer.",
+            );
+
+            continue;
+          }
+
           console.log("✅ No tool calls - conversation complete");
           completionTracker.completeTask("Conversation completed successfully");
 
@@ -3857,25 +3849,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           const rawModelResponse =
             typeof resultData.response === "string" ? resultData.response : "";
           const hasAnyModelText = rawModelResponse.trim().length > 0;
-          let responseText = rawModelResponse;
-
-          // Only use fallback text when the model returned no text at all.
-          // If any model text exists (even minimal), preserve it unchanged.
-          if (!hasAnyModelText) {
-            const quotaLikeError =
-              typeof resultData.error === "string"
-                && /insufficient_quota|exceeded your current quota|quota/i.test(
-                  resultData.error,
-                );
-
-            const hasToolResults = existingToolResults.length > 0;
-
-            responseText = quotaLikeError
-              ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
-              : hasToolResults
-                ? summarizeToolResultsForConversation(existingToolResults)
-                : "⚠️ I couldn't render a response from the agent stream. Please try again.";
-          }
+          const responseText = rawModelResponse;
 
           // Don't show tool execution details - keep it clean and human-friendly
           // The AI response already incorporates the tool results naturally
@@ -3897,7 +3871,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               prev,
               {
                 modelId: responseModelId || selectedModel,
-                message: responseText,
+                ...(hasAnyModelText ? { message: responseText } : {}),
                 isComplete: true,
                 isLoading: false,
                 isStreaming: false,
