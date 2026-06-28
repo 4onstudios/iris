@@ -218,9 +218,7 @@ describe("GET /api/git/file-diff", () => {
   let tempDir = "";
 
   beforeEach(async () => {
-    const tempRoot = path.join(repoRoot, "tests", "__tmp__");
-    await fs.mkdir(tempRoot, { recursive: true });
-    tempDir = await fs.mkdtemp(path.join(tempRoot, "git-file-diff-route-"));
+    tempDir = await fs.mkdtemp(path.join(repoRoot, ".tmp-iris-test-git-file-diff-route-"));
   });
 
   afterEach(async () => {

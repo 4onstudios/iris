@@ -329,9 +329,7 @@ describe("Web source control routes", () => {
   let tempDir = "";
 
   beforeEach(async () => {
-    const tempRoot = path.join(repoRoot, "tests", "__tmp__");
-    await fs.mkdir(tempRoot, { recursive: true });
-    tempDir = await fs.mkdtemp(path.join(tempRoot, "git-web-routes-"));
+    tempDir = await fs.mkdtemp(path.join(repoRoot, ".tmp-iris-test-git-web-routes-"));
   });
 
   afterEach(async () => {
