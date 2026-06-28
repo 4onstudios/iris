@@ -582,6 +582,10 @@ describe("ChatBot approval modes", () => {
     });
     await flush(8);
 
+    // Command output should be passed back to the model context, not rendered in chat text.
+    expect(container.textContent).not.toContain("build ok");
+    expect(container.textContent).not.toContain("all tests passed");
+
     expect(executeInTerminal).toHaveBeenCalledWith("npm test");
     expect(waitForCommandOutput).toHaveBeenCalledWith({ sinceChunkId: 17 });
 
@@ -706,6 +710,10 @@ describe("ChatBot approval modes", () => {
       allowButton.click();
     });
     await flush(8);
+
+    // Fallback terminal output should be included in continuation context only.
+    expect(container.textContent).not.toContain("fallback terminal buffer");
+    expect(container.textContent).not.toContain("second line");
 
     expect(getOutput).toHaveBeenCalledWith({ sinceChunkId: 42 });
 
