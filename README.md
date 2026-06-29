@@ -210,6 +210,36 @@ Permission boundary behavior:
 - If no safe in-workspace match is found, access is denied.
 - Risky actions (for example, command execution requiring approval) stay confirmation-gated in ACP flows.
 
+#### External Agent Manifest (Open Source Host + Private Runtime)
+
+AIRIS now loads optional external agents through a manifest file only.
+Legacy shim env flags were removed.
+
+- Web/API path manifest: `IRIS_AGENT_EXTERNAL_AGENT_MANIFEST_PATH`
+- ACP standalone path manifest: `IRIS_ACP_EXTERNAL_AGENT_MANIFEST_PATH`
+
+If a manifest is missing or fails health checks, AIRIS falls back to the built-in Iris runtime.
+
+Manifest fields:
+
+- `id` (string, required)
+- `name` (string, required)
+- `version` (string, optional, default `0.1.0`)
+- `description` (string, optional)
+- `modulePath` (string, required)
+- `exportName` (string, optional)
+- `capabilities` (map of capability name -> boolean, optional)
+- `permissions` (map of permission name -> `allow` | `deny` | `ask`, optional)
+
+The runtime module can export one of:
+
+- `createAgentRuntime`
+- `createRuntime`
+- `default`
+
+This enables an open-source editor host while keeping the real agent implementation private.
+For private deployment, point the manifest module to a local adapter that talks to your private CLI/service.
+
 ### Keyboard Shortcuts
 
 - `⌘B` / `Ctrl+B` - Toggle Sidebar
