@@ -26,6 +26,7 @@ import {
   type PendingToolCall,
 } from "../src/agent/utils/toolLifecycle";
 import { serializeToolResultsForContinuation } from "../src/containers/chatbot/toolResultSerialization";
+import { AgentRegistry, type AgentDescriptor } from "../src/agent/host";
 
 const router = express.Router();
 
@@ -79,6 +80,7 @@ type AgentChatRequestBody = {
   enabledSkills?: string[];
   enableSlashCommands?: boolean;
   approvalMode?: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
+  preferredAgentId?: string;
   mcpServers?: unknown;
   stream?: boolean;
 };
@@ -454,6 +456,56 @@ const MAX_PROMPT_CHARS = 220000;
 const MAX_CONVERSATION_MESSAGES = 24;
 const MAX_CONVERSATION_MESSAGE_CHARS = 12000;
 const agentCache = new Map<string, GeneratedAgent>();
+
+const IRIS_DEFAULT_AGENT_DESCRIPTOR: AgentDescriptor = {
+  id: "iris",
+  name: "Iris",
+  version: "1.0.0",
+  source: "builtin",
+  description: "Default built-in Iris coding agent runtime",
+  capabilities: {
+    tool_calling: true,
+    streaming: true,
+    approval_flow: true,
+    workspace_search: true,
+    filesystem: true,
+    lsp: true,
+    mcp: true,
+  },
+};
+
+const isTruthy = (value: string | undefined): boolean => {
+  if (!value) {
+    return false;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+};
+
+const getExternalAgentDescriptor = (): AgentDescriptor => {
+  const configuredId = process.env.IRIS_AGENT_EXTERNAL_AGENT_ID?.trim();
+  const configuredName = process.env.IRIS_AGENT_EXTERNAL_AGENT_NAME?.trim();
+  const id = configuredId && configuredId.length > 0 ? configuredId : "external-agent";
+
+  return {
+    id,
+    name: configuredName && configuredName.length > 0 ? configuredName : "External Agent (Shim)",
+    version: "0.1.0",
+    source: "external",
+    description: "Feature-flagged external agent registration hook for non-ACP startup path.",
+    capabilities: {
+      tool_calling: true,
+      streaming: true,
+      approval_flow: true,
+      workspace_search: true,
+      filesystem: true,
+      lsp: true,
+      mcp: true,
+    },
+    tags: ["feature-flag", "external", "shim"],
+  };
+};
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
 
 const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
@@ -790,6 +842,7 @@ async function getOrCreateAgent(
   modelId: string,
   workspacePath: string,
   mcpServers: McpServerConfig[] = [],
+  preferredAgentId?: string,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -806,7 +859,8 @@ async function getOrCreateAgent(
   }
 
   const mcpFingerprint = toStableMcpFingerprint(mcpServers);
-  const key = `${modelId}:${workspacePath}:${mcpFingerprint}`;
+  const normalizedPreferredAgentId = preferredAgentId?.trim() || "";
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -814,9 +868,28 @@ async function getOrCreateAgent(
     agentCache.set(key, existing);
     return existing;
   }
-  const agent = (await createCodingAgent(modelId, workspacePath, {
-    mcpServers,
-  })) as GeneratedAgent;
+  const registry = new AgentRegistry<GeneratedAgent>();
+  registry.registerBuiltin(
+    IRIS_DEFAULT_AGENT_DESCRIPTOR,
+    () =>
+      createCodingAgent(modelId, workspacePath, {
+        mcpServers,
+      }) as Promise<GeneratedAgent>,
+    { asDefault: true },
+  );
+
+  if (isTruthy(process.env.IRIS_AGENT_ENABLE_EXTERNAL_AGENT_SHIM)) {
+    const externalDescriptor = getExternalAgentDescriptor();
+    registry.registerExternal(
+      externalDescriptor,
+      () =>
+        createCodingAgent(modelId, workspacePath, {
+          mcpServers,
+        }) as Promise<GeneratedAgent>,
+    );
+  }
+
+  const agent = await registry.createRuntime(normalizedPreferredAgentId || undefined);
   if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
     // Evict the least-recently-used entry (first key in insertion order).
     const firstKey = agentCache.keys().next().value;
@@ -1177,6 +1250,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       enabledSkills,
       enableSlashCommands = true,
       approvalMode,
+      preferredAgentId,
       mcpServers: rawMcpServers,
     } = req.body;
 
@@ -1434,7 +1508,14 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     }
 
     // Get or create agent for this model/workspace combination
-    const agent = await getOrCreateAgent(modelId, workspacePath, mcpServers);
+    const effectivePreferredAgentId =
+      preferredAgentId || process.env.IRIS_AGENT_PREFERRED_AGENT_ID || undefined;
+    const agent = await getOrCreateAgent(
+      modelId,
+      workspacePath,
+      mcpServers,
+      effectivePreferredAgentId,
+    );
 
     // Build context from files
     let contextInfo = `
