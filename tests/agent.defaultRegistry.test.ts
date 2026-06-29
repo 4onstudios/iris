@@ -15,10 +15,10 @@ describe("createDefaultAgentRegistry", () => {
     expect(runtime).toEqual({ runtime: "iris" });
   });
 
-  it("registers external shim and resolves preferred external id", async () => {
+  it("registers external agent and resolves preferred external id", async () => {
     const registry = createDefaultAgentRegistry({
       irisFactory: async () => ({ runtime: "iris" }),
-      externalShim: {
+      externalRegistration: {
         id: "custom",
         name: "Custom",
         runtimeFactory: async () => ({ runtime: "custom" }),
@@ -32,7 +32,7 @@ describe("createDefaultAgentRegistry", () => {
   it("falls back to iris when preferred agent is unknown", async () => {
     const registry = createDefaultAgentRegistry({
       irisFactory: async () => ({ runtime: "iris" }),
-      externalShim: {
+      externalRegistration: {
         id: "custom",
         runtimeFactory: async () => ({ runtime: "custom" }),
       },

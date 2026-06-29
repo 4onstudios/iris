@@ -26,7 +26,10 @@ import {
   type PendingToolCall,
 } from "../src/agent/utils/toolLifecycle";
 import { serializeToolResultsForContinuation } from "../src/containers/chatbot/toolResultSerialization";
-import { createDefaultAgentRegistry, isTruthyEnv } from "../src/agent/host";
+import {
+  createDefaultAgentRegistry,
+  ExternalAgentLifecycleManager,
+} from "../src/agent/host";
 
 const router = express.Router();
 
@@ -812,25 +815,52 @@ async function getOrCreateAgent(
     agentCache.set(key, existing);
     return existing;
   }
+  let manifestExternalRegistration:
+    | {
+        id?: string;
+        name?: string;
+        description?: string;
+        runtimeFactory: () => Promise<GeneratedAgent>;
+      }
+    | undefined;
+
+  const externalManifestPath = process.env.IRIS_AGENT_EXTERNAL_AGENT_MANIFEST_PATH?.trim();
+  if (externalManifestPath) {
+    try {
+      const lifecycle = new ExternalAgentLifecycleManager<GeneratedAgent>(
+        externalManifestPath,
+      );
+      const externalRegistration = await lifecycle.createRegistration({
+        modelId,
+        workspacePath,
+        mcpServers,
+      });
+      manifestExternalRegistration = {
+        id: externalRegistration.descriptor.id,
+        name: externalRegistration.descriptor.name,
+        description:
+          externalRegistration.descriptor.description ||
+          "Manifest-based external agent runtime.",
+        runtimeFactory: externalRegistration.runtimeFactory,
+      };
+    } catch (error) {
+      const err = error as Error;
+      console.warn("[api] external manifest runtime unavailable, falling back to iris:", err.message);
+    }
+  }
+
   const registry = createDefaultAgentRegistry<GeneratedAgent>({
     irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
       }) as Promise<GeneratedAgent>,
-    externalShim: isTruthyEnv(process.env.IRIS_AGENT_ENABLE_EXTERNAL_AGENT_SHIM)
-      ? {
-          id: process.env.IRIS_AGENT_EXTERNAL_AGENT_ID,
-          name: process.env.IRIS_AGENT_EXTERNAL_AGENT_NAME,
-          description: "Feature-flagged external agent registration hook for non-ACP startup path.",
-          runtimeFactory: () =>
-            createCodingAgent(modelId, workspacePath, {
-              mcpServers,
-            }) as Promise<GeneratedAgent>,
-        }
-      : undefined,
+    externalRegistration: manifestExternalRegistration,
   });
 
-  const agent = await registry.createRuntime(normalizedPreferredAgentId || undefined);
+  const agent = await registry.createRuntime(normalizedPreferredAgentId || undefined, {
+    requiredCapabilities: ["tool_calling", "streaming"],
+    requiredPermissions: ["workspace_read"],
+  });
   if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
     // Evict the least-recently-used entry (first key in insertion order).
     const firstKey = agentCache.keys().next().value;
