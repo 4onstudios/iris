@@ -792,6 +792,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const suppressChangeRef = useRef(false);
   const searchHighlightDecorationsRef = useRef<string[]>([]);
   const diffDecorationsRef = useRef<string[]>([]);
+  const diffDecorationSignatureRef = useRef("");
   const activeLineIndicatorDecorationsRef = useRef<string[]>([]);
   const declarationNameDecorationsRef = useRef<string[]>([]);
   const declarationDecorationTimerRef = useRef<number | null>(null);
@@ -808,6 +809,8 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspChangeTimerRef = useRef<number | null>(null);
   const lspOpenPathRef = useRef<string | null>(null);
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
+  const resizeLayoutFrameRef = useRef<number | null>(null);
+  const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -1266,59 +1269,71 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const model = editor?.getModel();
     if (!editor || !overlay || !model || !monacoNs) return;
 
-    const lineDecorations: MonacoType.editor.IModelDeltaDecoration[] = [];
     const displayedDiffs =
       diffsRef.current.length > 0 ? diffsRef.current : gitDiffsRef.current;
+    const nextDecorationSignature = displayedDiffs
+      .map((hunk) => {
+        const changeKind = getGitGutterChangeKind(hunk);
+        const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
+        const isActive = diffsRef.current.length > 0 && hunk.id === activeHunkId ? 1 : 0;
+        return `${hunk.id}:${getDiffAnchorLine(hunk)}:${lineCount}:${changeKind}:${isActive}`;
+      })
+      .join("|");
 
-    displayedDiffs.forEach((hunk: DiffSessionHunk, index: number) => {
-      const isActive = hunk.id === activeHunkId;
-      const startLine = getDiffAnchorLine(hunk);
-      const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
-      const changeKind = getGitGutterChangeKind(hunk);
-      const indicatorColor = getGitIndicatorColor(changeKind);
-      for (let offset = 0; offset < lineCount; offset += 1) {
-        const lineNumber = Math.min(Math.max(1, startLine + offset), model.getLineCount());
-        lineDecorations.push({
-          range: new monacoNs.Range(lineNumber, 1, lineNumber, 1),
-          options: {
-            isWholeLine: true,
-            className: [
-              "cm-inline-diff-line",
-              changeKind === "added"
-                ? "cm-inline-diff-line-added"
-                : changeKind === "deleted"
-                  ? "cm-inline-diff-line-deleted"
-                  : "cm-inline-diff-line-mixed",
-              diffsRef.current.length > 0 && isActive ? "cm-inline-diff-line-active" : "",
-              offset === 0 ? "cm-inline-diff-line-start" : "",
-              index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-line-end" : "",
-            ].filter(Boolean).join(" "),
-            linesDecorationsClassName: [
-              "cm-inline-diff-gutter",
-              "dirty-diff-glyph",
-              changeKind === "deleted"
-                ? "dirty-diff-deleted primary"
-                : changeKind === "modified"
-                  ? "dirty-diff-modified primary"
-                  : "dirty-diff-added primary",
-              diffsRef.current.length > 0 && isActive ? "cm-inline-diff-gutter-active" : "",
-              offset === 0 ? "cm-inline-diff-gutter-start" : "",
-              index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-gutter-end" : "",
-            ].filter(Boolean).join(" "),
-            overviewRuler: {
-              color: indicatorColor,
-              position: monacoNs.editor.OverviewRulerLane.Right,
-            },
-            minimap: {
-              color: indicatorColor,
-              position: monacoNs.editor.MinimapPosition.Gutter,
-            },
-          },
-        });
-      }
-    });
+    if (nextDecorationSignature !== diffDecorationSignatureRef.current) {
+      const lineDecorations: MonacoType.editor.IModelDeltaDecoration[] = [];
 
-    diffDecorationsRef.current = editor.deltaDecorations(diffDecorationsRef.current, lineDecorations);
+      displayedDiffs.forEach((hunk: DiffSessionHunk, index: number) => {
+        const isActive = hunk.id === activeHunkId;
+        const startLine = getDiffAnchorLine(hunk);
+        const lineCount = Math.max(1, hunk.modifiedRangeLines || 1);
+        const changeKind = getGitGutterChangeKind(hunk);
+        const indicatorColor = getGitIndicatorColor(changeKind);
+        for (let offset = 0; offset < lineCount; offset += 1) {
+          const lineNumber = Math.min(Math.max(1, startLine + offset), model.getLineCount());
+          lineDecorations.push({
+            range: new monacoNs.Range(lineNumber, 1, lineNumber, 1),
+            options: {
+              isWholeLine: true,
+              className: [
+                "cm-inline-diff-line",
+                changeKind === "added"
+                  ? "cm-inline-diff-line-added"
+                  : changeKind === "deleted"
+                    ? "cm-inline-diff-line-deleted"
+                    : "cm-inline-diff-line-mixed",
+                diffsRef.current.length > 0 && isActive ? "cm-inline-diff-line-active" : "",
+                offset === 0 ? "cm-inline-diff-line-start" : "",
+                index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-line-end" : "",
+              ].filter(Boolean).join(" "),
+              linesDecorationsClassName: [
+                "cm-inline-diff-gutter",
+                "dirty-diff-glyph",
+                changeKind === "deleted"
+                  ? "dirty-diff-deleted primary"
+                  : changeKind === "modified"
+                    ? "dirty-diff-modified primary"
+                    : "dirty-diff-added primary",
+                diffsRef.current.length > 0 && isActive ? "cm-inline-diff-gutter-active" : "",
+                offset === 0 ? "cm-inline-diff-gutter-start" : "",
+                index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-gutter-end" : "",
+              ].filter(Boolean).join(" "),
+              overviewRuler: {
+                color: indicatorColor,
+                position: monacoNs.editor.OverviewRulerLane.Right,
+              },
+              minimap: {
+                color: indicatorColor,
+                position: monacoNs.editor.MinimapPosition.Gutter,
+              },
+            },
+          });
+        }
+      });
+
+      diffDecorationsRef.current = editor.deltaDecorations(diffDecorationsRef.current, lineDecorations);
+      diffDecorationSignatureRef.current = nextDecorationSignature;
+    }
 
     const widgets: HTMLElement[] = [];
     (diffsRef.current || []).forEach((hunk: DiffSessionHunk) => {
@@ -1961,6 +1976,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (scrollIndicatorAnimationFrameRef.current !== null) {
         win.cancelAnimationFrame(scrollIndicatorAnimationFrameRef.current);
       }
+      if (resizeLayoutFrameRef.current !== null) {
+        win.cancelAnimationFrame(resizeLayoutFrameRef.current);
+      }
       if (lspDiagnosticsTimerRef.current !== null) {
         win.clearTimeout(lspDiagnosticsTimerRef.current);
       }
@@ -1992,21 +2010,59 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
+
+    const scheduleLayout = () => {
+      if (resizeLayoutFrameRef.current !== null) {
+        return;
+      }
+
+      resizeLayoutFrameRef.current = window.requestAnimationFrame(() => {
+        resizeLayoutFrameRef.current = null;
+
+        const container = editorContainerRef.current;
+        if (!container) {
+          return;
+        }
+
+        const nextSize = {
+          width: Math.round(container.clientWidth),
+          height: Math.round(container.clientHeight),
+        };
+        const previousSize = lastEditorLayoutSizeRef.current;
+        if (
+          previousSize &&
+          previousSize.width === nextSize.width &&
+          previousSize.height === nextSize.height
+        ) {
+          return;
+        }
+
+        lastEditorLayoutSizeRef.current = nextSize;
+        editor.layout();
+        updateDiffUI();
+      });
+    };
+
     const resizeObserver = new ResizeObserver(() => {
-      editor.layout();
-      updateDiffUI();
+      scheduleLayout();
     });
     if (editorContainerRef.current) resizeObserver.observe(editorContainerRef.current);
     const onResize = () => {
-      editor.layout();
-      updateDiffUI();
+      scheduleLayout();
     };
     window.addEventListener("resize", onResize);
+    scheduleLayout();
+
     return () => {
       resizeObserver.disconnect();
       window.removeEventListener("resize", onResize);
+      if (resizeLayoutFrameRef.current !== null) {
+        window.cancelAnimationFrame(resizeLayoutFrameRef.current);
+        resizeLayoutFrameRef.current = null;
+      }
+      lastEditorLayoutSizeRef.current = null;
     };
-  }, [isSidebarVisible, updateDiffUI]);
+  }, [updateDiffUI]);
 
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
@@ -2580,7 +2636,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       if (overlayRef.current) {
         overlayRef.current.style.transform = `translateY(${-editor.getScrollTop()}px)`;
       }
-      updateDiffUI();
     });
 
     editor.onDidLayoutChange(() => {

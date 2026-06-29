@@ -192,24 +192,14 @@ export async function searchFiles({
       const absolutePath = path.isAbsolute(filePath)
         ? path.resolve(filePath)
         : path.resolve(absoluteCwd, filePath);
-      const isInsideWorkspace = isPathInsideBase(absoluteCwd, absolutePath);
-      const isTraversalAttempt = !path.isAbsolute(filePath) && !isInsideWorkspace;
 
-      if (isTraversalAttempt) {
-        return {
-          success: false,
-          error: `Security error: file path resolves outside workspace root: ${filePath}`,
-        };
-      }
-
-      let readablePath = isInsideWorkspace ? absolutePath : "";
+      // Reads are allowed outside the workspace root when the resolved path is
+      // directly readable, so callers can inspect sibling repos and shared files.
+      let readablePath = absolutePath;
       let resolvedBy: SearchFilesReadSuccessResult["resolvedBy"] = "direct";
 
       // Check if file exists
       try {
-        if (!readablePath) {
-          throw new Error("External absolute path requires workspace recovery");
-        }
         await fs.access(readablePath, fs.constants.R_OK);
       } catch {
         const recoveryQueries = buildRecoveryQueries(filePath, absoluteCwd);

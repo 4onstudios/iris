@@ -642,6 +642,13 @@ const App = (props: any) => {
   const rightImageZoomControlsRef = useRef<ImageZoomControls | null>(null);
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const splitDragBoundsRef = useRef<SplitRatioBounds | null>(null);
+  const splitRatioRef = useRef(splitRatio);
+  const pendingSplitRatioRef = useRef<number | null>(null);
+  const splitRatioFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    splitRatioRef.current = splitRatio;
+  }, [splitRatio]);
 
   // Diff tabs state - stores diff data for each diff tab
   const [diffTabs, setDiffTabs] = useState<Record<string, any>>({});
@@ -2513,7 +2520,25 @@ const App = (props: any) => {
       const nextRatio =
         (clientX - rect.left - dividerWidth / 2) / availableWidth;
 
-      setSplitRatio(Math.max(minRatio, Math.min(maxRatio, nextRatio)));
+      pendingSplitRatioRef.current = Math.max(minRatio, Math.min(maxRatio, nextRatio));
+      if (splitRatioFrameRef.current !== null) {
+        return;
+      }
+
+      splitRatioFrameRef.current = window.requestAnimationFrame(() => {
+        splitRatioFrameRef.current = null;
+        const pendingRatio = pendingSplitRatioRef.current;
+        if (pendingRatio === null) {
+          return;
+        }
+
+        // Ignore tiny ratio jitter from pointer/matrix rounding.
+        if (Math.abs(pendingRatio - splitRatioRef.current) < 0.001) {
+          return;
+        }
+
+        setSplitRatio(pendingRatio);
+      });
     },
     [getSplitRatioBounds],
   );
@@ -2578,6 +2603,7 @@ const App = (props: any) => {
 
     splitDragBoundsRef.current = dragBounds;
     updateSplitRatioFromClientX(e.clientX, dragBounds);
+    document.body.classList.add("split-resizing");
 
     if (typeof divider.setPointerCapture === "function") {
       divider.setPointerCapture(pointerId);
@@ -2611,6 +2637,7 @@ const App = (props: any) => {
 
       splitDragBoundsRef.current = null;
 
+      document.body.classList.remove("split-resizing");
       document.body.style.cursor = previousBodyCursor;
       document.body.style.userSelect = previousBodyUserSelect;
     };
@@ -2623,7 +2650,14 @@ const App = (props: any) => {
     document.body.style.userSelect = "none";
   };
 
-  useEffect(() => () => activeSplitDragCleanupRef.current?.(), []);
+  useEffect(() => () => {
+    activeSplitDragCleanupRef.current?.();
+    document.body.classList.remove("split-resizing");
+    if (splitRatioFrameRef.current !== null) {
+      window.cancelAnimationFrame(splitRatioFrameRef.current);
+      splitRatioFrameRef.current = null;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     if (!isSplitView) {

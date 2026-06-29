@@ -127,6 +127,7 @@ const ResizablePanel = ({
     const previousBodyUserSelect = document.body.style.userSelect;
 
     const restoreBodyStyles = () => {
+      document.body.classList.remove("resizing");
       document.body.style.cursor = previousBodyCursor;
       document.body.style.userSelect = previousBodyUserSelect;
     };
@@ -139,6 +140,7 @@ const ResizablePanel = ({
     if (isDragging) {
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
+      document.body.classList.add("resizing");
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
     }
@@ -149,6 +151,8 @@ const ResizablePanel = ({
 
       if (isDragging) {
         restoreBodyStyles();
+      } else {
+        document.body.classList.remove("resizing");
       }
     };
   }, [isDragging, minWidth, maxWidth, side]);

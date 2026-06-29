@@ -71,7 +71,11 @@ jest.mock("../src/contexts/AgentContext", () => ({
 }));
 jest.mock("../src/contexts/WorkspaceContext", () => ({
   __esModule: true,
-  useWorkspace: () => ({ updateCurrentFile: jest.fn() }),
+  useWorkspace: () => ({
+    updateCurrentFile: jest.fn(),
+    workspaceRoot: (globalThis as any).workspaceRoot ?? null,
+    currentFile: null,
+  }),
 }));
 
 jest.mock("../src/library/observabilityHooks", () => ({
@@ -238,7 +242,7 @@ import App from "../src/routes/App";
 describe("App diff accept flow", () => {
   let container: HTMLDivElement;
 
-  const WORKSPACE_ROOT = "/Users/uka.osim/iris";
+  const WORKSPACE_ROOT = "/tmp/iris";
   const FILE_PATH = `${WORKSPACE_ROOT}/README.md`;
 
   beforeEach(() => {

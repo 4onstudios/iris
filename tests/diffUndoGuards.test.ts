@@ -66,14 +66,14 @@ describe("diffUndoGuards", () => {
     it("removes matching pending file change when paths differ by absolute prefix", () => {
       const changes = [
         {
-          filePath: "/Users/uka.osim/iris/src/components/GitDiffEditor.tsx",
+          filePath: "/workspace/iris/src/components/GitDiffEditor.tsx",
           linesAdded: 3,
         },
         { filePath: "src/routes/App.tsx", linesAdded: 1 },
       ];
 
       expect(
-        removePendingFileChange(changes, "file:///Users/uka.osim/iris/src/components/GitDiffEditor.tsx"),
+        removePendingFileChange(changes, "file:///workspace/iris/src/components/GitDiffEditor.tsx"),
       ).toEqual([{ filePath: "src/routes/App.tsx", linesAdded: 1 }]);
     });
 

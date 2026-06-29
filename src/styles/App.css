@@ -284,6 +284,25 @@
   width: var(--split-divider-width);
 }
 
+/* Keep split drag visually stable by turning off transient effects while dragging. */
+body.split-resizing .split-divider,
+body.split-resizing .split-divider::before,
+body.split-resizing .editor-pane,
+body.split-resizing .resizable-panel,
+body.split-resizing .resize-handle,
+body.resizing .resizable-panel,
+body.resizing .resize-handle,
+body.resizing .resize-handle-bar {
+  transition: none !important;
+  animation: none !important;
+}
+
+body.split-resizing .split-divider,
+body.split-resizing .split-divider:hover,
+body.split-resizing .split-divider:active {
+  background-color: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
+}
+
 .split-divider:focus-visible {
   outline: 1px solid color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--color-border) 25%);
   outline-offset: -1px;

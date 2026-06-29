@@ -16,7 +16,7 @@ describe("handleChatFileResolvedPayload", () => {
     const setCurrentFileChanges = jest.fn((updater) => {
       const prev = [
         {
-          filePath: "file:///Users/uka.osim/iris/src/routes/App.tsx",
+          filePath: "file:///workspace/iris/src/routes/App.tsx",
           status: "pending",
         },
       ];
@@ -42,7 +42,7 @@ describe("handleChatFileResolvedPayload", () => {
 
     handleChatFileResolvedPayload({
       payload: {
-        filePath: "/Users/uka.osim/iris/src/routes/App.tsx",
+        filePath: "/workspace/iris/src/routes/App.tsx",
         action: "accept",
         skipDiffCloseDispatch: true,
       },

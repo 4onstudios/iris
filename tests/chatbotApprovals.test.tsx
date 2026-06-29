@@ -20,7 +20,7 @@ jest.mock("../src/auth/withAuth", () => ({
 jest.mock("../src/contexts/WorkspaceContext", () => ({
   __esModule: true,
   useWorkspace: () => ({
-    workspaceRoot: "/Users/uka.osim/iris",
+    workspaceRoot: "/workspace/iris",
     currentFile: null,
   }),
 }));

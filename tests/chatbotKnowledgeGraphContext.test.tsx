@@ -9,7 +9,7 @@ import { act } from "react-dom/test-utils";
 const mockQueryByQuestion = jest.fn();
 const mockEventEmit = jest.fn();
 const stableWorkspaceState = {
-  workspaceRoot: "/Users/uka.osim/iris",
+  workspaceRoot: "/workspace/iris",
   currentFile: { path: "/workspace/src/a.ts" },
 };
 

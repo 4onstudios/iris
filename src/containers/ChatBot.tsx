@@ -3419,7 +3419,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
 
         if (!workspaceRootPath) {
-          workspaceRootPath = "/Users/uka.osim/iris";
+          // Keep null when unknown; backend/runtime should determine the effective workspace root.
+          workspaceRootPath = null;
         }
 
         if (isDevelopment) {

@@ -671,7 +671,11 @@ export const createCodingAgent = async (
   };
 
   const wrappedReadFile = wrapTool(readFileTool, async (p: Parameters<typeof readFileTool.execute>[0]) =>
-    readFileTool.execute({ ...p, filePath: resolvePath(p.filePath) }),
+    readFileTool.execute({
+      ...p,
+      filePath: resolvePath(p.filePath),
+      workspaceRoot: p.workspaceRoot || workspacePath || process.cwd(),
+    }),
   );
   const wrappedWriteFile = wrapTool(writeFileTool, async (p: Parameters<typeof writeFileTool.execute>[0]) =>
     withPostEditValidation(

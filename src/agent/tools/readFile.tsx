@@ -76,6 +76,7 @@ const findFileViaTerminal = async (
 
 type ReadFileParams = {
   filePath: string;
+  workspaceRoot?: string;
   encoding?: BufferEncoding;
   parseWithKnowledgeGraph?: boolean;
   startLine?: number;
@@ -174,6 +175,7 @@ function detectLanguage(filePath: string): string {
  */
 export async function readFile({
   filePath,
+  workspaceRoot,
   encoding = "utf8",
   parseWithKnowledgeGraph = true,
   startLine,
@@ -217,35 +219,22 @@ export async function readFile({
       };
     }
 
-    // Get workspace root from environment or use current directory
-    const workspaceRoot = process.cwd();
-    const absoluteWorkspaceRoot = path.resolve(workspaceRoot);
+    // Prefer the active workspace root when provided so reads keep working
+    // after the UI switches folders without changing the server cwd.
+    const effectiveWorkspaceRoot = workspaceRoot || process.cwd();
+    const absoluteWorkspaceRoot = path.resolve(effectiveWorkspaceRoot);
 
-    // If path is already absolute, use it; otherwise resolve from workspace root
+    // If path is already absolute, use it; otherwise resolve from workspace root.
+    // Reads are allowed outside the workspace root when the resolved path is
+    // directly readable, so callers can inspect sibling repos and shared files.
     const absolutePath = path.isAbsolute(filePath)
       ? path.resolve(filePath)
-      : path.join(workspaceRoot, filePath);
-    const isInsideWorkspace = isPathInsideBase(
-      absoluteWorkspaceRoot,
-      path.resolve(absolutePath),
-    );
-    const isTraversalAttempt = !path.isAbsolute(filePath) && !isInsideWorkspace;
-
-    if (isTraversalAttempt) {
-      return {
-        success: false,
-        error: `Security error: file path resolves outside workspace root: ${filePath}`,
-      };
-    }
-
-    let readablePath = isInsideWorkspace ? absolutePath : "";
+      : path.join(effectiveWorkspaceRoot, filePath);
+    let readablePath = absolutePath;
     let resolvedBy: ReadFileSuccessResult["resolvedBy"] = "direct";
 
     // Check if file exists
     try {
-      if (!readablePath) {
-        throw new Error("External absolute path requires workspace recovery");
-      }
       await fs.access(readablePath, fs.constants.R_OK);
     } catch {
       const recoveryQueries = buildRecoveryQueries(filePath, absoluteWorkspaceRoot);
@@ -253,9 +242,9 @@ export async function readFile({
       let recoveredByRepoMap = false;
 
       for (const query of recoveryQueries) {
-        const fromRepoMap = await findFilesViaRepoMap(workspaceRoot, query, 1);
+        const fromRepoMap = await findFilesViaRepoMap(effectiveWorkspaceRoot, query, 1);
         const recoveredPathCandidate =
-          fromRepoMap[0] || (await findFileViaTerminal(workspaceRoot, query));
+          fromRepoMap[0] || (await findFileViaTerminal(effectiveWorkspaceRoot, query));
         const safeRecoveredPath = recoveredPathCandidate
           && isPathInsideBase(absoluteWorkspaceRoot, path.resolve(recoveredPathCandidate))
           ? recoveredPathCandidate
@@ -407,12 +396,17 @@ export async function readFile({
  * Tool metadata for agent system
  */
 export const readFileTool = {
+  name: "read_file",
   description:
     "Read the contents of a file from the file system and optionally parse it with the knowledge graph for code analysis",
   parameters: z.object({
     filePath: z
       .string()
       .describe("The path to the file to read (can be relative or absolute)"),
+    workspaceRoot: z
+      .string()
+      .optional()
+      .describe("Workspace root used for path validation and recovery"),
     encoding: z
       .enum(["utf8", "ascii", "base64", "binary", "hex"])
       .default("utf8")

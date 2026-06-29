@@ -15,7 +15,7 @@ describe("handleChatHunkResolvedPayload", () => {
     const setCurrentFileChanges = jest.fn((updater) => {
       const prev = [
         {
-          filePath: "file:///Users/uka.osim/iris/src/containers/ChatBot.tsx",
+          filePath: "file:///workspace/iris/src/containers/ChatBot.tsx",
           status: "pending",
         },
       ];
@@ -26,7 +26,7 @@ describe("handleChatHunkResolvedPayload", () => {
 
     handleChatHunkResolvedPayload({
       payload: {
-        filePath: "/Users/uka.osim/iris/src/containers/ChatBot.tsx",
+        filePath: "/workspace/iris/src/containers/ChatBot.tsx",
         action: "accept",
         remainingHunks: 0,
       },
@@ -61,7 +61,7 @@ describe("handleChatHunkResolvedPayload", () => {
 
     handleChatHunkResolvedPayload({
       payload: {
-        filePath: "/Users/uka.osim/iris/src/containers/ChatBot.tsx",
+        filePath: "/workspace/iris/src/containers/ChatBot.tsx",
         action: "accept",
         remainingHunks: 0,
       },
@@ -85,7 +85,7 @@ describe("handleChatHunkResolvedPayload", () => {
     const setCurrentFileChanges = jest.fn((updater) => {
       const prev = [
         {
-          filePath: "file:///Users/uka.osim/iris/src/routes/App.tsx",
+          filePath: "file:///workspace/iris/src/routes/App.tsx",
           status: "pending",
         },
       ];
@@ -96,7 +96,7 @@ describe("handleChatHunkResolvedPayload", () => {
 
     handleChatHunkResolvedPayload({
       payload: {
-        filePath: "/Users/uka.osim/iris/src/routes/App.tsx",
+        filePath: "/workspace/iris/src/routes/App.tsx",
         action: "reject",
         remainingHunks: 2,
       },
@@ -108,7 +108,7 @@ describe("handleChatHunkResolvedPayload", () => {
     expect(setCurrentFileChanges).toHaveBeenCalled();
     expect(nextChanges).toEqual([
       {
-        filePath: "file:///Users/uka.osim/iris/src/routes/App.tsx",
+        filePath: "file:///workspace/iris/src/routes/App.tsx",
         status: "rejected",
       },
     ]);

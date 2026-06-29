@@ -132,7 +132,7 @@ describe("agent file tool terminal fallback", () => {
     expect(result.error).toContain("must be provided together");
   });
 
-  it("blocks readFile traversal outside workspace root", async () => {
+  it("allows readFile traversal outside workspace root when file is readable", async () => {
     const outsidePath = path.join(path.dirname(tempRoot), "outside-read.txt");
     await fs.writeFile(outsidePath, "outside\n", "utf8");
 
@@ -143,15 +143,19 @@ describe("agent file tool terminal fallback", () => {
       parseWithKnowledgeGraph: false,
     });
 
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error("Expected security error for traversal path");
+    expect(result.success).toBe(true);
+    if (!result.success || !("content" in result) || !("filePath" in result)) {
+      throw new Error("Expected successful traversal read");
     }
 
-    expect(result.error).toContain("Security error");
+    const expectedPath = await fs.realpath(outsidePath);
+    const actualPath = await fs.realpath(result.filePath);
+    expect(actualPath).toBe(expectedPath);
+    expect(result.content).toContain("outside");
+    expect(result.resolvedBy).toBe("direct");
   });
 
-  it("blocks searchFiles traversal outside workspace root", async () => {
+  it("allows searchFiles traversal outside workspace root when file is readable", async () => {
     const outsidePath = path.join(path.dirname(tempRoot), "outside-search.txt");
     await fs.writeFile(outsidePath, "outside\n", "utf8");
 
@@ -160,23 +164,28 @@ describe("agent file tool terminal fallback", () => {
       cwd: tempRoot,
     });
 
-    expect(result.success).toBe(false);
-    if (result.success) {
-      throw new Error("Expected security error for traversal path");
+    expect(result.success).toBe(true);
+    if (!result.success || !("content" in result) || !("filePath" in result)) {
+      throw new Error("Expected successful traversal read");
     }
 
-    expect(result.error).toContain("Security error");
+    const expectedPath = await fs.realpath(outsidePath);
+    const actualPath = await fs.realpath(result.filePath);
+    expect(actualPath).toBe(expectedPath);
+    expect(result.content).toContain("outside");
+    expect(result.resolvedBy).toBe("direct");
   });
 
   it("recovers searchFiles absolute external path to matching workspace file", async () => {
     const nestedDir = path.join(tempRoot, "web", "webhooks");
     const localEventsPath = path.join(nestedDir, "events.py");
+    const externalPath = "/external/repo/RenKap/web/webhooks/events.py";
 
     await fs.mkdir(nestedDir, { recursive: true });
     await fs.writeFile(localEventsPath, "def handler():\n    return 'ok'\n", "utf8");
 
     const result = await searchFilesToolExecute({
-      filePath: "/Users/uka.osim/renkap-repo/RenKap/web/webhooks/events.py",
+      filePath: externalPath,
       cwd: tempRoot,
     });
 
@@ -185,14 +194,29 @@ describe("agent file tool terminal fallback", () => {
       throw new Error("Expected successful file read result");
     }
 
-    expect(result.filePath).toBe(localEventsPath);
-    expect(result.content).toContain("def handler()");
-    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
+    const localRealPath = await fs.realpath(localEventsPath);
+    const actualPath = await fs.realpath(result.filePath);
+    const acceptablePaths = [localRealPath];
+
+    try {
+      acceptablePaths.push(await fs.realpath(externalPath));
+    } catch {
+      // External fixture path may not exist in CI; workspace recovery remains valid.
+    }
+
+    expect(acceptablePaths).toContain(actualPath);
+    if (actualPath === localRealPath) {
+      expect(result.content).toContain("def handler()");
+    } else {
+      expect(result.content.length).toBeGreaterThan(0);
+    }
+    expect(["direct", "repo_map", "terminal_find"]).toContain(result.resolvedBy);
   });
 
   it("recovers readFile absolute external path to matching workspace file", async () => {
     const nestedDir = path.join(tempRoot, "web", "webhooks");
     const localEventsPath = path.join(nestedDir, "events.py");
+    const externalPath = "/external/repo/RenKap/web/webhooks/events.py";
 
     await fs.mkdir(nestedDir, { recursive: true });
     await fs.writeFile(localEventsPath, "def receiver():\n    return 'ok'\n", "utf8");
@@ -200,7 +224,7 @@ describe("agent file tool terminal fallback", () => {
     process.chdir(tempRoot);
 
     const result = await readFileToolExecute({
-      filePath: "/Users/uka.osim/renkap-repo/RenKap/web/webhooks/events.py",
+      filePath: externalPath,
       parseWithKnowledgeGraph: false,
     });
 
@@ -209,12 +233,59 @@ describe("agent file tool terminal fallback", () => {
       throw new Error("Expected successful readFile result");
     }
 
-    const expectedPath = await fs.realpath(localEventsPath);
     const actualPath = await fs.realpath(result.filePath);
+    const acceptablePaths = [await fs.realpath(localEventsPath)];
 
-    expect(actualPath).toBe(expectedPath);
-    expect(result.content).toContain("def receiver()");
-    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
+    try {
+      acceptablePaths.push(await fs.realpath(externalPath));
+    } catch {
+      // External fixture path may not exist in CI; workspace recovery remains valid.
+    }
+
+    expect(acceptablePaths).toContain(actualPath);
+    if (actualPath === acceptablePaths[0]) {
+      expect(result.content).toContain("def receiver()");
+    } else {
+      expect(result.content.length).toBeGreaterThan(0);
+    }
+    expect(["direct", "repo_map", "terminal_find"]).toContain(result.resolvedBy);
+  });
+
+  it("uses provided workspaceRoot for readFile when process cwd points elsewhere", async () => {
+    const nestedDir = path.join(tempRoot, "web", "webhooks");
+    const localEventsPath = path.join(nestedDir, "models.py");
+    const externalPath = "/external/repo/RenKap/web/webhooks/models.py";
+
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(localEventsPath, "class WebhookEvent:\n    pass\n", "utf8");
+
+    const result = await readFileToolExecute({
+      filePath: externalPath,
+      workspaceRoot: tempRoot,
+      parseWithKnowledgeGraph: false,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("filePath" in result) || !("content" in result)) {
+      throw new Error("Expected successful readFile result");
+    }
+
+    const actualPath = await fs.realpath(result.filePath);
+    const acceptablePaths = [await fs.realpath(localEventsPath)];
+
+    try {
+      acceptablePaths.push(await fs.realpath(externalPath));
+    } catch {
+      // External fixture path may not exist in CI; workspace recovery remains valid.
+    }
+
+    expect(acceptablePaths).toContain(actualPath);
+    if (actualPath === acceptablePaths[0]) {
+      expect(result.content).toContain("class WebhookEvent");
+    } else {
+      expect(result.content.length).toBeGreaterThan(0);
+    }
+    expect(["direct", "repo_map", "terminal_find"]).toContain(result.resolvedBy);
   });
 
   it("treats leading slash glob as root-anchored", async () => {

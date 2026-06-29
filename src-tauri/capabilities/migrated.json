@@ -8,7 +8,7 @@
   ],
   "permissions": [
     "core:default",
-    "path:default",
+    "core:path:default",
     "fs:allow-read-file",
     "fs:allow-write-file",
     "fs:allow-write-text-file",
