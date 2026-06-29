@@ -26,7 +26,7 @@ import {
   type PendingToolCall,
 } from "../src/agent/utils/toolLifecycle";
 import { serializeToolResultsForContinuation } from "../src/containers/chatbot/toolResultSerialization";
-import { AgentRegistry, type AgentDescriptor } from "../src/agent/host";
+import { createDefaultAgentRegistry, isTruthyEnv } from "../src/agent/host";
 
 const router = express.Router();
 
@@ -456,56 +456,6 @@ const MAX_PROMPT_CHARS = 220000;
 const MAX_CONVERSATION_MESSAGES = 24;
 const MAX_CONVERSATION_MESSAGE_CHARS = 12000;
 const agentCache = new Map<string, GeneratedAgent>();
-
-const IRIS_DEFAULT_AGENT_DESCRIPTOR: AgentDescriptor = {
-  id: "iris",
-  name: "Iris",
-  version: "1.0.0",
-  source: "builtin",
-  description: "Default built-in Iris coding agent runtime",
-  capabilities: {
-    tool_calling: true,
-    streaming: true,
-    approval_flow: true,
-    workspace_search: true,
-    filesystem: true,
-    lsp: true,
-    mcp: true,
-  },
-};
-
-const isTruthy = (value: string | undefined): boolean => {
-  if (!value) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
-};
-
-const getExternalAgentDescriptor = (): AgentDescriptor => {
-  const configuredId = process.env.IRIS_AGENT_EXTERNAL_AGENT_ID?.trim();
-  const configuredName = process.env.IRIS_AGENT_EXTERNAL_AGENT_NAME?.trim();
-  const id = configuredId && configuredId.length > 0 ? configuredId : "external-agent";
-
-  return {
-    id,
-    name: configuredName && configuredName.length > 0 ? configuredName : "External Agent (Shim)",
-    version: "0.1.0",
-    source: "external",
-    description: "Feature-flagged external agent registration hook for non-ACP startup path.",
-    capabilities: {
-      tool_calling: true,
-      streaming: true,
-      approval_flow: true,
-      workspace_search: true,
-      filesystem: true,
-      lsp: true,
-      mcp: true,
-    },
-    tags: ["feature-flag", "external", "shim"],
-  };
-};
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
 
 const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
@@ -852,12 +802,6 @@ async function getOrCreateAgent(
     console.warn("⚠️ Failed to initialize Language Model Tools:", error);
   }
 
-  if (mcpServers.length > 0) {
-    return (await createCodingAgent(modelId, workspacePath, {
-      mcpServers,
-    })) as GeneratedAgent;
-  }
-
   const mcpFingerprint = toStableMcpFingerprint(mcpServers);
   const normalizedPreferredAgentId = preferredAgentId?.trim() || "";
   const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}`;
@@ -868,26 +812,23 @@ async function getOrCreateAgent(
     agentCache.set(key, existing);
     return existing;
   }
-  const registry = new AgentRegistry<GeneratedAgent>();
-  registry.registerBuiltin(
-    IRIS_DEFAULT_AGENT_DESCRIPTOR,
-    () =>
+  const registry = createDefaultAgentRegistry<GeneratedAgent>({
+    irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
       }) as Promise<GeneratedAgent>,
-    { asDefault: true },
-  );
-
-  if (isTruthy(process.env.IRIS_AGENT_ENABLE_EXTERNAL_AGENT_SHIM)) {
-    const externalDescriptor = getExternalAgentDescriptor();
-    registry.registerExternal(
-      externalDescriptor,
-      () =>
-        createCodingAgent(modelId, workspacePath, {
-          mcpServers,
-        }) as Promise<GeneratedAgent>,
-    );
-  }
+    externalShim: isTruthyEnv(process.env.IRIS_AGENT_ENABLE_EXTERNAL_AGENT_SHIM)
+      ? {
+          id: process.env.IRIS_AGENT_EXTERNAL_AGENT_ID,
+          name: process.env.IRIS_AGENT_EXTERNAL_AGENT_NAME,
+          description: "Feature-flagged external agent registration hook for non-ACP startup path.",
+          runtimeFactory: () =>
+            createCodingAgent(modelId, workspacePath, {
+              mcpServers,
+            }) as Promise<GeneratedAgent>,
+        }
+      : undefined,
+  });
 
   const agent = await registry.createRuntime(normalizedPreferredAgentId || undefined);
   if (agentCache.size >= AGENT_CACHE_MAX_SIZE) {
