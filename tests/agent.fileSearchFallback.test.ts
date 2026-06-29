@@ -168,6 +168,55 @@ describe("agent file tool terminal fallback", () => {
     expect(result.error).toContain("Security error");
   });
 
+  it("recovers searchFiles absolute external path to matching workspace file", async () => {
+    const nestedDir = path.join(tempRoot, "web", "webhooks");
+    const localEventsPath = path.join(nestedDir, "events.py");
+
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(localEventsPath, "def handler():\n    return 'ok'\n", "utf8");
+
+    const result = await searchFilesToolExecute({
+      filePath: "/Users/uka.osim/renkap-repo/RenKap/web/webhooks/events.py",
+      cwd: tempRoot,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("filePath" in result) || !("content" in result)) {
+      throw new Error("Expected successful file read result");
+    }
+
+    expect(result.filePath).toBe(localEventsPath);
+    expect(result.content).toContain("def handler()");
+    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
+  });
+
+  it("recovers readFile absolute external path to matching workspace file", async () => {
+    const nestedDir = path.join(tempRoot, "web", "webhooks");
+    const localEventsPath = path.join(nestedDir, "events.py");
+
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(localEventsPath, "def receiver():\n    return 'ok'\n", "utf8");
+
+    process.chdir(tempRoot);
+
+    const result = await readFileToolExecute({
+      filePath: "/Users/uka.osim/renkap-repo/RenKap/web/webhooks/events.py",
+      parseWithKnowledgeGraph: false,
+    });
+
+    expect(result.success).toBe(true);
+    if (!result.success || !("filePath" in result) || !("content" in result)) {
+      throw new Error("Expected successful readFile result");
+    }
+
+    const expectedPath = await fs.realpath(localEventsPath);
+    const actualPath = await fs.realpath(result.filePath);
+
+    expect(actualPath).toBe(expectedPath);
+    expect(result.content).toContain("def receiver()");
+    expect(["repo_map", "terminal_find"]).toContain(result.resolvedBy);
+  });
+
   it("treats leading slash glob as root-anchored", async () => {
     await fs.writeFile(path.join(tempRoot, "root.txt"), "root\n", "utf8");
     await fs.mkdir(path.join(tempRoot, "nested"), { recursive: true });

@@ -8,6 +8,7 @@ import {
   findFilesViaRepoMap,
   rankFileCandidates,
 } from "../utils/repoMapIndex";
+import { buildRecoveryQueries } from "../utils/pathRecovery";
 
 const execFileAsync = promisify(execFile);
 
@@ -188,29 +189,49 @@ export async function searchFiles({
 
     // If filePath is provided, read that specific file
     if (filePath) {
-      const absolutePath = path.resolve(absoluteCwd, filePath);
-      if (!isPathInsideBase(absoluteCwd, absolutePath)) {
+      const absolutePath = path.isAbsolute(filePath)
+        ? path.resolve(filePath)
+        : path.resolve(absoluteCwd, filePath);
+      const isInsideWorkspace = isPathInsideBase(absoluteCwd, absolutePath);
+      const isTraversalAttempt = !path.isAbsolute(filePath) && !isInsideWorkspace;
+
+      if (isTraversalAttempt) {
         return {
           success: false,
           error: `Security error: file path resolves outside workspace root: ${filePath}`,
         };
       }
 
-      let readablePath = absolutePath;
+      let readablePath = isInsideWorkspace ? absolutePath : "";
       let resolvedBy: SearchFilesReadSuccessResult["resolvedBy"] = "direct";
 
       // Check if file exists
       try {
+        if (!readablePath) {
+          throw new Error("External absolute path requires workspace recovery");
+        }
         await fs.access(readablePath, fs.constants.R_OK);
       } catch {
-        const repoMapMatches = await findFilesViaRepoMap(cwd, filePath, 5);
-        const recoveredMatches =
-          repoMapMatches.length > 0
-            ? repoMapMatches
-            : await findFilesViaTerminal(cwd, filePath);
-        const safeRecoveredMatches = recoveredMatches.filter((candidate) =>
-          isPathInsideBase(absoluteCwd, path.resolve(candidate))
-        );
+        const recoveryQueries = buildRecoveryQueries(filePath, absoluteCwd);
+        const safeRecoveredMatches: string[] = [];
+        let foundByRepoMap = false;
+
+        for (const query of recoveryQueries) {
+          const repoMapMatches = await findFilesViaRepoMap(cwd, query, 5);
+          const recoveredMatches =
+            repoMapMatches.length > 0
+              ? repoMapMatches
+              : await findFilesViaTerminal(cwd, query);
+          const safeMatches = recoveredMatches.filter((candidate) =>
+            isPathInsideBase(absoluteCwd, path.resolve(candidate))
+          );
+
+          if (safeMatches.length > 0) {
+            safeRecoveredMatches.push(...safeMatches);
+            foundByRepoMap = repoMapMatches.length > 0;
+            break;
+          }
+        }
 
         if (safeRecoveredMatches.length === 0) {
           return {
@@ -220,7 +241,7 @@ export async function searchFiles({
         }
 
         readablePath = safeRecoveredMatches[0];
-        resolvedBy = repoMapMatches.length > 0 ? "repo_map" : "terminal_find";
+        resolvedBy = foundByRepoMap ? "repo_map" : "terminal_find";
       }
 
       // Read file content

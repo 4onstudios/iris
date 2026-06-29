@@ -55,6 +55,16 @@ type ErrnoError = Error & {
   code?: string;
 };
 
+const isNonRetryableSecurityError = (message: string): boolean => {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("security error")
+    || normalized.includes("outside workspace root")
+    || normalized.includes("outside workspace boundary")
+    || normalized.includes("access denied")
+  );
+};
+
 /**
  * Execute tool with automatic retry and error recovery
  * @param {object} tool - Tool object with execute method
@@ -72,6 +82,7 @@ export const executeToolWithRecovery = async <
 ): Promise<TResult | ToolResult> => {
   const { maxRetries = 2, searchFiles = null } = options;
   let lastError: Error | null = null;
+  const toolLabel = tool.name || "unnamed_tool";
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -81,7 +92,7 @@ export const executeToolWithRecovery = async <
       // If successful and this was a retry, log the recovery
       if (attempt > 0 && result && !result.error) {
         console.log(
-          `✅ Tool ${tool.name} succeeded after ${attempt} ${
+          `✅ Tool ${toolLabel} succeeded after ${attempt} ${
             attempt === 1 ? "retry" : "retries"
           }`
         );
@@ -103,11 +114,15 @@ export const executeToolWithRecovery = async <
       const err = error as Error;
       lastError = err;
       console.warn(
-        `⚠️ Tool ${tool.name} failed (attempt ${attempt + 1}/${
+        `⚠️ Tool ${toolLabel} failed (attempt ${attempt + 1}/${
           maxRetries + 1
         }):`,
         err.message
       );
+
+      if (isNonRetryableSecurityError(err.message)) {
+        break;
+      }
 
       // Don't retry on last attempt
       if (attempt === maxRetries) {

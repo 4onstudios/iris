@@ -8,6 +8,7 @@ import {
   findFilesViaRepoMap,
   rankFileCandidates,
 } from "../utils/repoMapIndex";
+import { buildRecoveryQueries } from "../utils/pathRecovery";
 
 const execFileAsync = promisify(execFile);
 
@@ -222,30 +223,50 @@ export async function readFile({
 
     // If path is already absolute, use it; otherwise resolve from workspace root
     const absolutePath = path.isAbsolute(filePath)
-      ? filePath
+      ? path.resolve(filePath)
       : path.join(workspaceRoot, filePath);
+    const isInsideWorkspace = isPathInsideBase(
+      absoluteWorkspaceRoot,
+      path.resolve(absolutePath),
+    );
+    const isTraversalAttempt = !path.isAbsolute(filePath) && !isInsideWorkspace;
 
-    if (!isPathInsideBase(absoluteWorkspaceRoot, path.resolve(absolutePath))) {
+    if (isTraversalAttempt) {
       return {
         success: false,
         error: `Security error: file path resolves outside workspace root: ${filePath}`,
       };
     }
 
-    let readablePath = absolutePath;
+    let readablePath = isInsideWorkspace ? absolutePath : "";
     let resolvedBy: ReadFileSuccessResult["resolvedBy"] = "direct";
 
     // Check if file exists
     try {
+      if (!readablePath) {
+        throw new Error("External absolute path requires workspace recovery");
+      }
       await fs.access(readablePath, fs.constants.R_OK);
     } catch {
-      const fromRepoMap = await findFilesViaRepoMap(workspaceRoot, filePath, 1);
-      const recoveredPathCandidate =
-        fromRepoMap[0] || (await findFileViaTerminal(workspaceRoot, filePath));
-      const recoveredPath = recoveredPathCandidate
-        && isPathInsideBase(absoluteWorkspaceRoot, path.resolve(recoveredPathCandidate))
-        ? recoveredPathCandidate
-        : null;
+      const recoveryQueries = buildRecoveryQueries(filePath, absoluteWorkspaceRoot);
+      let recoveredPath: string | null = null;
+      let recoveredByRepoMap = false;
+
+      for (const query of recoveryQueries) {
+        const fromRepoMap = await findFilesViaRepoMap(workspaceRoot, query, 1);
+        const recoveredPathCandidate =
+          fromRepoMap[0] || (await findFileViaTerminal(workspaceRoot, query));
+        const safeRecoveredPath = recoveredPathCandidate
+          && isPathInsideBase(absoluteWorkspaceRoot, path.resolve(recoveredPathCandidate))
+          ? recoveredPathCandidate
+          : null;
+
+        if (safeRecoveredPath) {
+          recoveredPath = safeRecoveredPath;
+          recoveredByRepoMap = Boolean(fromRepoMap[0]);
+          break;
+        }
+      }
 
       if (!recoveredPath) {
         return {
@@ -256,7 +277,7 @@ export async function readFile({
       }
 
       readablePath = recoveredPath;
-      resolvedBy = fromRepoMap[0] ? "repo_map" : "terminal_find";
+      resolvedBy = recoveredByRepoMap ? "repo_map" : "terminal_find";
     }
 
     // Get file stats
