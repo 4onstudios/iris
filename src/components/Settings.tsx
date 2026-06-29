@@ -41,6 +41,7 @@ type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
   agentMaxSteps: number;
+  preferredAgentId: string;
   enableSlashCommands: boolean;
   composerTabSize: number;
   composerInsertSpaces: boolean;
@@ -55,7 +56,7 @@ type SettingItem = {
   id: string;
   label: string;
   description: string;
-  type: "toggle" | "number" | "select";
+  type: "toggle" | "number" | "select" | "text";
   value: unknown;
   options?: Array<ThemeGroup | ThemeOption>;
   min?: number;
@@ -94,6 +95,7 @@ const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
+  PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
@@ -273,6 +275,7 @@ const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
   agentMaxSteps: 25, // VS Code default
+  preferredAgentId: "iris",
   enableSlashCommands: true,
   composerTabSize: 2,
   composerInsertSpaces: true,
@@ -286,6 +289,7 @@ const loadSettings = () => {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
+    const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
     );
@@ -311,6 +315,10 @@ const loadSettings = () => {
         agentMaxSteps !== null
           ? parseInt(agentMaxSteps)
           : DEFAULT_SETTINGS.agentMaxSteps,
+      preferredAgentId:
+        preferredAgentId !== null
+          ? preferredAgentId
+          : DEFAULT_SETTINGS.preferredAgentId,
       enableSlashCommands:
         enableSlashCommands !== null
           ? JSON.parse(enableSlashCommands)
@@ -351,6 +359,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.AGENT_MAX_STEPS,
       settings.agentMaxSteps.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.PREFERRED_AGENT_ID,
+      settings.preferredAgentId,
     );
     localStorage.setItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
@@ -1068,6 +1080,7 @@ const Settings = ({
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
+        SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
@@ -1226,6 +1239,14 @@ const Settings = ({
         step: 1,
       },
       {
+        id: "preferredAgentId",
+        label: "Preferred Agent ID",
+        description:
+          "Preferred runtime agent id for non-ACP chat path. Falls back to 'iris' when unavailable.",
+        type: "text",
+        value: settings.preferredAgentId,
+      },
+      {
         id: "enableSlashCommands",
         label: "Enable Slash Commands",
         description:
@@ -1379,6 +1400,26 @@ const Settings = ({
                   ),
                 )}
               </select>
+            </div>
+          </div>
+        );
+
+      case "text":
+        return (
+          <div key={setting.id} className="setting-item">
+            <div className="setting-info">
+              <label className="setting-label" htmlFor={`setting-text-${setting.id}`}>{setting.label}</label>
+              <p className="setting-description">{setting.description}</p>
+            </div>
+            <div className="setting-input-group">
+              <input
+                id={`setting-text-${setting.id}`}
+                type="text"
+                value={setting.value as string}
+                onChange={(e) => handleSettingChange(setting.id, e.target.value)}
+                disabled={setting.disabled}
+                className="setting-number-input"
+              />
             </div>
           </div>
         );
