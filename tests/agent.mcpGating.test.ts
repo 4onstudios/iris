@@ -269,7 +269,7 @@ describe("MCP chat gating", () => {
     }
   });
 
-  it("rebuilds the agent for each authenticated MCP chat request", async () => {
+  it("reuses the cached agent for identical authenticated MCP chat requests", async () => {
     process.env.TAURI_BUNDLED = "1";
     process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
     const { server, baseUrl } = await startServer();
@@ -306,7 +306,7 @@ describe("MCP chat gating", () => {
 
       expect(first.status).toBe(200);
       expect(second.status).toBe(200);
-      expect(mockCreateCodingAgent).toHaveBeenCalledTimes(2);
+      expect(mockCreateCodingAgent).toHaveBeenCalledTimes(1);
     } finally {
       await stopServer(server);
     }
