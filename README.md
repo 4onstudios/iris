@@ -240,6 +240,33 @@ The runtime module can export one of:
 This enables an open-source editor host while keeping the real agent implementation private.
 For private deployment, point the manifest module to a local adapter that talks to your private CLI/service.
 
+##### Runtime Factory Context Contract
+
+The manifest runtime factory is called with:
+
+- `modelId` (selected model for the session)
+- `workspacePath` (active workspace root)
+- `mcpServers` (sanitized MCP server configuration list)
+
+Your external runtime should treat this context as the source of truth for session startup.
+
+##### Preferred Agent Selection
+
+AIRIS supports a preferred agent id for chat startup.
+
+- The setting defaults to `iris`.
+- If the preferred id is present and eligible, that runtime is used.
+- If the preferred id is missing or not eligible, AIRIS falls back to the default Iris runtime.
+
+##### Capability and Permission Policy Enforcement
+
+Runtime selection applies policy checks before creating the preferred runtime.
+
+- Required capabilities: `tool_calling`, `streaming`
+- Required permissions: `workspace_read`
+
+If a preferred external agent does not satisfy the required policy, AIRIS will not select it and will safely resolve to the default runtime.
+
 ### Keyboard Shortcuts
 
 - `⌘B` / `Ctrl+B` - Toggle Sidebar
