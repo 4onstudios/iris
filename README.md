@@ -196,6 +196,20 @@ Supported configuration:
 
 Desktop-saved provider keys are hydrated automatically for ACP startup when available, so the standalone ACP adapter can be reused by external ACP clients without routing through the main AIRIS server.
 
+#### Agent Permissions & File Access
+
+- ACP is the runtime/session transport for the coding agent.
+- File traversal is handled by workspace file tools (`readFile`, `searchFiles`, repo-map lookup, terminal `find` fallback).
+- LSP is used for code intelligence (definition, references, symbols, completions), not filesystem traversal.
+
+Permission boundary behavior:
+
+- The agent is scoped to the active workspace root.
+- Relative path traversal outside workspace (for example, `../`) is blocked.
+- Absolute paths outside workspace are treated as hints and can be recovered only when a matching file exists inside the active workspace.
+- If no safe in-workspace match is found, access is denied.
+- Risky actions (for example, command execution requiring approval) stay confirmation-gated in ACP flows.
+
 ### Keyboard Shortcuts
 
 - `⌘B` / `Ctrl+B` - Toggle Sidebar
