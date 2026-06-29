@@ -69,6 +69,36 @@ export const handleChatFileResolvedPayload = <T extends PendingFileChange>({
 
   const { filePath, action, newContent, oldContent, fileExisted } = payload;
   const isAccept = action === "accept";
+  const skipDiffCloseDispatch = payload.skipDiffCloseDispatch === true;
+
+  if (skipDiffCloseDispatch) {
+    setFileEntryStates((prev) => ({
+      ...prev,
+      [filePath]: isAccept ? "accepted" : "rejected",
+    }));
+
+    setCurrentFileChanges((prev) => {
+      const nextChanges = prev.filter((change) => !isSameFilePath(change.filePath, filePath));
+
+      revealNextPendingChatEdit({
+        session,
+        pendingChanges: nextChanges,
+        resolvedFilePath: filePath,
+      });
+
+      if (nextChanges.length === 0) {
+        setEditLifecycleModel((prevModel) =>
+          applyEditLifecycleTransition(prevModel, {
+            type: isAccept ? "accepted" : "discarded",
+          }),
+        );
+      }
+
+      return nextChanges;
+    });
+
+    return;
+  }
 
   const fileChange: PendingFileChange = {
     filePath,
