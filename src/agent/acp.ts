@@ -17,7 +17,10 @@ import {
   normalizePromptText,
 } from "./acpHelpers";
 import { sanitizeMcpServers, toStableMcpFingerprint, type McpServerConfig } from "../library/mcpSettings";
-import { createDefaultAgentRegistry, isTruthyEnv } from "./host";
+import {
+  createDefaultAgentRegistry,
+  ExternalAgentLifecycleManager,
+} from "./host";
 
 // ACP is intentionally exposed as a standalone stdio entrypoint so ACP-compatible
 // hosts can reuse the Iris coding agent without depending on the main Iris HTTP server.
@@ -116,25 +119,52 @@ const getOrCreateAgentRuntime = async (
     return existing;
   }
 
+  let manifestExternalRegistration:
+    | {
+        id?: string;
+        name?: string;
+        description?: string;
+        runtimeFactory: () => Promise<AgentRuntimeWithApproval>;
+      }
+    | undefined;
+
+  const externalManifestPath = process.env.IRIS_ACP_EXTERNAL_AGENT_MANIFEST_PATH?.trim();
+  if (externalManifestPath) {
+    try {
+      const lifecycle = new ExternalAgentLifecycleManager<AgentRuntimeWithApproval>(
+        externalManifestPath,
+      );
+      const externalRegistration = await lifecycle.createRegistration({
+        modelId,
+        workspacePath,
+        mcpServers: normalizedServers,
+      });
+      manifestExternalRegistration = {
+        id: externalRegistration.descriptor.id,
+        name: externalRegistration.descriptor.name,
+        description:
+          externalRegistration.descriptor.description ||
+          "Manifest-based external agent runtime.",
+        runtimeFactory: externalRegistration.runtimeFactory,
+      };
+    } catch (error) {
+      const err = error as Error;
+      console.warn("[acp] external manifest runtime unavailable, falling back to iris:", err.message);
+    }
+  }
+
   const registry = createDefaultAgentRegistry<AgentRuntimeWithApproval>({
     irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers: normalizedServers,
       }),
-    externalShim: isTruthyEnv(process.env.IRIS_ACP_ENABLE_EXTERNAL_AGENT_SHIM)
-      ? {
-          id: process.env.IRIS_ACP_EXTERNAL_AGENT_ID,
-          name: process.env.IRIS_ACP_EXTERNAL_AGENT_NAME,
-          description: "Feature-flagged external agent registration hook for ACP host integration.",
-          runtimeFactory: () =>
-            createCodingAgent(modelId, workspacePath, {
-              mcpServers: normalizedServers,
-            }),
-        }
-      : undefined,
+    externalRegistration: manifestExternalRegistration,
   });
 
-  const created = registry.createRuntime(normalizedPreferredAgentId || undefined);
+  const created = registry.createRuntime(normalizedPreferredAgentId || undefined, {
+    requiredCapabilities: ["tool_calling", "streaming"],
+    requiredPermissions: ["workspace_read"],
+  });
   agentCache.set(cacheKey, created);
 
   try {

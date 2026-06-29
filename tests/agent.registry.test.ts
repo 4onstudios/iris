@@ -78,4 +78,38 @@ describe("AgentRegistry", () => {
     const runtime = await registry.createRuntime("custom");
     expect(runtime.descriptor.id).toBe("custom");
   });
+
+  it("falls back to default when preferred agent violates policy", async () => {
+    const registry = new AgentRegistry();
+    const iris: AgentDescriptor = {
+      ...createDescriptor("iris", "builtin"),
+      capabilities: {
+        tool_calling: true,
+        streaming: true,
+      },
+      permissions: {
+        workspace_read: "allow",
+      },
+    };
+    const limitedExternal: AgentDescriptor = {
+      ...createDescriptor("limited", "external"),
+      capabilities: {
+        tool_calling: false,
+        streaming: false,
+      },
+      permissions: {
+        workspace_read: "deny",
+      },
+    };
+
+    registry.registerBuiltin(iris, () => createRuntime(iris), { asDefault: true });
+    registry.registerExternal(limitedExternal, () => createRuntime(limitedExternal));
+
+    const runtime = await registry.createRuntime("limited", {
+      requiredCapabilities: ["tool_calling", "streaming"],
+      requiredPermissions: ["workspace_read"],
+    });
+
+    expect(runtime.descriptor.id).toBe("iris");
+  });
 });

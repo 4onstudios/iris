@@ -18,16 +18,7 @@ export const IRIS_DEFAULT_AGENT_DESCRIPTOR: AgentDescriptor = {
   },
 };
 
-export const isTruthyEnv = (value: string | undefined): boolean => {
-  if (!value) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
-};
-
-type ExternalShimRegistration<TRuntime> = {
+type ExternalAgentRegistration<TRuntime> = {
   id?: string;
   name?: string;
   description?: string;
@@ -36,12 +27,12 @@ type ExternalShimRegistration<TRuntime> = {
 
 type CreateDefaultAgentRegistryOptions<TRuntime> = {
   irisFactory: AgentRuntimeFactory<TRuntime>;
-  externalShim?: ExternalShimRegistration<TRuntime>;
+  externalRegistration?: ExternalAgentRegistration<TRuntime>;
 };
 
 export const createDefaultAgentRegistry = <TRuntime>({
   irisFactory,
-  externalShim,
+  externalRegistration,
 }: CreateDefaultAgentRegistryOptions<TRuntime>): AgentRegistry<TRuntime> => {
   const registry = new AgentRegistry<TRuntime>();
 
@@ -49,9 +40,9 @@ export const createDefaultAgentRegistry = <TRuntime>({
     asDefault: true,
   });
 
-  if (externalShim) {
-    const id = (externalShim.id || "external-agent").trim() || "external-agent";
-    const name = (externalShim.name || "External Agent (Shim)").trim() || "External Agent (Shim)";
+  if (externalRegistration) {
+    const id = (externalRegistration.id || "external-agent").trim() || "external-agent";
+    const name = (externalRegistration.name || "External Agent").trim() || "External Agent";
 
     registry.registerExternal(
       {
@@ -60,8 +51,8 @@ export const createDefaultAgentRegistry = <TRuntime>({
         version: "0.1.0",
         source: "external",
         description:
-          externalShim.description ||
-          "Feature-flagged external agent registration hook.",
+          externalRegistration.description ||
+          "External agent registration hook.",
         capabilities: {
           tool_calling: true,
           streaming: true,
@@ -71,9 +62,9 @@ export const createDefaultAgentRegistry = <TRuntime>({
           lsp: true,
           mcp: true,
         },
-        tags: ["feature-flag", "external", "shim"],
+        tags: ["external"],
       },
-      externalShim.runtimeFactory,
+      externalRegistration.runtimeFactory,
     );
   }
 

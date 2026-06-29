@@ -1,9 +1,16 @@
 import type {
+  AgentCapability,
   AgentDescriptor,
+  AgentPermissionScope,
   AgentRuntime,
   AgentRuntimeFactory,
   AgentSource,
 } from "./AgentContract";
+
+export type AgentSelectionPolicy = {
+  requiredCapabilities?: AgentCapability[];
+  requiredPermissions?: AgentPermissionScope[];
+};
 
 const ensureNonEmpty = (value: string, field: string): string => {
   const trimmed = value.trim();
@@ -97,6 +104,38 @@ export class AgentRegistry<TRuntime = AgentRuntime> {
     return Array.from(this.descriptors.values());
   }
 
+  private satisfiesPolicy(
+    descriptor: AgentDescriptor | undefined,
+    policy?: AgentSelectionPolicy,
+  ): boolean {
+    if (!descriptor || !policy) {
+      return Boolean(descriptor);
+    }
+
+    const requiredCapabilities = policy.requiredCapabilities || [];
+    const requiredPermissions = policy.requiredPermissions || [];
+
+    if (requiredCapabilities.length > 0) {
+      const capabilities = descriptor.capabilities || {};
+      for (const capability of requiredCapabilities) {
+        if (capabilities[capability] !== true) {
+          return false;
+        }
+      }
+    }
+
+    if (requiredPermissions.length > 0) {
+      const permissions = descriptor.permissions || {};
+      for (const scope of requiredPermissions) {
+        if (permissions[scope] === "deny") {
+          return false;
+        }
+      }
+    }
+
+    return true;
+  }
+
   resolveAgentId(preferredAgentId?: string): string {
     const preferred = preferredAgentId?.trim();
     if (preferred && this.descriptors.has(preferred)) {
@@ -110,8 +149,34 @@ export class AgentRegistry<TRuntime = AgentRuntime> {
     throw new Error("No default agent is configured");
   }
 
-  async createRuntime(preferredAgentId?: string): Promise<TRuntime> {
-    const agentId = this.resolveAgentId(preferredAgentId);
+  resolveAgentIdWithPolicy(
+    preferredAgentId: string | undefined,
+    policy: AgentSelectionPolicy,
+  ): string {
+    const preferred = preferredAgentId?.trim();
+    const preferredDescriptor = preferred ? this.descriptors.get(preferred) : undefined;
+
+    if (preferred && this.satisfiesPolicy(preferredDescriptor, policy)) {
+      return preferred;
+    }
+
+    if (this.defaultAgentId) {
+      const fallbackDescriptor = this.descriptors.get(this.defaultAgentId);
+      if (this.satisfiesPolicy(fallbackDescriptor, policy)) {
+        return this.defaultAgentId;
+      }
+    }
+
+    throw new Error("No eligible agent is configured for the requested policy");
+  }
+
+  async createRuntime(
+    preferredAgentId?: string,
+    policy?: AgentSelectionPolicy,
+  ): Promise<TRuntime> {
+    const agentId = policy
+      ? this.resolveAgentIdWithPolicy(preferredAgentId, policy)
+      : this.resolveAgentId(preferredAgentId);
     const factory = this.factories.get(agentId);
 
     if (!factory) {
