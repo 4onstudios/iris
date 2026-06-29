@@ -17,7 +17,7 @@ import {
   normalizePromptText,
 } from "./acpHelpers";
 import { sanitizeMcpServers, toStableMcpFingerprint, type McpServerConfig } from "../library/mcpSettings";
-import { AgentRegistry, type AgentDescriptor } from "./host";
+import { createDefaultAgentRegistry, isTruthyEnv } from "./host";
 
 // ACP is intentionally exposed as a standalone stdio entrypoint so ACP-compatible
 // hosts can reuse the Iris coding agent without depending on the main Iris HTTP server.
@@ -25,23 +25,6 @@ import { AgentRegistry, type AgentDescriptor } from "./host";
 type AgentRuntime = Awaited<ReturnType<typeof createCodingAgent>>;
 
 type AgentRuntimeWithApproval = AgentRuntime;
-
-const IRIS_DEFAULT_AGENT_DESCRIPTOR: AgentDescriptor = {
-  id: "iris",
-  name: "Iris",
-  version: "1.0.0",
-  source: "builtin",
-  description: "Default built-in Iris coding agent runtime",
-  capabilities: {
-    tool_calling: true,
-    streaming: true,
-    approval_flow: true,
-    workspace_search: true,
-    filesystem: true,
-    lsp: true,
-    mcp: true,
-  },
-};
 
 type IrisAcpOptions = {
   modelId?: string;
@@ -75,38 +58,6 @@ const randomSessionId = (): string => {
   return `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 };
 
-const isTruthy = (value: string | undefined): boolean => {
-  if (!value) {
-    return false;
-  }
-
-  const normalized = value.trim().toLowerCase();
-  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
-};
-
-const getExternalAgentDescriptor = (): AgentDescriptor => {
-  const configuredId = process.env.IRIS_ACP_EXTERNAL_AGENT_ID?.trim();
-  const configuredName = process.env.IRIS_ACP_EXTERNAL_AGENT_NAME?.trim();
-  const id = configuredId && configuredId.length > 0 ? configuredId : "external-agent";
-
-  return {
-    id,
-    name: configuredName && configuredName.length > 0 ? configuredName : "External Agent (Shim)",
-    version: "0.1.0",
-    source: "external",
-    description: "Feature-flagged external agent registration hook for ACP host integration.",
-    capabilities: {
-      tool_calling: true,
-      streaming: true,
-      approval_flow: true,
-      workspace_search: true,
-      filesystem: true,
-      lsp: true,
-      mcp: true,
-    },
-    tags: ["feature-flag", "external", "shim"],
-  };
-};
 
 const collectToolCalls = (
   result: Record<string, unknown>,
@@ -165,26 +116,23 @@ const getOrCreateAgentRuntime = async (
     return existing;
   }
 
-  const registry = new AgentRegistry<AgentRuntimeWithApproval>();
-  registry.registerBuiltin(
-    IRIS_DEFAULT_AGENT_DESCRIPTOR,
-    () =>
+  const registry = createDefaultAgentRegistry<AgentRuntimeWithApproval>({
+    irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers: normalizedServers,
       }),
-    { asDefault: true },
-  );
-
-  if (isTruthy(process.env.IRIS_ACP_ENABLE_EXTERNAL_AGENT_SHIM)) {
-    const externalDescriptor = getExternalAgentDescriptor();
-    registry.registerExternal(
-      externalDescriptor,
-      () =>
-        createCodingAgent(modelId, workspacePath, {
-          mcpServers: normalizedServers,
-        }),
-    );
-  }
+    externalShim: isTruthyEnv(process.env.IRIS_ACP_ENABLE_EXTERNAL_AGENT_SHIM)
+      ? {
+          id: process.env.IRIS_ACP_EXTERNAL_AGENT_ID,
+          name: process.env.IRIS_ACP_EXTERNAL_AGENT_NAME,
+          description: "Feature-flagged external agent registration hook for ACP host integration.",
+          runtimeFactory: () =>
+            createCodingAgent(modelId, workspacePath, {
+              mcpServers: normalizedServers,
+            }),
+        }
+      : undefined,
+  });
 
   const created = registry.createRuntime(normalizedPreferredAgentId || undefined);
   agentCache.set(cacheKey, created);
