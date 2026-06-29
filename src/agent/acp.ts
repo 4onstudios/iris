@@ -17,6 +17,7 @@ import {
   normalizePromptText,
 } from "./acpHelpers";
 import { sanitizeMcpServers, toStableMcpFingerprint, type McpServerConfig } from "../library/mcpSettings";
+import { AgentRegistry, type AgentDescriptor } from "./host";
 
 // ACP is intentionally exposed as a standalone stdio entrypoint so ACP-compatible
 // hosts can reuse the Iris coding agent without depending on the main Iris HTTP server.
@@ -25,11 +26,29 @@ type AgentRuntime = Awaited<ReturnType<typeof createCodingAgent>>;
 
 type AgentRuntimeWithApproval = AgentRuntime;
 
+const IRIS_DEFAULT_AGENT_DESCRIPTOR: AgentDescriptor = {
+  id: "iris",
+  name: "Iris",
+  version: "1.0.0",
+  source: "builtin",
+  description: "Default built-in Iris coding agent runtime",
+  capabilities: {
+    tool_calling: true,
+    streaming: true,
+    approval_flow: true,
+    workspace_search: true,
+    filesystem: true,
+    lsp: true,
+    mcp: true,
+  },
+};
+
 type IrisAcpOptions = {
   modelId?: string;
   workspacePath?: string;
   name?: string;
   mcpServers?: McpServerConfig[];
+  preferredAgentId?: string;
 };
 
 type IrisSessionState = {
@@ -44,7 +63,7 @@ type IrisSessionState = {
 };
 
 const sessionStore = new Map<string, IrisSessionState>();
-const agentCache = new Map<string, Promise<AgentRuntime>>();
+const agentCache = new Map<string, Promise<AgentRuntimeWithApproval>>();
 
 const getDefaultWorkspacePath = (): string => process.cwd();
 
@@ -54,6 +73,39 @@ const randomSessionId = (): string => {
   }
 
   return `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const isTruthy = (value: string | undefined): boolean => {
+  if (!value) {
+    return false;
+  }
+
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true" || normalized === "yes" || normalized === "on";
+};
+
+const getExternalAgentDescriptor = (): AgentDescriptor => {
+  const configuredId = process.env.IRIS_ACP_EXTERNAL_AGENT_ID?.trim();
+  const configuredName = process.env.IRIS_ACP_EXTERNAL_AGENT_NAME?.trim();
+  const id = configuredId && configuredId.length > 0 ? configuredId : "external-agent";
+
+  return {
+    id,
+    name: configuredName && configuredName.length > 0 ? configuredName : "External Agent (Shim)",
+    version: "0.1.0",
+    source: "external",
+    description: "Feature-flagged external agent registration hook for ACP host integration.",
+    capabilities: {
+      tool_calling: true,
+      streaming: true,
+      approval_flow: true,
+      workspace_search: true,
+      filesystem: true,
+      lsp: true,
+      mcp: true,
+    },
+    tags: ["feature-flag", "external", "shim"],
+  };
 };
 
 const collectToolCalls = (
@@ -102,18 +154,39 @@ const getOrCreateAgentRuntime = async (
   modelId: string,
   workspacePath: string,
   mcpServers: McpServerConfig[],
+  preferredAgentId?: string,
 ): Promise<AgentRuntimeWithApproval> => {
   const normalizedServers = sanitizeMcpServers(mcpServers);
-  const cacheKey = `${modelId}:${workspacePath}:${toStableMcpFingerprint(normalizedServers)}`;
+  const normalizedPreferredAgentId = preferredAgentId?.trim() || "";
+  const cacheKey = `${modelId}:${workspacePath}:${toStableMcpFingerprint(normalizedServers)}:${normalizedPreferredAgentId}`;
   const existing = agentCache.get(cacheKey);
 
   if (existing) {
     return existing;
   }
 
-  const created = createCodingAgent(modelId, workspacePath, {
-    mcpServers: normalizedServers,
-  });
+  const registry = new AgentRegistry<AgentRuntimeWithApproval>();
+  registry.registerBuiltin(
+    IRIS_DEFAULT_AGENT_DESCRIPTOR,
+    () =>
+      createCodingAgent(modelId, workspacePath, {
+        mcpServers: normalizedServers,
+      }),
+    { asDefault: true },
+  );
+
+  if (isTruthy(process.env.IRIS_ACP_ENABLE_EXTERNAL_AGENT_SHIM)) {
+    const externalDescriptor = getExternalAgentDescriptor();
+    registry.registerExternal(
+      externalDescriptor,
+      () =>
+        createCodingAgent(modelId, workspacePath, {
+          mcpServers: normalizedServers,
+        }),
+    );
+  }
+
+  const created = registry.createRuntime(normalizedPreferredAgentId || undefined);
   agentCache.set(cacheKey, created);
 
   try {
@@ -389,6 +462,7 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
   const defaultModelId = options.modelId || process.env.IRIS_ACP_MODEL_ID || "gpt-4o";
   const defaultWorkspacePath = options.workspacePath || process.env.IRIS_ACP_WORKSPACE || getDefaultWorkspacePath();
   const defaultMcpServers = options.mcpServers || [];
+  const defaultPreferredAgentId = options.preferredAgentId || process.env.IRIS_ACP_PREFERRED_AGENT_ID || "";
 
   return acp
     .agent({ name: appName })
@@ -439,6 +513,7 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
           defaultModelId,
           session.cwd,
           session.mcpServers,
+          defaultPreferredAgentId,
         );
 
         const promptMessages = [
@@ -539,6 +614,7 @@ const main = async (): Promise<void> => {
     modelId: parseArgValue(argv, "model"),
     workspacePath: parseArgValue(argv, "workspace"),
     name: parseArgValue(argv, "name"),
+    preferredAgentId: parseArgValue(argv, "agent"),
   });
 };
 
