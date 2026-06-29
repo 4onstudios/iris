@@ -5881,7 +5881,26 @@ const App = (props: any) => {
                                       diffEntry.session?.modifiedContent ??
                                       "",
                                   },
-                                  () => {},
+                                  (result) => {
+                                    if (!result?.success) {
+                                      return;
+                                    }
+
+                                    eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+                                      filePath: diffEntry.filePath,
+                                      action: "accept",
+                                      fileExisted: diffEntry.fileExisted !== false,
+                                      newContent:
+                                        diffEntry.modifiedContent ??
+                                        diffEntry.session?.modifiedContent ??
+                                        "",
+                                      oldContent:
+                                        diffEntry.originalContent ??
+                                        diffEntry.session?.originalContent ??
+                                        "",
+                                      skipDiffCloseDispatch: true,
+                                    });
+                                  },
                                 ),
                               );
                             }}
@@ -5901,7 +5920,26 @@ const App = (props: any) => {
                                       "",
                                     fileExisted: diffEntry.fileExisted !== false,
                                   },
-                                  () => {},
+                                  (result) => {
+                                    if (!result?.success) {
+                                      return;
+                                    }
+
+                                    eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+                                      filePath: diffEntry.filePath,
+                                      action: "reject",
+                                      fileExisted: diffEntry.fileExisted !== false,
+                                      newContent:
+                                        diffEntry.modifiedContent ??
+                                        diffEntry.session?.modifiedContent ??
+                                        "",
+                                      oldContent:
+                                        diffEntry.originalContent ??
+                                        diffEntry.session?.originalContent ??
+                                        "",
+                                      skipDiffCloseDispatch: true,
+                                    });
+                                  },
                                 ),
                               );
                             }}
