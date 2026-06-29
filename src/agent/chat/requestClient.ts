@@ -131,6 +131,7 @@ export const requestChatCompletion = async ({
 
   let maxSteps = 25;
   let enableSlashCommands = true;
+  let preferredAgentId = "iris";
   try {
     const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
     if (savedMaxSteps) {
@@ -142,6 +143,11 @@ export const requestChatCompletion = async ({
     );
     if (savedEnableSlashCommands !== null) {
       enableSlashCommands = JSON.parse(savedEnableSlashCommands);
+    }
+
+    const savedPreferredAgentId = localStorage.getItem("settings.preferredAgentId");
+    if (savedPreferredAgentId !== null) {
+      preferredAgentId = savedPreferredAgentId.trim() || "iris";
     }
   } catch (err) {
     console.warn("Could not load agentMaxSteps setting:", err);
@@ -162,6 +168,7 @@ export const requestChatCompletion = async ({
       terminalContext: terminalContext ?? null,
       maxSteps,
       enableSlashCommands,
+      preferredAgentId,
       mcpServers: getEnabledMcpServersFromStorage(),
       stream: true,
     }),
