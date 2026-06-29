@@ -1284,7 +1284,11 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             isWholeLine: true,
             className: [
               "cm-inline-diff-line",
-              changeKind === "added" ? "cm-inline-diff-line-added" : "cm-inline-diff-line-mixed",
+              changeKind === "added"
+                ? "cm-inline-diff-line-added"
+                : changeKind === "deleted"
+                  ? "cm-inline-diff-line-deleted"
+                  : "cm-inline-diff-line-mixed",
               diffsRef.current.length > 0 && isActive ? "cm-inline-diff-line-active" : "",
               offset === 0 ? "cm-inline-diff-line-start" : "",
               index === displayedDiffs.length - 1 && offset === lineCount - 1 ? "cm-inline-diff-line-end" : "",
