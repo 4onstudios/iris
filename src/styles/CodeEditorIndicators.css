@@ -1,0 +1,125 @@
+/* Code editor diff and gutter indicators (added/modified/deleted). */
+
+.cm-inline-diff-line {
+  position: relative;
+}
+
+.cm-inline-diff-line-added {
+  background-color: var(
+    --iris-diffEditor-insertedLineBackground,
+    var(--color-diff-added-bg)
+  );
+}
+
+.cm-inline-diff-line-mixed {
+  background-color: color-mix(
+    in srgb,
+    var(--iris-editorGutter-modifiedBackground, var(--color-git-modified)) 12%,
+    transparent
+  );
+}
+
+.cm-inline-diff-line-deleted {
+  background-color: color-mix(
+    in srgb,
+    var(--iris-editorGutter-deletedBackground, var(--color-git-deleted)) 12%,
+    transparent
+  );
+}
+
+.cm-inline-diff-line-active {
+  background-color: color-mix(
+    in srgb,
+    var(--iris-editor-findMatchHighlightBackground, var(--color-bg-selected)) 40%,
+    transparent
+  );
+}
+
+/* SCM-style git gutter decorations following VS Code dirty-diff classes. */
+.monaco-editor .cm-inline-diff-gutter,
+.monaco-editor .dirty-diff-glyph {
+  z-index: 5;
+}
+
+.monaco-editor .dirty-diff-glyph {
+  margin-left: 0;
+  position: relative;
+  background: transparent !important;
+  border-left: none !important;
+}
+
+.monaco-editor .dirty-diff-glyph::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+}
+
+.monaco-editor .dirty-diff-added {
+  border-left: none !important;
+  background: transparent !important;
+}
+
+.monaco-editor .dirty-diff-added::before {
+  background: var(--iris-editorGutter-addedBackground, var(--color-git-added));
+}
+
+.monaco-editor .dirty-diff-modified {
+  border-left: none !important;
+  background: transparent !important;
+}
+
+.monaco-editor .dirty-diff-modified::before {
+  background: var(--iris-editorGutter-modifiedBackground, var(--color-git-modified));
+}
+
+.monaco-editor .dirty-diff-deleted {
+  border-left: none !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+.monaco-editor .dirty-diff-deleted::before {
+  background: transparent;
+}
+
+/* VS Code-style deleted marker: a triangle at the deletion anchor line. */
+.monaco-editor .dirty-diff-deleted::after,
+.monaco-editor .dirty-diff-deleted.cm-inline-diff-gutter-start::after {
+  content: "";
+  position: absolute;
+  left: 1px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid var(--iris-editorGutter-deletedBackground, var(--color-git-deleted));
+  filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--color-bg-primary) 45%, transparent));
+  z-index: 2;
+  pointer-events: none;
+}
+
+.monaco-editor .cm-inline-diff-gutter-active {
+  filter: brightness(1.15);
+}
+
+.monaco-editor .cm-inline-diff-gutter-start {
+  border-top-left-radius: 0;
+}
+
+.monaco-editor .cm-inline-diff-gutter-start::before {
+  border-top-left-radius: 2px;
+}
+
+.monaco-editor .cm-inline-diff-gutter-end {
+  border-bottom-left-radius: 0;
+}
+
+.monaco-editor .cm-inline-diff-gutter-end::before {
+  border-bottom-left-radius: 2px;
+}
