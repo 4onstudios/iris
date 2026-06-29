@@ -2,7 +2,7 @@ import { eventBus, Events } from "./eventBus";
 import type { PendingFileChange } from "./diff/closeDiffTabUndo";
 import { openDiffTab } from "./diff/diffEventBridge";
 import type { ChatEditingSession } from "./chatEditingSession";
-import { getDesktopWorkspacePath } from "./desktopWorkspace";
+import { getWorkspaceRoot } from "./workspaceIdentity";
 
 const isAbsolutePath = (value: string): boolean =>
   value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
@@ -12,7 +12,7 @@ const resolvePathForOpen = (filePath: string): string => {
     return filePath;
   }
 
-  const workspaceRoot = getDesktopWorkspacePath();
+  const workspaceRoot = getWorkspaceRoot();
   if (!workspaceRoot) {
     return filePath;
   }

@@ -20,7 +20,7 @@ import {
   initDesktopConnection,
   resolveApiUrl,
 } from "../library/agentApi";
-import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
+import { getWorkspaceRoot } from "../library/workspaceIdentity";
 
 type LazySyntaxHighlighterProps = {
   children: string | string[];
@@ -176,21 +176,7 @@ const canUseMonacoColorizer = (monaco: Monaco, languageId: string) => {
 };
 
 const getWorkspaceRootForSemanticTokens = (): string | undefined => {
-  if (typeof window === "undefined") {
-    return undefined;
-  }
-
-  const tauriRoot = getDesktopWorkspacePath() || undefined;
-  if (tauriRoot) {
-    return tauriRoot;
-  }
-
-  const contextRoot = window.workspaceRoot;
-  if (!contextRoot || contextRoot.startsWith("/workspace/")) {
-    return undefined;
-  }
-
-  return contextRoot;
+  return getWorkspaceRoot({ allowVirtualRoot: false });
 };
 
 type SemanticTokensLegend = {

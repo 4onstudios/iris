@@ -297,6 +297,10 @@ describe("FileExplorer refresh bootstrap", () => {
       cwd: "/Users/test/project",
       maxDepth: 2,
     });
+    expect(mockUpdateWorkspace).toHaveBeenCalledWith(
+      "/Users/test/project",
+      "project",
+    );
   });
 
   it("opens a new desktop window when a workspace is already open", async () => {

@@ -103,6 +103,7 @@ import {
   getWorkspaceSummaryFromRoot,
   shouldShowEmptyWorkspaceState,
 } from "../library/workspaceSummary";
+import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
 import {
   buildReleaseTagCandidates,
   buildReleaseNotesMarkdown,
@@ -217,9 +218,7 @@ const isSessionOnlyTabPath = (path?: string | null): boolean =>
     isExtensionTabPath(path));
 
 const getWorkspaceSummary = () =>
-  getWorkspaceSummaryFromRoot(
-    (window.workspaceStructure || window.tauriWorkspaceStructure) || null,
-  );
+  getWorkspaceSummaryFromRoot(getWorkspaceTree());
 
 const isLikelyEmbeddableHtmlUrl = (url?: string): boolean => {
   if (!url) {
@@ -300,26 +299,7 @@ const getErrorMessage = (err: unknown): string => {
 };
 
 const getClientWorkspaceRoot = (): string | undefined => {
-  if (typeof window === "undefined") {
-    return undefined;
-  }
-
-  const tauriRoot = getDesktopWorkspacePath() || undefined;
-  if (tauriRoot) {
-    return tauriRoot;
-  }
-
-  const contextRoot = window.workspaceRoot;
-  if (!contextRoot) {
-    return undefined;
-  }
-
-  // Ignore virtual web workspace roots when talking to local sidecar APIs.
-  if (contextRoot.startsWith("/workspace/")) {
-    return undefined;
-  }
-
-  return contextRoot;
+  return getWorkspaceRoot({ allowVirtualRoot: false });
 };
 
 const showEditorNotification = (message: string) => {
@@ -716,7 +696,7 @@ const App = (props: any) => {
   // This enables window reuse detection (e.g., preventing duplicate windows for same workspace)
   // Also load and restore window state (zoom, UI settings) from previous session (desktop only)
   useEffect(() => {
-    const currentWorkspace = getDesktopWorkspacePath();
+    const currentWorkspace = getWorkspaceRoot({ allowVirtualRoot: false });
 
     if (isTauri()) {
       const windowId = getWindowId();
@@ -1109,8 +1089,7 @@ const App = (props: any) => {
 
   useEffect(() => {
     const refreshWorkspaceSummary = () => {
-      const root = (window.workspaceStructure ||
-        window.tauriWorkspaceStructure) as {
+      const root = getWorkspaceTree() as {
           path?: string;
           children?: Array<{ type?: string; path?: string; children?: unknown[] }>;
         } | null;

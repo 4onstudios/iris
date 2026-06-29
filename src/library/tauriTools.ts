@@ -1,6 +1,7 @@
 // Tauri API functions - imported dynamically to avoid build errors in web mode
 import { tauriImport } from "./tauriImport";
 import { openDiffTab } from "./diff/diffEventBridge";
+import { getWorkspaceTree } from "./workspaceIdentity";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let readTextFile: any, readDir: any, exists: any, writeTextFile: any, mkdir: any, remove: any, renameFile: any;
@@ -840,12 +841,8 @@ export const tauriTools = {
 
     try {
       // ✅ WEB/TAURI MODE: Use window.workspaceStructure or window.tauriWorkspaceStructure
-      if (
-        typeof window !== "undefined" &&
-        (window.workspaceStructure || window.tauriWorkspaceStructure)
-      ) {
-        const structure =
-          window.tauriWorkspaceStructure || window.workspaceStructure;
+      const structure = getWorkspaceTree() as any;
+      if (structure) {
         console.log("📦 Using cached workspace structure:", structure.name);
 
         // Count files and directories
@@ -1248,9 +1245,9 @@ export const tauriTools = {
     // Web mode: Use File System Access API
     if (
       isWebMode &&
-      typeof window !== "undefined" &&
-      window.workspaceStructure
+      getWorkspaceTree()
     ) {
+      const workspaceStructure = getWorkspaceTree() as any;
       // Recursively search the workspace structure
       const searchInStructure = (node: any, currentPath = ""): any => {
         const nodePath = currentPath
@@ -1279,7 +1276,7 @@ export const tauriTools = {
         return { found: false };
       };
 
-      const searchResult = searchInStructure(window.workspaceStructure);
+      const searchResult = searchInStructure(workspaceStructure);
 
       if (!searchResult.found) {
         return {

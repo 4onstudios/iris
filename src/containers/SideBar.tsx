@@ -11,6 +11,7 @@ import { openDiffTab } from "../library/diff";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl } from "../library/agentApi";
+import { getWorkspaceRoot } from "../library/workspaceIdentity";
 
 type SidebarProps = {
   isExpanded?: boolean;
@@ -128,9 +129,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, [onExpandedChange]);
 
   const getWorkspacePath = useCallback((): string => {
-    const root = (window.tauriWorkspaceStructure ||
-      window.workspaceStructure) as { path?: string } | null;
-    return typeof root?.path === "string" ? root.path : "";
+    return getWorkspaceRoot() || "";
   }, []);
 
   const loadSourceControlStatus = useCallback(async (force = false) => {

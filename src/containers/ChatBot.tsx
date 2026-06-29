@@ -31,10 +31,10 @@ import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../library/tauriTools";
 import { tauriImport } from "../library/tauriImport";
-import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 import { openDiffTab, clearAllDiffs } from "../library/diff";
+import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
 import {
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
@@ -3372,10 +3372,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       abortControllerRef.current = abortController;
 
       try {
-        // Use workspaceRoot from context if available, otherwise fallback to window.workspaceStructure.name
+        // Use workspaceRoot from context if available, otherwise fallback to the shared workspace identity.
         // If neither is available, use null to let the backend decide
         let workspaceRootPath =
-          workspaceRoot || window.workspaceStructure?.name || null;
+          workspaceRoot || getWorkspaceRoot({ preferDesktopRoot: isTauri() }) || null;
 
         // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
         // we should probably treat it as a web workspace path
@@ -3407,15 +3407,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         console.log("Workspacerootpath", workspaceRootPath);
 
-        if (isTauri()) {
-          const savedPath = getDesktopWorkspacePath();
-          if (savedPath) {
-            workspaceRootPath = savedPath;
-            console.log(
-              "🖥️ Using Tauri workspace path from desktop workspace state:",
-              savedPath,
-            );
-          }
+        if (isTauri() && workspaceRootPath) {
+          console.log(
+            "🖥️ Using Tauri workspace path from shared workspace state:",
+            workspaceRootPath,
+          );
         }
 
         if (!workspaceRootPath) {
@@ -3696,7 +3692,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         let workspaceStructureInfo = null;
         if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
           // Web workspace - use structure from window if available
-          workspaceStructureInfo = window.workspaceStructure || null;
+          workspaceStructureInfo = getWorkspaceTree();
           if (workspaceStructureInfo) {
             console.log(
               "📊 Using workspace structure from window.workspaceStructure",
@@ -3706,7 +3702,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
         } else if (isTauri()) {
           // Tauri workspace - check for structure
-          workspaceStructureInfo = window.tauriWorkspaceStructure || null;
+          workspaceStructureInfo = getWorkspaceTree();
           if (workspaceStructureInfo) {
             console.log(
               "📊 Using workspace structure from window.tauriWorkspaceStructure",

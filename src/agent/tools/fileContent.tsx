@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { z } from "zod";
+import { getWorkspaceTree } from "../../library/workspaceIdentity";
 
 type FindFileContentParams = {
   rootFolder: string;
@@ -111,7 +112,7 @@ export async function findFileContent({
       const workspaceStructure =
         typeof window === "undefined"
           ? undefined
-          : (window.workspaceStructure as WorkspaceStructureNode | undefined);
+          : (getWorkspaceTree() as WorkspaceStructureNode | null) || undefined;
 
       if (!workspaceStructure) {
         return {
@@ -306,7 +307,7 @@ export const findFileContentTool = {
       .boolean()
       .default(false)
       .describe(
-        "Whether running in web mode (uses File System Access API via window.workspaceStructure)"
+        "Whether running in web mode (uses File System Access API via the active workspace tree)"
       ),
   }),
   execute: findFileContent,

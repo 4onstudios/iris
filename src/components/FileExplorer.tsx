@@ -639,6 +639,9 @@ const FileExplorer = () => {
         const scanTime = ((Date.now() - startTime) / 1000).toFixed(1);
         const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
 
+        updateWorkspace(folderPath, folderName);
+        window.workspaceRoot = folderPath;
+
         const rootStructure = {
           name: folderName,
           path: folderPath,
@@ -768,6 +771,9 @@ const FileExplorer = () => {
       console.log(`📊 ${folderCount} folders, ${fileCount} files`);
 
       const folderName = folderPath.split(/[/\\]/).pop() || folderPath;
+
+      updateWorkspace(folderPath, folderName);
+      window.workspaceRoot = folderPath;
 
       const rootStructure = {
         name: folderName,
@@ -1200,7 +1206,7 @@ const FileExplorer = () => {
     console.log("🔄 Refreshing current folder...");
 
     if (isTauriApp) {
-      const targetPath = directoryPath || getDesktopWorkspacePath();
+      const targetPath = directoryPath || fileStructure?.path || getDesktopWorkspacePath();
 
       if (!targetPath) {
         alert("No folder is currently open");
@@ -1421,7 +1427,7 @@ const FileExplorer = () => {
     if (isTauriApp) {
       try {
         const initialFolder =
-          directoryPath || getDesktopWorkspacePath() || fileStructure?.path || undefined;
+          directoryPath || fileStructure?.path || getDesktopWorkspacePath() || undefined;
 
         const selected = await dialog.open({
           directory: true,
@@ -1439,7 +1445,7 @@ const FileExplorer = () => {
           }
 
           const currentWorkspacePath =
-            directoryPath || getDesktopWorkspacePath() || fileStructure?.path || null;
+            directoryPath || fileStructure?.path || getDesktopWorkspacePath() || null;
           const hasWorkspaceOpenInCurrentWindow =
             typeof currentWorkspacePath === "string" &&
             currentWorkspacePath.trim().length > 0;
@@ -1548,7 +1554,7 @@ const FileExplorer = () => {
     }
 
     const initialFolder =
-      directoryPath || getDesktopWorkspacePath() || fileStructure?.path || undefined;
+      directoryPath || fileStructure?.path || getDesktopWorkspacePath() || undefined;
 
     const selected = await dialog.open({
       directory: true,

@@ -5,6 +5,11 @@ import useAuth from "../auth/useAuth";
 import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
+import {
+  getWorkspaceDisplayName,
+  getWorkspaceRoot,
+  getWorkspaceTree,
+} from "../library/workspaceIdentity";
 
 import Button from "../components/Button";
 import ThemeToggle from "../components/ThemeToggle";
@@ -128,10 +133,7 @@ const Header = ({
     // In Tauri desktop mode use the native command so we get ALL files,
     // not just the 2-level-deep in-memory tree snapshot.
     if (isTauri()) {
-      const workspaceRoot =
-        (typeof window.workspaceRoot === "string" && window.workspaceRoot) ||
-        (window.workspaceStructure as WorkspaceNode | undefined)?.path ||
-        (window.tauriWorkspaceStructure as WorkspaceNode | undefined)?.path;
+      const workspaceRoot = getWorkspaceRoot({ preferDesktopRoot: false });
 
       if (workspaceRoot) {
         tauriImport("@tauri-apps/api")
@@ -164,8 +166,7 @@ const Header = ({
     walkTree();
 
     function walkTree() {
-      const root = (window.workspaceStructure ||
-        window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
+      const root = getWorkspaceTree() as WorkspaceNode | undefined;
 
       if (!root) {
         setWorkspaceFiles([]);
@@ -295,22 +296,7 @@ const Header = ({
       return "Workspace";
     }
 
-    const root = (window.workspaceStructure ||
-      window.tauriWorkspaceStructure) as WorkspaceNode | undefined;
-
-    const pathCandidate =
-      (typeof root?.path === "string" && root.path) ||
-      (typeof root?.name === "string" && root.name) ||
-      (typeof window.workspaceRoot === "string" && window.workspaceRoot) ||
-      "";
-
-    const normalized = String(pathCandidate).trim();
-    if (!normalized) {
-      return "Workspace";
-    }
-
-    const segments = normalized.split(/[\\/]/).filter(Boolean);
-    return segments[segments.length - 1] || "Workspace";
+    return getWorkspaceDisplayName();
   }, [isWorkspaceChildWindow, workspaceFiles]);
 
   const onLogout = () => {

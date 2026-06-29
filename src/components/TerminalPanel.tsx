@@ -15,7 +15,7 @@ import { isAbsolute } from "@tauri-apps/api/path";
 import { useTheme } from "../contexts/ThemeContext";
 import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
-import { getDesktopWorkspacePath } from "../library/desktopWorkspace";
+import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
@@ -902,7 +902,7 @@ const TerminalPanel = forwardRef(
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
-    const path = getDesktopWorkspacePath();
+    const path = getWorkspaceRoot();
     console.log("📂 Terminal workingDir from desktop workspace state:", path);
     if (path) {
       workspacePathRequestIdRef.current += 1;
@@ -1313,7 +1313,7 @@ const TerminalPanel = forwardRef(
           ? normalizeWorkspacePath(customEvent.detail.path)
           : null;
       const persistedPath = normalizeWorkspacePath(
-        getDesktopWorkspacePath() || "",
+        getWorkspaceRoot() || "",
       );
       const path =
         eventPath && isLikelyAbsolutePath(eventPath)

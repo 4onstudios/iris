@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useWorkspace } from "../contexts/WorkspaceContext";
 import { CheckMark } from "./icons";
+import { getWorkspaceTree } from "../library/workspaceIdentity";
 import "../styles/ContextPanel.css";
 
 type ContextFile = {
@@ -129,7 +130,7 @@ const ContextPanel = ({
 
   const handleAddAllMainFiles = async () => {
     // Get workspace structure from FileExplorer
-    const structure = window.workspaceStructure;
+    const structure = getWorkspaceTree();
 
     if (!structure) {
       alert("Please open a folder first");

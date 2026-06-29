@@ -1,5 +1,5 @@
 import { isTauri } from "./tauri";
-import { getDesktopWorkspacePath } from "./desktopWorkspace";
+import { getWorkspaceRoot } from "./workspaceIdentity";
 
 type SearchWorkspaceParams = {
   query: string;
@@ -46,7 +46,7 @@ export async function searchWorkspace({
   if (isTauri()) {
     // Note: Tauri backend will validate regex and handle invalid patterns gracefully
     // We don't pre-validate here to allow fallback behavior on the backend
-    const workspaceRoot = window.workspaceRoot || getDesktopWorkspacePath();
+    const workspaceRoot = getWorkspaceRoot();
     console.log("📁 workspaceRoot:", workspaceRoot);
 
     if (!workspaceRoot) {
