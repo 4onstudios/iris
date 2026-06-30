@@ -32,6 +32,7 @@ import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { resolveApiUrl, agentHeaders, initDesktopConnection } from "../library/agentApi";
 import { tauriImport } from "../library/tauriImport";
 import { isTauri } from "../library/tauri";
+import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { openDefinitionLocation } from "../library/lsp/navigation";
 import { normalizeFormattingEdits } from "../library/lsp/edits";
 import MonacoTabEditor, { MONACO_LOADING_SPINNER } from "../components/MonacoTabEditor";
@@ -216,13 +217,22 @@ const postLspRequest = async (
     return null;
   }
 
+  const workspaceRoot =
+    typeof payload.workspaceRoot === "string" && payload.workspaceRoot.trim().length > 0
+      ? payload.workspaceRoot
+      : getWorkspaceRoot({ allowVirtualRoot: false });
+
   const response = await fetch(resolveApiUrl(endpoint), {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       ...desktopHeaders,
     },
-    body: JSON.stringify(payload),
+    body: JSON.stringify(
+      workspaceRoot
+        ? { ...payload, workspaceRoot }
+        : payload,
+    ),
   });
 
   const result = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -656,6 +666,26 @@ const GDSCRIPT_MARKER_OWNER = "gdscript-lint";
 const LSP_MARKER_OWNER = "lsp-diagnostics";
 const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
+
+const configureMonacoScriptDiagnostics = (monacoNs: Monaco): void => {
+  const defaults = monacoNs.languages.typescript;
+  const diagnosticOptions = {
+    noSemanticValidation: true,
+    noSyntaxValidation: true,
+  };
+
+  defaults.typescriptDefaults.setDiagnosticsOptions(diagnosticOptions);
+  defaults.javascriptDefaults.setDiagnosticsOptions(diagnosticOptions);
+};
+
+const clearMonacoScriptMarkers = (
+  monacoNs: Monaco,
+  model: MonacoType.editor.ITextModel,
+): void => {
+  SCRIPT_DIAGNOSTIC_MARKER_OWNERS.forEach((owner) => {
+    monacoNs.editor.setModelMarkers(model, owner, []);
+  });
+};
 
 const createInlineWidget = (
   hunk: DiffSessionHunk,
@@ -1725,6 +1755,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const handleEditorBeforeMount = useCallback((monacoNs: Monaco) => {
     defineMonacoThemes(monacoNs);
+    configureMonacoScriptDiagnostics(monacoNs);
     monacoNs.editor.setTheme(activeMonacoTheme);
   }, [activeMonacoTheme]);
 
@@ -1838,6 +1869,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const monacoNs = monacoRef.current;
     if (!editor || !model || !monacoNs) return;
     monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
+    clearMonacoScriptMarkers(monacoNs, model);
     scheduleDeclarationNameDecorations();
     updateActiveLineIndicator(editor.getPosition()?.lineNumber || 1);
   }, [language, scheduleDeclarationNameDecorations, updateActiveLineIndicator]);
@@ -2078,6 +2110,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       setTotalLines(model.getLineCount());
       monacoNs.editor.setModelLanguage(model, mapLanguageToMonaco(language.value));
       model.updateOptions({ tabSize, insertSpaces });
+      clearMonacoScriptMarkers(monacoNs, model);
     }
 
     monacoNs.editor.setTheme(activeMonacoTheme);
