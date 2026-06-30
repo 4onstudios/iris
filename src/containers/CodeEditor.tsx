@@ -668,14 +668,19 @@ const SCRIPT_DIAGNOSTIC_MARKER_OWNERS = ["typescript", "javascript"] as const;
 const GENERIC_MONACO_LANGUAGE_ID = "generic-code";
 
 const configureMonacoScriptDiagnostics = (monacoNs: Monaco): void => {
-  const defaults = monacoNs.languages.typescript;
+  const defaults = (monacoNs.languages as MonacoType.languages.ILanguageExtensionPoint & {
+    typescript?: {
+      typescriptDefaults?: { setDiagnosticsOptions?: (options: unknown) => void };
+      javascriptDefaults?: { setDiagnosticsOptions?: (options: unknown) => void };
+    };
+  }).typescript;
   const diagnosticOptions = {
     noSemanticValidation: true,
     noSyntaxValidation: true,
   };
 
-  defaults.typescriptDefaults.setDiagnosticsOptions(diagnosticOptions);
-  defaults.javascriptDefaults.setDiagnosticsOptions(diagnosticOptions);
+  defaults?.typescriptDefaults?.setDiagnosticsOptions?.(diagnosticOptions);
+  defaults?.javascriptDefaults?.setDiagnosticsOptions?.(diagnosticOptions);
 };
 
 const clearMonacoScriptMarkers = (

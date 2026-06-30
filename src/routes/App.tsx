@@ -92,11 +92,6 @@ import {
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
-  isZoomInShortcut,
-  isZoomOutShortcut,
-  isZoomResetShortcut,
-  stepEditorZoomLevel,
-  stepUiZoomLevel,
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import {
@@ -128,6 +123,11 @@ import {
   loadWindowState,
   saveWindowState,
 } from "../library/desktopWorkspace";
+import {
+  createAppKeydownHandler,
+  createNativeNavKeydownHandler,
+  createNativeNavMouseHandler,
+} from "../library/shortcuts/appShortcuts";
 import { ICON_SIZE } from "../library/iconSizes";
 import type { TerminalBridgeHandle } from "../types/terminalBridge";
 
@@ -1022,57 +1022,15 @@ const App = (props: any) => {
       return;
     }
 
-    const isEditableTarget = (target: EventTarget | null): boolean => {
-      const element = target as HTMLElement | null;
-      if (!element) {
-        return false;
-      }
+    const handleNativeNavShortcuts = createNativeNavKeydownHandler({
+      navigateBack: () => eventBus.emit(Events.NAVIGATE_BACK),
+      navigateForward: () => eventBus.emit(Events.NAVIGATE_FORWARD),
+    });
 
-      const tagName = element.tagName;
-      if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
-        return true;
-      }
-
-      return element.isContentEditable;
-    };
-
-    const handleNativeNavShortcuts = (event: KeyboardEvent) => {
-      if (isEditableTarget(event.target)) {
-        return;
-      }
-
-      const isBackShortcut =
-        (event.metaKey && !event.shiftKey && event.key === "[") ||
-        (event.altKey && event.key === "ArrowLeft");
-      const isForwardShortcut =
-        (event.metaKey && event.shiftKey && event.key === "[") ||
-        (event.metaKey && !event.shiftKey && event.key === "]") ||
-        (event.altKey && event.key === "ArrowRight");
-
-      if (isBackShortcut) {
-        event.preventDefault();
-        eventBus.emit(Events.NAVIGATE_BACK);
-        return;
-      }
-
-      if (isForwardShortcut) {
-        event.preventDefault();
-        eventBus.emit(Events.NAVIGATE_FORWARD);
-      }
-    };
-
-    const handleMouseNavButtons = (event: MouseEvent) => {
-      if (event.button === 3) {
-        event.preventDefault();
-        eventBus.emit(Events.NAVIGATE_BACK);
-        return;
-      }
-
-      if (event.button === 4) {
-        event.preventDefault();
-        eventBus.emit(Events.NAVIGATE_FORWARD);
-      }
-    };
+    const handleMouseNavButtons = createNativeNavMouseHandler({
+      navigateBack: () => eventBus.emit(Events.NAVIGATE_BACK),
+      navigateForward: () => eventBus.emit(Events.NAVIGATE_FORWARD),
+    });
 
     window.addEventListener("keydown", handleNativeNavShortcuts);
     window.addEventListener("mouseup", handleMouseNavButtons);
@@ -5192,30 +5150,10 @@ const App = (props: any) => {
   // Keyboard shortcuts
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => {
-    const isEditableTarget = (target: EventTarget | null): boolean => {
-      const element = target as HTMLElement | null;
-      if (!element) {
-        return false;
-      }
-
-      const tagName = element.tagName;
-      if (tagName === "INPUT" || tagName === "TEXTAREA" || tagName === "SELECT") {
-        return true;
-      }
-
-      return element.isContentEditable;
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Let native text-editing shortcuts work in focused editors/composer
-      // (Cmd/Ctrl+Z, X, C, V, A, arrow navigation, etc.)
-      if (isEditableTarget(e.target)) {
-        return;
-      }
-
-      const isModifierPressed = e.metaKey || e.ctrlKey;
-
-      const activeImageControls = (() => {
+    const handleKeyDown = createAppKeydownHandler({
+      isSettingsOpen,
+      isSplitView,
+      getActiveImageControls: () => {
         if (
           isSplitViewRef.current &&
           focusedPaneRef.current === "right" &&
@@ -5236,128 +5174,20 @@ const App = (props: any) => {
         }
 
         return null;
-      })();
-
-      if (isModifierPressed) {
-        if (activeImageControls && !e.altKey) {
-          if (isZoomInShortcut(e)) {
-            e.preventDefault();
-            activeImageControls.zoomIn();
-            return;
-          }
-
-          if (isZoomOutShortcut(e)) {
-            e.preventDefault();
-            activeImageControls.zoomOut();
-            return;
-          }
-
-          if (isZoomResetShortcut(e)) {
-            e.preventDefault();
-            activeImageControls.resetTransform();
-            return;
-          }
-        }
-
-        const isEditorOnlyZoom = e.altKey;
-
-        if (isZoomInShortcut(e)) {
-          e.preventDefault();
-          if (isEditorOnlyZoom) {
-            setEditorZoom((prev) =>
-              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
-            );
-          } else {
-            setUiZoom((prev) =>
-              stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
-            );
-            setEditorZoom((prev) =>
-              stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
-            );
-          }
-          return;
-        }
-
-        if (isZoomOutShortcut(e)) {
-          e.preventDefault();
-          if (isEditorOnlyZoom) {
-            setEditorZoom((prev) =>
-              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
-            );
-          } else {
-            setUiZoom((prev) =>
-              stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
-            );
-            setEditorZoom((prev) =>
-              stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
-            );
-          }
-          return;
-        }
-
-        if (isZoomResetShortcut(e)) {
-          e.preventDefault();
-          if (isEditorOnlyZoom) {
-            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-          } else {
-            setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
-            setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-          }
-          return;
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
-        e.preventDefault();
-        setIsSidebarVisible((prev) => !prev);
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "j") {
-        e.preventDefault();
-        setIsChatBotVisible((prev) => !prev);
-      }
-      // Cmd+P (Mac) or Ctrl+P (Windows/Linux) - Focus Quick Open
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "p") {
-        e.preventDefault();
-        eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN);
-      }
-      // Cmd+` (Mac) or Ctrl+` (Windows/Linux) - Toggle Terminal
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        (e.key === "`" || e.code === "Backquote")
-      ) {
-        e.preventDefault();
-        setIsTerminalOpen((prev) => !prev);
-      }
-      // Cmd+, (Mac) or Ctrl+, (Windows/Linux) - Toggle Settings
-      if ((e.metaKey || e.ctrlKey) && e.key === ",") {
-        e.preventDefault();
-        setIsSettingsOpen((prev) => !prev);
-      }
-      // Esc - Close Settings
-      if (e.key === "Escape" && isSettingsOpen) {
-        e.preventDefault();
-        setIsSettingsOpen(false);
-      }
-      // Ctrl+s - To save current file
-      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-        e.preventDefault();
-        saveCurrentFile();
-      }
-      // Ctrl+d - View diff for current file
-      if ((e.metaKey || e.ctrlKey) && e.key === "d") {
-        e.preventDefault();
-        viewCurrentDiff();
-      }
-      // Cmd+\ (Mac) or Ctrl+\ (Windows/Linux) - Toggle split editor
-      if ((e.metaKey || e.ctrlKey) && e.key === "\\") {
-        e.preventDefault();
-        if (isSplitView) {
-          closeSplitView();
-        } else {
-          openSplitView();
-        }
-      }
-    };
+      },
+      toggleTerminal: () => setIsTerminalOpen((prev) => !prev),
+      toggleSidebar: () => setIsSidebarVisible((prev) => !prev),
+      toggleChatBot: () => setIsChatBotVisible((prev) => !prev),
+      focusQuickOpen: () => eventBus.emit(Events.FOCUS_FILE_QUICK_OPEN),
+      toggleSettings: () => setIsSettingsOpen((prev) => !prev),
+      closeSettings: () => setIsSettingsOpen(false),
+      saveCurrentFile,
+      viewCurrentDiff,
+      openSplitView,
+      closeSplitView,
+      setUiZoom,
+      setEditorZoom,
+    });
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
     return () => window.removeEventListener("keydown", handleKeyDown, { capture: true });
