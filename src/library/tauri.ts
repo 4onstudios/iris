@@ -1,5 +1,5 @@
 /**
- * Tauri Integration Utilities (v1)
+ * Tauri integration utilities.
  */
 import { tauriImport } from "./tauriImport";
 
@@ -68,7 +68,7 @@ export const isTauri = () => {
 };
 
 /**
- * File System Operations (Tauri v1)
+ * File system operations.
  */
 export const fileSystem: FileSystemApi = {
   readFile: async (path): Promise<string> => {
@@ -105,31 +105,29 @@ export const fileSystem: FileSystemApi = {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { createDir } = await tauriImport("@tauri-apps/api/fs");
-    return await createDir(path, options);
+    const { mkdir } = await tauriImport("@tauri-apps/api/fs");
+    return await mkdir(path, options);
   },
 
   remove: async (path: string, options: FileSystemOptions = {}) => {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { removeFile, removeDir } = await tauriImport("@tauri-apps/api/fs");
-    return options.recursive
-      ? await removeDir(path, options)
-      : await removeFile(path);
+    const { remove } = await tauriImport("@tauri-apps/api/fs");
+    return await remove(path, options);
   },
 
   rename: async (oldPath: string, newPath: string) => {
     if (!isTauri()) {
       throw new Error("File system operations only available in desktop app");
     }
-    const { renameFile } = await tauriImport("@tauri-apps/api/fs");
-    return await renameFile(oldPath, newPath);
+    const { rename } = await tauriImport("@tauri-apps/api/fs");
+    return await rename(oldPath, newPath);
   },
 };
 
 /**
- * Dialog Operations (Tauri v1)
+ * Dialog operations.
  */
 export const dialog: DialogApi = {
   open: async (options = {}) => {
@@ -196,7 +194,7 @@ export const tauriPath = {
 };
 
 /**
- * Shell Operations (Tauri v1)
+ * Shell operations.
  */
 export const shell: ShellApi = {
   open: async (url) => {
@@ -210,7 +208,7 @@ export const shell: ShellApi = {
 };
 
 /**
- * Clipboard Operations (Tauri v1)
+ * Clipboard operations.
  */
 export const clipboard: ClipboardApi = {
   writeText: async (text) => {
@@ -278,7 +276,7 @@ export const clipboard: ClipboardApi = {
 };
 
 /**
- * Notifications (Tauri v1)
+ * Notifications.
  */
 export const notifications: NotificationsApi = {
   send: async (title, body) => {

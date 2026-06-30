@@ -1,4 +1,5 @@
 import { isTauri } from "./tauri";
+import { tauriImport } from "./tauriImport";
 import { getWorkspaceRoot } from "./workspaceIdentity";
 
 type SearchWorkspaceParams = {
@@ -38,9 +39,13 @@ export async function searchWorkspace({
     try {
       new RegExp(query, caseSensitive ? "g" : "gi");
     } catch (e) {
-      regexError = e.message;
+      regexError = e instanceof Error ? e.message : String(e);
       console.warn("⚠️ Invalid regex pattern:", regexError);
     }
+  }
+
+  if (regexError) {
+    return { success: false, results: [], regexError };
   }
 
   if (isTauri()) {
@@ -55,7 +60,9 @@ export async function searchWorkspace({
     }
 
     try {
-      const { invoke } = await import("@tauri-apps/api");
+      const { invoke } = (await tauriImport("@tauri-apps/api")) as {
+        invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T>;
+      };
       console.log("🚀 Invoking search_files...");
 
       const result = await invoke<TauriSearchResponse>("search_files", {
@@ -84,7 +91,7 @@ export async function searchWorkspace({
       return {
         success: false,
         results: [],
-        regexError: err.message || String(err),
+        searchError: err instanceof Error ? err.message : String(err),
       };
     }
   } else {

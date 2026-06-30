@@ -46,6 +46,17 @@ export const tauriImport = (moduleName: string): Promise<any> => {
     },
   });
 
+  const createFsCompatModule = (fs: any) => ({
+    ...fs,
+    createDir: fs.createDir || fs.mkdir,
+    removeFile: fs.removeFile || ((path: string | URL) => fs.remove(path)),
+    removeDir: fs.removeDir || ((path: string | URL, options?: Record<string, unknown>) => fs.remove(path, options)),
+    renameFile: fs.renameFile || fs.rename,
+    readBinaryFile: fs.readBinaryFile || fs.readFile,
+    writeBinaryFile: fs.writeBinaryFile || fs.writeFile,
+    metadata: fs.metadata || fs.stat,
+  });
+
   const getGlobalTauriModule = (name: string): any | null => {
     if (typeof window === "undefined") {
       return null;
@@ -66,6 +77,8 @@ export const tauriImport = (moduleName: string): Promise<any> => {
         return typeof invoke === "function" ? { invoke } : null;
       }
       case "@tauri-apps/api/fs":
+        return tauriGlobal.fs ? createFsCompatModule(tauriGlobal.fs) : null;
+      case "@tauri-apps/plugin-fs":
         return tauriGlobal.fs || null;
       case "@tauri-apps/api/dialog":
         return tauriGlobal.dialog || null;
@@ -193,6 +206,12 @@ export const tauriImport = (moduleName: string): Promise<any> => {
       case "@tauri-apps/api/core":
         return cache(importWithChunkRetry(() => loadInvokeModule()));
       case "@tauri-apps/api/fs":
+        return cache(
+          importWithChunkRetry(() =>
+            import("@tauri-apps/plugin-fs").then(createFsCompatModule),
+          ),
+        );
+      case "@tauri-apps/plugin-fs":
         return cache(importWithChunkRetry(() => import("@tauri-apps/plugin-fs")));
       case "@tauri-apps/api/dialog":
         return cache(
