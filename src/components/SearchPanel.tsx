@@ -21,6 +21,7 @@ const SearchPanel = () => {
   const [isSearching, setIsSearching] = useState(false);
   const [expandedFiles, setExpandedFiles] = useState(new Set());
   const [regexError, setRegexError] = useState(null);
+  const [searchError, setSearchError] = useState(null);
   const requestIdRef = useRef(0);
   const openFileCleanupRef = useRef(null);
   const openFileRequestRef = useRef(null);
@@ -30,11 +31,13 @@ const SearchPanel = () => {
     if (!searchQuery.trim()) {
       setResults([]);
       setRegexError(null);
+      setSearchError(null);
       return;
     }
 
     setIsSearching(true);
     setRegexError(null);
+    setSearchError(null);
 
     const requestId = ++requestIdRef.current;
     const FILE_CONTENTS_TIMEOUT = 2000;
@@ -84,6 +87,7 @@ const SearchPanel = () => {
       success,
       results: searchResults,
       regexError: error,
+      searchError: backendError,
     } = await searchWorkspace({
       query: searchQuery,
       caseSensitive,
@@ -97,9 +101,10 @@ const SearchPanel = () => {
     }
 
     setResults(success ? searchResults : []);
-    setRegexError(
-      error
-        ? error
+    setRegexError(error || null);
+    setSearchError(
+      backendError
+        ? backendError
         : fileContentsResponse.timedOut
           ? "Unable to access file contents - search may be incomplete"
           : null,
@@ -114,6 +119,7 @@ const SearchPanel = () => {
       } else {
         setResults([]);
         setRegexError(null);
+        setSearchError(null);
         setIsSearching(false);
       }
     }, 300);
@@ -275,9 +281,18 @@ const SearchPanel = () => {
               height={14}
               style={{ verticalAlign: "middle", marginRight: 4 }}
             />{" "}
-            {regexError.includes("Unable to access")
-              ? regexError
-              : `Invalid regex: ${regexError}`}
+            Invalid regex: {regexError}
+          </div>
+        )}
+
+        {searchError && (
+          <div className="search-error" title={searchError}>
+            <Warning
+              width={14}
+              height={14}
+              style={{ verticalAlign: "middle", marginRight: 4 }}
+            />{" "}
+            {searchError}
           </div>
         )}
 

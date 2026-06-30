@@ -341,22 +341,6 @@ const FileExplorer = () => {
   const IGNORE_FOLDERS = [
     "node_modules",
     ".git",
-    ".idea",
-    ".vscode",
-    ".venv",
-    "venv",
-    "__pycache__",
-    "dist",
-    "build",
-    "out",
-    "coverage",
-    ".cache",
-    "tmp",
-    "temp",
-    "logs",
-    ".expo",
-    "android",
-    "ios",
   ];
 
   const iterateDirectoryHandles = async function* (
@@ -963,8 +947,6 @@ const FileExplorer = () => {
   };
 
   const handleFileClick = async (file: ExplorerNode, options?: OpenFileOptions) => {
-    console.log("📄 handleFileClick", file.name, file.path);
-
     if (
       isTauriApp &&
       file.path &&
@@ -1151,8 +1133,8 @@ const FileExplorer = () => {
 
         if (isTauriApp) {
           try {
-            const { readBinaryFile } = await tauriImport("@tauri-apps/api/fs");
-            const data = await readBinaryFile(file.path);
+            const { readFile } = await tauriImport("@tauri-apps/plugin-fs");
+            const data = await readFile(file.path);
             const binary = data instanceof Uint8Array ? data : new Uint8Array(data);
             previewUrl = URL.createObjectURL(new Blob([binary]));
             if (!window.blobUrls) {
@@ -1983,7 +1965,7 @@ const FileExplorer = () => {
     const newFilePath = `${newFileParentPath}/${newFileName.trim()}`;
 
     if (isTauriApp) {
-      const { writeTextFile } = await tauriImport("@tauri-apps/api/fs");
+      const { writeTextFile } = await tauriImport("@tauri-apps/plugin-fs");
       await writeTextFile(newFilePath, "");
     } else {
       const dirHandle = fileHandleCache[newFileParentPath];
@@ -2014,8 +1996,8 @@ const FileExplorer = () => {
     const newFolderPath = `${newFolderParentPath}/${newFolderName.trim()}`;
 
     if (isTauriApp) {
-      const { createDir } = await tauriImport("@tauri-apps/api/fs");
-      await createDir(newFolderPath);
+      const { mkdir } = await tauriImport("@tauri-apps/plugin-fs");
+      await mkdir(newFolderPath);
     } else {
       const dirHandle = fileHandleCache[newFolderParentPath];
       if (dirHandle && !(dirHandle instanceof File) && "getDirectoryHandle" in dirHandle) {
@@ -2044,13 +2026,8 @@ const FileExplorer = () => {
     if (!confirm(`Delete ${filePath}?`)) return;
 
     if (isTauriApp) {
-      if (isFolder) {
-        const { removeDir } = await tauriImport("@tauri-apps/api/fs");
-        await removeDir(filePath, { recursive: true });
-      } else {
-        const { removeFile } = await tauriImport("@tauri-apps/api/fs");
-        await removeFile(filePath);
-      }
+      const { remove } = await tauriImport("@tauri-apps/plugin-fs");
+      await remove(filePath, { recursive: isFolder });
       await refreshFileStructure();
     } else {
       alert("Deletion is only supported in the desktop application.");
@@ -2072,8 +2049,8 @@ const FileExplorer = () => {
     const newPath = parentPath ? `${parentPath}/${renameValue.trim()}` : renameValue.trim();
 
     if (isTauriApp) {
-      const { renameFile } = await tauriImport("@tauri-apps/api/fs");
-      await renameFile(renamingPath, newPath);
+      const { rename } = await tauriImport("@tauri-apps/plugin-fs");
+      await rename(renamingPath, newPath);
       await refreshFileStructure();
     } else {
       alert("Rename is only supported in the desktop application.");

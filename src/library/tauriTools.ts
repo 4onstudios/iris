@@ -68,9 +68,9 @@ const initTauriImports = async () => {
       readDir = fs.readDir;
       exists = fs.exists;
       writeTextFile = fs.writeTextFile;
-      mkdir = fs.createDir;
-      remove = fs.removeFile;
-      renameFile = fs.renameFile;
+      mkdir = fs.mkdir;
+      remove = fs.remove;
+      renameFile = fs.rename;
       tauriImportsInitialized = true;
     } catch (err) {
       console.warn("Failed to load Tauri FS API:", err);
