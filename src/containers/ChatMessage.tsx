@@ -13,7 +13,6 @@ import {
   type TimelineEvent,
 } from "../components/AgentTimeline";
 import { CommandConfirmationMessage } from "../components/CommandConfirmation";
-import { ChatBlockList } from "../components/ChatBlockRenderer";
 import LazySyntaxHighlighter from "../components/LazySyntaxHighlighter";
 import { openDiffTab, closeDiffTab } from "../library/diff";
 import {
@@ -27,7 +26,6 @@ import {
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
-import { buildChatBlocks, type ChatBlock } from "../library/chatBlocks";
 
 import { Refresh, Files, Warning } from "../components/icons";
 import {
@@ -1297,56 +1295,6 @@ const ChatMessage = ({
 
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
-  const structuredContentBlocks = useMemo<ChatBlock[]>(() => {
-    const commandConfirmation = isCommandConfirmationPayload(children)
-      ? children
-      : undefined;
-
-    const blocks = buildChatBlocks({
-      isUserSubmitted,
-      isLoading,
-      isComplete,
-      isLastMessage,
-      messageContent: typeof children === "string" ? children : "",
-      thoughtSteps,
-      turn,
-      toolResults,
-      codeReferences,
-      commandConfirmation,
-      autoFixAttempted,
-      autoFixFailureCount,
-      reflectionAttemptCount,
-      gitSafety,
-      onRegenerateResponse,
-      suppressDiffAutoOpen,
-    });
-
-    // Keep markdown/confirmation/warnings/meta/actions in existing ChatMessage
-    // flow for now; use block renderers for structured tool/reference parts.
-    return blocks.filter((block) =>
-      block.kind === "regex_search" ||
-      block.kind === "file_changes" ||
-      block.kind === "code_reference" ||
-      block.kind === "code_reference_group",
-    );
-  }, [
-    isUserSubmitted,
-    isLoading,
-    isComplete,
-    isLastMessage,
-    children,
-    thoughtSteps,
-    turn,
-    toolResults,
-    codeReferences,
-    autoFixAttempted,
-    autoFixFailureCount,
-    reflectionAttemptCount,
-    gitSafety,
-    onRegenerateResponse,
-    suppressDiffAutoOpen,
-  ]);
-
   const renderTimeline = () => {
     if (memoizedTurn?.timeline) {
       const events = memoizedTurn.timeline.events;
@@ -1392,13 +1340,6 @@ const ChatMessage = ({
         ) : null}
         {renderTimeline()}
         {renderMessage()}
-        {structuredContentBlocks.length > 0 ? (
-          <ChatBlockList
-            blocks={structuredContentBlocks}
-            isUser={isUserSubmitted}
-            onFileClick={onFileClick}
-          />
-        ) : null}
         {renderMessageActions()}
       </div>
     </div>
