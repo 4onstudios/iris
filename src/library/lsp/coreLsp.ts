@@ -922,12 +922,38 @@ class CoreLsp extends EventEmitter {
   }
 
   connect(rootPath: string | null) {
-    this.rootPath = rootPath;
-    serverManager.setWorkspaceRoot(rootPath);
+    const nextRootPath = rootPath ? path.resolve(rootPath) : null;
+    const currentRootPath = this.rootPath ? path.resolve(this.rootPath) : null;
+
+    if (currentRootPath && currentRootPath !== nextRootPath) {
+      this.resetServersForRootChange();
+    }
+
+    this.rootPath = nextRootPath;
+    serverManager.setWorkspaceRoot(nextRootPath);
   }
 
   setRootPath(rootPath: string | null) {
     this.connect(rootPath);
+  }
+
+  private resetServersForRootChange() {
+    this.servers.forEach((client) => {
+      try {
+        client.kill();
+      } catch {
+        // Ignore process cleanup failures while switching workspaces.
+      }
+    });
+
+    this.servers.clear();
+    this.documentVersions.clear();
+    this.openDocumentLanguages.clear();
+    this.lastDocumentText.clear();
+    this.diagnosticsByUri.clear();
+    this.documentDiagnosticResultIds.clear();
+    this.workspaceDiagnosticResultIds.clear();
+    this.semanticTokenSnapshots.clear();
   }
 
   getLanguageId(filePath: string): string | null {
