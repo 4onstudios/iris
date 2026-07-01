@@ -510,7 +510,6 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
         const params = ctx.params as unknown as Record<string, unknown>;
         const effectiveModelId = resolveModelFromSessionParams(params, session.modelId || defaultModelId);
         session.modelId = effectiveModelId;
-        assertAcpRuntimeIsConfigured(effectiveModelId);
 
         const promptText = normalizePromptText(ctx.params.prompt);
         const runtime = await getOrCreateAgentRuntime(
