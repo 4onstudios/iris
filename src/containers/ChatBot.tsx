@@ -11,7 +11,7 @@ import ChatMessage, {
 
 import ModelSelector, { getModelContextWindow } from "../components/ModelSelector";
 import { useWorkspace } from "../contexts/WorkspaceContext";
-import { CompletionTracker, ContextStore } from "../agent/utils/contextStore";
+import { ContextStore } from "../agent/utils/contextStore";
 
 import {
   Send,
@@ -28,11 +28,9 @@ import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/ChatBot.css";
 import { isTauri, dialog } from "../library/tauri";
-import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl, agentHeaders } from "../library/agentApi";
 import { eventBus, Events } from "../library/eventBus";
 import { openDiffTab, clearAllDiffs } from "../library/diff";
-import { getWorkspaceRoot, getWorkspaceTree } from "../library/workspaceIdentity";
 import {
   createChatSessionStore,
   createHttpChatSessionRemoteAdapter,
@@ -72,17 +70,13 @@ import {
   toToolStatus,
   upsertToolProgress,
 } from "./chat/toolProgress";
-import type {
-  AnyRecord,
-  ChatToolResult,
-} from "./chat/core";
+import type { AnyRecord } from "./chat/core";
 import {
   splitStreamingThoughtText,
 } from "./chat/streamReducer";
 import {
   getContextFileId,
   isExcludedContextEntry,
-  buildContextFilePayload,
 } from "./chat/contextFiles";
 import {
   applySessionResultToView,
@@ -105,63 +99,14 @@ import {
   shouldWaitForKeepUndoNavigation,
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
 } from "./chat/keepUndoResume";
-import {
-  extractToolResultsFromConversation,
-} from "./chat/conversationHelpers";
-import { type TerminalContext } from "../agent/chat/terminalContext";
-import { runModelProviderPreflight } from "./chat/providerPreflight";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
-import { runConversationLoop } from "./chat/conversationRunner";
-import { initializeConversationSetup } from "./chat/conversationSetup";
-import { patchAssistantMessage } from "./chat/messageState";
-import { normalizeAndDedupeToolResults } from "./chat/finalResultProcessor";
+import { useChatConversationController } from "./chat/useChatConversationController";
+import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 type FileChange = ChatEditingModifiedDocumentEntry;
-
-type GitSafetyPayload = {
-  enabled?: boolean;
-  gitDetected?: boolean;
-  policyMode?: "off" | "suggest" | "enforce";
-  undoHint?: string;
-  checkpointHint?: string;
-};
-
-type ChatMessagePayload = {
-  id?: string;
-  message?: string;
-  modelId?: string;
-  thoughtSteps?: string[];
-  isUserSubmitted?: boolean;
-  isComplete?: boolean;
-  isLoading?: boolean;
-  isTemporary?: boolean;
-  isStreaming?: boolean;
-  autoFixAttempted?: boolean;
-  autoFixFailureCount?: number;
-  reflectionAttemptCount?: number;
-  gitSafety?: GitSafetyPayload;
-  toolResults?: ChatToolResult[];
-  codeReferences?: any[];
-  type?: string;
-  command?: string;
-  onApprove?: () => Promise<void> | void;
-  onSkip?: () => void;
-  onAlwaysAllow?: () => Promise<void> | void;
-  confirmationMode?: "command" | "question";
-  waitingForUserInput?: boolean;
-  [key: string]: any;
-};
-
-const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boolean => {
-  if (!message || message.role !== "user") {
-    return false;
-  }
-
-  return message.continuationType === "tool_results";
-};
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
@@ -313,34 +258,6 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   return undefined;
 };
 
-const isLikelyKeepUndoSuspension = (firstSuspension: AnyRecord | undefined): boolean => {
-  if (!firstSuspension || typeof firstSuspension !== "object") {
-    return false;
-  }
-
-  const toolName =
-    typeof firstSuspension.name === "string" ? firstSuspension.name.toLowerCase() : "";
-
-  const suspendPayload =
-    firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
-      ? (firstSuspension.suspendPayload as AnyRecord)
-      : {};
-
-  const payloadText = [
-    typeof suspendPayload.question === "string" ? suspendPayload.question : "",
-    typeof suspendPayload.prompt === "string" ? suspendPayload.prompt : "",
-    typeof suspendPayload.title === "string" ? suspendPayload.title : "",
-  ]
-    .join(" ")
-    .toLowerCase();
-
-  if (toolName.includes("keep") || toolName.includes("undo") || toolName.includes("edit")) {
-    return true;
-  }
-
-  return /keep|undo|pending edit|review edit|chat editing/.test(payloadText);
-};
-
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -430,26 +347,6 @@ type ChatBotProps = {
  * @param {number} interval - Polling interval in ms
  * @returns {Promise<boolean>} - Resolves to true if condition met, false if timeout
  */
-const waitForCondition = (
-  condition: () => boolean,
-  timeout: number,
-  interval = 100,
-): Promise<boolean> => {
-  return new Promise((resolve) => {
-    const startTime = Date.now();
-    const check = () => {
-      if (condition()) {
-        resolve(true);
-      } else if (Date.now() - startTime >= timeout) {
-        resolve(false);
-      } else {
-        setTimeout(check, interval);
-      }
-    };
-    check();
-  });
-};
-
 // URL resolution and auth headers are provided by ../library/agentApi
 
 
@@ -475,151 +372,11 @@ const hashString = (str: string): string => {
   return Math.abs(hash).toString(36);
 };
 
-const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-};
-
 const normalizeText = (value: unknown): string => {
   if (typeof value !== "string") {
     return "";
   }
   return value.replace(/\r\n/g, "\n");
-};
-
-const TERMINAL_REF_TIMEOUT = 6000;
-const TERMINAL_READY_TIMEOUT = 15000;
-
-type CommandExecutionResult = {
-  result: AnyRecord;
-};
-
-const executeCommandConfirmation = async ({
-  confirmation,
-  terminalRef,
-  onOpenTerminal,
-  abortSignal,
-  onCommand,
-}: {
-  confirmation: AnyRecord;
-  terminalRef?: any;
-  onOpenTerminal?: () => void;
-  abortSignal?: AbortSignal;
-  onCommand?: (e: React.MouseEvent) => void;
-}): Promise<CommandExecutionResult> => {
-  const isTauriMode = isTauri();
-
-  if (isTauriMode) {
-    // TerminalPanel stays mounted even when hidden, so ref can exist while
-    // the terminal is actually closed/not ready. Ensure we request opening
-    // whenever the terminal isn't ready yet.
-    if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
-      onOpenTerminal();
-    }
-
-    const refAvailable = await waitForCondition(
-      () => !!terminalRef?.current,
-      TERMINAL_REF_TIMEOUT,
-    );
-
-    if (!refAvailable) {
-      throw new Error("Terminal ref not available after timeout");
-    }
-
-    if (!terminalRef?.current) {
-      throw new Error("Terminal ref not available");
-    }
-
-    if (!terminalRef.current?.isTerminalReady()) {
-      const terminalReady = await waitForCondition(
-        () => terminalRef.current?.isTerminalReady(),
-        TERMINAL_READY_TIMEOUT,
-      );
-
-      if (!terminalReady) {
-        throw new Error("Terminal not ready after timeout");
-      }
-    }
-
-    const terminalExecutionResult =
-      await terminalRef.current?.executeInTerminal(confirmation.command);
-
-    if (!terminalExecutionResult?.success) {
-      throw new Error(
-        terminalExecutionResult?.error || "Failed to execute in terminal",
-      );
-    }
-
-    const commandMarkerId = terminalExecutionResult?.commandMarkerId;
-    const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
-    const getOutput = terminalRef.current?.getOutput;
-
-    if (typeof commandMarkerId === "number") {
-      if (typeof waitForCommandOutput === "function") {
-        const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
-        // If the poller returned no output (e.g. chunks arrived before the
-        // marker was recorded), fall back to a direct buffer read so the agent
-        // still gets useful context.
-        if (!polledOutput?.output && typeof getOutput === "function") {
-          const fallback = getOutput({ sinceChunkId: commandMarkerId });
-          return {
-            result: {
-              commandMarkerId,
-              ...polledOutput,
-              output: fallback.output || polledOutput.output,
-            },
-          };
-        }
-        return {
-          result: {
-            commandMarkerId,
-            ...(polledOutput || {}),
-          },
-        };
-      }
-
-      if (typeof getOutput === "function") {
-        const snapshot = getOutput({ sinceChunkId: commandMarkerId });
-        return {
-          result: {
-            commandMarkerId,
-            output: snapshot.output,
-            chunkCount: snapshot.chunkCount,
-          },
-        };
-      }
-    }
-
-    return {
-      result: {
-        output: "Command sent to terminal",
-        ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
-      },
-    };
-  }
-
-  const _execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...agentHeaders() },
-    body: JSON.stringify({
-      confirmationId: confirmation.confirmationId,
-      approved: true,
-      toolArgs: confirmation.toolArgs,
-    }),
-    signal: abortSignal,
-  });
-
-  if (!_execRes.ok) {
-    throw new Error(`HTTP error ${_execRes.status}`);
-  }
-
-  const execResponse = await _execRes.json();
-  return {
-    result: execResponse.result,
-  };
 };
 
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
@@ -778,9 +535,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
-  const [isGenerating, setIsGenerating] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
-  const showContextSpinner = isGenerating && filesInContext.length > 0;
   const contextUsageRatio = useMemo(() => {
     const totalTokens = parseContextWindowTokens(selectedModelContextWindow);
     if (!totalTokens) {
@@ -806,11 +561,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isComposerEditListExpanded, setIsComposerEditListExpanded] =
     useState(true);
   const [composerValue, setComposerValue] = useState("");
-  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
-  const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
-  const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEnd = useRef<HTMLDivElement | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
@@ -866,6 +618,49 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     markResolvedFromKeys,
     clearPendingFromKeys,
   } = usePendingConfirmationRegistry();
+
+  const enabledSkillIds = useMemo(
+    () =>
+      !skillsLoading && allSkills.length > 0
+        ? allSkills.filter((skill) => skill.enabled).map((skill) => skill.id)
+        : undefined,
+    [allSkills, skillsLoading],
+  );
+
+  const {
+    isGenerating,
+    queuedPrompts,
+    activeQueuedPromptIndex,
+    setQueuedPrompts,
+    setActiveQueuedPromptIndex,
+    onSendMessage,
+    onStopGeneration,
+    handleQueuedPromptSelect,
+    handleQueuedPromptRemove,
+  } = useChatConversationController({
+    auth,
+    selectedModel,
+    workspaceRoot,
+    filesInContext,
+    terminalContextEnabled,
+    setMessages,
+    messagesRef,
+    contextStoreRef,
+    pendingKeepUndoResumeRef,
+    scrollLockRef,
+    currentFile,
+    enabledSkillIds,
+    terminalRef,
+    onOpenTerminal,
+    approvalMode,
+    filterUnseenConfirmations,
+    markConfirmationPending,
+    markResolvedFromKeys,
+    clearPendingFromKeys,
+    buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
+    setComposerValue,
+  });
+  const showContextSpinner = isGenerating && filesInContext.length > 0;
 
   const applyComposerState = useCallback((state: ChatEditingComposerState) => {
     setCurrentFileChanges(state.changes);
@@ -1467,849 +1262,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       scrollLockRef.current = true;
     }
   }, [isGenerating]);
-
-  // Add this function to handle iterative AI conversations with tool execution
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const handleAIConversationWithTools = async (
-    initialMessage: string,
-    modelId: string,
-    filesInContext: AnyRecord[],
-    workspaceRoot: string | null,
-    workspaceStructure: AnyRecord | null,
-    abortSignal: AbortSignal,
-    setMessages: React.Dispatch<React.SetStateAction<ChatMessagePayload[]>>,
-    newMessages: ChatMessagePayload[],
-    incomingToolResults?: ChatToolResult[],
-    terminalContext?: TerminalContext,
-  ) => {
-    console.group("🤖 AI Conversation with Tool Execution");
-
-    const preflight = await runModelProviderPreflight(modelId);
-    if (!preflight.success) {
-      console.groupEnd();
-      return {
-        success: false,
-        error: preflight.error,
-      };
-    }
-
-    const {
-      conversationMessages,
-      previousWasWaitingForInput,
-      isNewQuestion,
-    } = initializeConversationSetup({
-      initialMessage,
-      newMessages,
-      incomingToolResults,
-      contextStore: contextStoreRef.current,
-    });
-
-    if (isNewQuestion) {
-      // User is asking a new question, not just responding to file selection
-      // Reset the flag so clarification detection runs normally
-      console.log("🆕 Detected new question - clarification detection enabled");
-    } else if (previousWasWaitingForInput) {
-      console.log(
-        "📝 User responding to previous clarification - skipping clarification detection",
-      );
-    }
-
-    if (isDevelopment) {
-      console.log("📜 Conversation history:", {
-        totalMessages: conversationMessages.length,
-        userMessages: conversationMessages.filter((m) => m.role === "user")
-          .length,
-        assistantMessages: conversationMessages.filter(
-          (m) => m.role === "assistant",
-        ).length,
-      });
-    }
-
-    const completionTracker = new CompletionTracker(10);
-    console.log("📊 CompletionTracker initialized");
-
-    return runConversationLoop<ChatMessagePayload>({
-      initialMessage,
-      modelId,
-      filesInContext,
-      workspaceRoot,
-      workspaceStructure,
-      abortSignal,
-      setMessages,
-      conversationMessages,
-      previousWasWaitingForInput,
-      terminalContext,
-      currentFilePath: currentFile?.path,
-      buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
-      enabledSkillIds: !skillsLoading && allSkills.length > 0
-        ? allSkills.filter((s) => s.enabled).map((s) => s.id)
-        : undefined,
-      contextStore: contextStoreRef.current,
-      completionTracker,
-      onSendMessage,
-      newMessages,
-      pendingKeepUndoResumeRef,
-      terminalRef,
-      onOpenTerminal,
-      approvalMode,
-      executeCommandConfirmation,
-      filterUnseenConfirmations,
-      markConfirmationPending,
-      markResolvedFromKeys,
-      clearPendingFromKeys,
-    });
-  };
-
-  const onSendMessage = useCallback(
-    async (
-      message: string,
-      isRegeneration = false,
-      options?: {
-        preserveLastMessage?: boolean;
-        continuationMessageId?: string;
-        toolResults?: ChatToolResult[];
-      },
-    ) => {
-      console.group("🚀 onSendMessage Called");
-      console.log("📝 Message:", message);
-      console.log("🔄 Is Regeneration:", isRegeneration);
-      console.log("👤 Auth Status:", auth.isAuthenticated);
-
-      const normalizedMessage =
-        typeof message === "string" ? message.trimEnd() : "";
-      const incomingToolResults = Array.isArray(options?.toolResults)
-        ? options.toolResults
-        : [];
-      const hasIncomingToolResults = incomingToolResults.length > 0;
-
-      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
-        console.groupEnd();
-        return;
-      }
-
-      // Match VS Code chat flow: while a request is running, accept additional
-      // prompts and queue them instead of blocking the composer.
-      if (isGenerating && !isRegeneration) {
-        setQueuedPrompts((prev) => [...prev, normalizedMessage]);
-        console.log("📬 Prompt queued while generating");
-        console.groupEnd();
-        return;
-      }
-
-      // Explicitly relock auto-follow on user send, matching VS Code behavior.
-      scrollLockRef.current = true;
-
-      // Clear previous diffs when sending a new message
-      // Only keep the latest output's diffs
-      clearAllDiffs();
-
-      const { isAuthenticated } = auth;
-
-      if (!isAuthenticated) {
-        console.warn("⚠️ User not authenticated - showing login message");
-        setMessages((prev: ChatMessagePayload[]) => [
-          ...prev,
-          { message, isUserSubmitted: true, isComplete: true },
-          {
-            message: "You must be logged in to use the chatbot.",
-            isUserSubmitted: false,
-            isComplete: false,
-          },
-        ]);
-        console.groupEnd();
-        return;
-      }
-
-      console.log("✅ User authenticated - proceeding...");
-
-      const preserveLastMessage = options?.preserveLastMessage === true;
-      const continuationMessageId =
-        typeof options?.continuationMessageId === "string"
-          && options.continuationMessageId.length > 0
-          ? options.continuationMessageId
-          : null;
-
-      const buildPendingMessages = (baseMessages: ChatMessagePayload[]): ChatMessagePayload[] =>
-        isRegeneration
-          ? continuationMessageId
-            ? baseMessages.map((msg: ChatMessagePayload) =>
-                msg.id === continuationMessageId
-                  ? {
-                      ...msg,
-                      type: undefined,
-                      command: undefined,
-                      confirmationMode: undefined,
-                      onApprove: undefined,
-                      onSkip: undefined,
-                      isUserSubmitted: false,
-                      isComplete: false,
-                      isLoading: true,
-                      isStreaming: true,
-                      thoughtSteps: [],
-                      toolResults: [],
-                      timestamp: new Date().toISOString(),
-                    }
-                  : msg,
-              )
-            : [
-                ...(preserveLastMessage
-                  ? baseMessages
-                  : baseMessages.slice(0, baseMessages.length - 1)),
-                {
-                  id: createMessageId("assistant"),
-                  message: "",
-                  modelId: selectedModel,
-                  isUserSubmitted: false,
-                  isComplete: false,
-                  isLoading: true,
-                },
-              ]
-          : [
-              ...baseMessages,
-              ...(!hasIncomingToolResults
-                ? [
-                    {
-                      id: createMessageId("user"),
-                      message: normalizedMessage,
-                      isUserSubmitted: true,
-                      isComplete: false,
-                    },
-                  ]
-                : []),
-              {
-                id: createMessageId("assistant"),
-                message: "",
-                modelId: selectedModel,
-                isUserSubmitted: false,
-                isComplete: false,
-                isLoading: true,
-              },
-            ];
-
-      let stagedMessages: ChatMessagePayload[] = [];
-      setMessages((prev: ChatMessagePayload[]) => {
-        const next = buildPendingMessages(prev);
-        stagedMessages = next;
-        return next;
-      });
-      const newMessages =
-        stagedMessages.length > 0
-          ? stagedMessages
-          : buildPendingMessages(messagesRef.current);
-
-      console.log("📨 New messages array length:", newMessages.length);
-
-      setIsGenerating(true);
-
-      const abortController = new AbortController();
-      abortControllerRef.current = abortController;
-
-      try {
-        // Use workspaceRoot from context if available, otherwise fallback to the shared workspace identity.
-        // If neither is available, use null to let the backend decide
-        let workspaceRootPath =
-          workspaceRoot || getWorkspaceRoot({ preferDesktopRoot: isTauri() }) || null;
-
-        // If the path is just a name like "social-bot" and we are NOT in Tauri (web mode),
-        // we should probably treat it as a web workspace path
-        if (
-          workspaceRootPath &&
-          !workspaceRootPath.includes("/") &&
-          !workspaceRootPath.includes("\\")
-        ) {
-          // It's likely just a name, not a path.
-          // If we are in web mode, we might want to prefix it or leave it null if the backend handles it.
-          // But the issue is the backend tries to use it as a path.
-
-          // If we are in a real environment (not web), we should probably use null if it's just a name
-          // so the backend uses process.cwd()
-          if (!window.location.pathname.includes("/workspace/")) {
-            workspaceRootPath = null;
-          }
-        }
-
-        // If workspaceRootPath is still "social-bot" (or any single name) and we are in a local dev environment,
-        // it's likely incorrect. Let's force it to null to let the backend use process.cwd()
-        if (
-          workspaceRootPath &&
-          !workspaceRootPath.includes("/") &&
-          !workspaceRootPath.includes("\\")
-        ) {
-          workspaceRootPath = null;
-        }
-
-        console.log("Workspacerootpath", workspaceRootPath);
-
-        if (isTauri() && workspaceRootPath) {
-          console.log(
-            "🖥️ Using Tauri workspace path from shared workspace state:",
-            workspaceRootPath,
-          );
-        }
-
-        if (!workspaceRootPath) {
-          // Keep null when unknown; backend/runtime should determine the effective workspace root.
-          workspaceRootPath = null;
-        }
-
-        if (isDevelopment) {
-          console.group("📂 Workspace & Files Context");
-          console.log("📁 Workspace Root:", workspaceRootPath);
-          console.log("🖥️ Is Tauri:", isTauri());
-          console.log(
-            "📋 User-selected files:",
-            filesInContext.length,
-            "files",
-          );
-        }
-
-        // ✅ Process user-selected files from context panel
-        const filesWithContent = [];
-        const getSkippedContextReason = (file: AnyRecord): string | null => {
-          if (file.type === "folder") {
-            return "Folder entries are not read as text files";
-          }
-          if (file.type === "image") {
-            return "Image entries are not read as text files";
-          }
-          if (
-            typeof file.path === "string" &&
-            file.path.startsWith("release://")
-          ) {
-            return "Release notes are app documentation, not workspace files";
-          }
-          if (
-            typeof file.path === "string" &&
-            file.path.startsWith("blob:") &&
-            !(file.fileObject instanceof File) &&
-            !(file.handle && typeof file.handle.getFile === "function")
-          ) {
-            return "Blob URL entries are not read as text files";
-          }
-          return null;
-        };
-
-        if (
-          workspaceRoot &&
-          (workspaceRoot.startsWith("/workspace/") || isTauri())
-        ) {
-          if (isDevelopment) {
-            console.group("🔍 Reading user-selected files...");
-          }
-
-          for (const file of filesInContext) {
-            if (isDevelopment) {
-              console.group(`📄 Processing: ${file.name}`);
-            }
-
-            const skippedReason = getSkippedContextReason(file);
-            if (skippedReason) {
-              if (isDevelopment) {
-                console.log(
-                  `ℹ️ Skipping non-text entry in file context: ${skippedReason}`,
-                );
-              }
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                type: file.type,
-                content: null,
-                skippedReason,
-              });
-              if (isDevelopment) {
-                console.groupEnd();
-              }
-              continue;
-            }
-
-            // If file already has content, use it
-            if (file.content != null) {
-              if (isDevelopment) {
-                console.log("✅ Already has content");
-              }
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: file.content,
-                size: file.content.length,
-              });
-              if (isDevelopment) {
-                console.groupEnd();
-              }
-              continue;
-            }
-
-            // Prefer browser-provided File objects when available.
-            // This keeps blob-backed drops readable in web mode and avoids fs reads.
-            if (file.fileObject instanceof File) {
-              try {
-                filesWithContent.push(
-                  await buildContextFilePayload(file.fileObject, file),
-                );
-              } catch (err: any) {
-                console.error("❌ Failed to read selected file:", err);
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-              console.groupEnd();
-              continue;
-            }
-
-            // Web mode: read from file handle
-            if (isDevelopment) {
-              console.log("Path:", file.path);
-              console.log("Has handle:", !!file.handle);
-            }
-
-            if (file.handle && typeof file.handle.getFile === "function") {
-              try {
-                const fileObj = await file.handle.getFile();
-                if (isDevelopment) {
-                  console.log("📥 File object retrieved, size:", fileObj.size);
-                }
-
-                const contextFile = await buildContextFilePayload(
-                  fileObj,
-                  file,
-                );
-                if (isDevelopment) {
-                  console.log(
-                    contextFile.content != null
-                      ? "✅ Content read successfully"
-                      : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
-                  );
-                }
-
-                filesWithContent.push(contextFile);
-              } catch (err: any) {
-                if (isDevelopment) {
-                  console.error("❌ Failed to read file:", err);
-                }
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-              if (isDevelopment) {
-                console.groupEnd();
-              }
-              continue;
-            }
-
-            // Tauri mode: read file using Tauri API
-            if (isTauri()) {
-              try {
-                const { readTextFile } = await tauriImport(
-                  "@tauri-apps/api/fs",
-                );
-                const content = await readTextFile(file.path);
-                if (isDevelopment) {
-                  console.log(
-                    "✅ Tauri file read successfully:",
-                    content.length,
-                    "chars",
-                  );
-                }
-
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: content,
-                  size: content.length,
-                });
-              } catch (err: any) {
-                console.error("❌ Failed to read Tauri file:", err);
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-              if (isDevelopment) {
-                console.groupEnd();
-              }
-              continue;
-            }
-
-            if (isDevelopment) {
-              console.warn("⚠️ No valid handle for file");
-            }
-            filesWithContent.push({
-              name: file.name,
-              path: file.path,
-              size: file.size,
-              type: file.type,
-              content: file.content ?? null,
-            });
-            if (isDevelopment) {
-              console.groupEnd();
-            }
-          }
-
-          if (isDevelopment) {
-            console.log(
-              "✅ User-selected files with content:",
-              filesWithContent.length,
-            );
-            console.groupEnd();
-          }
-        } else {
-          if (isDevelopment) {
-            console.log(
-              "ℹ️ Not a web/Tauri workspace - using filesInContext as-is",
-            );
-          }
-
-          for (const file of filesInContext) {
-            const skippedReason = getSkippedContextReason(file);
-            if (skippedReason) {
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                type: file.type,
-                content: null,
-                skippedReason,
-              });
-              continue;
-            }
-
-            if (file.content != null) {
-              filesWithContent.push({
-                name: file.name,
-                path: file.path,
-                content: file.content,
-                size: file.size ?? file.content.length,
-                type: file.type,
-              });
-              continue;
-            }
-
-            if (file.fileObject instanceof File) {
-              try {
-                filesWithContent.push(
-                  await buildContextFilePayload(file.fileObject, file),
-                );
-              } catch (err: any) {
-                if (isDevelopment) {
-                  console.error("❌ Failed to process selected file:", err);
-                }
-                filesWithContent.push({
-                  name: file.name,
-                  path: file.path,
-                  content: null,
-                  error: err.message,
-                });
-              }
-              continue;
-            }
-
-            filesWithContent.push({
-              name: file.name,
-              path: file.path,
-              size: file.size,
-              type: file.type,
-              content: null,
-            });
-          }
-        }
-
-        // Get workspace structure if available (for web workspaces)
-        // For filesystem-based workspaces, AI will discover it using tools
-        let workspaceStructureInfo = null;
-        if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
-          // Web workspace - use structure from window if available
-          workspaceStructureInfo = getWorkspaceTree();
-          if (workspaceStructureInfo) {
-            console.log(
-              "📊 Using workspace structure from window.workspaceStructure",
-            );
-          } else {
-            console.log("⚠️ Web workspace but no structure available");
-          }
-        } else if (isTauri()) {
-          // Tauri workspace - check for structure
-          workspaceStructureInfo = getWorkspaceTree();
-          if (workspaceStructureInfo) {
-            console.log(
-              "📊 Using workspace structure from window.tauriWorkspaceStructure",
-            );
-          } else {
-            console.log("⚠️ Tauri workspace but no structure available");
-          }
-        } else {
-          console.log(
-            "📊 Filesystem workspace: AI will discover structure using tools",
-          );
-        }
-        console.groupEnd();
-
-        console.log("🚀 Starting AI conversation with tool execution...");
-
-        // ✅ Collect terminal context when available (VS Code-style chat provider)
-        let terminalContext: TerminalContext | undefined;
-        if (
-          terminalContextEnabled &&
-          isTauri() &&
-          terminalRef?.current &&
-          typeof terminalRef.current.getTerminalContext === "function"
-        ) {
-          terminalContext = terminalRef.current.getTerminalContext() as TerminalContext;
-          if (isDevelopment && terminalContext?.lastCommand) {
-            console.log("🖥️ Attached terminal context to chat request");
-          }
-        }
-
-        // ✅ Call the conversation handler
-        const result = await handleAIConversationWithTools(
-          normalizedMessage,
-          selectedModel,
-          filesWithContent,
-          workspaceRootPath,
-          workspaceStructureInfo,
-          abortController.signal,
-          setMessages,
-          newMessages,
-          incomingToolResults,
-          terminalContext,
-        );
-        const resultData = result as AnyRecord;
-        const responseModelId =
-          typeof resultData.model === "string" && resultData.model.trim().length > 0
-            ? resultData.model.trim()
-            : undefined;
-
-        // If commands require confirmation, stop here and don't update messages
-        // The confirmation handler already added the confirmation messages
-        if (resultData.requiresConfirmation) {
-          return;
-        }
-
-        const hasSuspendedTools =
-          Array.isArray(resultData.suspendedTools) && resultData.suspendedTools.length > 0;
-
-        if (
-          resultData.requiresQuestionConfirmation ||
-          (resultData.waitingForUserInput === true && hasSuspendedTools)
-        ) {
-          const firstSuspension = hasSuspendedTools ? resultData.suspendedTools[0] || {} : {};
-          const suspendPayload =
-            firstSuspension.suspendPayload &&
-            typeof firstSuspension.suspendPayload === "object"
-              ? firstSuspension.suspendPayload
-              : {};
-          const questionText =
-            typeof resultData.response === "string" && resultData.response.trim().length > 0
-              ? resultData.response.trim()
-              : "Additional input is required to continue.";
-          const runValue =
-            typeof resultData.questionRunValue === "string" &&
-            resultData.questionRunValue.trim().length > 0
-              ? resultData.questionRunValue.trim()
-              : typeof suspendPayload.runValue === "string" &&
-                  suspendPayload.runValue.trim().length > 0
-                ? suspendPayload.runValue.trim()
-                : typeof suspendPayload.defaultValue === "string" &&
-                    suspendPayload.defaultValue.trim().length > 0
-                  ? suspendPayload.defaultValue.trim()
-              : "run";
-          const skipValue =
-            typeof resultData.questionSkipValue === "string" &&
-            resultData.questionSkipValue.trim().length > 0
-              ? resultData.questionSkipValue.trim()
-              : typeof suspendPayload.skipValue === "string" &&
-                  suspendPayload.skipValue.trim().length > 0
-                ? suspendPayload.skipValue.trim()
-              : "skip";
-
-          const confirmationId = `question-confirm-${Date.now()}`;
-
-          setMessages((prev: ChatMessagePayload[]) => {
-            // Clear stale assistant loading rows before rendering question
-            // confirmation actions so the process tree stays single-threaded.
-            const withoutLoading = prev.filter(
-              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
-            );
-
-            return [
-              ...withoutLoading,
-              {
-                id: confirmationId,
-                type: "command_confirmation",
-                command: questionText,
-                confirmationMode: "question",
-                onApprove: async () => {
-                  await onSendMessage(runValue, true, {
-                    continuationMessageId: confirmationId,
-                  });
-                },
-                onSkip: () => {
-                  void onSendMessage(skipValue, true, {
-                    continuationMessageId: confirmationId,
-                  });
-                },
-                isUserSubmitted: false,
-                isComplete: true,
-              },
-            ];
-          });
-
-          return;
-        }
-
-        if (resultData.success) {
-          const rawToolResults = Array.isArray(resultData.toolResults)
-            ? resultData.toolResults
-            : [];
-          const existingToolResults = normalizeAndDedupeToolResults(rawToolResults);
-
-          if (isDevelopment && rawToolResults.length !== existingToolResults.length) {
-            console.log("🧪 toolResults normalized in success payload", {
-              rawCount: rawToolResults.length,
-              normalizedCount: existingToolResults.length,
-            });
-          }
-
-          const rawModelResponse =
-            typeof resultData.response === "string" ? resultData.response : "";
-          const hasAnyModelText = rawModelResponse.trim().length > 0;
-          const responseText = rawModelResponse;
-
-          // Don't show tool execution details - keep it clean and human-friendly
-          // The AI response already incorporates the tool results naturally
-
-          // If waiting for user input, keep message interactive (not complete)
-          const isWaitingForInput = resultData.waitingForUserInput === true;
-
-          // Get tool results from the function return value
-
-          console.log("✅ AI conversation complete...............");
-          console.log("🎯 isWaitingForInput:", isWaitingForInput);
-          console.log(
-            "📦 Tool results to preserve:",
-            existingToolResults.length,
-          );
-
-          setMessages((prev: ChatMessagePayload[]) =>
-            patchAssistantMessage(
-              prev,
-              {
-                modelId: responseModelId || selectedModel,
-                ...(hasAnyModelText ? { message: responseText } : {}),
-                isComplete: true,
-                isLoading: false,
-                isStreaming: false,
-                waitingForUserInput: isWaitingForInput,
-                isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
-                toolResults: existingToolResults,
-              },
-              continuationMessageId,
-            ),
-          );
-        } else {
-          throw new Error(resultData.error);
-        }
-      } catch (error: unknown) {
-        const err = error as AnyRecord;
-        console.group("❌ Error Caught");
-        console.error("Error type:", err.name);
-        console.error("Error message:", err.message);
-
-        if (err.name === "AbortError" || err.name === "CanceledError") {
-          console.warn("🛑 Request was cancelled by user");
-          setMessages((prev: ChatMessagePayload[]) =>
-            patchAssistantMessage(
-              prev,
-              {
-                modelId: selectedModel,
-                message: "_Response cancelled by user._",
-                isComplete: true,
-                isLoading: false,
-                isStreaming: false,
-              },
-              continuationMessageId,
-            ),
-          );
-        } else {
-          console.error("💥 Unexpected error:", error);
-
-          const rawErrorMessage = String(
-            err?.message || (error as AnyRecord)?.error?.message || "",
-          );
-          const isQuotaError = /insufficient_quota|exceeded your current quota|quota/i.test(
-            rawErrorMessage,
-          );
-          const errorMessage = isQuotaError
-            ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
-            : `Error: ${err.message || "Failed to generate response"}`;
-
-          setMessages((prev: ChatMessagePayload[]) =>
-            patchAssistantMessage(
-              prev,
-              {
-                modelId: selectedModel,
-                message: errorMessage,
-                isComplete: true,
-                isLoading: false,
-                isStreaming: false,
-              },
-              continuationMessageId,
-            ),
-          );
-        }
-        console.groupEnd();
-      } finally {
-        console.log("🏁 Cleaning up...");
-        setIsGenerating(false);
-        abortControllerRef.current = null;
-        console.log("✅ Cleanup complete");
-        console.groupEnd();
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      auth,
-      isGenerating,
-      workspaceRoot,
-      filesInContext,
-      selectedModel,
-      handleAIConversationWithTools,
-    ],
-  );
-
-  useEffect(() => {
-    if (isGenerating || queuedPrompts.length === 0) {
-      return;
-    }
-
-    const [nextPrompt, ...remaining] = queuedPrompts;
-    setQueuedPrompts(remaining);
-    void onSendMessage(nextPrompt, false);
-  }, [isGenerating, onSendMessage, queuedPrompts]);
-
-  useEffect(() => {
-    if (queuedPrompts.length === 0) {
-      setActiveQueuedPromptIndex(0);
-      return;
-    }
-
-    setActiveQueuedPromptIndex((prev) =>
-      Math.min(prev, Math.max(0, queuedPrompts.length - 1)),
-    );
-  }, [queuedPrompts]);
-
-  const onStopGeneration = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
-  }, []);
 
   const resetChatEditingUi = useCallback(() => {
     setCurrentFileChanges([]);
@@ -3040,20 +1992,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
     setComposerValue(`/${commandName} `);
-  }, []);
-
-  const handleQueuedPromptSelect = useCallback((index: number) => {
-    const selectedPrompt = queuedPrompts[index];
-    if (!selectedPrompt) {
-      return;
-    }
-
-    setComposerValue(selectedPrompt);
-    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
-  }, [queuedPrompts]);
-
-  const handleQueuedPromptRemove = useCallback((index: number) => {
-    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
   }, []);
 
   useEffect(() => {

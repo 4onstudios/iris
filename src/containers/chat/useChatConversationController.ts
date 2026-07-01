@@ -1,0 +1,1031 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
+import { CompletionTracker } from "../../agent/utils/contextStore";
+import { agentHeaders, resolveApiUrl } from "../../library/agentApi";
+import { clearAllDiffs } from "../../library/diff";
+import { getWorkspaceRoot, getWorkspaceTree } from "../../library/workspaceIdentity";
+import { isTauri } from "../../library/tauri";
+import { tauriImport } from "../../library/tauriImport";
+import { buildContextFilePayload } from "./contextFiles";
+import { runModelProviderPreflight } from "./providerPreflight";
+import { initializeConversationSetup } from "./conversationSetup";
+import { runConversationLoop } from "./conversationRunner";
+import { patchAssistantMessage } from "./messageState";
+import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
+import type { AnyRecord, ChatToolResult } from "./core";
+import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
+import type { TerminalContext } from "../../agent/chat/terminalContext";
+import type { ChatMessagePayload } from "./chatMessagePayload";
+
+const isDevelopment = process.env.NODE_ENV !== "production";
+const TERMINAL_REF_TIMEOUT = 6000;
+const TERMINAL_READY_TIMEOUT = 15000;
+
+type CommandExecutionResult = {
+  result: AnyRecord;
+};
+
+type UseChatConversationControllerArgs = {
+  auth: AnyRecord;
+  selectedModel: string;
+  workspaceRoot: string | null;
+  filesInContext: AnyRecord[];
+  terminalContextEnabled: boolean;
+  setMessages: Dispatch<SetStateAction<ChatMessagePayload[]>>;
+  messagesRef: MutableRefObject<ChatMessagePayload[]>;
+  contextStoreRef: MutableRefObject<any>;
+  pendingKeepUndoResumeRef: MutableRefObject<PendingKeepUndoResumeState | null>;
+  scrollLockRef: MutableRefObject<boolean>;
+  currentFile: AnyRecord | null;
+  enabledSkillIds?: string[];
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+  approvalMode: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
+  filterUnseenConfirmations: (confirmations: AnyRecord[]) => AnyRecord[];
+  markConfirmationPending: (confirmation: AnyRecord) => string[];
+  markResolvedFromKeys: (keys: string[]) => void;
+  clearPendingFromKeys: (keys: string[]) => void;
+  buildQuestionKnowledgeContext: (args: {
+    question: string;
+    anchorId?: string;
+    relatedFiles: string[];
+  }) => Array<{ id: string; preview: string }>;
+  setComposerValue: Dispatch<SetStateAction<string>>;
+};
+
+type UseChatConversationControllerResult = {
+  isGenerating: boolean;
+  queuedPrompts: string[];
+  activeQueuedPromptIndex: number;
+  setQueuedPrompts: Dispatch<SetStateAction<string[]>>;
+  setActiveQueuedPromptIndex: Dispatch<SetStateAction<number>>;
+  onSendMessage: (
+    message: string,
+    isRegeneration?: boolean,
+    options?: {
+      preserveLastMessage?: boolean;
+      continuationMessageId?: string;
+      toolResults?: ChatToolResult[];
+    },
+  ) => Promise<void>;
+  onStopGeneration: () => void;
+  handleQueuedPromptSelect: (index: number) => void;
+  handleQueuedPromptRemove: (index: number) => void;
+};
+
+const waitForCondition = (
+  condition: () => boolean,
+  timeout: number,
+  interval = 100,
+): Promise<boolean> => {
+  return new Promise((resolve) => {
+    const startTime = Date.now();
+    const check = () => {
+      if (condition()) {
+        resolve(true);
+      } else if (Date.now() - startTime >= timeout) {
+        resolve(false);
+      } else {
+        setTimeout(check, interval);
+      }
+    };
+    check();
+  });
+};
+
+const createMessageId = (prefix: "user" | "assistant" | "system" = "assistant"): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const getSkippedContextReason = (file: AnyRecord): string | null => {
+  if (file.type === "folder") {
+    return "Folder entries are not read as text files";
+  }
+  if (file.type === "image") {
+    return "Image entries are not read as text files";
+  }
+  if (typeof file.path === "string" && file.path.startsWith("release://")) {
+    return "Release notes are app documentation, not workspace files";
+  }
+  if (
+    typeof file.path === "string" &&
+    file.path.startsWith("blob:") &&
+    !(file.fileObject instanceof File) &&
+    !(file.handle && typeof file.handle.getFile === "function")
+  ) {
+    return "Blob URL entries are not read as text files";
+  }
+  return null;
+};
+
+const executeCommandConfirmation = async ({
+  confirmation,
+  terminalRef,
+  onOpenTerminal,
+  abortSignal,
+}: {
+  confirmation: AnyRecord;
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+  abortSignal?: AbortSignal;
+}): Promise<CommandExecutionResult> => {
+  const isTauriMode = isTauri();
+
+  if (isTauriMode) {
+    if (onOpenTerminal && !terminalRef?.current?.isTerminalReady?.()) {
+      onOpenTerminal();
+    }
+
+    const refAvailable = await waitForCondition(
+      () => !!terminalRef?.current,
+      TERMINAL_REF_TIMEOUT,
+    );
+
+    if (!refAvailable) {
+      throw new Error("Terminal ref not available after timeout");
+    }
+
+    if (!terminalRef?.current) {
+      throw new Error("Terminal ref not available");
+    }
+
+    if (!terminalRef.current?.isTerminalReady()) {
+      const terminalReady = await waitForCondition(
+        () => terminalRef.current?.isTerminalReady(),
+        TERMINAL_READY_TIMEOUT,
+      );
+
+      if (!terminalReady) {
+        throw new Error("Terminal not ready after timeout");
+      }
+    }
+
+    const terminalExecutionResult =
+      await terminalRef.current?.executeInTerminal(confirmation.command);
+
+    if (!terminalExecutionResult?.success) {
+      throw new Error(
+        terminalExecutionResult?.error || "Failed to execute in terminal",
+      );
+    }
+
+    const commandMarkerId = terminalExecutionResult?.commandMarkerId;
+    const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
+    const getOutput = terminalRef.current?.getOutput;
+
+    if (typeof commandMarkerId === "number") {
+      if (typeof waitForCommandOutput === "function") {
+        const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
+        if (!polledOutput?.output && typeof getOutput === "function") {
+          const fallback = getOutput({ sinceChunkId: commandMarkerId });
+          return {
+            result: {
+              commandMarkerId,
+              ...polledOutput,
+              output: fallback.output || polledOutput.output,
+            },
+          };
+        }
+        return {
+          result: {
+            commandMarkerId,
+            ...(polledOutput || {}),
+          },
+        };
+      }
+
+      if (typeof getOutput === "function") {
+        const snapshot = getOutput({ sinceChunkId: commandMarkerId });
+        return {
+          result: {
+            commandMarkerId,
+            output: snapshot.output,
+            chunkCount: snapshot.chunkCount,
+          },
+        };
+      }
+    }
+
+    return {
+      result: {
+        output: "Command sent to terminal",
+        ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
+      },
+    };
+  }
+
+  const execRes = await fetch(resolveApiUrl("/api/agent/command-confirmation"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...agentHeaders() },
+    body: JSON.stringify({
+      confirmationId: confirmation.confirmationId,
+      approved: true,
+      toolArgs: confirmation.toolArgs,
+    }),
+    signal: abortSignal,
+  });
+
+  if (!execRes.ok) {
+    throw new Error(`HTTP error ${execRes.status}`);
+  }
+
+  const execResponse = await execRes.json();
+  return {
+    result: execResponse.result,
+  };
+};
+
+const buildPendingMessages = ({
+  baseMessages,
+  isRegeneration,
+  continuationMessageId,
+  preserveLastMessage,
+  hasIncomingToolResults,
+  normalizedMessage,
+  selectedModel,
+}: {
+  baseMessages: ChatMessagePayload[];
+  isRegeneration: boolean;
+  continuationMessageId: string | null;
+  preserveLastMessage: boolean;
+  hasIncomingToolResults: boolean;
+  normalizedMessage: string;
+  selectedModel: string;
+}): ChatMessagePayload[] => {
+  return isRegeneration
+    ? continuationMessageId
+      ? baseMessages.map((msg: ChatMessagePayload) =>
+          msg.id === continuationMessageId
+            ? {
+                ...msg,
+                type: undefined,
+                command: undefined,
+                confirmationMode: undefined,
+                onApprove: undefined,
+                onSkip: undefined,
+                isUserSubmitted: false,
+                isComplete: false,
+                isLoading: true,
+                isStreaming: true,
+                thoughtSteps: [],
+                toolResults: [],
+                timestamp: new Date().toISOString(),
+              }
+            : msg,
+        )
+      : [
+          ...(preserveLastMessage
+            ? baseMessages
+            : baseMessages.slice(0, baseMessages.length - 1)),
+          {
+            id: createMessageId("assistant"),
+            message: "",
+            modelId: selectedModel,
+            isUserSubmitted: false,
+            isComplete: false,
+            isLoading: true,
+          },
+        ]
+    : [
+        ...baseMessages,
+        ...(!hasIncomingToolResults
+          ? [
+              {
+                id: createMessageId("user"),
+                message: normalizedMessage,
+                isUserSubmitted: true,
+                isComplete: false,
+              },
+            ]
+          : []),
+        {
+          id: createMessageId("assistant"),
+          message: "",
+          modelId: selectedModel,
+          isUserSubmitted: false,
+          isComplete: false,
+          isLoading: true,
+        },
+      ];
+};
+
+export const useChatConversationController = ({
+  auth,
+  selectedModel,
+  workspaceRoot,
+  filesInContext,
+  terminalContextEnabled,
+  setMessages,
+  messagesRef,
+  contextStoreRef,
+  pendingKeepUndoResumeRef,
+  scrollLockRef,
+  currentFile,
+  enabledSkillIds,
+  terminalRef,
+  onOpenTerminal,
+  approvalMode,
+  filterUnseenConfirmations,
+  markConfirmationPending,
+  markResolvedFromKeys,
+  clearPendingFromKeys,
+  buildQuestionKnowledgeContext,
+  setComposerValue,
+}: UseChatConversationControllerArgs): UseChatConversationControllerResult => {
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
+  const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  const onSendMessage = useCallback(
+    async (
+      message: string,
+      isRegeneration = false,
+      options?: {
+        preserveLastMessage?: boolean;
+        continuationMessageId?: string;
+        toolResults?: ChatToolResult[];
+      },
+    ) => {
+      console.group("🚀 onSendMessage Called");
+      console.log("📝 Message:", message);
+      console.log("🔄 Is Regeneration:", isRegeneration);
+      console.log("👤 Auth Status:", auth.isAuthenticated);
+
+      const normalizedMessage = typeof message === "string" ? message.trimEnd() : "";
+      const incomingToolResults = Array.isArray(options?.toolResults) ? options.toolResults : [];
+      const hasIncomingToolResults = incomingToolResults.length > 0;
+
+      if (!normalizedMessage.trim() && !hasIncomingToolResults) {
+        console.groupEnd();
+        return;
+      }
+
+      if (isGenerating && !isRegeneration) {
+        setQueuedPrompts((prev) => [...prev, normalizedMessage]);
+        console.log("📬 Prompt queued while generating");
+        console.groupEnd();
+        return;
+      }
+
+      scrollLockRef.current = true;
+      clearAllDiffs();
+
+      if (!auth.isAuthenticated) {
+        console.warn("⚠️ User not authenticated - showing login message");
+        setMessages((prev: ChatMessagePayload[]) => [
+          ...prev,
+          { message, isUserSubmitted: true, isComplete: true },
+          {
+            message: "You must be logged in to use the chatbot.",
+            isUserSubmitted: false,
+            isComplete: false,
+          },
+        ]);
+        console.groupEnd();
+        return;
+      }
+
+      console.log("✅ User authenticated - proceeding...");
+
+      const preserveLastMessage = options?.preserveLastMessage === true;
+      const continuationMessageId =
+        typeof options?.continuationMessageId === "string" && options.continuationMessageId.length > 0
+          ? options.continuationMessageId
+          : null;
+
+      let stagedMessages: ChatMessagePayload[] = [];
+      setMessages((prev: ChatMessagePayload[]) => {
+        const next = buildPendingMessages({
+          baseMessages: prev,
+          isRegeneration,
+          continuationMessageId,
+          preserveLastMessage,
+          hasIncomingToolResults,
+          normalizedMessage,
+          selectedModel,
+        });
+        stagedMessages = next;
+        return next;
+      });
+      const newMessages =
+        stagedMessages.length > 0
+          ? stagedMessages
+          : buildPendingMessages({
+              baseMessages: messagesRef.current,
+              isRegeneration,
+              continuationMessageId,
+              preserveLastMessage,
+              hasIncomingToolResults,
+              normalizedMessage,
+              selectedModel,
+            });
+
+      console.log("📨 New messages array length:", newMessages.length);
+
+      setIsGenerating(true);
+
+      const abortController = new AbortController();
+      abortControllerRef.current = abortController;
+
+      try {
+        const preflight = await runModelProviderPreflight(selectedModel);
+        if (!preflight.success) {
+          throw new Error(preflight.error);
+        }
+
+        let workspaceRootPath =
+          workspaceRoot || getWorkspaceRoot({ preferDesktopRoot: isTauri() }) || null;
+
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
+          if (!window.location.pathname.includes("/workspace/")) {
+            workspaceRootPath = null;
+          }
+        }
+
+        if (
+          workspaceRootPath &&
+          !workspaceRootPath.includes("/") &&
+          !workspaceRootPath.includes("\\")
+        ) {
+          workspaceRootPath = null;
+        }
+
+        console.log("Workspacerootpath", workspaceRootPath);
+
+        if (isTauri() && workspaceRootPath) {
+          console.log(
+            "🖥️ Using Tauri workspace path from shared workspace state:",
+            workspaceRootPath,
+          );
+        }
+
+        if (!workspaceRootPath) {
+          workspaceRootPath = null;
+        }
+
+        if (isDevelopment) {
+          console.group("📂 Workspace & Files Context");
+          console.log("📁 Workspace Root:", workspaceRootPath);
+          console.log("🖥️ Is Tauri:", isTauri());
+          console.log("📋 User-selected files:", filesInContext.length, "files");
+        }
+
+        const filesWithContent = [];
+
+        if (workspaceRoot && (workspaceRoot.startsWith("/workspace/") || isTauri())) {
+          if (isDevelopment) {
+            console.group("🔍 Reading user-selected files...");
+          }
+
+          for (const file of filesInContext) {
+            if (isDevelopment) {
+              console.group(`📄 Processing: ${file.name}`);
+            }
+
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
+              if (isDevelopment) {
+                console.log(`ℹ️ Skipping non-text entry in file context: ${skippedReason}`);
+              }
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                type: file.type,
+                content: null,
+                skippedReason,
+              });
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
+            if (file.content != null) {
+              if (isDevelopment) {
+                console.log("✅ Already has content");
+              }
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.content.length,
+              });
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(await buildContextFilePayload(file.fileObject, file));
+              } catch (err: any) {
+                console.error("❌ Failed to read selected file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              console.groupEnd();
+              continue;
+            }
+
+            if (isDevelopment) {
+              console.log("Path:", file.path);
+              console.log("Has handle:", !!file.handle);
+            }
+
+            if (file.handle && typeof file.handle.getFile === "function") {
+              try {
+                const fileObj = await file.handle.getFile();
+                if (isDevelopment) {
+                  console.log("📥 File object retrieved, size:", fileObj.size);
+                }
+
+                const contextFile = await buildContextFilePayload(fileObj, file);
+                if (isDevelopment) {
+                  console.log(
+                    contextFile.content != null
+                      ? "✅ Content read successfully"
+                      : `ℹ️ Skipped inline read: ${contextFile.skippedReason}`,
+                  );
+                }
+
+                filesWithContent.push(contextFile);
+              } catch (err: any) {
+                if (isDevelopment) {
+                  console.error("❌ Failed to read file:", err);
+                }
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
+            if (isTauri()) {
+              try {
+                const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+                const content = await readTextFile(file.path);
+                if (isDevelopment) {
+                  console.log("✅ Tauri file read successfully:", content.length, "chars");
+                }
+
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content,
+                  size: content.length,
+                });
+              } catch (err: any) {
+                console.error("❌ Failed to read Tauri file:", err);
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              if (isDevelopment) {
+                console.groupEnd();
+              }
+              continue;
+            }
+
+            if (isDevelopment) {
+              console.warn("⚠️ No valid handle for file");
+            }
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: file.content ?? null,
+            });
+            if (isDevelopment) {
+              console.groupEnd();
+            }
+          }
+
+          if (isDevelopment) {
+            console.log("✅ User-selected files with content:", filesWithContent.length);
+            console.groupEnd();
+          }
+        } else {
+          if (isDevelopment) {
+            console.log("ℹ️ Not a web/Tauri workspace - using filesInContext as-is");
+          }
+
+          for (const file of filesInContext) {
+            const skippedReason = getSkippedContextReason(file);
+            if (skippedReason) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                type: file.type,
+                content: null,
+                skippedReason,
+              });
+              continue;
+            }
+
+            if (file.content != null) {
+              filesWithContent.push({
+                name: file.name,
+                path: file.path,
+                content: file.content,
+                size: file.size ?? file.content.length,
+                type: file.type,
+              });
+              continue;
+            }
+
+            if (file.fileObject instanceof File) {
+              try {
+                filesWithContent.push(await buildContextFilePayload(file.fileObject, file));
+              } catch (err: any) {
+                if (isDevelopment) {
+                  console.error("❌ Failed to process selected file:", err);
+                }
+                filesWithContent.push({
+                  name: file.name,
+                  path: file.path,
+                  content: null,
+                  error: err.message,
+                });
+              }
+              continue;
+            }
+
+            filesWithContent.push({
+              name: file.name,
+              path: file.path,
+              size: file.size,
+              type: file.type,
+              content: null,
+            });
+          }
+        }
+
+        let workspaceStructureInfo = null;
+        if (workspaceRootPath && workspaceRootPath.startsWith("/workspace/")) {
+          workspaceStructureInfo = getWorkspaceTree();
+          if (workspaceStructureInfo) {
+            console.log("📊 Using workspace structure from window.workspaceStructure");
+          } else {
+            console.log("⚠️ Web workspace but no structure available");
+          }
+        } else if (isTauri()) {
+          workspaceStructureInfo = getWorkspaceTree();
+          if (workspaceStructureInfo) {
+            console.log("📊 Using workspace structure from window.tauriWorkspaceStructure");
+          } else {
+            console.log("⚠️ Tauri workspace but no structure available");
+          }
+        } else {
+          console.log("📊 Filesystem workspace: AI will discover structure using tools");
+        }
+        console.groupEnd();
+
+        console.log("🚀 Starting AI conversation with tool execution...");
+
+        let terminalContext: TerminalContext | undefined;
+        if (
+          terminalContextEnabled &&
+          isTauri() &&
+          terminalRef?.current &&
+          typeof terminalRef.current.getTerminalContext === "function"
+        ) {
+          terminalContext = terminalRef.current.getTerminalContext() as TerminalContext;
+          if (isDevelopment && terminalContext?.lastCommand) {
+            console.log("🖥️ Attached terminal context to chat request");
+          }
+        }
+
+        console.group("🤖 AI Conversation with Tool Execution");
+
+        const {
+          conversationMessages,
+          previousWasWaitingForInput,
+          isNewQuestion,
+        } = initializeConversationSetup({
+          initialMessage: normalizedMessage,
+          newMessages,
+          incomingToolResults,
+          contextStore: contextStoreRef.current,
+        });
+
+        if (isNewQuestion) {
+          console.log("🆕 Detected new question - clarification detection enabled");
+        } else if (previousWasWaitingForInput) {
+          console.log(
+            "📝 User responding to previous clarification - skipping clarification detection",
+          );
+        }
+
+        if (isDevelopment) {
+          console.log("📜 Conversation history:", {
+            totalMessages: conversationMessages.length,
+            userMessages: conversationMessages.filter((m) => m.role === "user").length,
+            assistantMessages: conversationMessages.filter((m) => m.role === "assistant").length,
+          });
+        }
+
+        const result = await runConversationLoop<ChatMessagePayload>({
+          initialMessage: normalizedMessage,
+          modelId: selectedModel,
+          filesInContext: filesWithContent,
+          workspaceRoot: workspaceRootPath,
+          workspaceStructure: workspaceStructureInfo,
+          abortSignal: abortController.signal,
+          setMessages,
+          conversationMessages,
+          previousWasWaitingForInput,
+          terminalContext,
+          currentFilePath: currentFile?.path,
+          buildQuestionKnowledgeContext,
+          enabledSkillIds,
+          contextStore: contextStoreRef.current,
+          completionTracker: new CompletionTracker(10),
+          onSendMessage,
+          newMessages,
+          pendingKeepUndoResumeRef,
+          terminalRef,
+          onOpenTerminal,
+          approvalMode,
+          executeCommandConfirmation,
+          filterUnseenConfirmations,
+          markConfirmationPending,
+          markResolvedFromKeys,
+          clearPendingFromKeys,
+        });
+        const resultData = result as AnyRecord;
+        const responseModelId =
+          typeof resultData.model === "string" && resultData.model.trim().length > 0
+            ? resultData.model.trim()
+            : undefined;
+
+        if (resultData.requiresConfirmation) {
+          return;
+        }
+
+        const hasSuspendedTools =
+          Array.isArray(resultData.suspendedTools) && resultData.suspendedTools.length > 0;
+
+        if (
+          resultData.requiresQuestionConfirmation ||
+          (resultData.waitingForUserInput === true && hasSuspendedTools)
+        ) {
+          const firstSuspension = hasSuspendedTools ? resultData.suspendedTools[0] || {} : {};
+          const suspendPayload =
+            firstSuspension.suspendPayload && typeof firstSuspension.suspendPayload === "object"
+              ? firstSuspension.suspendPayload
+              : {};
+          const questionText =
+            typeof resultData.response === "string" && resultData.response.trim().length > 0
+              ? resultData.response.trim()
+              : "Additional input is required to continue.";
+          const runValue =
+            typeof resultData.questionRunValue === "string" &&
+            resultData.questionRunValue.trim().length > 0
+              ? resultData.questionRunValue.trim()
+              : typeof suspendPayload.runValue === "string" &&
+                  suspendPayload.runValue.trim().length > 0
+                ? suspendPayload.runValue.trim()
+                : typeof suspendPayload.defaultValue === "string" &&
+                    suspendPayload.defaultValue.trim().length > 0
+                  ? suspendPayload.defaultValue.trim()
+                  : "run";
+          const skipValue =
+            typeof resultData.questionSkipValue === "string" &&
+            resultData.questionSkipValue.trim().length > 0
+              ? resultData.questionSkipValue.trim()
+              : typeof suspendPayload.skipValue === "string" &&
+                  suspendPayload.skipValue.trim().length > 0
+                ? suspendPayload.skipValue.trim()
+                : "skip";
+
+          const confirmationId = `question-confirm-${Date.now()}`;
+
+          setMessages((prev: ChatMessagePayload[]) => {
+            const withoutLoading = prev.filter(
+              (msg: ChatMessagePayload) => !(msg.isLoading && !msg.isUserSubmitted),
+            );
+
+            return [
+              ...withoutLoading,
+              {
+                id: confirmationId,
+                type: "command_confirmation",
+                command: questionText,
+                confirmationMode: "question",
+                onApprove: async () => {
+                  await onSendMessage(runValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                onSkip: () => {
+                  void onSendMessage(skipValue, true, {
+                    continuationMessageId: confirmationId,
+                  });
+                },
+                isUserSubmitted: false,
+                isComplete: true,
+              },
+            ];
+          });
+
+          return;
+        }
+
+        if (resultData.success) {
+          const rawToolResults = Array.isArray(resultData.toolResults)
+            ? resultData.toolResults
+            : [];
+          const existingToolResults = normalizeAndDedupeToolResults(rawToolResults);
+
+          if (isDevelopment && rawToolResults.length !== existingToolResults.length) {
+            console.log("🧪 toolResults normalized in success payload", {
+              rawCount: rawToolResults.length,
+              normalizedCount: existingToolResults.length,
+            });
+          }
+
+          const rawModelResponse =
+            typeof resultData.response === "string" ? resultData.response : "";
+          const hasAnyModelText = rawModelResponse.trim().length > 0;
+          const isWaitingForInput = resultData.waitingForUserInput === true;
+
+          console.log("✅ AI conversation complete...............");
+          console.log("🎯 isWaitingForInput:", isWaitingForInput);
+          console.log("📦 Tool results to preserve:", existingToolResults.length);
+
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: responseModelId || selectedModel,
+                ...(hasAnyModelText ? { message: rawModelResponse } : {}),
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+                waitingForUserInput: isWaitingForInput,
+                isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
+                toolResults: existingToolResults,
+              },
+              continuationMessageId,
+            ),
+          );
+        } else {
+          throw new Error(resultData.error);
+        }
+      } catch (error: unknown) {
+        const err = error as AnyRecord;
+        console.group("❌ Error Caught");
+        console.error("Error type:", err.name);
+        console.error("Error message:", err.message);
+
+        if (err.name === "AbortError" || err.name === "CanceledError") {
+          console.warn("🛑 Request was cancelled by user");
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: selectedModel,
+                message: "_Response cancelled by user._",
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+              },
+              continuationMessageId,
+            ),
+          );
+        } else {
+          console.error("💥 Unexpected error:", error);
+
+          const rawErrorMessage = String(err?.message || (error as AnyRecord)?.error?.message || "");
+          const isQuotaError = /insufficient_quota|exceeded your current quota|quota/i.test(
+            rawErrorMessage,
+          );
+          const errorMessage = isQuotaError
+            ? "⚠️ You have reached your API quota. Please check billing/plan limits and try again."
+            : `Error: ${err.message || "Failed to generate response"}`;
+
+          setMessages((prev: ChatMessagePayload[]) =>
+            patchAssistantMessage(
+              prev,
+              {
+                modelId: selectedModel,
+                message: errorMessage,
+                isComplete: true,
+                isLoading: false,
+                isStreaming: false,
+              },
+              continuationMessageId,
+            ),
+          );
+        }
+        console.groupEnd();
+      } finally {
+        console.log("🏁 Cleaning up...");
+        setIsGenerating(false);
+        abortControllerRef.current = null;
+        console.log("✅ Cleanup complete");
+        console.groupEnd();
+      }
+    },
+    [
+      approvalMode,
+      auth,
+      buildQuestionKnowledgeContext,
+      clearPendingFromKeys,
+      currentFile,
+      enabledSkillIds,
+      filesInContext,
+      filterUnseenConfirmations,
+      isGenerating,
+      markConfirmationPending,
+      markResolvedFromKeys,
+      messagesRef,
+      onOpenTerminal,
+      pendingKeepUndoResumeRef,
+      scrollLockRef,
+      selectedModel,
+      setMessages,
+      terminalContextEnabled,
+      terminalRef,
+      workspaceRoot,
+      contextStoreRef,
+    ],
+  );
+
+  useEffect(() => {
+    if (isGenerating || queuedPrompts.length === 0) {
+      return;
+    }
+
+    const [nextPrompt, ...remaining] = queuedPrompts;
+    setQueuedPrompts(remaining);
+    void onSendMessage(nextPrompt, false);
+  }, [isGenerating, onSendMessage, queuedPrompts]);
+
+  useEffect(() => {
+    if (queuedPrompts.length === 0) {
+      setActiveQueuedPromptIndex(0);
+      return;
+    }
+
+    setActiveQueuedPromptIndex((prev) =>
+      Math.min(prev, Math.max(0, queuedPrompts.length - 1)),
+    );
+  }, [queuedPrompts]);
+
+  const onStopGeneration = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }, []);
+
+  const handleQueuedPromptSelect = useCallback((index: number) => {
+    const selectedPrompt = queuedPrompts[index];
+    if (!selectedPrompt) {
+      return;
+    }
+
+    setComposerValue(selectedPrompt);
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, [queuedPrompts, setComposerValue]);
+
+  const handleQueuedPromptRemove = useCallback((index: number) => {
+    setQueuedPrompts((prev) => prev.filter((_, idx) => idx !== index));
+  }, []);
+
+  return {
+    isGenerating,
+    queuedPrompts,
+    activeQueuedPromptIndex,
+    setQueuedPrompts,
+    setActiveQueuedPromptIndex,
+    onSendMessage,
+    onStopGeneration,
+    handleQueuedPromptSelect,
+    handleQueuedPromptRemove,
+  };
+};
