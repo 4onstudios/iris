@@ -66,4 +66,88 @@ describe("orchestrateAgentSseStream", () => {
 
     expect(String(messages[0].message)).toContain("Working...");
   });
+
+  it("ignores late scheduled callbacks after stream completion", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      {
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: false,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ];
+
+    const timerCallbacks = new Map<number, () => void>();
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextTimerId = 1;
+    let nextRafId = 1;
+    let capturedTimeoutCallback: unknown = null;
+
+    const originalSetTimeout = window.setTimeout;
+    const originalClearTimeout = window.clearTimeout;
+    const originalRaf = window.requestAnimationFrame;
+    const originalCancelRaf = window.cancelAnimationFrame;
+
+    window.setTimeout = ((cb: TimerHandler) => {
+      const id = nextTimerId++;
+      const timeoutCallback = cb as () => void;
+      capturedTimeoutCallback = timeoutCallback;
+      timerCallbacks.set(id, timeoutCallback);
+      return id;
+    }) as typeof window.setTimeout;
+
+    window.clearTimeout = ((id?: number) => {
+      if (typeof id === "number") {
+        timerCallbacks.delete(id);
+      }
+    }) as typeof window.clearTimeout;
+
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    }) as typeof window.requestAnimationFrame;
+
+    window.cancelAnimationFrame = ((id: number) => {
+      rafCallbacks.delete(id);
+    }) as typeof window.cancelAnimationFrame;
+
+    try {
+      const response = createMockSseResponse([
+        'event: text_delta\ndata: {"text":"Hello"}\n\n',
+        'event: done\ndata: {"success":true,"response":"Hello"}\n\n',
+      ]);
+
+      await orchestrateAgentSseStream({
+        agentResponse: response,
+        setMessages: (updater) => {
+          const next = typeof updater === "function" ? updater(messages) : updater;
+          messages.splice(0, messages.length, ...next);
+        },
+      });
+
+      const messageAfterComplete = messages[0];
+      expect(messageAfterComplete.message).toBe("Hello");
+      const snapshotAfterComplete = JSON.stringify(messageAfterComplete);
+
+      // Simulate a stale callback firing despite cancellation.
+      if (typeof capturedTimeoutCallback === "function") {
+        capturedTimeoutCallback();
+      }
+      for (const cb of rafCallbacks.values()) {
+        cb(0);
+      }
+
+      const messageAfterLateCallbacks = messages[0];
+      expect(JSON.stringify(messageAfterLateCallbacks)).toBe(snapshotAfterComplete);
+    } finally {
+      window.setTimeout = originalSetTimeout;
+      window.clearTimeout = originalClearTimeout;
+      window.requestAnimationFrame = originalRaf;
+      window.cancelAnimationFrame = originalCancelRaf;
+    }
+  });
 });
