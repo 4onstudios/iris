@@ -1,5 +1,6 @@
 import {
   applyStreamEventToState,
+  applyStreamStateToMessageList,
   createInitialStreamReducerState,
 } from "../src/containers/chat/streamReducer";
 
@@ -42,5 +43,41 @@ describe("chatbot stream reducer", () => {
 
     expect(next.streamedToolResults).toHaveLength(1);
     expect(next.streamedToolResults[0].status).toBe("pending_confirmation");
+  });
+
+  it("does not mutate a finalized assistant message", () => {
+    const prev = [
+      {
+        isUserSubmitted: false,
+        isComplete: true,
+        isLoading: false,
+        isStreaming: false,
+        message: "final answer",
+        thoughtSteps: ["done"],
+        toolResults: [],
+      },
+    ];
+
+    const state = {
+      answerText: "late delta",
+      thoughtText: "late thought",
+      streamedToolResults: [
+        {
+          tool: "executeCommand",
+          name: "executeCommand",
+          args: {},
+          status: "in_progress",
+          result: null,
+        },
+      ],
+    };
+
+    const next = applyStreamStateToMessageList(prev, state);
+
+    expect(next).toBe(prev);
+    expect(next[0].message).toBe("final answer");
+    expect(next[0].isComplete).toBe(true);
+    expect(next[0].isLoading).toBe(false);
+    expect(next[0].isStreaming).toBe(false);
   });
 });
