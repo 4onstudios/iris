@@ -113,6 +113,42 @@ Decoupled component communication via events:
 - Agent task execution
 - Cache hits and misses
 
+### Chat Flow (SSE)
+
+The chat pipeline uses server-sent events (SSE) to stream thought and response tokens, plus tool lifecycle updates, back to the UI in real time.
+
+```mermaid
+flowchart TD
+  A[User submits prompt in Chat UI] --> B[POST /api/agent]
+  B --> C[Server starts SSE stream]
+  C --> D[Client reads stream chunks]
+  D --> E{Event type}
+
+  E -->|thought_delta| F[Append thinking text]
+  E -->|text_delta| G[Append assistant response text]
+  E -->|tool_call| H[Show tool invocation state]
+  E -->|tool_result| I[Merge tool result into turn]
+  E -->|tool_suspended| J[Track suspended tool payload]
+  E -->|done| K[Finalize payload and stop streaming]
+  E -->|error| L[Surface stream error]
+
+  F --> D
+  G --> D
+  H --> D
+  I --> D
+  J --> D
+
+  D --> M{Read timeout?}
+  M -->|No| D
+  M -->|Yes + partial data| N[Return partial completion fallback]
+  M -->|Yes + no data| O[Throw timeout error]
+
+  K --> P[Render completed assistant message]
+  N --> P
+  L --> Q[Render failure state]
+  O --> Q
+```
+
 ### Knowledge Graph
 
 Intelligent code indexing and caching with **enhanced relationship extraction**:
