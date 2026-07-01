@@ -26,6 +26,12 @@ jest.mock("../src/components/CommandConfirmation", () => ({
 }));
 jest.mock("../src/components/LazySyntaxHighlighter", () => () => null);
 
+// Suppress fun working-message randomness so label assertions are deterministic.
+jest.mock("../src/library/chatWorkingPhrases", () => ({
+  ...jest.requireActual("../src/library/chatWorkingPhrases"),
+  maybePickFunWorkingMessage: () => undefined,
+}));
+
 // react-virtuoso is not exercised while streaming, but mock it defensively so
 // the import resolves cleanly in the test environment.
 jest.mock("react-virtuoso", () => {

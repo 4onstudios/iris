@@ -11,6 +11,7 @@ export type SuspensionBranchResult = {
   success: true;
   response: string;
   conversationHistory: AnyRecord[];
+  usage?: AnyRecord;
   waitingForUserInput: boolean;
   isMaxStepsPrompt: boolean;
   toolResults: ChatToolResult[];
@@ -53,6 +54,7 @@ export const buildSuspensionBranchResult = ({
   suspendedTools,
   conversationHistory,
   allExecutedToolResults,
+  usage,
   requestId,
   isKeepUndoSuspension,
   shouldWaitForNavigation,
@@ -61,6 +63,7 @@ export const buildSuspensionBranchResult = ({
   suspendedTools: AnyRecord[];
   conversationHistory: AnyRecord[];
   allExecutedToolResults: ChatToolResult[];
+  usage?: AnyRecord;
   requestId: string;
   isKeepUndoSuspension: boolean;
   shouldWaitForNavigation: boolean;
@@ -73,6 +76,7 @@ export const buildSuspensionBranchResult = ({
       success: true,
       response: finalSuspensionResponse,
       conversationHistory,
+      usage,
       waitingForUserInput: false,
       isMaxStepsPrompt: false,
       suspendedTools,
@@ -97,6 +101,7 @@ export const buildSuspensionBranchResult = ({
     success: true,
     response: finalSuspensionResponse,
     conversationHistory,
+    usage,
     waitingForUserInput: true,
     isMaxStepsPrompt: true,
     toolResults: allExecutedToolResults,
@@ -107,10 +112,12 @@ export const buildMaxStepsBranchResult = ({
   aiResponse,
   conversationHistory,
   allExecutedToolResults,
+  usage,
 }: {
   aiResponse: string;
   conversationHistory: AnyRecord[];
   allExecutedToolResults: ChatToolResult[];
+  usage?: AnyRecord;
 }): SuspensionBranchResult => {
   const continueMessage =
     "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
@@ -121,6 +128,7 @@ export const buildMaxStepsBranchResult = ({
       aiResponse && aiResponse.trim().length > 0
         ? `${aiResponse}\n\n${continueMessage}`
         : continueMessage,
+    usage,
     waitingForUserInput: true,
     isMaxStepsPrompt: true,
     conversationHistory,
