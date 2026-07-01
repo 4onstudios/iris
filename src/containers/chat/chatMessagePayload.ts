@@ -8,10 +8,17 @@ export type GitSafetyPayload = {
   checkpointHint?: string;
 };
 
+export type TokenUsagePayload = {
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+};
+
 export type ChatMessagePayload = {
   id?: string;
   message?: string;
   modelId?: string;
+  usage?: TokenUsagePayload;
   thoughtSteps?: string[];
   isUserSubmitted?: boolean;
   isComplete?: boolean;

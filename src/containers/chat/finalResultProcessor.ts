@@ -10,6 +10,7 @@ export type NormalizedAgentResponsePayload = {
   autoFixFailureCount: number;
   reflectionAttemptCount: number;
   gitSafety: AnyRecord | undefined;
+  usage: AnyRecord | undefined;
   maxStepsReached: boolean;
   stepsUsed: number;
   maxStepsLimit: number;
@@ -183,6 +184,10 @@ export const normalizeAgentResponsePayload = (
     gitSafety:
       responseData?.gitSafety && typeof responseData.gitSafety === "object"
         ? (responseData.gitSafety as AnyRecord)
+        : undefined,
+    usage:
+      responseData?.usage && typeof responseData.usage === "object"
+        ? (responseData.usage as AnyRecord)
         : undefined,
     maxStepsReached: Boolean(responseData?.maxStepsReached),
     stepsUsed: Number.isFinite(responseData?.stepsUsed)

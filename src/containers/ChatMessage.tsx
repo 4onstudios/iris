@@ -135,9 +135,15 @@ export type ChatTurn = {
 
 type ChatMessageProps = {
   isLoading?: boolean;
+  isStreaming?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
   isUserSubmitted?: boolean;
   modelId?: string;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  };
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
@@ -556,11 +562,86 @@ const formatModelIdLabel = (
   return { model: normalized };
 };
 
+const formatCompactTokenCount = (value: number): string => {
+  if (value < 1000) {
+    return `${value}`;
+  }
+
+  if (value < 10000) {
+    return `${(value / 1000).toFixed(1)}K`;
+  }
+
+  if (value < 1000000) {
+    return `${Math.round(value / 1000)}K`;
+  }
+
+  return `${(value / 1000000).toFixed(value < 10000000 ? 1 : 0)}M`;
+};
+
+const formatUsageLabel = (
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  },
+): { label: string; title: string } | null => {
+  if (!usage) {
+    return null;
+  }
+
+  const isValid = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+  const inputTokens = isValid(usage.inputTokens) ? Math.round(usage.inputTokens) : undefined;
+  const outputTokens = isValid(usage.outputTokens) ? Math.round(usage.outputTokens) : undefined;
+  const totalTokens = isValid(usage.totalTokens)
+    ? Math.round(usage.totalTokens)
+    : inputTokens !== undefined && outputTokens !== undefined
+      ? inputTokens + outputTokens
+      : undefined;
+
+  if (totalTokens === undefined && inputTokens === undefined && outputTokens === undefined) {
+    return null;
+  }
+
+  const titleParts: string[] = [];
+  if (inputTokens !== undefined) {
+    titleParts.push(`${inputTokens.toLocaleString()} input`);
+  }
+  if (outputTokens !== undefined) {
+    titleParts.push(`${outputTokens.toLocaleString()} output`);
+  }
+  if (totalTokens !== undefined) {
+    titleParts.push(`${totalTokens.toLocaleString()} total`);
+  }
+
+  if (totalTokens !== undefined) {
+    return {
+      label: `${formatCompactTokenCount(totalTokens)} tok`,
+      title: `Tokens used: ${titleParts.join(" • ")}`,
+    };
+  }
+
+  if (outputTokens !== undefined) {
+    return {
+      label: `${formatCompactTokenCount(outputTokens)} out`,
+      title: `Tokens used: ${titleParts.join(" • ")}`,
+    };
+  }
+
+  return {
+    label: `${formatCompactTokenCount(inputTokens || 0)} in`,
+    title: `Tokens used: ${titleParts.join(" • ")}`,
+  };
+};
+
 const ChatMessage = ({
   isLoading = false,
+  isStreaming,
   children,
   isUserSubmitted = false,
   modelId,
+  usage,
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
@@ -618,6 +699,7 @@ const ChatMessage = ({
   }, [stableToolResults]);
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
+  const isActivelyStreaming = isLoading && isStreaming !== false && !isComplete;
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -686,8 +768,8 @@ const ChatMessage = ({
   }, [isLoading, isUserSubmitted, workingCategory]);
 
   useEffect(() => {
-    if (isUserSubmitted || !isLoading) {
-      if (!isLoading && streamingA11yText !== "") {
+    if (!isActivelyStreaming || isUserSubmitted) {
+      if (!isActivelyStreaming && streamingA11yText !== "") {
         setStreamingA11yText("");
       }
       return;
@@ -704,7 +786,7 @@ const ChatMessage = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [children, isLoading, isUserSubmitted, streamingA11yText]);
+  }, [children, isActivelyStreaming, isUserSubmitted, streamingA11yText]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -969,7 +1051,7 @@ const ChatMessage = ({
     const funThinkingLabel = workingFunLabel;
 
     // Show the generic thinking state only when there is no streamed content yet.
-    if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
+    if (isActivelyStreaming && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
           <span className={`thinking-text shimmer-progress`}>
@@ -986,7 +1068,7 @@ const ChatMessage = ({
 
     return (
       <div
-        className={`messageContent ${isLoading ? "streaming" : ""} ${
+        className={`messageContent ${isActivelyStreaming ? "streaming" : ""} ${
           isFreshChunk ? "chunk-ease-in" : ""
         }`.trim()}
       >
@@ -1232,11 +1314,16 @@ const ChatMessage = ({
         : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
+    const hasResponseText = typeof children === "string" && children.trim().length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
+    const usageDisplay = formatUsageLabel(usage);
+
+    const isFinalizedAssistantTurn =
+      !isUserSubmitted &&
+      (isComplete || (!isActivelyStreaming && !isLoading && hasResponseText));
 
     if (
-      !isUserSubmitted &&
-      isComplete &&
+      isFinalizedAssistantTurn &&
       isLastMessage &&
       (canRetry || canCopyResponse)
     ) {
@@ -1283,6 +1370,11 @@ const ChatMessage = ({
               {modelDisplay.provider ? (
                 <span className="chat-message-model-provider">{modelDisplay.provider}</span>
               ) : null}
+              {usageDisplay ? (
+                <span className="chat-message-model-usage" title={usageDisplay.title}>
+                  {usageDisplay.label}
+                </span>
+              ) : null}
             </span>
           ) : null}
         </div>
@@ -1327,7 +1419,7 @@ const ChatMessage = ({
     return (
       <AgentTimeline
         events={[]}
-        isStreaming={isLoading && !isComplete}
+        isStreaming={isActivelyStreaming}
         isComplete={isComplete}
         thinking={visibleThoughtSteps}
       />
@@ -1339,7 +1431,7 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
-        {!isUserSubmitted && isLoading ? (
+        {!isUserSubmitted && isActivelyStreaming ? (
           <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
             {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
           </span>

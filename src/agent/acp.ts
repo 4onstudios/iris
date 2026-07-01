@@ -39,6 +39,7 @@ type IrisAcpOptions = {
 
 type IrisSessionState = {
   cwd: string;
+  modelId: string;
   mcpServers: McpServerConfig[];
   conversation: Array<{
     role: "user" | "assistant" | "system" | "tool";
@@ -59,6 +60,23 @@ const randomSessionId = (): string => {
   }
 
   return `session_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+};
+
+const resolveModelId = (
+  value: unknown,
+  fallback: string,
+): string => {
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim();
+  }
+  return fallback;
+};
+
+const resolveModelFromSessionParams = (
+  params: Record<string, unknown>,
+  fallback: string,
+): string => {
+  return resolveModelId(params.modelId ?? params.model, fallback);
 };
 
 
@@ -453,9 +471,11 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
     }))
     .onRequest(acp.methods.agent.session.new, async (ctx) => {
       const sessionId = randomSessionId();
+      const params = ctx.params as unknown as Record<string, unknown>;
       const cwd = typeof ctx.params.cwd === "string" && ctx.params.cwd.trim()
         ? ctx.params.cwd
         : defaultWorkspacePath;
+      const modelId = resolveModelFromSessionParams(params, defaultModelId);
       const mcpServers = sanitizeMcpServers(
         Array.isArray(ctx.params.mcpServers)
           ? (ctx.params.mcpServers as unknown as McpServerConfig[])
@@ -464,6 +484,7 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
 
       sessionStore.set(sessionId, {
         cwd,
+        modelId,
         mcpServers,
         conversation: [],
         abortController: null,
@@ -486,9 +507,13 @@ export const createIrisAcpApp = (options: IrisAcpOptions = {}) => {
       ctx.signal.addEventListener("abort", onAbort, { once: true });
 
       try {
+        const params = ctx.params as unknown as Record<string, unknown>;
+        const effectiveModelId = resolveModelFromSessionParams(params, session.modelId || defaultModelId);
+        session.modelId = effectiveModelId;
+
         const promptText = normalizePromptText(ctx.params.prompt);
         const runtime = await getOrCreateAgentRuntime(
-          defaultModelId,
+          effectiveModelId,
           session.cwd,
           session.mcpServers,
           defaultPreferredAgentId,

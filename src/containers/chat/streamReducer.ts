@@ -118,6 +118,12 @@ export const applyStreamStateToMessageList = (
     return prev;
   }
 
+  // Never resurrect a finalized message: once completion patches have run,
+  // any late/stray stream render must not flip the message back to streaming.
+  if (updated[lastIdx].isComplete === true) {
+    return prev;
+  }
+
   const nextThoughtSteps = splitStreamingThoughtText(state.thoughtText);
   const previous = updated[lastIdx];
 
