@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { handleChatHunkResolvedPayload } from "../src/containers/chatbot/editEventHandlers";
+import { handleChatHunkResolvedPayload } from "../src/containers/chat/editEventHandlers";
 
 describe("handleChatHunkResolvedPayload", () => {
   it("removes pending entry when remaining hunks reaches zero for normalized path match", () => {

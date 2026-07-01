@@ -80,6 +80,20 @@
     will-change: auto;
 }
 
+.messageContent--confirmation {
+    display: flex;
+    justify-content: flex-start;
+    padding: 4px 2px 10px;
+}
+
+.aiResponse .messageContent--confirmation {
+    max-width: min(860px, calc(100% - 12px));
+}
+
+.messageContent--confirmation .command-confirmation {
+    margin: 0;
+}
+
 .aiResponse .messageContent.streaming {
     animation: chat-stream-fade-in 0.18s ease-out both;
     will-change: opacity;
@@ -97,6 +111,16 @@
 @media (prefers-reduced-motion: reduce) {
     .aiResponse .messageContent.streaming {
         animation: none;
+    }
+}
+
+@media (max-width: 700px) {
+    .messageContent--confirmation {
+        padding: 2px 0 8px;
+    }
+
+    .aiResponse .messageContent--confirmation {
+        max-width: 100%;
     }
 }
 

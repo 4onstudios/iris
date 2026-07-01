@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { executeCommand } from "./executeCommand";
+import type { TerminalAutoApproveRules } from "../../library/terminalAutoApproveSettings";
 
 type RunTerminalCommandParams = {
   command: string;
@@ -10,6 +11,7 @@ type RunTerminalCommandParams = {
   runInBackground?: boolean;
   description?: string;
   skipConfirmation?: boolean;
+  autoApproveRules?: TerminalAutoApproveRules;
 };
 
 type CommandResult = Record<string, unknown> & {
@@ -20,10 +22,9 @@ type CommandResult = Record<string, unknown> & {
 /**
  * Tool for running terminal commands
  *
- * IMPORTANT: All commands require user confirmation before execution.
- * This function delegates to executeCommand, which returns a pending_confirmation
- * status that triggers a user approval dialog in the UI. The command only executes
- * after the user explicitly approves it.
+ * Safe readonly commands can be auto-approved using wrapper-aware parsing.
+ * Commands that do not match the allow-list still return pending_confirmation,
+ * which triggers the existing user approval dialog in the UI.
  *
  * @param {Object} params - The parameters for running a command
  * @param {string} params.command - The command to execute
@@ -42,6 +43,7 @@ export async function runTerminalCommand({
   runInBackground = false,
   description,
   skipConfirmation = false,
+  autoApproveRules,
 }: RunTerminalCommandParams): Promise<CommandResult> {
   // Route through executeCommand for consistent confirmation flow
   return executeCommand({
@@ -53,6 +55,8 @@ export async function runTerminalCommand({
     runInBackground,
     description,
     skipConfirmation,
+    approvalPolicy: "auto_approve_safe",
+    autoApproveRules,
   });
 }
 
@@ -61,7 +65,7 @@ export async function runTerminalCommand({
  */
 export const runTerminalCommandTool = {
   description:
-    "Execute a terminal command and return its output. Requires user confirmation before execution.",
+    "Execute a terminal command and return its output. Safe readonly commands may auto-run; other commands require confirmation.",
   parameters: z.object({
     command: z.string().describe("The command to execute"),
     cwd: z
@@ -90,6 +94,10 @@ export const runTerminalCommandTool = {
       .describe(
         "Skip user confirmation - only used internally after user approves the command",
       ),
+    autoApproveRules: z
+      .record(z.any())
+      .optional()
+      .describe("Optional auto-approve rule map for internal runtime configuration."),
   }),
   execute: runTerminalCommand,
 };

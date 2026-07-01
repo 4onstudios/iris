@@ -40,6 +40,9 @@ type CommandConfirmationPayload = {
   command: string;
   onApprove: () => void;
   onSkip: () => void;
+  onAlwaysAllow?: () => void;
+  description?: string;
+  pendingCount?: number;
   mode?: "command" | "question";
 };
 
@@ -918,13 +921,16 @@ const ChatMessage = ({
   const renderMessage = () => {
     // Handle command confirmation messages
     if (isCommandConfirmationPayload(children)) {
-      const { command, onApprove, onSkip, mode } = children;
+      const { command, onApprove, onSkip, onAlwaysAllow, description, pendingCount, mode } = children;
       return (
-        <div className="messageContent">
+        <div className="messageContent messageContent--confirmation">
           <CommandConfirmationMessage
             command={command}
             onApprove={onApprove}
             onSkip={onSkip}
+            onAlwaysAllow={onAlwaysAllow}
+            description={description}
+            pendingCount={pendingCount}
             mode={mode}
           />
         </div>

@@ -83,13 +83,20 @@ export const applyStreamEventToState = (
         ? { value: event.payload.result }
         : {};
 
+  const nestedStatus =
+    typeof (resultPayload as AnyRecord)?.status === "string"
+      ? (resultPayload as AnyRecord).status
+      : typeof (resultPayload as AnyRecord)?.value?.status === "string"
+        ? (resultPayload as AnyRecord).value.status
+        : undefined;
+
   return {
     ...state,
     streamedToolResults: upsertToolProgress(state.streamedToolResults, {
       tool: normalizeToolName(event.payload?.name),
       name: normalizeToolName(event.payload?.name),
       args: (event.payload?.args as AnyRecord) || {},
-      status: toToolStatus(event.payload?.status || COMPLETED_TOOL_STATUS),
+      status: toToolStatus(event.payload?.status || nestedStatus || COMPLETED_TOOL_STATUS),
       result: {
         ...resultPayload,
         toolCallId:

@@ -57,6 +57,14 @@ jest.mock("../src/containers/ChatMessage", () => ({
               Allow
             </button>
           ) : null}
+          {typeof children.onAlwaysAllow === "function" ? (
+            <button
+              data-testid="confirm-always-allow"
+              onClick={() => void children.onAlwaysAllow()}
+            >
+              Always Allow
+            </button>
+          ) : null}
           {typeof children.onSkip === "function" ? (
             <button data-testid="confirm-skip" onClick={() => children.onSkip()}>
               Skip
@@ -261,6 +269,7 @@ describe("ChatBot approval modes", () => {
     expect(container.textContent).toContain("Default Approvals");
     expect(container.textContent).toContain("Bypass Approvals");
     expect(container.textContent).toContain("Autopilot (Preview)");
+    expect(container.textContent).not.toContain("Always Allow This Command");
   });
 
   it("keeps confirmation prompt flow in Default Approvals mode", async () => {
@@ -803,6 +812,221 @@ describe("ChatBot approval modes", () => {
     expect(container.querySelector('[data-testid="confirmation-message"]')?.textContent).toContain(
       "git status",
     );
+  });
+
+  it("persists an exact auto-approve rule when Always Allow is clicked", async () => {
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-always-allow",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "allowed",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-always-allow-1",
+              command: "git status -sb",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "git status -sb" },
+            },
+          ],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const alwaysAllowButton = container.querySelector(
+      '[data-testid="confirm-always-allow"]',
+    ) as HTMLButtonElement;
+    expect(alwaysAllowButton).toBeTruthy();
+
+    await act(async () => {
+      alwaysAllowButton.click();
+    });
+    await flush(5);
+
+    const rawRules = window.localStorage.getItem("settings.terminalAutoApproveRulesJson");
+    expect(rawRules).toContain('"git status"');
+
+    const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(calledUrls).toContain("/api/agent/command-confirmation");
+  });
+
+  it("shows Always Allow This Command in the approval dropdown when a confirmation is active", async () => {
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-dropdown-always-allow",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-dropdown-allow-1",
+              command: "git status -sb",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "git status -sb" },
+            },
+          ],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const approvalsButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Default Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      approvalsButton.click();
+    });
+
+    expect(container.textContent).toContain("Always Allow This Command");
+    expect(container.textContent).toContain("git status -sb");
+  });
+
+  it("executes Always Allow from the approval dropdown", async () => {
+    fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
+      const requestUrl = String(url);
+      const method = String(init?.method || "GET").toUpperCase();
+
+      if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: "session-dropdown-always-allow-run",
+            title: "New Chat",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+            messages: [],
+          });
+        }
+
+        return makeJsonResponse({ success: true });
+      }
+
+      if (requestUrl === "/api/agent/command-confirmation") {
+        return makeJsonResponse({
+          success: true,
+          result: {
+            success: true,
+            output: "allowed via dropdown",
+            exitCode: 0,
+          },
+        });
+      }
+
+      if (requestUrl === "/api/agent/chat") {
+        return makeJsonResponse({
+          success: true,
+          requiresConfirmation: true,
+          pendingConfirmations: [
+            {
+              confirmationId: "conf-dropdown-allow-run-1",
+              command: "git status -sb",
+              action: "run",
+              target: "terminal",
+              toolName: "runTerminalCommand",
+              toolArgs: { command: "git status -sb" },
+            },
+          ],
+        });
+      }
+
+      return makeJsonResponse({ success: true });
+    });
+
+    const sendButton = container.querySelector('[data-testid="send"]') as HTMLButtonElement;
+
+    await act(async () => {
+      sendButton.click();
+    });
+    await flush(5);
+
+    const approvalsButton = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Default Approvals"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      approvalsButton.click();
+    });
+
+    const dropdownAlwaysAllowButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Always Allow This Command"),
+    ) as HTMLButtonElement;
+
+    expect(dropdownAlwaysAllowButton).toBeTruthy();
+
+    await act(async () => {
+      dropdownAlwaysAllowButton.click();
+    });
+    await flush(5);
+
+    const rawRules = window.localStorage.getItem("settings.terminalAutoApproveRulesJson");
+    expect(rawRules).toContain('"git status"');
+
+    const calledUrls = fetchMock.mock.calls.map((call) => String(call[0]));
+    expect(calledUrls).toContain("/api/agent/command-confirmation");
   });
 
   it("resumes after approval with structured tool results continuation", async () => {

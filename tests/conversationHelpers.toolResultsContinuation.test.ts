@@ -1,4 +1,4 @@
-import { appendToolResultsToConversation } from "../src/containers/chatbot/conversationHelpers";
+import { appendToolResultsToConversation } from "../src/containers/chat/conversationHelpers";
 
 describe("appendToolResultsToConversation", () => {
   it("includes readFile content as Output in continuation payload", () => {

@@ -2,7 +2,7 @@
  * @jest-environment jsdom
  */
 
-import { handleChatFileResolvedPayload } from "../src/containers/chatbot/editEventHandlers";
+import { handleChatFileResolvedPayload } from "../src/containers/chat/editEventHandlers";
 
 describe("handleChatFileResolvedPayload", () => {
   it("clears pending file when toolbar keep/undo path reports completed close", () => {

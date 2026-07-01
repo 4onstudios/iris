@@ -113,6 +113,40 @@ describe("consumeAgentChatSse", () => {
     expect(finalPayload).toMatchObject({ success: true, response: "ok" });
   });
 
+  it("supports early stop when a tool result needs confirmation", async () => {
+    const seen: string[] = [];
+
+    const response = createMockSseResponse([
+      'event: text_delta\ndata: {"text":"Working"}\n\n',
+      'event: tool_result\ndata: {"name":"runTerminalCommand","status":"pending_confirmation","result":{"command":"git status -sb"}}\n\n',
+      'event: done\ndata: {"success":true,"response":"ignored"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onTextDelta: async (delta) => {
+        seen.push(`text:${delta}`);
+      },
+      onToolResult: async (payload) => {
+        seen.push(`result:${payload.status}`);
+        return {
+          stopStreaming: true,
+          payload: {
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [{ command: "git status -sb" }],
+          },
+        };
+      },
+    });
+
+    expect(seen).toEqual(["text:Working", "result:pending_confirmation"]);
+    expect(finalPayload).toMatchObject({
+      success: true,
+      requiresConfirmation: true,
+      pendingConfirmations: [{ command: "git status -sb" }],
+    });
+  });
+
   it("throws when stream stalls beyond timeout", async () => {
     const response: SseResponseLike = {
       body: {

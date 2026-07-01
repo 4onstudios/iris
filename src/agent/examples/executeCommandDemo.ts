@@ -36,10 +36,6 @@ async function demonstrateExecuteCommand() {
 4. Show me what you did
 
 Note: You have the executeCommand tool which supports:
-- action: "edit" - open files in code editor
-- action: "open" - open files/directories
-- action: "run" - execute scripts (use detached: true for long-running)
-- action: "browse" - open URLs in browser
 - command: regular shell commands
 
 Use these tools to accomplish the task!`,
