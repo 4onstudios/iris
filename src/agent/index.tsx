@@ -80,6 +80,7 @@ import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
 import type { McpServerConfig } from "../library/mcpSettings";
+import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
 import { buildMcpTools, generateMcpToolsDocs } from "./tools/mcpTools";
 
 type AgentFactoryOptions = {
@@ -93,6 +94,7 @@ type AgentFactoryOptions = {
   toolChoice?: "auto" | "none" | "required";
   defaultOptions?: Record<string, unknown>;
   mcpServers?: McpServerConfig[];
+  terminalAutoApproveRules?: TerminalAutoApproveRules;
 };
 
 type ToolParams = Record<string, unknown>;
@@ -573,6 +575,7 @@ export const createCodingAgent = async (
     workspacePath && workspacePath.startsWith("/workspace/");
   const basePath = workspacePath || process.cwd();
   const mcpServers = options.mcpServers || [];
+  const terminalAutoApproveRules = options.terminalAutoApproveRules;
 
   let workspace: Workspace | undefined;
 
@@ -853,6 +856,7 @@ export const createCodingAgent = async (
         ...params,
         cwd: params.cwd || workspacePath || process.cwd(),
         workspaceRoot: params.workspaceRoot || workspacePath || process.cwd(),
+        autoApproveRules: params.autoApproveRules || terminalAutoApproveRules,
       };
 
       // Use error recovery for terminal commands (with extended timeout handling)

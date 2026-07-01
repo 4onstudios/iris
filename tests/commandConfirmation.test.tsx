@@ -10,8 +10,9 @@ jest.mock("../src/styles/CommandConfirmation.css", () => ({}), { virtual: true }
 
 jest.mock("../src/components/icons", () => ({
   __esModule: true,
-  Warning: () => null,
   CheckMark: () => null,
+  ChevronRight: () => null,
+  CircleOutline: () => null,
   Close: () => null,
 }));
 
@@ -43,6 +44,29 @@ describe("CommandConfirmationMessage", () => {
       ReactDOM.render(
         <CommandConfirmationMessage
           command="echo hello"
+          description="Runs echo hello in the terminal."
+          pendingCount={1}
+          onApprove={async () => undefined}
+          onSkip={async () => undefined}
+          onAlwaysAllow={async () => undefined}
+        />,
+        container,
+      );
+    });
+
+    const text = container.textContent || "";
+    expect(text).toContain("Run terminal command?");
+    expect(text).toContain("Runs echo hello in the terminal.");
+    expect(text).toContain("Allow");
+    expect(text).toContain("Skip");
+  });
+
+  it("renders the queue label only when multiple confirmations are pending", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="echo hello"
+          pendingCount={2}
           onApprove={async () => undefined}
           onSkip={async () => undefined}
         />,
@@ -50,9 +74,7 @@ describe("CommandConfirmationMessage", () => {
       );
     });
 
-    const text = container.textContent || "";
-    expect(text).toContain("Allow");
-    expect(text).toContain("Skip");
+    expect(container.textContent || "").toContain("2 confirmations pending");
   });
 
   it("calls onApprove when Allow is clicked", async () => {
@@ -77,6 +99,58 @@ describe("CommandConfirmationMessage", () => {
 
     await act(async () => {
       allowButton.click();
+    });
+
+    expect(onApprove).toHaveBeenCalledTimes(1);
+  });
+
+  it("focuses the confirmation container instead of the Allow button on mount", async () => {
+    await act(async () => {
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="echo hello"
+          onApprove={async () => undefined}
+          onSkip={async () => undefined}
+        />,
+        container,
+      );
+    });
+
+    const confirmationRoot = container.querySelector(
+      ".command-confirmation",
+    ) as HTMLDivElement;
+    const allowButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Allow",
+    ) as HTMLButtonElement;
+
+    expect(confirmationRoot).toBeTruthy();
+    expect(allowButton).toBeTruthy();
+    expect(document.activeElement).toBe(confirmationRoot);
+    expect(document.activeElement).not.toBe(allowButton);
+  });
+
+  it("supports the Cmd/Ctrl+Enter shortcut from the focused container", async () => {
+    const onApprove = jest.fn(async () => undefined);
+
+    await act(async () => {
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="echo hello"
+          onApprove={onApprove}
+          onSkip={async () => undefined}
+        />,
+        container,
+      );
+    });
+
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
     });
 
     expect(onApprove).toHaveBeenCalledTimes(1);
@@ -123,6 +197,72 @@ describe("CommandConfirmationMessage", () => {
 
     await act(async () => {
       skipButton.click();
+    });
+
+    expect(onSkip).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onAlwaysAllow when the allow menu action is clicked", async () => {
+    const onAlwaysAllow = jest.fn(async () => undefined);
+
+    await act(async () => {
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="git status -sb"
+          onApprove={async () => undefined}
+          onSkip={async () => undefined}
+          onAlwaysAllow={onAlwaysAllow}
+        />,
+        container,
+      );
+    });
+
+    const menuButtons = Array.from(container.querySelectorAll("button")).filter(
+      (button) => button.getAttribute("aria-label") === "More allow options",
+    );
+    const menuButton = menuButtons[0] as HTMLButtonElement;
+
+    expect(menuButton).toBeTruthy();
+
+    await act(async () => {
+      menuButton.click();
+    });
+
+    const alwaysAllowButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Always Allow",
+    ) as HTMLButtonElement;
+
+    expect(alwaysAllowButton).toBeTruthy();
+
+    await act(async () => {
+      alwaysAllowButton.click();
+    });
+
+    expect(onAlwaysAllow).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onSkip when the dismiss button is clicked", async () => {
+    const onSkip = jest.fn(async () => undefined);
+
+    await act(async () => {
+      ReactDOM.render(
+        <CommandConfirmationMessage
+          command="echo hello"
+          onApprove={async () => undefined}
+          onSkip={onSkip}
+        />,
+        container,
+      );
+    });
+
+    const dismissButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.getAttribute("aria-label") === "Skip this command",
+    ) as HTMLButtonElement;
+
+    expect(dismissButton).toBeTruthy();
+
+    await act(async () => {
+      dismissButton.click();
     });
 
     expect(onSkip).toHaveBeenCalledTimes(1);

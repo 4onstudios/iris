@@ -69,64 +69,71 @@ import {
 import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { getEnabledMcpServersFromStorage } from "../library/mcpSettings";
+import {
+  getStoredTerminalAutoApproveRules,
+  saveTerminalAutoApproveRule,
+} from "../library/terminalAutoApproveSettings";
 import { knowledgeGraph } from "../library/knowledgeGraph";
 import {
   normalizeToolName,
   toToolStatus,
   upsertToolProgress,
-} from "./chatbot/toolProgress";
+} from "./chat/toolProgress";
 import type {
   AnyRecord,
   ChatToolResult,
-} from "./chatbot/core";
+} from "./chat/core";
 import {
   splitStreamingThoughtText,
-} from "./chatbot/streamReducer";
+} from "./chat/streamReducer";
 import {
   getContextFileId,
   isExcludedContextEntry,
   buildContextFilePayload,
-} from "./chatbot/contextFiles";
+} from "./chat/contextFiles";
 import {
   applySessionResultToView,
   openChatSessionAction,
   createChatSessionAction,
   deleteChatSessionAction,
   clearActiveChatAction,
-} from "./chatbot/sessionActions";
+} from "./chat/sessionActions";
 import {
   type PendingKeepUndoResumeState,
   handleComposerKeepAllAction,
   handleComposerUndoAllAction,
   handleComposerUndoFileAction,
-} from "./chatbot/editLifecycleActions";
+} from "./chat/editLifecycleActions";
 import {
   handleChatFileResolvedPayload,
   handleChatHunkResolvedPayload,
-} from "./chatbot/editEventHandlers";
+} from "./chat/editEventHandlers";
 import {
   shouldWaitForKeepUndoNavigation,
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
-} from "./chatbot/keepUndoResume";
+} from "./chat/keepUndoResume";
 import {
   extractToolResultsFromConversation,
   appendToolResultsToConversation,
   shouldTreatAsNewQuestion,
   buildConversationHistoryFromMessages,
-} from "./chatbot/conversationHelpers";
+} from "./chat/conversationHelpers";
 import {
   buildTerminalContextAttachment,
   type TerminalContext,
 } from "../agent/chat/terminalContext";
-import { orchestrateAgentSseStream } from "./chatbot/streamOrchestrator";
-import { runModelProviderPreflight } from "./chatbot/providerPreflight";
-import { accumulateContextFromToolResults } from "./chatbot/contextAccumulator";
+import { orchestrateAgentSseStream } from "./chat/streamOrchestrator";
+import { runModelProviderPreflight } from "./chat/providerPreflight";
+import { accumulateContextFromToolResults } from "./chat/contextAccumulator";
 import {
   shouldTreatUserRequestAsAction,
   shouldOverrideEmptyToolResponseToClarification,
   isAssistantAskingForChoice,
   buildForcedLoopStopResponse,
-} from "./chatbot/conversationDecisions";
+} from "./chat/conversationDecisions";
+import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
+import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
+import { startSequentialCommandConfirmations } from "./chat/commandConfirmationFlow";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -160,6 +167,7 @@ type ChatMessagePayload = {
   command?: string;
   onApprove?: () => Promise<void> | void;
   onSkip?: () => void;
+  onAlwaysAllow?: () => Promise<void> | void;
   confirmationMode?: "command" | "question";
   waitingForUserInput?: boolean;
   [key: string]: any;
@@ -738,47 +746,6 @@ const executeCommandConfirmation = async ({
   };
 };
 
-const normalizeConfirmationCommand = (confirmation: AnyRecord): string => {
-  const rawCommand =
-    typeof confirmation?.command === "string" ? confirmation.command : "";
-  return rawCommand.trim().replace(/\s+/g, " ").toLowerCase();
-};
-
-const getConfirmationDedupeKeys = (confirmation: AnyRecord): string[] => {
-  const keys: string[] = [];
-
-  const confirmationId =
-    typeof confirmation?.confirmationId === "string"
-      ? confirmation.confirmationId.trim()
-      : "";
-  if (confirmationId.length > 0) {
-    keys.push(`id:${confirmationId}`);
-  }
-
-  const normalizedCommand = normalizeConfirmationCommand(confirmation);
-  if (normalizedCommand.length > 0) {
-    keys.push(`command:${normalizedCommand}`);
-  }
-
-  const command =
-    typeof confirmation?.command === "string" ? confirmation.command.trim() : "";
-
-  const action = typeof confirmation?.action === "string" ? confirmation.action.trim() : "";
-  const target = typeof confirmation?.target === "string" ? confirmation.target.trim() : "";
-  const toolName =
-    typeof confirmation?.toolName === "string" ? confirmation.toolName.trim() : "";
-  const argsJson =
-    confirmation?.toolArgs && typeof confirmation.toolArgs === "object"
-      ? JSON.stringify(confirmation.toolArgs)
-      : "";
-
-  if (command.length > 0) {
-    keys.push(`cmd:${command}|action:${action}|target:${target}|tool:${toolName}|args:${argsJson}`);
-  }
-
-  return Array.from(new Set(keys));
-};
-
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
 const parseContextWindowTokens = (label: string): number => {
   const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
@@ -936,10 +903,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
   const [isGenerating, setIsGenerating] = useState(false);
-  const [approvalMode, setApprovalMode] = useState<
-    "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)"
-  >("Default Approvals");
-  const [isApprovalMenuOpen, setIsApprovalMenuOpen] = useState(false);
   const selectedModelContextWindow = getModelContextWindow(selectedModel);
   const showContextSpinner = isGenerating && filesInContext.length > 0;
   const contextUsageRatio = useMemo(() => {
@@ -983,23 +946,50 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const suppressAutoScrollRef = useRef(false);
   const lastFooterHeightRef = useRef<number>(0);
   const scrollLockRef = useRef(true);
-  const approvalMenuRef = useRef<HTMLDivElement | null>(null);
-  const approvalMenuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const approvalOptionRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const pendingConfirmationKeysRef = useRef<Set<string>>(new Set());
-  const resolvedConfirmationKeysRef = useRef<Set<string>>(new Set());
-  const approvalMenuIdsRef = useRef({
-    buttonId: `approval-mode-button-${Math.random().toString(36).slice(2, 10)}`,
-    menuId: `approval-mode-menu-${Math.random().toString(36).slice(2, 10)}`,
-  });
-  const approvalModes = [
-    "Default Approvals",
-    "Bypass Approvals",
-    "Autopilot (Preview)",
-  ] as const;
 
-  const visibleApprovalModes: ReadonlyArray<(typeof approvalModes)[number]> =
-    isTauri() ? ["Default Approvals"] : approvalModes;
+  const activeAlwaysAllowConfirmation = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index--) {
+      const messagePayload = messages[index];
+      if (
+        messagePayload?.type === "command_confirmation" &&
+        typeof messagePayload.command === "string" &&
+        typeof messagePayload.onAlwaysAllow === "function"
+      ) {
+        return {
+          command: messagePayload.command,
+          onAlwaysAllow: messagePayload.onAlwaysAllow,
+        };
+      }
+    }
+
+    return null;
+  }, [messages]);
+
+  const {
+    approvalMode,
+    isApprovalMenuOpen,
+    setIsApprovalMenuOpen,
+    approvalMenuRef,
+    approvalMenuButtonRef,
+    approvalOptionRefs,
+    approvalMenuIdsRef,
+    visibleApprovalModes,
+    handleApprovalModeChange,
+    handleApprovalMenuAlwaysAllow,
+    handleApprovalOptionKeyDown,
+    handleApprovalAlwaysAllowKeyDown,
+    approvalAlwaysAllowKey,
+  } = useApprovalModeMenu({
+    isTauriMode: isTauri(),
+    activeAlwaysAllowConfirmation,
+  });
+
+  const {
+    filterUnseen: filterUnseenConfirmations,
+    markPending: markConfirmationPending,
+    markResolvedFromKeys,
+    clearPendingFromKeys,
+  } = usePendingConfirmationRegistry();
 
   const applyComposerState = useCallback((state: ChatEditingComposerState) => {
     setCurrentFileChanges(state.changes);
@@ -1051,13 +1041,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     [syncComposerFromTimeline],
   );
 
-  const closeApprovalMenu = (restoreFocus = false) => {
-    setIsApprovalMenuOpen(false);
-    if (restoreFocus) {
-      window.setTimeout(() => approvalMenuButtonRef.current?.focus(), 0);
-    }
-  };
-
   useEffect(() => {
     let disposed = false;
 
@@ -1100,109 +1083,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [restoreTimelineState]);
 
   useEffect(() => {
-    const handleOutsideClick = (event: MouseEvent) => {
-      const target = event.target;
-      if (
-        approvalMenuRef.current &&
-        target instanceof Node &&
-        !approvalMenuRef.current.contains(target)
-      ) {
-        closeApprovalMenu();
-      }
-    };
-
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, []);
-
-  useEffect(() => {
-    if (!isApprovalMenuOpen) {
-      return undefined;
-    }
-
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        closeApprovalMenu(true);
-      }
-    };
-
-    document.addEventListener("keydown", handleEscape);
-    return () => document.removeEventListener("keydown", handleEscape);
-  }, [isApprovalMenuOpen]);
-
-  useEffect(() => {
     return registerChatTimelineEditorActions({
       session: chatEditingSessionRef.current,
       applyComposerState,
     });
   }, [applyComposerState]);
-
-  useEffect(() => {
-    if (!isApprovalMenuOpen) {
-      return;
-    }
-
-    const selectedOption = approvalOptionRefs.current[approvalMode];
-    if (selectedOption) {
-      window.setTimeout(() => selectedOption.focus(), 0);
-    }
-  }, [approvalMode, isApprovalMenuOpen]);
-
-  const handleApprovalModeChange = (
-    nextMode: (typeof approvalModes)[number],
-  ) => {
-    setApprovalMode(nextMode);
-    closeApprovalMenu(true);
-  };
-
-  const moveApprovalModeFocus = (direction: 1 | -1) => {
-    const currentIndex = visibleApprovalModes.indexOf(approvalMode);
-    const nextIndex =
-      currentIndex >= 0
-        ? (currentIndex + direction + visibleApprovalModes.length) % visibleApprovalModes.length
-        : 0;
-    const nextMode = visibleApprovalModes[nextIndex];
-    setApprovalMode(nextMode);
-    approvalOptionRefs.current[nextMode]?.focus();
-  };
-
-  const handleApprovalOptionKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    mode: (typeof approvalModes)[number],
-  ) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
-      event.preventDefault();
-      moveApprovalModeFocus(1);
-      return;
-    }
-
-    if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
-      event.preventDefault();
-      moveApprovalModeFocus(-1);
-      return;
-    }
-
-    if (event.key === "Home") {
-      event.preventDefault();
-      setApprovalMode(visibleApprovalModes[0]);
-      approvalOptionRefs.current[visibleApprovalModes[0]]?.focus();
-      return;
-    }
-
-    if (event.key === "End") {
-      event.preventDefault();
-      const lastMode = visibleApprovalModes[visibleApprovalModes.length - 1];
-      setApprovalMode(lastMode);
-      approvalOptionRefs.current[lastMode]?.focus();
-      return;
-    }
-
-    if (event.key === " " || event.key === "Enter") {
-      event.preventDefault();
-      handleApprovalModeChange(mode);
-    }
-  };
 
   const getClientSlashCommandsEnabled = useCallback((): boolean => {
     try {
@@ -1947,6 +1832,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ? allSkills.filter((s) => s.enabled).map((s) => s.id)
               : undefined,
             mcpServers: getEnabledMcpServersFromStorage(),
+            terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
             stream: true,
           }),
           signal: abortSignal,
@@ -2031,21 +1917,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             return null;
           }
 
-          const confirmationsToHandle = confirmations.filter((confirmation) => {
-            const keys = getConfirmationDedupeKeys(confirmation);
-            if (keys.length === 0) {
-              return true;
-            }
-            const seen = keys.some(
-              (key) =>
-                resolvedConfirmationKeysRef.current.has(key) ||
-                pendingConfirmationKeysRef.current.has(key),
-            );
-            if (seen) {
-              return false;
-            }
-            return true;
-          });
+          const confirmationsToHandle = filterUnseenConfirmations(confirmations);
 
           if (confirmationsToHandle.length === 0) {
             return {
@@ -2061,10 +1933,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             let failedApprovals = 0;
 
             for (const confirmation of confirmationsToHandle) {
-              const confirmationKeys = getConfirmationDedupeKeys(confirmation);
-              confirmationKeys.forEach((key) =>
-                pendingConfirmationKeysRef.current.add(key),
-              );
+              const confirmationKeys = markConfirmationPending(confirmation);
 
               try {
                 const execData = await executeCommandConfirmation({
@@ -2083,9 +1952,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   status: execData.result?.success ? "completed" : "failed",
                   result: execData.result,
                 });
-                confirmationKeys.forEach((key) =>
-                  resolvedConfirmationKeysRef.current.add(key),
-                );
+                markResolvedFromKeys(confirmationKeys);
               } catch (error) {
                 failedApprovals++;
                 autoExecutedToolResults.push({
@@ -2098,13 +1965,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     error: (error as Error).message,
                   },
                 });
-                confirmationKeys.forEach((key) =>
-                  resolvedConfirmationKeysRef.current.add(key),
-                );
+                markResolvedFromKeys(confirmationKeys);
               } finally {
-                confirmationKeys.forEach((key) =>
-                  pendingConfirmationKeysRef.current.delete(key),
-                );
+                clearPendingFromKeys(confirmationKeys);
               }
             }
 
@@ -2129,235 +1992,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
           // Default mode: show approval cards and wait for user action.
           // STRICT: only one command confirmation is shown at a time.
-          const resolvedConfirmationResults: ChatToolResult[] = [];
-          let skippedAnyConfirmation = false;
-
-          const resumeAfterConfirmations = async (_continuationMessageId?: string) => {
-            if (resolvedConfirmationResults.length === 0 || skippedAnyConfirmation) {
-              return;
-            }
-
-            await onSendMessage("", true, {
-              preserveLastMessage: true,
-              toolResults: resolvedConfirmationResults,
-            });
-          };
-
-          const showConfirmationAtIndex = (index: number) => {
-            const confirmation = confirmationsToHandle[index];
-            if (!confirmation) {
-              return;
-            }
-
-            const sourceConfirmationKeys = getConfirmationDedupeKeys(confirmation);
-            sourceConfirmationKeys.forEach((key) =>
-              pendingConfirmationKeysRef.current.add(key),
-            );
-
-            const confirmationId =
-              typeof crypto !== "undefined" && crypto.randomUUID
-                ? `confirm-${crypto.randomUUID()}`
-                : `confirm-${Date.now()}-${index}-${Math.random()
-                    .toString(36)
-                    .slice(2, 11)}`;
-
-            const queueNext = async (continuationMessageId?: string) => {
-              const nextIndex = index + 1;
-              if (nextIndex < confirmationsToHandle.length) {
-                showConfirmationAtIndex(nextIndex);
-                return;
-              }
-
-              await resumeAfterConfirmations(continuationMessageId);
-            };
-
-            setMessages((prev: ChatMessagePayload[]) => [
-              ...prev,
-              {
-                id: confirmationId,
-                type: "command_confirmation",
-                sender: "system",
-                command: confirmation.command,
-                action: confirmation.action,
-                target: confirmation.target,
-                confirmationData: confirmation,
-                onApprove: async () => {
-                  // Transition this step from interactive approval to running.
-                  setMessages((messagesPrev: ChatMessagePayload[]) =>
-                    messagesPrev.map((msg: ChatMessagePayload) =>
-                      msg.id === confirmationId
-                        ? {
-                            ...msg,
-                            type: undefined,
-                            command: undefined,
-                            confirmationMode: undefined,
-                            onApprove: undefined,
-                            onSkip: undefined,
-                            message: `Running command: \`${confirmation.command}\``,
-                            isLoading: true,
-                            isStreaming: false,
-                            isComplete: false,
-                          }
-                        : msg,
-                    ),
-                  );
-
-                  try {
-                    const isTauriMode = isTauri();
-                    const execData = await executeCommandConfirmation({
-                      confirmation,
-                      terminalRef,
-                      onOpenTerminal,
-                    });
-
-                    const exitCode = execData.result?.exitCode;
-
-                    resolvedConfirmationResults.push({
-                      tool: confirmation.toolName,
-                      name: confirmation.toolName,
-                      args: confirmation.toolArgs,
-                      status: "completed",
-                      result: execData.result,
-                    });
-
-                    setMessages((messagesPrev: ChatMessagePayload[]) =>
-                      messagesPrev.map((msg: ChatMessagePayload) =>
-                        msg.id === confirmationId
-                          ? {
-                              ...msg,
-                              message: `**Command:** \`${
-                                confirmation.command
-                              }\`\n\nCommand completed. Result was handed to the model for analysis.${
-                                exitCode !== undefined
-                                  ? `\n\n**Exit code:** ${exitCode}`
-                                  : ""
-                              }`,
-                              isLoading: false,
-                              isStreaming: false,
-                              isComplete: true,
-                              toolResults: [
-                                {
-                                  name: confirmation.toolName,
-                                  args: confirmation.toolArgs,
-                                  result: execData.result,
-                                },
-                              ],
-                            }
-                          : msg,
-                      ),
-                    );
-                  } catch (error: unknown) {
-                    console.error("❌ Command execution failed:", error);
-                    const err = error as AnyRecord;
-
-                    resolvedConfirmationResults.push({
-                      tool: confirmation.toolName,
-                      name: confirmation.toolName,
-                      args: confirmation.toolArgs,
-                      status: "failed",
-                      result: {
-                        success: false,
-                        error: err.message || "Command execution failed",
-                      },
-                    });
-
-                    setMessages((messagesPrev: ChatMessagePayload[]) =>
-                      messagesPrev.map((msg: ChatMessagePayload) =>
-                        msg.id === confirmationId
-                          ? {
-                              ...msg,
-                              message: `Command execution failed: ${err.message}`,
-                              isLoading: false,
-                              isStreaming: false,
-                              isComplete: true,
-                            }
-                          : msg,
-                      ),
-                    );
-                  } finally {
-                    sourceConfirmationKeys.forEach((key) => {
-                      pendingConfirmationKeysRef.current.delete(key);
-                      resolvedConfirmationKeysRef.current.add(key);
-                    });
-                    await queueNext(confirmationId);
-                  }
-                },
-                onSkip: () => {
-                  skippedAnyConfirmation = true;
-
-                  sourceConfirmationKeys.forEach((key) => {
-                    pendingConfirmationKeysRef.current.delete(key);
-                    resolvedConfirmationKeysRef.current.add(key);
-                  });
-
-                  resolvedConfirmationResults.push({
-                    tool: confirmation.toolName,
-                    name: confirmation.toolName,
-                    args: confirmation.toolArgs,
-                    status: "completed",
-                    result: {
-                      success: true,
-                      skipped: true,
-                      output: "Command execution skipped by user",
-                    },
-                  });
-
-                  setMessages((messagesPrev: ChatMessagePayload[]) =>
-                    messagesPrev.map((msg: ChatMessagePayload) =>
-                      msg.id === confirmationId
-                        ? {
-                            ...msg,
-                            type: undefined,
-                            command: undefined,
-                            confirmationMode: undefined,
-                            onApprove: undefined,
-                            onSkip: undefined,
-                            message: "Command execution skipped",
-                            isLoading: false,
-                            isStreaming: false,
-                            isComplete: true,
-                          }
-                        : msg,
-                    ),
-                  );
-
-                  void queueNext(confirmationId);
-                },
-                isUserSubmitted: false,
-                isComplete: true,
-              },
-            ]);
-          };
-
-          // Remove only trailing empty assistant placeholders before first
-          // confirmation card so existing transcript content is preserved.
-          setMessages((prev: ChatMessagePayload[]) => {
-            const next = [...prev];
-            for (let i = next.length - 1; i >= 0; i -= 1) {
-              const candidate = next[i];
-              const messageText =
-                typeof candidate.message === "string" ? candidate.message.trim() : "";
-              const isEmptyAssistantPlaceholder =
-                !candidate.isUserSubmitted &&
-                candidate.isLoading === true &&
-                candidate.isStreaming !== true &&
-                messageText.length === 0;
-
-              if (isEmptyAssistantPlaceholder) {
-                next.splice(i, 1);
-              }
-
-              // Only strip contiguous tail placeholders.
-              if (!isEmptyAssistantPlaceholder) {
-                break;
-              }
-            }
-            return next;
+          return startSequentialCommandConfirmations({
+            confirmationsToHandle,
+            setMessages,
+            onSendMessage,
+            markConfirmationPending,
+            markResolvedFromKeys,
+            saveTerminalAutoApproveRule,
+            executeCommandConfirmation,
+            terminalRef,
+            onOpenTerminal,
           });
-          showConfirmationAtIndex(0);
-
-          // Stop here - don't continue processing
-          return { success: true, requiresConfirmation: true };
         };
 
         const extractPendingConfirmationsFromExecutedTools = (
@@ -4169,11 +3814,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         const safeOnApprove =
           typeof onApprove === "function" ? onApprove : async () => undefined;
         const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
+        const safeOnAlwaysAllow =
+          typeof messagePayload.onAlwaysAllow === "function"
+            ? messagePayload.onAlwaysAllow
+            : undefined;
         const confirmationData = {
           type: "command_confirmation",
           command: safeCommand,
           onApprove: safeOnApprove,
           onSkip: safeOnSkip,
+          onAlwaysAllow: safeOnAlwaysAllow,
+          description:
+            typeof messagePayload.description === "string"
+              ? messagePayload.description
+              : undefined,
+          pendingCount:
+            typeof messagePayload.pendingCount === "number"
+              ? messagePayload.pendingCount
+              : undefined,
           mode: confirmationMode,
         } as const;
 
@@ -5505,7 +5163,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 <div
                   className="chatbot-context-approvals-menu"
                   id={approvalMenuIdsRef.current.menuId}
-                  role="radiogroup"
+                  role="menu"
                   aria-labelledby={approvalMenuIdsRef.current.buttonId}
                 >
                   {visibleApprovalModes.map((mode) => (
@@ -5516,7 +5174,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       }}
                       className={`chatbot-context-approvals-option ${approvalMode === mode ? "selected" : ""}`}
                       type="button"
-                      role="radio"
+                      role="menuitemradio"
                       aria-checked={approvalMode === mode}
                       tabIndex={approvalMode === mode ? 0 : -1}
                       onClick={() => {
@@ -5527,6 +5185,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       {mode}
                     </button>
                   ))}
+                  {activeAlwaysAllowConfirmation ? (
+                    <>
+                      <div className="chatbot-context-approvals-divider" aria-hidden="true" />
+                      <button
+                        ref={(node) => {
+                          approvalOptionRefs.current[approvalAlwaysAllowKey] = node;
+                        }}
+                        className="chatbot-context-approvals-option chatbot-context-approvals-option--action"
+                        type="button"
+                        role="menuitem"
+                        tabIndex={-1}
+                        title={`Always allow: ${activeAlwaysAllowConfirmation.command}`}
+                        onClick={() => {
+                          void handleApprovalMenuAlwaysAllow();
+                        }}
+                        onKeyDown={handleApprovalAlwaysAllowKeyDown}
+                      >
+                        <span className="chatbot-context-approvals-action-title">
+                          Always Allow This Command
+                        </span>
+                        <span className="chatbot-context-approvals-action-subtitle">
+                          {activeAlwaysAllowConfirmation.command}
+                        </span>
+                      </button>
+                    </>
+                  ) : null}
                 </div>
               )}
             </div>

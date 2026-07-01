@@ -35,6 +35,10 @@ import {
   type McpServerConfig,
 } from "../library/mcpSettings";
 import { clearLocalChatSessionStorage } from "../library/chatSessionStore";
+import {
+  parseTerminalAutoApproveRulesJson,
+  TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
+} from "../library/terminalAutoApproveSettings";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -43,6 +47,7 @@ type AppSettings = {
   agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
+  terminalAutoApproveRulesJson: string;
   composerTabSize: number;
   composerInsertSpaces: boolean;
   diffCollapseUnchangedRegions: boolean;
@@ -56,7 +61,7 @@ type SettingItem = {
   id: string;
   label: string;
   description: string;
-  type: "toggle" | "number" | "select" | "text";
+  type: "toggle" | "number" | "select" | "text" | "textarea";
   value: unknown;
   options?: Array<ThemeGroup | ThemeOption>;
   min?: number;
@@ -97,6 +102,7 @@ const SETTINGS_KEYS = {
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
+  TERMINAL_AUTO_APPROVE_RULES_JSON: TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
   DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
@@ -277,6 +283,7 @@ const DEFAULT_SETTINGS = {
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
   enableSlashCommands: true,
+  terminalAutoApproveRulesJson: "",
   composerTabSize: 2,
   composerInsertSpaces: true,
   diffCollapseUnchangedRegions: false,
@@ -292,6 +299,9 @@ const loadSettings = () => {
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+    );
+    const terminalAutoApproveRulesJson = localStorage.getItem(
+      SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
     );
     const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
     const composerInsertSpaces = localStorage.getItem(
@@ -323,6 +333,10 @@ const loadSettings = () => {
         enableSlashCommands !== null
           ? JSON.parse(enableSlashCommands)
           : DEFAULT_SETTINGS.enableSlashCommands,
+      terminalAutoApproveRulesJson:
+        terminalAutoApproveRulesJson !== null
+          ? terminalAutoApproveRulesJson
+          : DEFAULT_SETTINGS.terminalAutoApproveRulesJson,
       composerTabSize:
         composerTabSize !== null
           ? parseInt(composerTabSize)
@@ -367,6 +381,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
       JSON.stringify(settings.enableSlashCommands),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
+      settings.terminalAutoApproveRulesJson,
     );
     localStorage.setItem(
       SETTINGS_KEYS.COMPOSER_TAB_SIZE,
@@ -1082,6 +1100,7 @@ const Settings = ({
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+        SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
         SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
@@ -1424,6 +1443,42 @@ const Settings = ({
           </div>
         );
 
+      case "textarea": {
+        const ruleParse =
+          setting.id === "terminalAutoApproveRulesJson"
+            ? parseTerminalAutoApproveRulesJson(String(setting.value || ""))
+            : {};
+
+        return (
+          <div key={setting.id} className="setting-item setting-item--stacked">
+            <div className="setting-info setting-info--stacked">
+              <label className="setting-label" htmlFor={`setting-textarea-${setting.id}`}>{setting.label}</label>
+              <p className="setting-description">{setting.description}</p>
+              {ruleParse.error ? (
+                <p className="setting-validation setting-validation--error">
+                  Invalid rules JSON: {ruleParse.error}
+                </p>
+              ) : String(setting.value || "").trim().length > 0 ? (
+                <p className="setting-validation setting-validation--ok">
+                  Rules JSON is valid and applies to new chat requests.
+                </p>
+              ) : null}
+            </div>
+            <div className="setting-input-group setting-input-group--stacked">
+              <textarea
+                id={`setting-textarea-${setting.id}`}
+                value={setting.value as string}
+                onChange={(e) => handleSettingChange(setting.id, e.target.value)}
+                disabled={setting.disabled}
+                className="setting-textarea-input"
+                rows={8}
+                spellCheck={false}
+              />
+            </div>
+          </div>
+        );
+      }
+
       default:
         return null;
     }
@@ -1557,6 +1612,14 @@ const Settings = ({
     switch (activeTab) {
       case "skills":
         return (
+      {
+        id: "terminalAutoApproveRulesJson",
+        label: "Terminal Auto-Approve Rules",
+        description:
+          "Optional JSON rule map merged on top of the built-in safe defaults. Example: {\n  \"pwd\": false,\n  \"/^node\\\\s+-v$/\": { \"approve\": true, \"matchCommandLine\": true }\n}",
+        type: "textarea",
+        value: settings.terminalAutoApproveRulesJson,
+      },
           <div className="settings-list">
             <p className="settings-shortcut-hint">
               Toggle agent skills on or off. All skills are enabled by default.

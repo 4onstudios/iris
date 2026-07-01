@@ -17,9 +17,14 @@ type SseHandlers = {
   // eslint-disable-next-line no-unused-vars
   onToolCall?: (payload: AnyRecord) => void | Promise<void>;
   // eslint-disable-next-line no-unused-vars
-  onToolResult?: (payload: AnyRecord) => void | Promise<void>;
+  onToolResult?: (payload: AnyRecord) => SseHandlerDirective | void | Promise<SseHandlerDirective | void>;
   // eslint-disable-next-line no-unused-vars
   onToolSuspended?: (payload: AnyRecord) => void | Promise<void>;
+};
+
+type SseHandlerDirective = {
+  stopStreaming?: boolean;
+  payload?: AnyRecord;
 };
 
 type SseConsumeOptions = {
@@ -111,9 +116,11 @@ export const consumeAgentChatSse = async (
   let streamedThought = "";
   let streamedText = "";
 
-  const consumeRawEvent = async (rawEvent: string) => {
+  const consumeRawEvent = async (
+    rawEvent: string,
+  ): Promise<SseHandlerDirective | undefined> => {
     const parsed = parseSseEvent(rawEvent);
-    if (!parsed) return;
+    if (!parsed) return undefined;
 
     const { event, payload } = parsed;
 
@@ -125,7 +132,7 @@ export const consumeAgentChatSse = async (
       if (delta) {
         streamedThought += delta;
       }
-      return;
+      return undefined;
     }
 
     if (event === "text_delta") {
@@ -136,7 +143,7 @@ export const consumeAgentChatSse = async (
       if (delta) {
         streamedText += delta;
       }
-      return;
+      return undefined;
     }
 
     if (event === "done") {
@@ -147,21 +154,21 @@ export const consumeAgentChatSse = async (
             ? payload.suspendedTools
             : suspendedTools,
       };
-      return;
+      return undefined;
     }
 
     if (event === "tool_call") {
       if (handlers.onToolCall) {
         await handlers.onToolCall(payload || {});
       }
-      return;
+      return undefined;
     }
 
     if (event === "tool_result") {
       if (handlers.onToolResult) {
-        await handlers.onToolResult(payload || {});
+        return (await handlers.onToolResult(payload || {})) || undefined;
       }
-      return;
+      return undefined;
     }
 
     if (event === "tool_suspended") {
@@ -178,7 +185,7 @@ export const consumeAgentChatSse = async (
       if (handlers.onToolSuspended) {
         await handlers.onToolSuspended(toolSuspension);
       }
-      return;
+      return undefined;
     }
 
     if (event === "error") {
@@ -192,7 +199,10 @@ export const consumeAgentChatSse = async (
 
       if (done) {
         if (buffer.trim().length > 0) {
-          await consumeRawEvent(buffer);
+          const directive = await consumeRawEvent(buffer);
+          if (directive?.stopStreaming) {
+            finalPayload = directive.payload || { success: true };
+          }
         }
         break;
       }
@@ -206,7 +216,18 @@ export const consumeAgentChatSse = async (
       buffer = events.pop() || "";
 
       for (const rawEvent of events) {
-        await consumeRawEvent(rawEvent);
+        const directive = await consumeRawEvent(rawEvent);
+        if (directive?.stopStreaming) {
+          finalPayload = directive.payload || { success: true };
+          if (typeof reader.cancel === "function") {
+            try {
+              await reader.cancel();
+            } catch {
+              // Ignore cancellation errors while preserving the early-stop payload.
+            }
+          }
+          return finalPayload;
+        }
       }
     }
   } catch (error) {

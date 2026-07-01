@@ -15,6 +15,11 @@ import {
   toStableMcpFingerprint,
   type McpServerConfig,
 } from "../src/library/mcpSettings";
+import {
+  getTerminalAutoApproveRulesFingerprint,
+  sanitizeTerminalAutoApproveRules,
+  type TerminalAutoApproveRules,
+} from "../src/library/terminalAutoApproveSettings";
 import { executeMcpToolByKey, listMcpServerTools } from "../src/agent/tools/mcpTools";
 import { 
   initializeLanguageModelTools,
@@ -25,7 +30,7 @@ import {
   normalizeToolLifecycle,
   type PendingToolCall,
 } from "../src/agent/utils/toolLifecycle";
-import { serializeToolResultsForContinuation } from "../src/containers/chatbot/toolResultSerialization";
+import { serializeToolResultsForContinuation } from "../src/containers/chat/toolResultSerialization";
 import {
   createDefaultAgentRegistry,
   ExternalAgentLifecycleManager,
@@ -85,6 +90,7 @@ type AgentChatRequestBody = {
   approvalMode?: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
   preferredAgentId?: string;
   mcpServers?: unknown;
+  terminalAutoApproveRules?: unknown;
   stream?: boolean;
 };
 
@@ -796,6 +802,7 @@ async function getOrCreateAgent(
   workspacePath: string,
   mcpServers: McpServerConfig[] = [],
   preferredAgentId?: string,
+  terminalAutoApproveRules?: TerminalAutoApproveRules,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -807,7 +814,10 @@ async function getOrCreateAgent(
 
   const mcpFingerprint = toStableMcpFingerprint(mcpServers);
   const normalizedPreferredAgentId = preferredAgentId?.trim() || "";
-  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}`;
+  const terminalRulesFingerprint = getTerminalAutoApproveRulesFingerprint(
+    terminalAutoApproveRules,
+  );
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -853,6 +863,7 @@ async function getOrCreateAgent(
     irisFactory: () =>
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
+        terminalAutoApproveRules,
       }) as Promise<GeneratedAgent>,
     externalRegistration: manifestExternalRegistration,
   });
@@ -1223,6 +1234,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       approvalMode,
       preferredAgentId,
       mcpServers: rawMcpServers,
+      terminalAutoApproveRules: rawTerminalAutoApproveRules,
     } = req.body;
 
     if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
@@ -1236,6 +1248,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     }
 
     const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
+    const terminalAutoApproveRules = sanitizeTerminalAutoApproveRules(
+      rawTerminalAutoApproveRules,
+    );
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
 
@@ -1486,6 +1501,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       workspacePath,
       mcpServers,
       effectivePreferredAgentId,
+      terminalAutoApproveRules,
     );
 
     // Build context from files

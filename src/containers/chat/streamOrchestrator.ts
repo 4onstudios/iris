@@ -18,6 +18,62 @@ type OrchestrateAgentSseStreamParams<T extends StreamRenderableMessage> = {
   setMessages: Dispatch<SetStateAction<T[]>>;
 };
 
+const resolvePendingConfirmationStatus = (payload: AnyRecord): string => {
+  const directStatus =
+    typeof payload?.status === "string" ? payload.status.toLowerCase() : "";
+  if (directStatus) {
+    return directStatus;
+  }
+
+  const resultPayload =
+    payload?.result && typeof payload.result === "object"
+      ? payload.result
+      : null;
+  const nestedValue =
+    resultPayload?.value && typeof resultPayload.value === "object"
+      ? resultPayload.value
+      : resultPayload;
+
+  return typeof nestedValue?.status === "string"
+    ? nestedValue.status.toLowerCase()
+    : "";
+};
+
+const buildPendingConfirmationFromToolResult = (payload: AnyRecord): AnyRecord | null => {
+  const resultPayload =
+    payload?.result && typeof payload.result === "object"
+      ? payload.result
+      : {};
+  const nestedValue =
+    resultPayload?.value && typeof resultPayload.value === "object"
+      ? resultPayload.value
+      : resultPayload;
+
+  const command =
+    typeof nestedValue?.command === "string" ? nestedValue.command : undefined;
+  if (!command || command.trim().length === 0) {
+    return null;
+  }
+
+  return {
+    confirmationId:
+      typeof nestedValue?.confirmationId === "string"
+        ? nestedValue.confirmationId
+        : undefined,
+    command,
+    action:
+      typeof nestedValue?.action === "string" ? nestedValue.action : undefined,
+    target:
+      typeof nestedValue?.target === "string" ? nestedValue.target : undefined,
+    toolName:
+      typeof payload?.name === "string" && payload.name.length > 0
+        ? payload.name
+        : "executeCommand",
+    toolArgs:
+      payload?.args && typeof payload.args === "object" ? payload.args : {},
+  };
+};
+
 export const orchestrateAgentSseStream = async <
   T extends StreamRenderableMessage,
 >({
@@ -106,6 +162,27 @@ export const orchestrateAgentSseStream = async <
         payload,
       });
       scheduleStreamRender();
+
+      if (resolvePendingConfirmationStatus(payload) === "pending_confirmation") {
+        flushStreamRender();
+        const confirmation = buildPendingConfirmationFromToolResult(payload);
+        if (!confirmation) {
+          return undefined;
+        }
+
+        return {
+          stopStreaming: true,
+          payload: {
+            success: true,
+            requiresConfirmation: true,
+            pendingConfirmations: [confirmation],
+            response: streamState.answerText,
+            toolCalls: [],
+            executedToolResults: [],
+            suspendedTools: [],
+          },
+        };
+      }
     },
   })) as AnyRecord;
 
