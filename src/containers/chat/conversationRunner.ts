@@ -720,6 +720,23 @@ export async function runConversationLoop<T extends AnyRecord>({
               "Please provide the final answer to the original user question using the available tool results. Respond directly and do not call additional tools unless absolutely necessary.",
           });
 
+          // Re-open the assistant message so the retry stream can render live
+          // (stream renders skip messages marked complete).
+          setMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              isComplete: false,
+              isLoading: true,
+              isStreaming: false,
+            };
+            return updated;
+          });
+
           console.warn(
             "⚠️ Empty post-tool assistant text detected. Triggering one retry for a direct final answer.",
           );

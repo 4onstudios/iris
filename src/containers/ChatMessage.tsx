@@ -135,6 +135,7 @@ export type ChatTurn = {
 
 type ChatMessageProps = {
   isLoading?: boolean;
+  isStreaming?: boolean;
   children?: React.ReactNode | CommandConfirmationPayload;
   isUserSubmitted?: boolean;
   modelId?: string;
@@ -636,6 +637,7 @@ const formatUsageLabel = (
 
 const ChatMessage = ({
   isLoading = false,
+  isStreaming,
   children,
   isUserSubmitted = false,
   modelId,
@@ -697,6 +699,7 @@ const ChatMessage = ({
   }, [stableToolResults]);
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
+  const isActivelyStreaming = isLoading && isStreaming !== false && !isComplete;
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -765,8 +768,8 @@ const ChatMessage = ({
   }, [isLoading, isUserSubmitted, workingCategory]);
 
   useEffect(() => {
-    if (isUserSubmitted || !isLoading) {
-      if (!isLoading && streamingA11yText !== "") {
+    if (!isActivelyStreaming || isUserSubmitted) {
+      if (!isActivelyStreaming && streamingA11yText !== "") {
         setStreamingA11yText("");
       }
       return;
@@ -783,7 +786,7 @@ const ChatMessage = ({
     return () => {
       window.clearTimeout(timer);
     };
-  }, [children, isLoading, isUserSubmitted, streamingA11yText]);
+  }, [children, isActivelyStreaming, isUserSubmitted, streamingA11yText]);
 
   // Auto-open diff tab for agent file edits
   useEffect(() => {
@@ -1048,7 +1051,7 @@ const ChatMessage = ({
     const funThinkingLabel = workingFunLabel;
 
     // Show the generic thinking state only when there is no streamed content yet.
-    if (isLoading && !hasMessageContent && visibleThoughtSteps.length === 0) {
+    if (isActivelyStreaming && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
         <div className="thinking-indicator">
           <span className={`thinking-text shimmer-progress`}>
@@ -1065,7 +1068,7 @@ const ChatMessage = ({
 
     return (
       <div
-        className={`messageContent ${isLoading ? "streaming" : ""} ${
+        className={`messageContent ${isActivelyStreaming ? "streaming" : ""} ${
           isFreshChunk ? "chunk-ease-in" : ""
         }`.trim()}
       >
@@ -1311,12 +1314,16 @@ const ChatMessage = ({
         : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
+    const hasResponseText = typeof children === "string" && children.trim().length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
     const usageDisplay = formatUsageLabel(usage);
 
-    if (
+    const isFinalizedAssistantTurn =
       !isUserSubmitted &&
-      isComplete &&
+      (isComplete || (!isActivelyStreaming && !isLoading && hasResponseText));
+
+    if (
+      isFinalizedAssistantTurn &&
       isLastMessage &&
       (canRetry || canCopyResponse)
     ) {
@@ -1412,7 +1419,7 @@ const ChatMessage = ({
     return (
       <AgentTimeline
         events={[]}
-        isStreaming={isLoading && !isComplete}
+        isStreaming={isActivelyStreaming}
         isComplete={isComplete}
         thinking={visibleThoughtSteps}
       />
@@ -1424,7 +1431,7 @@ const ChatMessage = ({
   return (
     <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
       <div className="messageContainer">
-        {!isUserSubmitted && isLoading ? (
+        {!isUserSubmitted && isActivelyStreaming ? (
           <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
             {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
           </span>
