@@ -837,6 +837,31 @@ app.get("/api/git/file-diff", requireDesktopAuthIfBundled, async (req: Request, 
   }
 });
 
+app.get("/api/git/branch", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const targetPath = typeof req.query.path === "string" ? req.query.path : "";
+
+  if (!targetPath) {
+    return res.status(400).json({ error: "Missing path" });
+  }
+
+  try {
+    if (!process.env.TAURI_BUNDLED) {
+      const { repoRoot } = await resolveWebGitRepoRoot(targetPath);
+      if (!repoRoot) {
+        return res.json({ branch: null });
+      }
+      const branch = await git.currentBranch({ fs: fsNative, dir: repoRoot });
+      return res.json({ branch: branch ?? null });
+    }
+
+    const absolutePath = path.resolve(targetPath);
+    const { stdout } = await execFileAsync("git", ["-C", absolutePath, "branch", "--show-current"]);
+    return res.json({ branch: stdout.trim() || null });
+  } catch {
+    return res.json({ branch: null });
+  }
+});
+
 app.get("/api/git/status", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
   const targetPath = typeof req.query.path === "string" ? req.query.path : "";
 

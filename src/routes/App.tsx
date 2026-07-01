@@ -453,7 +453,7 @@ const ImagePreviewAsset = ({ file }: { file: any }) => {
 
     collectImagePreviewCandidates(file).then((urls) => {
       if (!mounted) return;
-      
+
       imagePreviewDebugLog(`[image-preview] Rendering image for ${file?.name}:`, {
         path: file?.path,
         imageUrl: file?.imageUrl,
@@ -461,7 +461,7 @@ const ImagePreviewAsset = ({ file }: { file: any }) => {
         candidates: urls,
         isTauri: isTauri()
       });
-      
+
       setCandidateUrls(urls);
       setIsLoadingCandidates(false);
     }).catch((error) => {
@@ -558,9 +558,9 @@ const App = (props: any) => {
   // Only consider regular tabs (not diff tabs) for restoration
   const [isRestoringFiles, setIsRestoringFiles] = useState(
     persistedData.openTabs &&
-      persistedData.openTabs.filter(
-        (t) => !isSessionOnlyTabPath(t.path),
-      ).length > 0,
+    persistedData.openTabs.filter(
+      (t) => !isSessionOnlyTabPath(t.path),
+    ).length > 0,
   );
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
@@ -572,8 +572,9 @@ const App = (props: any) => {
   const [lspStatus, setLspStatus] = useState<"off" | "loading" | "ready" | "error">("off");
   const [lspStatusMessage, setLspStatusMessage] = useState("");
   const [lspLanguage, setLspLanguage] = useState("");
-  
+
   // Editor footer state
+  const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [editorCursorPosition, setEditorCursorPosition] = useState({ line: 1, col: 1 });
   const [editorSelectionInfo, setEditorSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [editorTotalLines, setEditorTotalLines] = useState(0);
@@ -589,7 +590,7 @@ const App = (props: any) => {
   const [editorShowTabSizeDropdown, setEditorShowTabSizeDropdown] = useState(false);
   const [editorShowMarkdownPreview, setEditorShowMarkdownPreview] = useState(false);
   const [editorShowSvgPreview, setEditorShowSvgPreview] = useState(false);
-  
+
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
 
@@ -739,6 +740,28 @@ const App = (props: any) => {
   }, []);
 
   useEffect(() => {
+    const fetchBranch = async () => {
+      const workspacePath = getClientWorkspaceRoot();
+      if (!workspacePath) { setGitBranch(null); return; }
+      try {
+        const { resolveApiUrl } = await import("../library/agentApi");
+        const res = await fetch(`${resolveApiUrl("/api/git/branch")}?path=${encodeURIComponent(workspacePath)}`);
+        if (res.ok) {
+          const data = await res.json();
+          setGitBranch(data.branch ?? null);
+        }
+
+        console.log("GitBranch: ", gitBranch)
+      } catch {
+        setGitBranch(null);
+      }
+    };
+    fetchBranch();
+    const interval = setInterval(fetchBranch, 5000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
     // Keep workbench/UI sizing separate from editor font sizing so the editor
     // can scale through font metrics instead of DOM zoom, avoiding caret
@@ -806,7 +829,7 @@ const App = (props: any) => {
   const diffResolutionInFlightRef = useRef<Record<string, boolean>>({}); // Prevent duplicate concurrent diff resolve/revert
   const closeDiffTabHandlerRef = useRef<
     (data: unknown) => Promise<void> | void
-  >(() => {});
+  >(() => { });
   const suppressPendingDiffOpenUntilRef = useRef<Record<string, number>>({}); // Temporary guard to avoid transient diff reopen loops
   const recentResolvedDiffRef = useRef<
     Record<string, { until: number; baselineContent?: string }>
@@ -1048,9 +1071,9 @@ const App = (props: any) => {
   useEffect(() => {
     const refreshWorkspaceSummary = () => {
       const root = getWorkspaceTree() as {
-          path?: string;
-          children?: Array<{ type?: string; path?: string; children?: unknown[] }>;
-        } | null;
+        path?: string;
+        children?: Array<{ type?: string; path?: string; children?: unknown[] }>;
+      } | null;
       const summary = getWorkspaceSummary();
       setWorkspaceSummary(summary);
 
@@ -1192,68 +1215,68 @@ const App = (props: any) => {
   /* Listen for close specific diff tab event */
   useEffect(() => {
     closeDiffTabHandlerRef.current = async (data: unknown) => {
-        if (!data || typeof data !== "object") {
-          return;
-        }
-        const {
-          filePath,
-          revert,
-          oldContent,
-          fileExisted,
-          accept,
-          newContent,
-          onComplete,
-        } = data as {
-          filePath?: string;
-          revert?: boolean;
-          oldContent?: string;
-          fileExisted?: boolean;
-          accept?: boolean;
-          newContent?: string;
-          onComplete?: (result: {
-            success: boolean;
-            filePath: string;
-            reason?: string;
-            activeFilePath?: string;
-            navigatedToNextPending?: boolean;
-          }) => void;
-        };
-        if (!filePath) {
-          return;
-        }
+      if (!data || typeof data !== "object") {
+        return;
+      }
+      const {
+        filePath,
+        revert,
+        oldContent,
+        fileExisted,
+        accept,
+        newContent,
+        onComplete,
+      } = data as {
+        filePath?: string;
+        revert?: boolean;
+        oldContent?: string;
+        fileExisted?: boolean;
+        accept?: boolean;
+        newContent?: string;
+        onComplete?: (result: {
+          success: boolean;
+          filePath: string;
+          reason?: string;
+          activeFilePath?: string;
+          navigatedToNextPending?: boolean;
+        }) => void;
+      };
+      if (!filePath) {
+        return;
+      }
 
-        const requestedFilePath = filePath;
-        const workspaceRoot = getClientWorkspaceRoot();
-        const normalizedWorkspaceRoot = workspaceRoot
-          ? workspaceRoot.replace(/[/\\]+$/, "")
-          : "";
-        const isAbsolutePath =
-          requestedFilePath.startsWith("/") ||
-          /^[A-Za-z]:[\\/]/.test(requestedFilePath) ||
-          requestedFilePath.startsWith("\\\\");
-        const resolvedFilePath =
-          normalizedWorkspaceRoot && !isAbsolutePath
-            ? `${normalizedWorkspaceRoot}/${requestedFilePath.replace(/^[/\\]+/, "")}`
-            : requestedFilePath;
-        const requestedDiffPath = `diff://${requestedFilePath}`;
-        const resolvedDiffPath = `diff://${resolvedFilePath}`;
-        const inFlightPath =
-          diffTabsRef.current[resolvedDiffPath] || activeTabRef.current === resolvedDiffPath
-            ? resolvedFilePath
-            : requestedFilePath;
+      const requestedFilePath = filePath;
+      const workspaceRoot = getClientWorkspaceRoot();
+      const normalizedWorkspaceRoot = workspaceRoot
+        ? workspaceRoot.replace(/[/\\]+$/, "")
+        : "";
+      const isAbsolutePath =
+        requestedFilePath.startsWith("/") ||
+        /^[A-Za-z]:[\\/]/.test(requestedFilePath) ||
+        requestedFilePath.startsWith("\\\\");
+      const resolvedFilePath =
+        normalizedWorkspaceRoot && !isAbsolutePath
+          ? `${normalizedWorkspaceRoot}/${requestedFilePath.replace(/^[/\\]+/, "")}`
+          : requestedFilePath;
+      const requestedDiffPath = `diff://${requestedFilePath}`;
+      const resolvedDiffPath = `diff://${resolvedFilePath}`;
+      const inFlightPath =
+        diffTabsRef.current[resolvedDiffPath] || activeTabRef.current === resolvedDiffPath
+          ? resolvedFilePath
+          : requestedFilePath;
 
-        if (diffResolutionInFlightRef.current[inFlightPath]) {
-          console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${requestedFilePath}`);
-          onComplete?.({ success: false, filePath: requestedFilePath, reason: "in-flight" });
-          return;
-        }
+      if (diffResolutionInFlightRef.current[inFlightPath]) {
+        console.log(`⏭️ Ignoring duplicate CLOSE_DIFF_TAB while resolving: ${requestedFilePath}`);
+        onComplete?.({ success: false, filePath: requestedFilePath, reason: "in-flight" });
+        return;
+      }
 
-        diffResolutionInFlightRef.current = {
-          ...diffResolutionInFlightRef.current,
-          [inFlightPath]: true,
-        };
+      diffResolutionInFlightRef.current = {
+        ...diffResolutionInFlightRef.current,
+        [inFlightPath]: true,
+      };
 
-        try {
+      try {
         console.log("📢 Received CLOSE_DIFF_TAB event for:", requestedFilePath);
         const diffPath =
           diffTabsRef.current[resolvedDiffPath] || activeTabRef.current === resolvedDiffPath
@@ -1564,7 +1587,7 @@ const App = (props: any) => {
         });
 
         // Clear diff data for this tab
-  diffTabsRef.current = removeDiffTabEntry(diffTabsRef.current, targetFilePath);
+        diffTabsRef.current = removeDiffTabEntry(diffTabsRef.current, targetFilePath);
         setDiffTabs((prev) => removeDiffTabEntry(prev, targetFilePath));
 
         // Clear acceptance status
@@ -1581,15 +1604,15 @@ const App = (props: any) => {
           activeFilePath: activeTabRef.current || undefined,
           navigatedToNextPending,
         });
-        } catch (error) {
-          console.error(`❌ Error while closing diff tab for ${requestedFilePath}:`, error);
-          onComplete?.({ success: false, filePath: requestedFilePath, reason: "exception" });
-        } finally {
-          const next = { ...diffResolutionInFlightRef.current };
-          delete next[inFlightPath];
-          diffResolutionInFlightRef.current = next;
-        }
-      };
+      } catch (error) {
+        console.error(`❌ Error while closing diff tab for ${requestedFilePath}:`, error);
+        onComplete?.({ success: false, filePath: requestedFilePath, reason: "exception" });
+      } finally {
+        const next = { ...diffResolutionInFlightRef.current };
+        delete next[inFlightPath];
+        diffResolutionInFlightRef.current = next;
+      }
+    };
 
     setCloseDiffTabHandler((payload) => closeDiffTabHandlerRef.current(payload));
 
@@ -1732,16 +1755,14 @@ const App = (props: any) => {
           ) {
             console.log(`📝 File changed externally: ${tab.path}`);
             console.log(
-              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
-                diskContent.length
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${diskContent.length
               } chars`,
             );
             console.log(
               `   First 100 chars of disk: ${diskContent.substring(0, 100)}`,
             );
             console.log(
-              `   First 100 chars of memory: ${
-                currentContent?.substring(0, 100) || "undefined"
+              `   First 100 chars of memory: ${currentContent?.substring(0, 100) || "undefined"
               }`,
             );
 
@@ -2738,12 +2759,12 @@ const App = (props: any) => {
           const binaryUrlPatch =
             !isCodeFile && previewUrl
               ? {
-                  content: null,
-                  previewUrl,
-                  blobUrl: toBlobObjectUrl(previewUrl),
-                  isImage: isImageFile(name),
-                  imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
-                }
+                content: null,
+                previewUrl,
+                blobUrl: toBlobObjectUrl(previewUrl),
+                isImage: isImageFile(name),
+                imageUrl: isImageFile(name) ? previewUrl : (existingTab.imageUrl ?? null),
+              }
               : {};
 
           const nextBlobUrl =
@@ -2761,11 +2782,11 @@ const App = (props: any) => {
           const updatedTabs = openTabs.map((tab) =>
             tab.path === path
               ? {
-                  ...tab,
-                  handle,
-                  ...binaryUrlPatch,
-                  preferMarkdownPreview,
-                }
+                ...tab,
+                handle,
+                ...binaryUrlPatch,
+                preferMarkdownPreview,
+              }
               : tab,
           );
           setOpenTabs(updatedTabs);
@@ -2823,8 +2844,7 @@ const App = (props: any) => {
         } catch (err) {
           console.error("❌ Error reloading file:", err);
           alert(
-            `Error loading file: ${
-              getErrorMessage(err) || "Unknown error"
+            `Error loading file: ${getErrorMessage(err) || "Unknown error"
             }`,
           );
           return;
@@ -3458,26 +3478,26 @@ const App = (props: any) => {
 
             return (
               <>
-              <div className="image-preview-toolbar" role="toolbar" aria-label="Image preview controls">
-                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomOut()} aria-label="Zoom out">
-                  -
-                </button>
-                <button type="button" onClick={() => resetTransform()} aria-label="Reset zoom">
-                  Reset
-                </button>
-                <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomIn()} aria-label="Zoom in">
-                  +
-                </button>
-              </div>
-              <div className="image-preview">
-                <TransformComponent
-                  wrapperClass="image-preview-transform-wrapper"
-                  contentClass="image-preview-transform-content"
-                >
-                  <ImagePreviewAsset file={file} />
-                </TransformComponent>
-                <div className="image-preview-hint">Scroll to zoom • Drag to pan • Double-click to zoom</div>
-              </div>
+                <div className="image-preview-toolbar" role="toolbar" aria-label="Image preview controls">
+                  <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomOut()} aria-label="Zoom out">
+                    -
+                  </button>
+                  <button type="button" onClick={() => resetTransform()} aria-label="Reset zoom">
+                    Reset
+                  </button>
+                  <button className="image-preview-toolbar-icon" type="button" onClick={() => zoomIn()} aria-label="Zoom in">
+                    +
+                  </button>
+                </div>
+                <div className="image-preview">
+                  <TransformComponent
+                    wrapperClass="image-preview-transform-wrapper"
+                    contentClass="image-preview-transform-content"
+                  >
+                    <ImagePreviewAsset file={file} />
+                  </TransformComponent>
+                  <div className="image-preview-hint">Scroll to zoom • Drag to pan • Double-click to zoom</div>
+                </div>
               </>
             );
           }}
@@ -4110,8 +4130,7 @@ const App = (props: any) => {
           } catch (err) {
             console.error(`❌ Failed to open file: ${path}`, err);
             alert(
-              `Failed to open file: ${path}. ${
-                getErrorMessage(err) || "Unknown error"
+              `Failed to open file: ${path}. ${getErrorMessage(err) || "Unknown error"
               }`,
             );
             return;
@@ -4447,8 +4466,7 @@ const App = (props: any) => {
           }
 
           alert(
-            `Could not load file: ${
-              getErrorMessage(err) || "Unknown error"
+            `Could not load file: ${getErrorMessage(err) || "Unknown error"
             }. Try clicking it from the sidebar.`,
           );
         }
@@ -4802,8 +4820,7 @@ const App = (props: any) => {
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
-        `   fileContents[${currentFile.path}] length: ${
-          fileContents[currentFile.path]?.length || "N/A"
+        `   fileContents[${currentFile.path}] length: ${fileContents[currentFile.path]?.length || "N/A"
         }`,
       );
 
@@ -4879,7 +4896,7 @@ const App = (props: any) => {
       console.error("Error saving file:", err);
       alert(
         "Error saving file: " +
-          (getErrorMessage(err) || "Unknown error"),
+        (getErrorMessage(err) || "Unknown error"),
       );
       return false;
     }
@@ -5160,7 +5177,7 @@ const App = (props: any) => {
           rightPaneCurrentFileRef.current?.isImage &&
           !isSvgFile(
             rightPaneCurrentFileRef.current?.name ||
-              rightPaneCurrentFileRef.current?.path,
+            rightPaneCurrentFileRef.current?.path,
           )
         ) {
           return rightImageZoomControlsRef.current;
@@ -5535,65 +5552,63 @@ const App = (props: any) => {
           dirtyByPath,
           saveCurrentFile,
           closeAllTabs: () => {
-              cleanupBlobUrlsForTabs(openTabs, "closeAllTabs");
+            cleanupBlobUrlsForTabs(openTabs, "closeAllTabs");
 
-              setOpenTabs([]);
-              setActiveTab(null);
-              setCurrentFile(null);
-              setFileContents({});
-              setFileHandles({});
-              setState((prev) => ({
-                ...prev,
-                code: [""],
-              }));
-            },
+            setOpenTabs([]);
+            setActiveTab(null);
+            setCurrentFile(null);
+            setFileContents({});
+            setFileHandles({});
+            setState((prev) => ({
+              ...prev,
+              code: [""],
+            }));
+          },
         }}
       >
         <div className="app">
-            <Header
-              onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
-              onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
-              onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
-              onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
-              onUpdateApp={handleAppUpdate}
-            />
+          <Header
+            onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
+            onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
+            onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
+            onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
+            onUpdateApp={handleAppUpdate}
+          />
 
-            <div className="body">
-              <div
-                className={`main-content ${
-                  isTerminalOpen ? "with-terminal" : ""
+          <div className="body">
+            <div
+              className={`main-content ${isTerminalOpen ? "with-terminal" : ""
                 }`}
-              >
-                {isSidebarVisible && (
-                  <ResizablePanel
-                    defaultWidth={300}
-                    minWidth={48}
-                    maxWidth={600}
-                    side="left"
-                    storageKey="sidebar"
-                    forceWidth={isSidebarPanelExpanded ? null : 48}
-                    snapThreshold={120}
-                    onSnap={() => {
-                      setIsSidebarPanelExpanded(false);
+            >
+              {isSidebarVisible && (
+                <ResizablePanel
+                  defaultWidth={300}
+                  minWidth={48}
+                  maxWidth={600}
+                  side="left"
+                  storageKey="sidebar"
+                  forceWidth={isSidebarPanelExpanded ? null : 48}
+                  snapThreshold={120}
+                  onSnap={() => {
+                    setIsSidebarPanelExpanded(false);
+                  }}
+                  onExpand={() => {
+                    setIsSidebarPanelExpanded(true);
+                  }}
+                >
+                  <Sidebar
+                    isExpanded={isSidebarPanelExpanded}
+                    onExpandedChange={(expanded: boolean) => {
+                      setIsSidebarPanelExpanded(expanded);
                     }}
-                    onExpand={() => {
-                      setIsSidebarPanelExpanded(true);
-                    }}
-                  >
-                    <Sidebar
-                      isExpanded={isSidebarPanelExpanded}
-                      onExpandedChange={(expanded: boolean) => {
-                        setIsSidebarPanelExpanded(expanded);
-                      }}
-                    />
-                  </ResizablePanel>
-                )}
+                  />
+                </ResizablePanel>
+              )}
 
-                <div className="editor-column">
+              <div className="editor-column">
                 <div
-                  className={`editor-container${
-                    isSplitView ? " split-view" : ""
-                  }`}
+                  className={`editor-container${isSplitView ? " split-view" : ""
+                    }`}
                   ref={splitContainerRef}
                   onClick={() => {
                     if (focusedPane !== "left") setFocusedPane("left");
@@ -5601,19 +5616,18 @@ const App = (props: any) => {
                 >
                   {/* Left editor pane */}
                   <div
-                    className={`editor-pane${
-                      isSplitView && focusedPane === "left"
+                    className={`editor-pane${isSplitView && focusedPane === "left"
                         ? " pane-focused"
                         : ""
-                    }`}
+                      }`}
                     style={
                       isSplitView
                         ? {
-                            flexGrow: splitRatio,
-                            flexShrink: 1,
-                            flexBasis: 0,
-                            minWidth: 0,
-                          }
+                          flexGrow: splitRatio,
+                          flexShrink: 1,
+                          flexBasis: 0,
+                          minWidth: 0,
+                        }
                         : undefined
                     }
                     onClick={(e) => {
@@ -5639,26 +5653,26 @@ const App = (props: any) => {
                     />
                     {/* Render GitDiffEditor for read-only source-control diffs; otherwise DiffEditor with hunk Keep/Undo */}
                     {activeTab &&
-                    activeTab.startsWith("diff://") &&
-                    diffTabs[activeTab] ? (
+                      activeTab.startsWith("diff://") &&
+                      diffTabs[activeTab] ? (
                       <>
                         {diffTabs[activeTab].readOnly ? (
-                            <GitDiffEditor
-                              key={`${activeTab}-readonly`}
-                              filePath={diffTabs[activeTab].filePath}
-                              oldCode={
-                                diffTabs[activeTab].originalContent ??
-                                diffTabs[activeTab].session?.originalContent ??
-                                originalContents[diffTabs[activeTab].filePath]?.content ??
-                                ""
-                              }
-                              newCode={
-                                diffTabs[activeTab].modifiedContent ??
-                                diffTabs[activeTab].session?.modifiedContent ??
-                                diffTabs[activeTab].defaultContent ??
-                                ""
-                              }
-                            />
+                          <GitDiffEditor
+                            key={`${activeTab}-readonly`}
+                            filePath={diffTabs[activeTab].filePath}
+                            oldCode={
+                              diffTabs[activeTab].originalContent ??
+                              diffTabs[activeTab].session?.originalContent ??
+                              originalContents[diffTabs[activeTab].filePath]?.content ??
+                              ""
+                            }
+                            newCode={
+                              diffTabs[activeTab].modifiedContent ??
+                              diffTabs[activeTab].session?.modifiedContent ??
+                              diffTabs[activeTab].defaultContent ??
+                              ""
+                            }
+                          />
                         ) : (
                           <DiffEditor
                             key={`${activeTab}-editable`}
@@ -5674,7 +5688,7 @@ const App = (props: any) => {
                               diffTabs[activeTab].session?.modifiedContent ??
                               ""
                             }
-                              defaultContent={diffTabs[activeTab].defaultContent ?? ""}
+                            defaultContent={diffTabs[activeTab].defaultContent ?? ""}
                             hunks={diffTabs[activeTab].session?.hunks || []}
                             activeHunkId={diffTabs[activeTab].activeHunkId}
                             onSelectHunk={(hunkId) => {
@@ -5796,82 +5810,82 @@ const App = (props: any) => {
                       renderImagePreview(currentFile, "left")
                     ) :
                       currentFile &&
-                      currentFile.isHtmlPage &&
-                      typeof currentFile.htmlUrl === "string" &&
-                      currentFile.htmlUrl.trim().length > 0 ? (
-                      renderHtmlPreview(currentFile)
-                    ) : showEmptyWorkspaceState ? (
-                      <div className="workspace-empty-state" role="status" aria-live="polite">
-                        <div className="workspace-empty-logo" aria-hidden="true">
-                          <FolderOpen
-                            width={ICON_SIZE.illustration}
-                            height={ICON_SIZE.illustration}
-                          />
-                        </div>
-                        <div className="workspace-empty-hints">
-                          <div className="workspace-empty-title">{welcomeTitle}</div>
-                          <div className="workspace-empty-subtitle">{welcomeSubtitle}</div>
-                          <div className="workspace-empty-shortcuts">
-                            <div className="workspace-empty-shortcut-row">
-                              <span>Open Chat</span>
-                              <span className="workspace-empty-kbd">Cmd/Ctrl+J</span>
-                            </div>
-                            <div className="workspace-empty-shortcut-row">
-                              <span>Quick Open</span>
-                              <span className="workspace-empty-kbd">Cmd/Ctrl+P</span>
-                            </div>
-                            <div className="workspace-empty-shortcut-row">
-                              <span>Toggle Terminal</span>
-                              <span className="workspace-empty-kbd">Cmd/Ctrl+`</span>
+                        currentFile.isHtmlPage &&
+                        typeof currentFile.htmlUrl === "string" &&
+                        currentFile.htmlUrl.trim().length > 0 ? (
+                        renderHtmlPreview(currentFile)
+                      ) : showEmptyWorkspaceState ? (
+                        <div className="workspace-empty-state" role="status" aria-live="polite">
+                          <div className="workspace-empty-logo" aria-hidden="true">
+                            <FolderOpen
+                              width={ICON_SIZE.illustration}
+                              height={ICON_SIZE.illustration}
+                            />
+                          </div>
+                          <div className="workspace-empty-hints">
+                            <div className="workspace-empty-title">{welcomeTitle}</div>
+                            <div className="workspace-empty-subtitle">{welcomeSubtitle}</div>
+                            <div className="workspace-empty-shortcuts">
+                              <div className="workspace-empty-shortcut-row">
+                                <span>Open Chat</span>
+                                <span className="workspace-empty-kbd">Cmd/Ctrl+J</span>
+                              </div>
+                              <div className="workspace-empty-shortcut-row">
+                                <span>Quick Open</span>
+                                <span className="workspace-empty-kbd">Cmd/Ctrl+P</span>
+                              </div>
+                              <div className="workspace-empty-shortcut-row">
+                                <span>Toggle Terminal</span>
+                                <span className="workspace-empty-kbd">Cmd/Ctrl+`</span>
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
-                    ) : (
-                      <CodeEditor
-                        code={leftEditorCode}
-                        diffs={leftEditorDiffs}
-                        onResolveDiff={() => {}}
-                        onRejectDiff={() => {}}
-                        onResolveAllDiffs={() => {}}
-                        onChange={onCodeChange}
-                        language={language}
-                        onSelectLanguage={onSelectLanguage}
-                        isRateLimited={isRateLimited}
-                        waitingForDiffResolution={false}
-                        onSuggestChanges={onSuggestChanges}
-                        onCloseDiffAlert={() => {}}
-                        currentFile={currentFile}
-                        onSaveFile={saveCurrentFile}
-                        onCursorMove={setCursorInfo}
-                        isSidebarVisible={isSidebarVisible}
-                        currentDiffData={null}
-                        onViewDiff={viewCurrentDiff}
-                        activeHunkId={undefined}
-                        editorZoom={editorZoom}
-                        onActiveDiffChange={() => {}}
-                        previewRevealState={{}}
-                        onRevealPreviewContext={() => {}}
-                        onLspStatusChange={setLspStatus}
-                        onLspStatusMessageChange={setLspStatusMessage}
-                        onLspLanguageChange={setLspLanguage}
-                        onCursorPositionChange={setEditorCursorPosition}
-                        onSelectionInfoChange={setEditorSelectionInfo}
-                        onTotalLinesChange={setEditorTotalLines}
-                        onOvertypeModeChange={setEditorOvertypeMode}
-                        onWordWrapChange={setEditorWordWrap}
-                        onRenderWhitespaceChange={setEditorRenderWhitespace}
-                        onTabSizeChange={setEditorTabSize}
-                        onInsertSpacesChange={setEditorInsertSpaces}
-                        onFormatOnSaveChange={setEditorFormatOnSave}
-                        onAutoSaveChange={setEditorAutoSave}
-                        onShowRulerChange={setEditorShowRuler}
-                        onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
-                        onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
-                        onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
-                        onShowSvgPreviewChange={setEditorShowSvgPreview}
-                      />
-                    )}
+                      ) : (
+                        <CodeEditor
+                          code={leftEditorCode}
+                          diffs={leftEditorDiffs}
+                          onResolveDiff={() => { }}
+                          onRejectDiff={() => { }}
+                          onResolveAllDiffs={() => { }}
+                          onChange={onCodeChange}
+                          language={language}
+                          onSelectLanguage={onSelectLanguage}
+                          isRateLimited={isRateLimited}
+                          waitingForDiffResolution={false}
+                          onSuggestChanges={onSuggestChanges}
+                          onCloseDiffAlert={() => { }}
+                          currentFile={currentFile}
+                          onSaveFile={saveCurrentFile}
+                          onCursorMove={setCursorInfo}
+                          isSidebarVisible={isSidebarVisible}
+                          currentDiffData={null}
+                          onViewDiff={viewCurrentDiff}
+                          activeHunkId={undefined}
+                          editorZoom={editorZoom}
+                          onActiveDiffChange={() => { }}
+                          previewRevealState={{}}
+                          onRevealPreviewContext={() => { }}
+                          onLspStatusChange={setLspStatus}
+                          onLspStatusMessageChange={setLspStatusMessage}
+                          onLspLanguageChange={setLspLanguage}
+                          onCursorPositionChange={setEditorCursorPosition}
+                          onSelectionInfoChange={setEditorSelectionInfo}
+                          onTotalLinesChange={setEditorTotalLines}
+                          onOvertypeModeChange={setEditorOvertypeMode}
+                          onWordWrapChange={setEditorWordWrap}
+                          onRenderWhitespaceChange={setEditorRenderWhitespace}
+                          onTabSizeChange={setEditorTabSize}
+                          onInsertSpacesChange={setEditorInsertSpaces}
+                          onFormatOnSaveChange={setEditorFormatOnSave}
+                          onAutoSaveChange={setEditorAutoSave}
+                          onShowRulerChange={setEditorShowRuler}
+                          onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
+                          onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
+                          onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
+                          onShowSvgPreviewChange={setEditorShowSvgPreview}
+                        />
+                      )}
                   </div>
 
                   {/* Split divider */}
@@ -5900,9 +5914,8 @@ const App = (props: any) => {
                   {/* Right editor pane */}
                   {isSplitView && (
                     <div
-                      className={`editor-pane${
-                        focusedPane === "right" ? " pane-focused" : ""
-                      }`}
+                      className={`editor-pane${focusedPane === "right" ? " pane-focused" : ""
+                        }`}
                       style={{
                         flexGrow: 1 - splitRatio,
                         flexShrink: 1,
@@ -5932,73 +5945,73 @@ const App = (props: any) => {
                         onClosePane={closeSplitView}
                       />
                       {rightPaneCurrentFile?.isImage &&
-                      !isSvgFile(
-                        rightPaneCurrentFile.name || rightPaneCurrentFile.path,
-                      ) ? (
+                        !isSvgFile(
+                          rightPaneCurrentFile.name || rightPaneCurrentFile.path,
+                        ) ? (
                         renderImagePreview(rightPaneCurrentFile, "right")
                       ) :
                         rightPaneCurrentFile?.isHtmlPage &&
-                        typeof rightPaneCurrentFile?.htmlUrl === "string" &&
-                        rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
-                        renderHtmlPreview(rightPaneCurrentFile)
-                      ) : rightPaneCurrentFile ? (
-                        <CodeEditor
-                          code={rightEditorCode}
-                          diffs={rightEditorDiffs}
-                          onResolveDiff={() => {}}
-                          onRejectDiff={() => {}}
-                          onResolveAllDiffs={() => {}}
-                          onChange={onRightPaneCodeChange}
-                          language={rightPaneState.language}
-                          onSelectLanguage={(lang) =>
-                            setRightPaneState((prev) => ({
-                              ...prev,
-                              language: lang,
-                            }))
-                          }
-                          isRateLimited={false}
-                          waitingForDiffResolution={false}
-                          onSuggestChanges={() => {}}
-                          onCloseDiffAlert={() => {}}
-                          currentFile={
-                            hasPendingRightDiff
-                              ? { ...rightPaneCurrentFile, readOnly: true }
-                              : rightPaneCurrentFile
-                          }
-                          onSaveFile={saveCurrentFile}
-                          onCursorMove={() => {}}
-                          isSidebarVisible={isSidebarVisible}
-                          currentDiffData={null}
-                          onViewDiff={() => {}}
-                          activeHunkId={undefined}
-                          editorZoom={editorZoom}
-                          onActiveDiffChange={() => {}}
-                          previewRevealState={{}}
-                          onRevealPreviewContext={() => {}}
-                          onLspStatusChange={setLspStatus}
-                          onLspStatusMessageChange={setLspStatusMessage}
-                          onLspLanguageChange={setLspLanguage}
-                          onCursorPositionChange={setEditorCursorPosition}
-                          onSelectionInfoChange={setEditorSelectionInfo}
-                          onTotalLinesChange={setEditorTotalLines}
-                          onOvertypeModeChange={setEditorOvertypeMode}
-                          onWordWrapChange={setEditorWordWrap}
-                          onRenderWhitespaceChange={setEditorRenderWhitespace}
-                          onTabSizeChange={setEditorTabSize}
-                          onInsertSpacesChange={setEditorInsertSpaces}
-                          onFormatOnSaveChange={setEditorFormatOnSave}
-                          onAutoSaveChange={setEditorAutoSave}
-                          onShowRulerChange={setEditorShowRuler}
-                          onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
-                          onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
-                          onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
-                          onShowSvgPreviewChange={setEditorShowSvgPreview}
-                        />
-                      ) : (
-                        <div className="editor-pane-empty">
-                          <p>Open a file to edit here</p>
-                        </div>
-                      )}
+                          typeof rightPaneCurrentFile?.htmlUrl === "string" &&
+                          rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
+                          renderHtmlPreview(rightPaneCurrentFile)
+                        ) : rightPaneCurrentFile ? (
+                          <CodeEditor
+                            code={rightEditorCode}
+                            diffs={rightEditorDiffs}
+                            onResolveDiff={() => { }}
+                            onRejectDiff={() => { }}
+                            onResolveAllDiffs={() => { }}
+                            onChange={onRightPaneCodeChange}
+                            language={rightPaneState.language}
+                            onSelectLanguage={(lang) =>
+                              setRightPaneState((prev) => ({
+                                ...prev,
+                                language: lang,
+                              }))
+                            }
+                            isRateLimited={false}
+                            waitingForDiffResolution={false}
+                            onSuggestChanges={() => { }}
+                            onCloseDiffAlert={() => { }}
+                            currentFile={
+                              hasPendingRightDiff
+                                ? { ...rightPaneCurrentFile, readOnly: true }
+                                : rightPaneCurrentFile
+                            }
+                            onSaveFile={saveCurrentFile}
+                            onCursorMove={() => { }}
+                            isSidebarVisible={isSidebarVisible}
+                            currentDiffData={null}
+                            onViewDiff={() => { }}
+                            activeHunkId={undefined}
+                            editorZoom={editorZoom}
+                            onActiveDiffChange={() => { }}
+                            previewRevealState={{}}
+                            onRevealPreviewContext={() => { }}
+                            onLspStatusChange={setLspStatus}
+                            onLspStatusMessageChange={setLspStatusMessage}
+                            onLspLanguageChange={setLspLanguage}
+                            onCursorPositionChange={setEditorCursorPosition}
+                            onSelectionInfoChange={setEditorSelectionInfo}
+                            onTotalLinesChange={setEditorTotalLines}
+                            onOvertypeModeChange={setEditorOvertypeMode}
+                            onWordWrapChange={setEditorWordWrap}
+                            onRenderWhitespaceChange={setEditorRenderWhitespace}
+                            onTabSizeChange={setEditorTabSize}
+                            onInsertSpacesChange={setEditorInsertSpaces}
+                            onFormatOnSaveChange={setEditorFormatOnSave}
+                            onAutoSaveChange={setEditorAutoSave}
+                            onShowRulerChange={setEditorShowRuler}
+                            onShowLanguageDropdownChange={setEditorShowLanguageDropdown}
+                            onShowTabSizeDropdownChange={setEditorShowTabSizeDropdown}
+                            onShowMarkdownPreviewChange={setEditorShowMarkdownPreview}
+                            onShowSvgPreviewChange={setEditorShowSvgPreview}
+                          />
+                        ) : (
+                          <div className="editor-pane-empty">
+                            <p>Open a file to edit here</p>
+                          </div>
+                        )}
                     </div>
                   )}
                 </div>
@@ -6012,72 +6025,73 @@ const App = (props: any) => {
                     display: isTerminalOpen ? undefined : "none",
                   }}
                 >
-                    <div
-                      className="terminal-resize-handle"
-                      onMouseDown={(e) => {
-                        e.preventDefault();
-                        const startY = e.clientY;
-                        const startHeight = terminalHeight;
+                  <div
+                    className="terminal-resize-handle"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      const startY = e.clientY;
+                      const startHeight = terminalHeight;
 
-                        const handleMouseMove = (e: MouseEvent) => {
-                          const deltaY = startY - e.clientY;
-                          const newHeight = Math.min(
-                            Math.max(startHeight + deltaY, 100),
-                            600,
-                          );
-                          setTerminalHeight(newHeight);
-                        };
-
-                        const handleMouseUp = () => {
-                          document.removeEventListener("mousemove", handleMouseMove);
-                          document.removeEventListener("mouseup", handleMouseUp);
-                        };
-
-                        document.addEventListener("mousemove", handleMouseMove);
-                        document.addEventListener("mouseup", handleMouseUp);
-                      }}
-                    />
-                    <Suspense fallback={<div className="terminal-panel-loading" />}>
-                      <LazyTerminalPanel
-                        ref={terminalRef}
-                        isOpen={isTerminalOpen}
-                        onClose={() => setIsTerminalOpen(false)}
-                        onToggle={() => setIsTerminalOpen((prev) => !prev)}
-                        uiZoom={uiZoom}
-                      />
-                    </Suspense>
-                  </div>
-                </div>{/* end editor-column */}
-
-                {/* Conditionally render ChatBot */}
-                {isChatBotVisible && (
-                  <ResizablePanel
-                    defaultWidth={400}
-                    minWidth={300}
-                    maxWidth={800}
-                    side="right"
-                    storageKey="chatbot"
-                  >
-                    <ChatBot
-                      isExpanded={isChatBotVisible}
-                      pendingDiffChanges={pendingDiffChanges}
-                      onHide={() => setIsChatBotVisible(false)}
-                      terminalRef={terminalRef}
-                      onOpenTerminal={() => {
-                        console.log(
-                          "🚀 onOpenTerminal callback triggered, setting isTerminalOpen to true",
+                      const handleMouseMove = (e: MouseEvent) => {
+                        const deltaY = startY - e.clientY;
+                        const newHeight = Math.min(
+                          Math.max(startHeight + deltaY, 100),
+                          600,
                         );
-                        setIsTerminalOpen(true);
-                        console.log("✅ setIsTerminalOpen(true) called");
-                      }}
+                        setTerminalHeight(newHeight);
+                      };
+
+                      const handleMouseUp = () => {
+                        document.removeEventListener("mousemove", handleMouseMove);
+                        document.removeEventListener("mouseup", handleMouseUp);
+                      };
+
+                      document.addEventListener("mousemove", handleMouseMove);
+                      document.addEventListener("mouseup", handleMouseUp);
+                    }}
+                  />
+                  <Suspense fallback={<div className="terminal-panel-loading" />}>
+                    <LazyTerminalPanel
+                      ref={terminalRef}
+                      isOpen={isTerminalOpen}
+                      onClose={() => setIsTerminalOpen(false)}
+                      onToggle={() => setIsTerminalOpen((prev) => !prev)}
+                      uiZoom={uiZoom}
                     />
-                  </ResizablePanel>
-                )}
-              </div>
+                  </Suspense>
+                </div>
+              </div>{/* end editor-column */}
+
+              {/* Conditionally render ChatBot */}
+              {isChatBotVisible && (
+                <ResizablePanel
+                  defaultWidth={400}
+                  minWidth={300}
+                  maxWidth={800}
+                  side="right"
+                  storageKey="chatbot"
+                >
+                  <ChatBot
+                    isExpanded={isChatBotVisible}
+                    pendingDiffChanges={pendingDiffChanges}
+                    onHide={() => setIsChatBotVisible(false)}
+                    terminalRef={terminalRef}
+                    onOpenTerminal={() => {
+                      console.log(
+                        "🚀 onOpenTerminal callback triggered, setting isTerminalOpen to true",
+                      );
+                      setIsTerminalOpen(true);
+                      console.log("✅ setIsTerminalOpen(true) called");
+                    }}
+                  />
+                </ResizablePanel>
+              )}
+            </div>
 
             {/* Global Status Footer */}
             <div className="app-footer-bar">
               <div className="footer-section footer-section-left">
+                {gitBranch && <span className="footer-item footer-git-branch" title={`Git branch: ${gitBranch}`}>⎇ {gitBranch}</span>}
                 <span className="footer-item">Ln {editorCursorPosition.line}, Col {editorCursorPosition.col}</span>
                 {editorSelectionInfo.chars > 0 && <span className="footer-item">({editorSelectionInfo.chars} {editorSelectionInfo.chars === 1 ? "char" : "chars"}, {editorSelectionInfo.lines} {editorSelectionInfo.lines === 1 ? "line" : "lines"} selected)</span>}
               </div>
@@ -6107,19 +6121,19 @@ const App = (props: any) => {
               </div>
             </div>
 
-            </div>
+          </div>
 
-            {/* Settings Modal */}
-            <Suspense fallback={null}>
-              <LazySettings
-                isOpen={isSettingsOpen}
-                onClose={() => setIsSettingsOpen(false)}
-                uiZoom={uiZoom}
-                editorZoom={editorZoom}
-                onUiZoomChange={setUiZoom}
-                onEditorZoomChange={setEditorZoom}
-              />
-            </Suspense>
+          {/* Settings Modal */}
+          <Suspense fallback={null}>
+            <LazySettings
+              isOpen={isSettingsOpen}
+              onClose={() => setIsSettingsOpen(false)}
+              uiZoom={uiZoom}
+              editorZoom={editorZoom}
+              onUiZoomChange={setUiZoom}
+              onEditorZoomChange={setEditorZoom}
+            />
+          </Suspense>
         </div>
       </FileContext.Provider>
     </AgentProvider>
