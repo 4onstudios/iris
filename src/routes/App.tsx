@@ -575,6 +575,7 @@ const App = (props: any) => {
 
   // Editor footer state
   const [gitBranch, setGitBranch] = useState<string | null>(null);
+  const { updateCurrentFile, workspaceRoot: contextWorkspaceRoot } = useWorkspace();
   const [editorCursorPosition, setEditorCursorPosition] = useState({ line: 1, col: 1 });
   const [editorSelectionInfo, setEditorSelectionInfo] = useState({ chars: 0, lines: 0 });
   const [editorTotalLines, setEditorTotalLines] = useState(0);
@@ -740,26 +741,39 @@ const App = (props: any) => {
   }, []);
 
   useEffect(() => {
-    const fetchBranch = async () => {
-      const workspacePath = getClientWorkspaceRoot();
-      if (!workspacePath) { setGitBranch(null); return; }
+    const workspacePath = contextWorkspaceRoot || getClientWorkspaceRoot();
+    if (!workspacePath) { setGitBranch(null); return; }
+
+    const readGitBranch = async () => {
       try {
-        const { resolveApiUrl } = await import("../library/agentApi");
-        const res = await fetch(`${resolveApiUrl("/api/git/branch")}?path=${encodeURIComponent(workspacePath)}`);
-        if (res.ok) {
-          const data = await res.json();
-          setGitBranch(data.branch ?? null);
+        const headPath = `${workspacePath.replace(/\/+$/, "")}/.git/HEAD`;
+        let content: string | null = null;
+
+        if (isTauri()) {
+          const { readTextFile } = await tauriImport("@tauri-apps/api/fs");
+          content = await readTextFile(headPath);
+        } else if (typeof window !== "undefined" && window.directoryHandle) {
+          const parts = ".git/HEAD".split("/");
+          let dir: any = window.directoryHandle;
+          for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part);
+          const file = await (await dir.getFileHandle(parts[parts.length - 1])).getFile();
+          content = await file.text();
         }
 
-        console.log("GitBranch: ", gitBranch)
+        if (content?.startsWith("ref: refs/heads/")) {
+          setGitBranch(content.replace("ref: refs/heads/", "").trim());
+        } else {
+          setGitBranch(null);
+        }
       } catch {
         setGitBranch(null);
       }
     };
-    fetchBranch();
-    const interval = setInterval(fetchBranch, 5000);
+
+    readGitBranch();
+    const interval = setInterval(readGitBranch, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [contextWorkspaceRoot]);
 
   useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
@@ -812,8 +826,6 @@ const App = (props: any) => {
 
   // Telemetry hooks
   const { trackFileOpen, trackFileClose, trackCodeChange } = useFileTracking();
-  const { updateCurrentFile } = useWorkspace();
-
   // Knowledge graph integration
   const { parseFile } = useKnowledgeGraph();
 
