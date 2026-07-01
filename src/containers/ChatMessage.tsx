@@ -138,6 +138,11 @@ type ChatMessageProps = {
   children?: React.ReactNode | CommandConfirmationPayload;
   isUserSubmitted?: boolean;
   modelId?: string;
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  };
   isComplete?: boolean;
   isLastMessage?: boolean;
   thoughtSteps?: string[];
@@ -556,11 +561,85 @@ const formatModelIdLabel = (
   return { model: normalized };
 };
 
+const formatCompactTokenCount = (value: number): string => {
+  if (value < 1000) {
+    return `${value}`;
+  }
+
+  if (value < 10000) {
+    return `${(value / 1000).toFixed(1)}K`;
+  }
+
+  if (value < 1000000) {
+    return `${Math.round(value / 1000)}K`;
+  }
+
+  return `${(value / 1000000).toFixed(value < 10000000 ? 1 : 0)}M`;
+};
+
+const formatUsageLabel = (
+  usage?: {
+    inputTokens?: number;
+    outputTokens?: number;
+    totalTokens?: number;
+  },
+): { label: string; title: string } | null => {
+  if (!usage) {
+    return null;
+  }
+
+  const isValid = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+  const inputTokens = isValid(usage.inputTokens) ? Math.round(usage.inputTokens) : undefined;
+  const outputTokens = isValid(usage.outputTokens) ? Math.round(usage.outputTokens) : undefined;
+  const totalTokens = isValid(usage.totalTokens)
+    ? Math.round(usage.totalTokens)
+    : inputTokens !== undefined && outputTokens !== undefined
+      ? inputTokens + outputTokens
+      : undefined;
+
+  if (totalTokens === undefined && inputTokens === undefined && outputTokens === undefined) {
+    return null;
+  }
+
+  const titleParts: string[] = [];
+  if (inputTokens !== undefined) {
+    titleParts.push(`${inputTokens.toLocaleString()} input`);
+  }
+  if (outputTokens !== undefined) {
+    titleParts.push(`${outputTokens.toLocaleString()} output`);
+  }
+  if (totalTokens !== undefined) {
+    titleParts.push(`${totalTokens.toLocaleString()} total`);
+  }
+
+  if (totalTokens !== undefined) {
+    return {
+      label: `${formatCompactTokenCount(totalTokens)} tok`,
+      title: `Tokens used: ${titleParts.join(" • ")}`,
+    };
+  }
+
+  if (outputTokens !== undefined) {
+    return {
+      label: `${formatCompactTokenCount(outputTokens)} out`,
+      title: `Tokens used: ${titleParts.join(" • ")}`,
+    };
+  }
+
+  return {
+    label: `${formatCompactTokenCount(inputTokens || 0)} in`,
+    title: `Tokens used: ${titleParts.join(" • ")}`,
+  };
+};
+
 const ChatMessage = ({
   isLoading = false,
   children,
   isUserSubmitted = false,
   modelId,
+  usage,
   isComplete = false,
   isLastMessage = false,
   thoughtSteps = [],
@@ -1233,6 +1312,7 @@ const ChatMessage = ({
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
     const modelDisplay = formatModelIdLabel(modelId);
+    const usageDisplay = formatUsageLabel(usage);
 
     if (
       !isUserSubmitted &&
@@ -1282,6 +1362,11 @@ const ChatMessage = ({
               <span className="chat-message-model-used-id">{modelDisplay.model}</span>
               {modelDisplay.provider ? (
                 <span className="chat-message-model-provider">{modelDisplay.provider}</span>
+              ) : null}
+              {usageDisplay ? (
+                <span className="chat-message-model-usage" title={usageDisplay.title}>
+                  {usageDisplay.label}
+                </span>
               ) : null}
             </span>
           ) : null}

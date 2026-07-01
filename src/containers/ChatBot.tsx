@@ -1166,7 +1166,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [beginProgrammaticScroll]);
 
-  const scrollToBottom = useCallback(() => {
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
     if (!scrollLockRef.current) {
       return;
     }
@@ -1180,6 +1180,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     scrollRafRef.current = requestAnimationFrame(() => {
       const container = messagesScrollContainerRef.current;
+      const prefersReducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const effectiveBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
       if (container && scrollLockRef.current) {
         const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
         const targetTop = maxTop;
@@ -1193,7 +1197,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         if (typeof container.scrollTo === "function") {
           container.scrollTo({
             top: targetTop,
-            behavior: "auto",
+            behavior: effectiveBehavior,
           });
         } else {
           container.scrollTop = targetTop;
@@ -1201,13 +1205,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       } else if (messagesEnd.current && scrollLockRef.current) {
         // Fallback for older layouts that still rely on the sentinel element.
         beginProgrammaticScroll();
-        messagesEnd.current.scrollIntoView({ behavior: "auto", block: "end" });
+        messagesEnd.current.scrollIntoView({
+          behavior: effectiveBehavior,
+          block: "end",
+        });
       }
       scrollRafRef.current = null;
     });
   }, [beginProgrammaticScroll]);
 
-  const withPersistedAutoScroll = useCallback((fn: () => void) => {
+  const withPersistedAutoScroll = useCallback((
+    fn: () => void,
+    behavior: ScrollBehavior = "auto",
+  ) => {
     const container = messagesScrollContainerRef.current;
     const wasAtBottom = !!container && isAtBottom(container);
     const wasScrollLocked = scrollLockRef.current;
@@ -1223,7 +1233,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     if ((wasAtBottom || wasScrollLocked) && !isFooterInteraction) {
       scrollLockRef.current = true;
-      scrollToBottom();
+      scrollToBottom(behavior);
     }
   }, [scrollToBottom]);
 
@@ -1480,6 +1490,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             key={id || `msg-${index}`}
             turn={turn}
             modelId={messagePayload.modelId}
+            usage={messagePayload.usage}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
             isLastMessage={index === messages.length - 1}
@@ -1495,6 +1506,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           key={id || `msg-${index}`}
           turn={turn}
           modelId={messagePayload.modelId}
+          usage={messagePayload.usage}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
           isLastMessage={index === messages.length - 1}
@@ -1888,9 +1900,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    const followBehavior: ScrollBehavior = !hasNewMessage && isActiveAssistantTurn
+      ? "smooth"
+      : "auto";
+
     withPersistedAutoScroll(() => {
       // messages changed; preserve follow behavior only if we were already pinned.
-    });
+    }, followBehavior);
   }, [messages, withPersistedAutoScroll]);
 
   useEffect(() => {

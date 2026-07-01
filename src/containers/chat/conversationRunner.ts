@@ -125,6 +125,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
   let lastAIResponse = "";
+  let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
 
   while (continueLoop && iterationCount < maxIterations) {
@@ -148,6 +149,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           lastAIResponse ||
           `Task incomplete: ${forceCheck.message}\n\n${report}`,
         conversationHistory: conversationMessages,
+        usage: latestUsage,
         forcedCompletion: true,
         completionReason: forceCheck.reason,
         completionReport: report,
@@ -457,10 +459,15 @@ export async function runConversationLoop<T extends AnyRecord>({
         autoFixFailureCount,
         reflectionAttemptCount,
         gitSafety,
+        usage,
         maxStepsReached,
         stepsUsed,
         maxStepsLimit,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
+
+      if (usage && typeof usage === "object") {
+        latestUsage = usage;
+      }
 
       if (aiResponse && aiResponse.trim().length > 0) {
         completionTracker.recordAction("response");
@@ -494,6 +501,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             ...updated[lastIdx],
             message: displayResponse,
             thoughtSteps: normalizedThoughtSteps,
+            usage: latestUsage,
             autoFixAttempted,
             autoFixFailureCount,
             reflectionAttemptCount,
@@ -544,6 +552,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             suspendedTools,
             conversationHistory: conversationMessages,
             allExecutedToolResults,
+            usage: latestUsage,
             requestId:
               typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
                 ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
@@ -565,6 +574,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           suspendedTools,
           conversationHistory: conversationMessages,
           allExecutedToolResults,
+          usage: latestUsage,
           requestId:
             typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
               ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
@@ -622,6 +632,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           aiResponse: lastAIResponse,
           conversationHistory: conversationMessages,
           allExecutedToolResults,
+          usage: latestUsage,
         });
       }
 
@@ -664,6 +675,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           patchAssistantMessage(prev, {
             message: displayResponse,
             thoughtSteps: normalizedThoughtSteps,
+            usage: latestUsage,
             autoFixAttempted,
             autoFixFailureCount,
             reflectionAttemptCount,
@@ -734,6 +746,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           success: true,
           response: aiResponse,
           conversationHistory: conversationMessages,
+          usage: latestUsage,
           waitingForUserInput: needsUserClarification,
           completionReport: finalReport,
           toolResults: allExecutedToolResults,
@@ -756,6 +769,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           success: true,
           response: aiResponse,
           conversationHistory: conversationMessages,
+          usage: latestUsage,
           waitingForUserInput: true,
           toolResults: extractToolResultsFromConversation(conversationMessages),
         };
@@ -798,6 +812,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             success: true,
             response: finalResponse,
             conversationHistory: conversationMessages,
+            usage: latestUsage,
             waitingForUserInput: shouldWaitForInput,
             toolResults,
           };
@@ -851,6 +866,7 @@ export async function runConversationLoop<T extends AnyRecord>({
               ...updated[lastIdx],
               message: aiResponse,
               thoughtSteps: normalizedThoughtSteps,
+              usage: latestUsage,
               isComplete: false,
               isLoading: true,
               isStreaming: false,
@@ -952,6 +968,7 @@ export async function runConversationLoop<T extends AnyRecord>({
               ...updated[lastIdx],
               message: aiResponse,
               thoughtSteps: normalizedThoughtSteps,
+              usage: latestUsage,
               isComplete: false,
               isLoading: true,
               isStreaming: false,
@@ -1012,5 +1029,6 @@ export async function runConversationLoop<T extends AnyRecord>({
     success: true,
     response: lastAIResponse,
     conversationHistory: conversationMessages,
+    usage: latestUsage,
   };
 }

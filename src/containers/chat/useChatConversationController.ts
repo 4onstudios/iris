@@ -238,7 +238,14 @@ const executeCommandConfirmation = async ({
   };
 };
 
-const buildPendingMessages = ({
+export const clampStalePendingMessages = (messages: ChatMessagePayload[]): ChatMessagePayload[] =>
+  messages.map((msg) =>
+    msg.isLoading || msg.isStreaming
+      ? { ...msg, isLoading: false, isStreaming: false, isComplete: true }
+      : msg,
+  );
+
+export const buildPendingMessages = ({
   baseMessages,
   isRegeneration,
   continuationMessageId,
@@ -255,9 +262,10 @@ const buildPendingMessages = ({
   normalizedMessage: string;
   selectedModel: string;
 }): ChatMessagePayload[] => {
+  const sanitizedBase = clampStalePendingMessages(baseMessages);
   return isRegeneration
     ? continuationMessageId
-      ? baseMessages.map((msg: ChatMessagePayload) =>
+      ? sanitizedBase.map((msg: ChatMessagePayload) =>
           msg.id === continuationMessageId
             ? {
                 ...msg,
@@ -278,8 +286,8 @@ const buildPendingMessages = ({
         )
       : [
           ...(preserveLastMessage
-            ? baseMessages
-            : baseMessages.slice(0, baseMessages.length - 1)),
+            ? sanitizedBase
+            : sanitizedBase.slice(0, sanitizedBase.length - 1)),
           {
             id: createMessageId("assistant"),
             message: "",
@@ -290,7 +298,7 @@ const buildPendingMessages = ({
           },
         ]
     : [
-        ...baseMessages,
+        ...sanitizedBase,
         ...(!hasIncomingToolResults
           ? [
               {
