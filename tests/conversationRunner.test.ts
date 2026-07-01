@@ -1,0 +1,200 @@
+jest.mock("../src/library/tauri", () => ({
+  isTauri: jest.fn(() => false),
+}));
+
+jest.mock("../src/library/agentApi", () => ({
+  agentHeaders: jest.fn(() => ({})),
+  initDesktopConnection: jest.fn(),
+  resolveApiUrl: jest.fn(() => "http://localhost/api/agent/chat"),
+}));
+
+jest.mock("../src/library/mcpSettings", () => ({
+  getEnabledMcpServersFromStorage: jest.fn(() => []),
+}));
+
+jest.mock("../src/library/terminalAutoApproveSettings", () => ({
+  getStoredTerminalAutoApproveRules: jest.fn(() => []),
+  saveTerminalAutoApproveRule: jest.fn(),
+}));
+
+jest.mock("../src/containers/chat/streamOrchestrator", () => ({
+  orchestrateAgentSseStream: jest.fn(),
+}));
+
+import { runConversationLoop } from "../src/containers/chat/conversationRunner";
+
+describe("runConversationLoop", () => {
+  const abortSignal = new AbortController().signal;
+
+  const createCompletionTracker = (overrides?: Partial<any>) => ({
+    incrementIteration: jest.fn(() => ({ current: 1, max: 10, remaining: 9 })),
+    shouldForceCompletion: jest.fn(() => ({ shouldForce: false })),
+    generateReport: jest.fn(() => "report"),
+    recordAction: jest.fn(),
+    completeTask: jest.fn(),
+    recordError: jest.fn(),
+    ...overrides,
+  });
+
+  const createParams = (overrides?: Partial<any>) => {
+    let messages = [
+      {
+        id: "assistant-1",
+        isUserSubmitted: false,
+        message: "",
+        thoughtSteps: [] as string[],
+        isLoading: true,
+        isStreaming: false,
+      },
+    ];
+
+    const setMessages = (updater: (prev: typeof messages) => typeof messages) => {
+      messages = updater(messages);
+    };
+
+    return {
+      params: {
+        initialMessage: "Help me inspect this repo",
+        modelId: "gpt-test",
+        filesInContext: [],
+        workspaceRoot: "/Users/uka.osim/iris",
+        workspaceStructure: null,
+        abortSignal,
+        setMessages,
+        conversationMessages: [
+          {
+            role: "user",
+            content: "Help me inspect this repo",
+          },
+        ],
+        previousWasWaitingForInput: false,
+        terminalContext: undefined,
+        currentFilePath: undefined,
+        buildQuestionKnowledgeContext: jest.fn(() => []),
+        enabledSkillIds: [],
+        contextStore: null,
+        completionTracker: createCompletionTracker(),
+        onSendMessage: jest.fn(),
+        newMessages: messages,
+        pendingKeepUndoResumeRef: { current: null },
+        terminalRef: undefined,
+        onOpenTerminal: undefined,
+        approvalMode: "Default Approvals" as const,
+        executeCommandConfirmation: jest.fn(),
+        filterUnseenConfirmations: jest.fn((confirmations) => confirmations),
+        markConfirmationPending: jest.fn(() => ["pending-key"]),
+        markResolvedFromKeys: jest.fn(),
+        clearPendingFromKeys: jest.fn(),
+      },
+      getMessages: () => messages,
+    };
+  };
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    global.fetch = jest.fn();
+  });
+
+  it("short-circuits when the completion tracker forces termination", async () => {
+    const { params } = createParams();
+    params.completionTracker = createCompletionTracker({
+      shouldForceCompletion: jest.fn(() => ({
+        shouldForce: true,
+        reason: "loop_limit",
+        message: "Too many iterations",
+      })),
+    });
+
+    const result = await runConversationLoop(params);
+
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: true,
+      forcedCompletion: true,
+      completionReason: "loop_limit",
+    });
+    expect(String(result.response)).toContain("Too many iterations");
+  });
+
+  it("auto-executes pending confirmations in bypass mode", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        requiresConfirmation: true,
+        pendingConfirmations: [
+          {
+            toolName: "runTerminalCommand",
+            toolArgs: { command: "pwd" },
+          },
+        ],
+      }),
+    });
+
+    const { params } = createParams({});
+    params.approvalMode = "Bypass Approvals";
+    params.executeCommandConfirmation = jest.fn().mockResolvedValue({
+      result: {
+        success: true,
+        output: "/Users/uka.osim/iris",
+      },
+    });
+
+    const result = await runConversationLoop(params);
+
+    expect(params.executeCommandConfirmation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        confirmation: {
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "pwd" },
+        },
+      }),
+    );
+    expect(result).toMatchObject({
+      success: true,
+      response: expect.stringContaining("Bypass Approvals auto-approved 1 command"),
+      toolResults: [
+        expect.objectContaining({
+          name: "runTerminalCommand",
+          status: "completed",
+        }),
+      ],
+    });
+  });
+
+  it("returns the assistant response when no tool calls are requested", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Here is the final answer.",
+        toolCalls: [],
+        executedToolResults: [],
+      }),
+    });
+
+    const { params, getMessages } = createParams();
+
+    const result = await runConversationLoop(params);
+
+    expect(result).toMatchObject({
+      success: true,
+      response: "Here is the final answer.",
+      waitingForUserInput: false,
+      toolResults: [],
+    });
+    expect(getMessages()[0]).toMatchObject({
+      message: "Here is the final answer.",
+      isLoading: false,
+      isStreaming: false,
+    });
+  });
+});
