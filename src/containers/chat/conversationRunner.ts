@@ -1,0 +1,1016 @@
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
+import { eventBus, Events } from "../../library/eventBus";
+import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
+import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
+import { isTauri } from "../../library/tauri";
+import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
+import {
+  getStoredTerminalAutoApproveRules,
+  saveTerminalAutoApproveRule,
+} from "../../library/terminalAutoApproveSettings";
+import { orchestrateAgentSseStream } from "./streamOrchestrator";
+import { accumulateContextFromToolResults } from "./contextAccumulator";
+import {
+  appendToolResultsToConversation,
+  extractToolResultsFromConversation,
+} from "./conversationHelpers";
+import {
+  buildForcedLoopStopResponse,
+  getToolResultLoopState,
+  isAssistantAskingForChoice,
+  shouldOverrideEmptyToolResponseToClarification,
+  shouldRetryEmptyPostToolResponse,
+  shouldTreatUserRequestAsAction,
+} from "./conversationDecisions";
+import {
+  extractPendingConfirmationsFromExecutedTools,
+  normalizeAgentResponsePayload,
+  normalizeAndDedupeToolResults,
+} from "./finalResultProcessor";
+import {
+  mergeToolResultsIntoLastAssistantMessage,
+  patchAssistantMessage,
+} from "./messageState";
+import {
+  buildMaxStepsBranchResult,
+  buildSuspensionBranchResult,
+} from "./responseBranchProcessor";
+import { shouldWaitForKeepUndoNavigation } from "./keepUndoResume";
+import type { AnyRecord, ChatToolResult } from "./core";
+import { startSequentialCommandConfirmations } from "./commandConfirmationFlow";
+import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
+import { executeToolCalls } from "./toolExecution";
+
+const isDevelopment = process.env.NODE_ENV !== "production";
+
+type RunConversationLoopParams<T extends AnyRecord> = {
+  initialMessage: string;
+  modelId: string;
+  filesInContext: AnyRecord[];
+  workspaceRoot: string | null;
+  workspaceStructure: AnyRecord | null;
+  abortSignal: AbortSignal;
+  setMessages: Dispatch<SetStateAction<T[]>>;
+  conversationMessages: AnyRecord[];
+  previousWasWaitingForInput: boolean;
+  terminalContext?: TerminalContext;
+  currentFilePath?: string;
+  buildQuestionKnowledgeContext: (args: {
+    question: string;
+    anchorId?: string;
+    relatedFiles: string[];
+  }) => Array<{ id: string; preview: string }>;
+  enabledSkillIds?: string[];
+  contextStore: ContextStore | null;
+  completionTracker: CompletionTracker;
+  onSendMessage: (
+    message: string,
+    isRegeneration?: boolean,
+    options?: {
+      preserveLastMessage?: boolean;
+      continuationMessageId?: string;
+      toolResults?: ChatToolResult[];
+    },
+  ) => Promise<unknown>;
+  newMessages: T[];
+  pendingKeepUndoResumeRef: MutableRefObject<PendingKeepUndoResumeState | null>;
+  terminalRef?: any;
+  onOpenTerminal?: () => void;
+  approvalMode: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
+  executeCommandConfirmation: (args: {
+    confirmation: AnyRecord;
+    terminalRef?: any;
+    onOpenTerminal?: () => void;
+    abortSignal?: AbortSignal;
+    onCommand?: (e: any) => void;
+  }) => Promise<{ result: AnyRecord }>;
+  filterUnseenConfirmations: (confirmations: AnyRecord[]) => AnyRecord[];
+  markConfirmationPending: (confirmation: AnyRecord) => string[];
+  markResolvedFromKeys: (keys: string[]) => void;
+  clearPendingFromKeys: (keys: string[]) => void;
+};
+
+export async function runConversationLoop<T extends AnyRecord>({
+  initialMessage,
+  modelId,
+  filesInContext,
+  workspaceRoot,
+  workspaceStructure,
+  abortSignal,
+  setMessages,
+  conversationMessages,
+  previousWasWaitingForInput,
+  terminalContext,
+  currentFilePath,
+  buildQuestionKnowledgeContext,
+  enabledSkillIds,
+  contextStore,
+  completionTracker,
+  onSendMessage,
+  newMessages,
+  pendingKeepUndoResumeRef,
+  terminalRef,
+  onOpenTerminal,
+  approvalMode,
+  executeCommandConfirmation,
+  filterUnseenConfirmations,
+  markConfirmationPending,
+  markResolvedFromKeys,
+  clearPendingFromKeys,
+}: RunConversationLoopParams<T>): Promise<AnyRecord> {
+  let continueLoop = true;
+  let iterationCount = 0;
+  const maxIterations = 10;
+  let toolResultIterations = 0;
+  let emptyPostToolResponseRetries = 0;
+  let lastAIResponse = "";
+  const allExecutedToolResults: ChatToolResult[] = [];
+
+  while (continueLoop && iterationCount < maxIterations) {
+    iterationCount++;
+    const iterationStatus = completionTracker.incrementIteration();
+    console.log(
+      `\n🔄 Iteration ${iterationStatus.current}/${iterationStatus.max} (${iterationStatus.remaining} remaining)`,
+    );
+
+    const forceCheck = completionTracker.shouldForceCompletion();
+    if (forceCheck.shouldForce) {
+      console.warn(`⚠️ Force completion: ${forceCheck.reason}`);
+      console.warn(forceCheck.message);
+
+      const report = completionTracker.generateReport();
+      console.groupEnd();
+
+      return {
+        success: true,
+        response:
+          lastAIResponse ||
+          `Task incomplete: ${forceCheck.message}\n\n${report}`,
+        conversationHistory: conversationMessages,
+        forcedCompletion: true,
+        completionReason: forceCheck.reason,
+        completionReport: report,
+      };
+    }
+
+    console.log("📤 Sending request to /api/agent/chat");
+
+    if (isDevelopment) {
+      console.log("📋 Request payload:", {
+        message: conversationMessages[conversationMessages.length - 1].content,
+        conversationHistory: conversationMessages,
+        modelId,
+        filesInContext: filesInContext?.length || 0,
+        workspaceRoot,
+        isTauri: isTauri(),
+      });
+    } else {
+      console.log("📋 Request metadata:", {
+        messageLength:
+          conversationMessages[conversationMessages.length - 1].content?.length,
+        historyCount: conversationMessages.length,
+        modelId,
+        filesCount: filesInContext?.length || 0,
+        isTauri: isTauri(),
+      });
+    }
+
+    try {
+      let contextSummary = null;
+      if (contextStore && contextStore.size() > 0) {
+        const allContexts = contextStore.getAllContexts();
+        contextSummary = allContexts.map((ctx) => ({
+          id: ctx.id,
+          preview: ctx.content.substring(0, 200),
+          timestamp: ctx.timestamp,
+        }));
+      }
+
+      const currentQuestion = conversationMessages[conversationMessages.length - 1]?.content || "";
+      const currentMessageIsToolResultsContinuation =
+        conversationMessages[conversationMessages.length - 1]?.role === "user" &&
+        conversationMessages[conversationMessages.length - 1]?.continuationType === "tool_results";
+      const relatedFilePaths = (filesInContext || [])
+        .map((file) => (typeof file?.path === "string" ? file.path : ""))
+        .filter((filePath) => filePath.length > 0);
+
+      if (currentFilePath) {
+        relatedFilePaths.push(currentFilePath);
+      }
+
+      const uniqueRelatedFilePaths = Array.from(new Set(relatedFilePaths));
+      const questionKnowledgeContext = currentMessageIsToolResultsContinuation
+        ? []
+        : buildQuestionKnowledgeContext({
+            question: currentQuestion,
+            anchorId: currentFilePath,
+            relatedFiles: uniqueRelatedFilePaths,
+          });
+
+      if (questionKnowledgeContext.length > 0) {
+        eventBus.emit(Events.CONTEXT_QUERY, {
+          type: "question",
+          id: currentQuestion,
+          relatedFiles: uniqueRelatedFilePaths,
+          maxTokens: 1500,
+        });
+
+        contextSummary = [...(contextSummary || []), ...questionKnowledgeContext];
+      }
+
+      if (isTauri()) {
+        await initDesktopConnection();
+      }
+
+      const apiUrl = resolveApiUrl("/api/agent/chat");
+
+      let maxSteps = 25;
+      let enableSlashCommands = true;
+      try {
+        const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
+        if (savedMaxSteps) {
+          maxSteps = parseInt(savedMaxSteps);
+        }
+
+        const savedEnableSlashCommands = localStorage.getItem(
+          "settings.enableSlashCommands",
+        );
+        if (savedEnableSlashCommands !== null) {
+          enableSlashCommands = JSON.parse(savedEnableSlashCommands);
+        }
+      } catch (err) {
+        console.warn("Could not load agentMaxSteps setting:", err);
+      }
+
+      const _agentRes = await fetch(apiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...agentHeaders() },
+        body: JSON.stringify({
+          message: conversationMessages[conversationMessages.length - 1].content,
+          conversationHistory: conversationMessages,
+          modelId,
+          filesInContext,
+          workspaceRoot,
+          workspaceStructure,
+          isTauri: isTauri(),
+          contextSummary,
+          terminalContext: terminalContext
+            ? buildTerminalContextAttachment(terminalContext)
+            : null,
+          maxSteps,
+          enableSlashCommands,
+          enabledSkills: enabledSkillIds,
+          mcpServers: getEnabledMcpServersFromStorage(),
+          terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
+          stream: true,
+        }),
+        signal: abortSignal,
+      });
+
+      const contentType = _agentRes.headers.get("content-type") || "";
+      const isSse = contentType.includes("text/event-stream");
+
+      let responseData: AnyRecord = {};
+      let usedLiveSseRendering = false;
+
+      if (isSse && _agentRes.body) {
+        usedLiveSseRendering = true;
+        responseData = await orchestrateAgentSseStream<T>({
+          agentResponse: _agentRes,
+          setMessages,
+        });
+      } else {
+        responseData = await _agentRes.json().catch(() => ({}));
+      }
+
+      const response = { status: _agentRes.status, data: responseData as AnyRecord };
+
+      if (!_agentRes.ok) {
+        const errorText =
+          response.data?.error ||
+          response.data?.message ||
+          response.data?.details ||
+          "";
+        const isQuotaError =
+          (_agentRes.status === 429 && response.data?.errorCode === "insufficient_quota") ||
+          /insufficient_quota|exceeded your current quota|quota/i.test(String(errorText));
+
+        if (_agentRes.status === 413) {
+          return {
+            success: false,
+            error: "⚠️ **Payload too large.** Remove some files from context. The AI will use tools to read files as needed.",
+          };
+        }
+
+        return {
+          success: false,
+          error: isQuotaError
+            ? "⚠️ API quota exceeded. Please check your plan and billing details, then try again."
+            : response.data?.error || `HTTP error ${_agentRes.status}`,
+        };
+      }
+
+      if (isDevelopment) {
+        console.log("📥 Raw API Response:", {
+          status: response.status,
+          success: response.data.success,
+          hasResponse: !!response.data.response,
+          hasToolCalls: !!response.data.toolCalls,
+          toolCallsLength: response.data.toolCalls?.length || 0,
+          fullData: response.data,
+        });
+      } else {
+        console.log("📥 API Response:", {
+          status: response.status,
+          success: response.data.success,
+          hasToolCalls: !!response.data.toolCalls,
+          toolCallsLength: response.data.toolCalls?.length || 0,
+        });
+      }
+
+      if (!response.data.success) {
+        console.error("❌ API call failed:", response.data.error);
+        completionTracker.recordError();
+
+        return {
+          success: false,
+          error: response.data.error || "Unknown error",
+        };
+      }
+
+      const handlePendingConfirmations = async (confirmations: AnyRecord[]) => {
+        if (!Array.isArray(confirmations) || confirmations.length === 0) {
+          return null;
+        }
+
+        const confirmationsToHandle = filterUnseenConfirmations(confirmations);
+
+        if (confirmationsToHandle.length === 0) {
+          return {
+            success: true,
+            requiresConfirmation: false,
+            response: "",
+          };
+        }
+
+        if (approvalMode !== "Default Approvals") {
+          const autoExecutedToolResults: ChatToolResult[] = [];
+          let failedApprovals = 0;
+
+          for (const confirmation of confirmationsToHandle) {
+            const confirmationKeys = markConfirmationPending(confirmation);
+
+            try {
+              const execData = await executeCommandConfirmation({
+                confirmation,
+                terminalRef,
+                onOpenTerminal,
+                abortSignal,
+                onCommand: (e) => {
+                  e.preventDefault();
+                },
+              });
+              autoExecutedToolResults.push({
+                tool: confirmation.toolName,
+                name: confirmation.toolName,
+                args: confirmation.toolArgs,
+                status: execData.result?.success ? "completed" : "failed",
+                result: execData.result,
+              });
+              markResolvedFromKeys(confirmationKeys);
+            } catch (error) {
+              failedApprovals++;
+              autoExecutedToolResults.push({
+                tool: confirmation.toolName,
+                name: confirmation.toolName,
+                args: confirmation.toolArgs,
+                status: "failed",
+                result: {
+                  success: false,
+                  error: (error as Error).message,
+                },
+              });
+              markResolvedFromKeys(confirmationKeys);
+            } finally {
+              clearPendingFromKeys(confirmationKeys);
+            }
+          }
+
+          accumulateContextFromToolResults(contextStore, autoExecutedToolResults);
+
+          const successfulCount = confirmationsToHandle.length - failedApprovals;
+          const autoModeLabel =
+            approvalMode === "Autopilot (Preview)"
+              ? "Autopilot (Preview)"
+              : "Bypass Approvals";
+          const summary =
+            `⚡ ${autoModeLabel} auto-approved ${confirmationsToHandle.length} command` +
+            `${confirmationsToHandle.length === 1 ? "" : "s"}. ` +
+            `${successfulCount} executed, ${failedApprovals} failed.`;
+
+          return {
+            success: true,
+            response: summary,
+            toolResults: autoExecutedToolResults,
+          };
+        }
+
+        return startSequentialCommandConfirmations({
+          confirmationsToHandle,
+          setMessages,
+          onSendMessage,
+          markConfirmationPending,
+          markResolvedFromKeys,
+          saveTerminalAutoApproveRule,
+          executeCommandConfirmation,
+          terminalRef,
+          onOpenTerminal,
+        });
+      };
+
+      if (response.data.requiresConfirmation) {
+        const confirmations = response.data.pendingConfirmations || [];
+        const handled = await handlePendingConfirmations(confirmations);
+        if (handled) {
+          return handled;
+        }
+      }
+
+      const pendingFromExecutedTools = extractPendingConfirmationsFromExecutedTools(
+        response.data.executedToolResults || [],
+      );
+      if (pendingFromExecutedTools.length > 0) {
+        const handled = await handlePendingConfirmations(pendingFromExecutedTools);
+        if (handled) {
+          return handled;
+        }
+      }
+
+      let {
+        aiResponse,
+        normalizedThoughtSteps,
+        suspendedTools,
+        toolCalls,
+        executedToolResults,
+        autoFixAttempted,
+        autoFixFailureCount,
+        reflectionAttemptCount,
+        gitSafety,
+        maxStepsReached,
+        stepsUsed,
+        maxStepsLimit,
+      } = normalizeAgentResponsePayload(response.data, maxSteps);
+
+      if (aiResponse && aiResponse.trim().length > 0) {
+        completionTracker.recordAction("response");
+      }
+      if (toolCalls && toolCalls.length > 0) {
+        completionTracker.recordAction(`tools:${toolCalls.length}`);
+      }
+
+      const displayResponse = typeof aiResponse === "string" ? aiResponse : "";
+
+      if (displayResponse && displayResponse.trim().length > 0) {
+        lastAIResponse = displayResponse;
+      }
+
+      console.log("💬 AI Response:", aiResponse?.substring(0, 100) + "...");
+      console.log("🔧 Tool Calls Count:", toolCalls?.length || 0);
+      console.log("🔧 Tool Calls Details:", toolCalls);
+      console.log("⏸️ Suspended tools:", suspendedTools?.length || 0);
+      console.log("🔧 Executed Tool Results:", executedToolResults?.length || 0);
+      console.log(`📊 Steps: ${stepsUsed}/${maxStepsLimit} - Max reached: ${maxStepsReached}`);
+
+      if (usedLiveSseRendering) {
+        setMessages((prev) => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+            return prev;
+          }
+
+          updated[lastIdx] = {
+            ...updated[lastIdx],
+            message: displayResponse,
+            thoughtSteps: normalizedThoughtSteps,
+            autoFixAttempted,
+            autoFixFailureCount,
+            reflectionAttemptCount,
+            gitSafety,
+            isComplete: true,
+            isLoading: false,
+            isStreaming: false,
+          };
+          return updated;
+        });
+      }
+
+      setMessages((prev) => {
+        const updated = [...prev];
+        const lastIdx = updated.length - 1;
+        if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
+          updated[lastIdx] = {
+            ...updated[lastIdx],
+            autoFixAttempted,
+            autoFixFailureCount,
+            reflectionAttemptCount,
+            gitSafety,
+          };
+        }
+        return updated;
+      });
+
+      if (suspendedTools && suspendedTools.length > 0) {
+        const firstSuspension = suspendedTools[0] || {};
+        const isKeepUndoSuspension =
+          /keep|undo|pending edit|review edit|chat editing/.test(
+            [
+              typeof firstSuspension?.name === "string" ? firstSuspension.name.toLowerCase() : "",
+              typeof firstSuspension?.suspendPayload?.question === "string"
+                ? firstSuspension.suspendPayload.question.toLowerCase()
+                : "",
+              typeof firstSuspension?.suspendPayload?.prompt === "string"
+                ? firstSuspension.suspendPayload.prompt.toLowerCase()
+                : "",
+              typeof firstSuspension?.suspendPayload?.title === "string"
+                ? firstSuspension.suspendPayload.title.toLowerCase()
+                : "",
+            ].join(" "),
+          );
+        if (isKeepUndoSuspension) {
+          const keepUndoResult = buildSuspensionBranchResult({
+            aiResponse,
+            suspendedTools,
+            conversationHistory: conversationMessages,
+            allExecutedToolResults,
+            requestId:
+              typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
+                ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+                : `assistant-${Date.now()}`,
+            isKeepUndoSuspension: true,
+            shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
+          });
+
+          pendingKeepUndoResumeRef.current =
+            keepUndoResult.pendingKeepUndoResumeState || null;
+          return keepUndoResult;
+        }
+
+        completionTracker.completeTask("Waiting for explicit user input");
+        console.groupEnd();
+
+        return buildSuspensionBranchResult({
+          aiResponse,
+          suspendedTools,
+          conversationHistory: conversationMessages,
+          allExecutedToolResults,
+          requestId:
+            typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
+              ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+              : `assistant-${Date.now()}`,
+          isKeepUndoSuspension: false,
+          shouldWaitForNavigation: false,
+        });
+      }
+
+      if (executedToolResults && executedToolResults.length > 0) {
+        console.log("📊 Processing executed tool results for UI updates");
+        console.log(
+          "📊 Executed tool results data:",
+          JSON.stringify(executedToolResults, null, 2),
+        );
+
+        const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+        if (isDevelopment && normalizedExecutedToolResults.length !== executedToolResults.length) {
+          console.log("🧪 toolResults normalized during stream", {
+            rawCount: executedToolResults.length,
+            normalizedCount: normalizedExecutedToolResults.length,
+          });
+        }
+
+        allExecutedToolResults.push(...normalizedExecutedToolResults);
+
+        setMessages((prev) => {
+          const updated = mergeToolResultsIntoLastAssistantMessage(
+            prev,
+            executedToolResults,
+            normalizeAndDedupeToolResults,
+          );
+          const lastMessage = updated[updated.length - 1];
+          console.log("📊 Setting toolResults on message:", lastMessage?.toolResults || []);
+          return updated;
+        });
+      }
+
+      if (toolCalls && toolCalls.length > 8) {
+        console.warn(
+          "⚠️ AI requested",
+          toolCalls.length,
+          "tools - this may indicate looping",
+        );
+      }
+
+      if (maxStepsReached && toolCalls.length > 0) {
+        console.log("⚠️ Max steps reached with pending tool calls");
+
+        if (aiResponse && aiResponse.trim().length > 0) {
+          lastAIResponse = aiResponse;
+        }
+
+        return buildMaxStepsBranchResult({
+          aiResponse: lastAIResponse,
+          conversationHistory: conversationMessages,
+          allExecutedToolResults,
+        });
+      }
+
+      const previousMessage = conversationMessages[conversationMessages.length - 1];
+      const previousHadToolResults =
+        previousMessage?.role === "user" && previousMessage?.continuationType === "tool_results";
+
+      let needsUserClarification = false;
+      const userWantsToAct = shouldTreatUserRequestAsAction(initialMessage);
+
+      console.log("🎯 userWantsToAct:", userWantsToAct, "for message:", initialMessage);
+
+      if (
+        shouldOverrideEmptyToolResponseToClarification({
+          previousWasWaitingForInput,
+          userWantsToAct,
+          previousHadToolResults,
+          toolCalls,
+          aiResponse,
+        })
+      ) {
+        console.warn(
+          "⚠️ Agent returned tool calls with no text after tool results - treating as clarification needed",
+        );
+        aiResponse =
+          "I found the files. Please let me know which one you'd like me to focus on, or provide more details about what you'd like to do.";
+        lastAIResponse = aiResponse;
+        toolCalls.length = 0;
+        console.log("🔧 Cleared tool calls - waiting for user clarification");
+
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: [],
+        });
+      }
+
+      if (!usedLiveSseRendering) {
+        setMessages((prev) =>
+          patchAssistantMessage(prev, {
+            message: displayResponse,
+            thoughtSteps: normalizedThoughtSteps,
+            autoFixAttempted,
+            autoFixFailureCount,
+            reflectionAttemptCount,
+            gitSafety,
+            isComplete: false,
+            isLoading: false,
+            isStreaming: false,
+          }),
+        );
+      }
+
+      const askingForChoice = isAssistantAskingForChoice({
+        needsUserClarification,
+        userWantsToAct,
+        aiResponse,
+      });
+
+      console.log(
+        "❓ isAskingForChoice:",
+        askingForChoice,
+        "needsUserClarification:",
+        needsUserClarification,
+        "userWantsToAct:",
+        userWantsToAct,
+      );
+
+      if (!toolCalls || toolCalls.length === 0) {
+        const hasAnyAiText = typeof aiResponse === "string" && aiResponse.trim().length > 0;
+
+        if (
+          shouldRetryEmptyPostToolResponse({
+            hasAnyAiText,
+            previousHadToolResults,
+            emptyPostToolResponseRetries,
+          })
+        ) {
+          emptyPostToolResponseRetries += 1;
+
+          conversationMessages.push({
+            role: "user",
+            content:
+              "Please provide the final answer to the original user question using the available tool results. Respond directly and do not call additional tools unless absolutely necessary.",
+          });
+
+          console.warn(
+            "⚠️ Empty post-tool assistant text detected. Triggering one retry for a direct final answer.",
+          );
+
+          continue;
+        }
+
+        console.log("✅ No tool calls - conversation complete");
+        completionTracker.completeTask("Conversation completed successfully");
+
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: [],
+        });
+
+        continueLoop = false;
+        const finalReport = completionTracker.generateReport();
+        console.log("📊 Completion Report:\n", finalReport);
+        console.log("📊 All executed tool results:", allExecutedToolResults.length);
+        console.groupEnd();
+
+        return {
+          success: true,
+          response: aiResponse,
+          conversationHistory: conversationMessages,
+          waitingForUserInput: needsUserClarification,
+          completionReport: finalReport,
+          toolResults: allExecutedToolResults,
+        };
+      }
+
+      if (askingForChoice && aiResponse && aiResponse.trim().length > 0) {
+        console.log("❓ Agent is asking for user input - stopping auto-execution");
+        console.log("🔧 Tool calls will be held until user responds");
+
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: [],
+        });
+
+        continueLoop = false;
+        console.groupEnd();
+        return {
+          success: true,
+          response: aiResponse,
+          conversationHistory: conversationMessages,
+          waitingForUserInput: true,
+          toolResults: extractToolResultsFromConversation(conversationMessages),
+        };
+      }
+
+      if (previousHadToolResults) {
+        const toolResultLoopState = getToolResultLoopState({
+          previousHadToolResults,
+          toolResultIterations,
+          userWantsToAct,
+        });
+        toolResultIterations = toolResultLoopState.nextToolResultIterations;
+        console.warn(
+          `⚠️ AI requested more tools after seeing results (iteration ${toolResultIterations} after results)`,
+        );
+
+        if (toolResultLoopState.shouldForceStop) {
+          console.warn(
+            "🛑 FORCING STOP - AI tried to loop after tool results. Returning current response.",
+          );
+
+          conversationMessages.push({
+            role: "assistant",
+            content: aiResponse,
+            toolCalls: [],
+          });
+
+          continueLoop = false;
+          console.groupEnd();
+
+          const { finalResponse, shouldWaitForInput, toolResults } =
+            buildForcedLoopStopResponse({
+              aiResponse,
+              userWantsToAct,
+              conversationMessages,
+              extractToolResults: extractToolResultsFromConversation,
+            });
+
+          return {
+            success: true,
+            response: finalResponse,
+            conversationHistory: conversationMessages,
+            waitingForUserInput: shouldWaitForInput,
+            toolResults,
+          };
+        }
+      } else {
+        toolResultIterations = 0;
+      }
+
+      conversationMessages.push({
+        role: "assistant",
+        content: aiResponse,
+        toolCalls: toolCalls,
+      });
+
+      const toolResults: ChatToolResult[] = [];
+
+      for (const toolCall of toolCalls) {
+        if (!toolCall || !toolCall.name || typeof toolCall.name !== "string") {
+          if (isDevelopment) {
+            console.error("❌ Invalid tool call structure:", toolCall);
+          }
+          continue;
+        }
+
+        const { name, args } = toolCall;
+        console.group(`🔧 Executing Tool: ${name}`);
+
+        if (isDevelopment) {
+          console.log("📥 Args:", args);
+        } else {
+          console.log("📥 Args keys:", Object.keys(args || {}));
+        }
+
+        const currentToolStatus = {
+          tool: name,
+          name: name,
+          args,
+          status: "in_progress",
+          result: null,
+        };
+
+        flushSync(() => {
+          setMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              message: aiResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              isComplete: false,
+              isLoading: true,
+              isStreaming: false,
+              toolResults: [...toolResults, currentToolStatus],
+            };
+            return updated;
+          });
+        });
+
+        let result;
+        const isMcpTool = name.startsWith("mcp_");
+
+        if (isDevelopment) {
+          console.log("🔍 Tool classification:", {
+            name,
+            isMcpTool,
+            isTauriMode: isTauri(),
+          });
+        }
+
+        const shouldExecuteLocally = TAURI_LOCAL_TOOLS.includes(name);
+        const localTools = tauriTools as AnyRecord;
+        if (shouldExecuteLocally && localTools[name]) {
+          console.log("🖥️ Executing tool locally on frontend...");
+
+          const isWebMode =
+            (workspaceRoot && workspaceRoot.startsWith("/workspace/")) ||
+            (typeof window !== "undefined" && (window as any).directoryHandle);
+
+          const enhancedArgs = {
+            ...(args || {}),
+            isWebMode,
+          } as AnyRecord;
+
+          if (name === "getWorkspaceInfo") {
+            if (isDevelopment) {
+              console.log("🔧 getWorkspaceInfo - checking workspacePath");
+              console.log("  args:", args);
+              console.log("  workspaceRoot:", workspaceRoot);
+            }
+
+            if (args.workspacePath) {
+              const isAbsolutePath =
+                args.workspacePath.startsWith("/") ||
+                args.workspacePath.match(/^[A-Za-z]:[/\\]/);
+              if (isDevelopment) {
+                console.log("  isAbsolutePath:", isAbsolutePath);
+              }
+
+              if (!isAbsolutePath && workspaceRoot) {
+                if (isDevelopment) {
+                  console.log(
+                    `🔧 Converting relative path "${args.workspacePath}" to absolute using workspaceRoot: ${workspaceRoot}`,
+                  );
+                }
+                enhancedArgs.workspacePath = workspaceRoot;
+              } else if (!isAbsolutePath && !workspaceRoot) {
+                console.warn("⚠️ Relative path provided but no workspaceRoot available");
+              }
+            } else if (workspaceRoot) {
+              if (isDevelopment) {
+                console.log("🔧 No workspacePath provided, using workspaceRoot:", workspaceRoot);
+              }
+              enhancedArgs.workspacePath = workspaceRoot;
+            }
+          }
+
+          console.log("🌐 isWebMode:", isWebMode);
+          console.log("🚀 Executing:", name);
+
+          result = await localTools[name](enhancedArgs);
+          console.log("✅ Tool executed");
+          console.log("📤 Result:", result);
+        } else {
+          console.log("⚠️ Tool not available for local execution:", name);
+          result = {
+            success: false,
+            error: `Tool ${name} is not available for execution in this environment`,
+          };
+        }
+
+        toolResults.push({
+          tool: name,
+          name: name,
+          args,
+          status: result?.success === false ? "failed" : "completed",
+          result,
+        });
+
+        flushSync(() => {
+          setMessages((prev) => {
+            const updated = [...prev];
+            const lastIdx = updated.length - 1;
+            if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+              return prev;
+            }
+
+            updated[lastIdx] = {
+              ...updated[lastIdx],
+              message: aiResponse,
+              thoughtSteps: normalizedThoughtSteps,
+              isComplete: false,
+              isLoading: true,
+              isStreaming: false,
+              toolResults: [...toolResults],
+            };
+            return updated;
+          });
+        });
+
+        console.groupEnd();
+      }
+
+      accumulateContextFromToolResults(contextStore, toolResults);
+      appendToolResultsToConversation(conversationMessages, toolResults);
+
+      const lastAssistantIndex = conversationMessages.length - 2;
+      if (conversationMessages[lastAssistantIndex]?.role === "assistant") {
+        conversationMessages[lastAssistantIndex].toolCalls = toolCalls.map(
+          (tc: AnyRecord, index: number) => ({
+            ...tc,
+            result: toolResults[index]?.result || null,
+          }),
+        );
+      }
+
+      const allToolsFailed = toolResults.every((tr) => !tr.result?.success);
+      if (allToolsFailed) {
+        console.warn("⚠️ All tools failed - letting agent respond to failures");
+      }
+
+      console.log("🔄 Continuing conversation with tool results...");
+      console.log("📊 Current conversation length:", conversationMessages.length);
+      console.log(
+        "🎯 Next iteration will send tool results to agent for final response",
+      );
+    } catch (error: unknown) {
+      const err = error as AnyRecord;
+      console.error("❌ Error in conversation loop:", error);
+      console.error("🔍 Error details:");
+      console.error("  - error.message:", err.message);
+      console.error("  - error.stack:", err.stack);
+      console.error("  - error.response:", err.response?.data);
+      console.groupEnd();
+      return {
+        success: false,
+        error: err.message,
+      };
+    }
+  }
+
+  if (iterationCount >= maxIterations) {
+    console.warn("⚠️ Max iterations reached - stopping conversation");
+  }
+
+  console.groupEnd();
+
+  return {
+    success: true,
+    response: lastAIResponse,
+    conversationHistory: conversationMessages,
+  };
+}

@@ -64,6 +64,53 @@ export const isAssistantAskingForChoice = ({
   );
 };
 
+type EmptyPostToolRetryParams = {
+  hasAnyAiText: boolean;
+  previousHadToolResults: boolean;
+  emptyPostToolResponseRetries: number;
+};
+
+export const shouldRetryEmptyPostToolResponse = ({
+  hasAnyAiText,
+  previousHadToolResults,
+  emptyPostToolResponseRetries,
+}: EmptyPostToolRetryParams): boolean => {
+  return !hasAnyAiText && previousHadToolResults && emptyPostToolResponseRetries < 1;
+};
+
+export const getMaxIterationsAfterToolResults = (userWantsToAct: boolean): number => {
+  return userWantsToAct ? 1 : 2;
+};
+
+type ForceStopAfterToolResultsParams = {
+  previousHadToolResults: boolean;
+  toolResultIterations: number;
+  userWantsToAct: boolean;
+};
+
+export const getToolResultLoopState = ({
+  previousHadToolResults,
+  toolResultIterations,
+  userWantsToAct,
+}: ForceStopAfterToolResultsParams): {
+  nextToolResultIterations: number;
+  shouldForceStop: boolean;
+} => {
+  if (!previousHadToolResults) {
+    return {
+      nextToolResultIterations: 0,
+      shouldForceStop: false,
+    };
+  }
+
+  const nextToolResultIterations = toolResultIterations + 1;
+  return {
+    nextToolResultIterations,
+    shouldForceStop:
+      nextToolResultIterations >= getMaxIterationsAfterToolResults(userWantsToAct),
+  };
+};
+
 type ForcedLoopStopResponseParams = {
   aiResponse: string;
   userWantsToAct: boolean;
