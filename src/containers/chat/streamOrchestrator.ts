@@ -84,20 +84,37 @@ export const orchestrateAgentSseStream = async <
   let streamRenderTimer: number | null = null;
   let streamRenderRaf: number | null = null;
   let firstQueuedAt = 0;
+  let streamFinalized = false;
 
   const STREAM_RENDER_INTERVAL_MS = 80;
   const STREAM_RENDER_MAX_LATENCY_MS = 200;
 
+  const clearScheduledStreamRender = () => {
+    if (streamRenderTimer !== null) {
+      window.clearTimeout(streamRenderTimer);
+      streamRenderTimer = null;
+    }
+    if (streamRenderRaf !== null) {
+      cancelAnimationFrame(streamRenderRaf);
+      streamRenderRaf = null;
+    }
+  };
+
   const renderStreamMessage = () => {
-    streamRenderTimer = null;
-    streamRenderRaf = null;
+    clearScheduledStreamRender();
     firstQueuedAt = 0;
+    if (streamFinalized) {
+      return;
+    }
     setMessages((prev) =>
       applyStreamStateToMessageList(prev as AnyRecord[], streamState) as T[],
     );
   };
 
   const scheduleStreamRender = () => {
+    if (streamFinalized) {
+      return;
+    }
     if (streamRenderTimer !== null) {
       if (firstQueuedAt > 0 && Date.now() - firstQueuedAt >= STREAM_RENDER_MAX_LATENCY_MS) {
         window.clearTimeout(streamRenderTimer);
@@ -122,14 +139,7 @@ export const orchestrateAgentSseStream = async <
   };
 
   const flushStreamRender = () => {
-    if (streamRenderTimer !== null) {
-      window.clearTimeout(streamRenderTimer);
-      streamRenderTimer = null;
-    }
-    if (streamRenderRaf !== null) {
-      cancelAnimationFrame(streamRenderRaf);
-      streamRenderRaf = null;
-    }
+    clearScheduledStreamRender();
     renderStreamMessage();
   };
 
@@ -196,5 +206,7 @@ export const orchestrateAgentSseStream = async <
   }
 
   flushStreamRender();
+  streamFinalized = true;
+  clearScheduledStreamRender();
   return responseData;
 };

@@ -11,12 +11,14 @@
 
 /* ── root ──────────────────────────────────────────────────────────────────── */
 .atl-root {
-  /* Theme-derived semantic tokens (with sane fallbacks). */
-  --atl-accent:    var(--color-accent,  #0078D4);
-  --atl-success:   var(--color-success, #89D185);
-  --atl-danger:    var(--color-danger,  #E05A5A);
-  --atl-border:    var(--color-border,  #333);
-  --atl-muted:     var(--color-text-tertiary, #555);
+  /* Theme-derived semantic tokens (with sane fallbacks).
+     Bridged to the actual theme palette: --color-primary / --color-secondary
+     / --color-status-* so the timeline retints with the active theme. */
+  --atl-accent:    var(--color-accent, var(--color-primary, #19D8FF));
+  --atl-success:   var(--color-success, var(--color-status-success, #4EC9B0));
+  --atl-danger:    var(--color-danger,  var(--color-status-error, #F14C4C));
+  --atl-border:    var(--color-border,  #243245);
+  --atl-muted:     var(--color-text-tertiary, #8FA0B5);
 
   /* Contrast-boosted variants for thin strokes and tiny glyphs. */
   --atl-accent-strong:  color-mix(in srgb, var(--atl-accent) 68%, var(--color-text-primary, #fff) 32%);
@@ -32,15 +34,17 @@
   --atl-danger-soft:    color-mix(in srgb, var(--atl-danger)  15%, transparent);
   --atl-danger-glow:    color-mix(in srgb, var(--atl-danger)  55%, transparent);
 
-  /* Kind hues — pulled from theme palette if present, otherwise tasteful defaults. */
-  --atl-kind-read:    var(--color-kind-read,    #5da9ff);
-  --atl-kind-edit:    var(--color-kind-edit,    #c792ea);
+  /* Kind hues — derived from the theme palette so they retint with the
+     active theme. Each falls back to a tasteful default only if the theme
+     token is absent. */
+  --atl-kind-read:    var(--color-kind-read,    color-mix(in srgb, var(--color-primary, #19D8FF) 70%, var(--color-text-primary, #fff) 30%));
+  --atl-kind-edit:    var(--color-kind-edit,    var(--color-secondary, #8A7CFF));
   --atl-kind-create:  var(--color-kind-create,  var(--atl-success));
   --atl-kind-delete:  var(--color-kind-delete,  var(--atl-danger));
-  --atl-kind-search:  var(--color-kind-search,  #5fd3e8);
-  --atl-kind-command: var(--color-kind-command, #f0c674);
+  --atl-kind-search:  var(--color-kind-search,  color-mix(in srgb, var(--color-primary, #19D8FF) 55%, var(--color-status-info, #3B8EEA) 45%));
+  --atl-kind-command: var(--color-kind-command, var(--color-status-warning, #CCA700));
   --atl-kind-diff:    var(--color-kind-diff,    var(--atl-success));
-  --atl-kind-tool:    var(--color-kind-tool,    #9aa4ff);
+  --atl-kind-tool:    var(--color-kind-tool,    color-mix(in srgb, var(--color-secondary, #8A7CFF) 60%, var(--color-primary, #19D8FF) 40%));
 
   /* Running row treatment should be theme-subtle (not always accent blue). */
   --atl-running-bg-start: color-mix(
@@ -663,6 +667,8 @@
   min-height: 160px;
   max-height: 160px;
   overflow: hidden;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-bg-secondary, #111824) 72%, transparent);
 }
 
 .atl-row--task {
@@ -682,13 +688,19 @@
   padding: 0;
   margin: 0;
   cursor: pointer;
-  color: inherit;
+  color: var(--color-text-secondary, #C5D0DD);
   font-family: var(--app-ui-font-family);
   text-align: left;
+  transition: color 0.15s ease;
+}
+
+.atl-task-toggle:hover {
+  color: var(--color-text-primary, #F5F8FC);
 }
 
 .atl-task-toggle .atl-verb {
   font-weight: 600;
+  color: var(--atl-accent-strong);
 }
 
 .atl-task-items {
@@ -716,7 +728,7 @@
   top: 0;
   background: linear-gradient(
     to bottom,
-    color-mix(in srgb, var(--color-bg-primary, #111) 94%, transparent) 0%,
+    color-mix(in srgb, var(--color-bg-secondary, #111824) 94%, transparent) 0%,
     transparent 100%
   );
 }
@@ -725,7 +737,7 @@
   bottom: 0;
   background: linear-gradient(
     to top,
-    color-mix(in srgb, var(--color-bg-primary, #111) 94%, transparent) 0%,
+    color-mix(in srgb, var(--color-bg-secondary, #111824) 94%, transparent) 0%,
     transparent 100%
   );
 }
