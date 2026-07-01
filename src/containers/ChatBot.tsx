@@ -134,6 +134,19 @@ import {
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { startSequentialCommandConfirmations } from "./chat/commandConfirmationFlow";
+import {
+  extractPendingConfirmationsFromExecutedTools,
+  normalizeAgentResponsePayload,
+  normalizeAndDedupeToolResults,
+} from "./chat/finalResultProcessor";
+import {
+  buildMaxStepsBranchResult,
+  buildSuspensionBranchResult,
+} from "./chat/responseBranchProcessor";
+import {
+  mergeToolResultsIntoLastAssistantMessage,
+  patchAssistantMessage,
+} from "./chat/messageState";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -179,105 +192,6 @@ const isToolResultsContinuationMessage = (message: AnyRecord | undefined): boole
   }
 
   return message.continuationType === "tool_results";
-};
-
-const normalizeAndDedupeToolResults = (toolResults: unknown): ChatToolResult[] => {
-  if (!Array.isArray(toolResults)) {
-    return [];
-  }
-
-  const seen = new Set<string>();
-  const normalized: ChatToolResult[] = [];
-
-  for (const item of toolResults) {
-    if (!item || typeof item !== "object") {
-      continue;
-    }
-
-    const record = item as AnyRecord;
-    const toolName =
-      (typeof record.name === "string" && record.name.trim().length > 0
-        ? record.name
-        : typeof record.tool === "string" && record.tool.trim().length > 0
-          ? record.tool
-          : "tool") as string;
-
-    const args =
-      record.args && typeof record.args === "object" && !Array.isArray(record.args)
-        ? (record.args as AnyRecord)
-        : {};
-
-    const status = typeof record.status === "string" && record.status.trim().length > 0
-      ? record.status
-      : "completed";
-
-    const result =
-      record.result && typeof record.result === "object"
-        ? (record.result as AnyRecord)
-        : record.result ?? null;
-
-    const normalizedEntry: ChatToolResult = {
-      tool: toolName,
-      name: toolName,
-      args,
-      status,
-      result,
-    };
-
-    const dedupeKey = JSON.stringify([
-      normalizedEntry.name,
-      normalizedEntry.status,
-      normalizedEntry.args,
-      normalizedEntry.result,
-    ]);
-
-    if (seen.has(dedupeKey)) {
-      continue;
-    }
-
-    seen.add(dedupeKey);
-    normalized.push(normalizedEntry);
-  }
-
-  return normalized;
-};
-
-const patchAssistantMessage = (
-  messages: ChatMessagePayload[],
-  patch: Partial<ChatMessagePayload>,
-  continuationMessageId?: string | null,
-): ChatMessagePayload[] => {
-  if (!Array.isArray(messages)) {
-    return messages;
-  }
-
-  if (continuationMessageId) {
-    return messages.map((msg) =>
-      msg.id === continuationMessageId
-        ? {
-            ...msg,
-            ...patch,
-            isUserSubmitted: false,
-          }
-        : msg,
-    );
-  }
-
-  const updated = [...messages];
-  for (let index = updated.length - 1; index >= 0; index -= 1) {
-    if (updated[index]?.isUserSubmitted) {
-      continue;
-    }
-
-    updated[index] = {
-      ...updated[index],
-      ...patch,
-      isUserSubmitted: false,
-    };
-    return updated;
-  }
-
-  return [...updated, { ...patch, isUserSubmitted: false } as ChatMessagePayload];
 };
 
 const mapStatusToTurnState = (
@@ -569,13 +483,6 @@ const waitForCondition = (
 
 // URL resolution and auth headers are provided by ../library/agentApi
 
-
-const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
-  Array.isArray(thoughtSteps)
-    ? thoughtSteps
-        .map((step: unknown) => (typeof step === "string" ? step.trim() : ""))
-        .filter((step: string) => step.length > 0)
-    : [];
 
 const getToolResultValue = (rawResult: any): AnyRecord => {
   if (!rawResult || typeof rawResult !== "object") {
@@ -2005,77 +1912,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           });
         };
 
-        const extractPendingConfirmationsFromExecutedTools = (
-          executed: AnyRecord[],
-        ): AnyRecord[] => {
-          if (!Array.isArray(executed) || executed.length === 0) {
-            return [];
-          }
-
-          return executed
-            .filter((toolResult: AnyRecord) => {
-              const directStatus =
-                typeof toolResult?.status === "string"
-                  ? toolResult.status.toLowerCase()
-                  : "";
-
-              const resultPayload =
-                toolResult?.result && typeof toolResult.result === "object"
-                  ? toolResult.result.value && typeof toolResult.result.value === "object"
-                    ? toolResult.result.value
-                    : toolResult.result
-                  : null;
-
-              const nestedStatus =
-                typeof resultPayload?.status === "string"
-                  ? resultPayload.status.toLowerCase()
-                  : "";
-
-              return (
-                directStatus === "pending_confirmation" ||
-                nestedStatus === "pending_confirmation"
-              );
-            })
-            .map((toolResult: AnyRecord) => {
-              const resultPayload =
-                toolResult?.result && typeof toolResult.result === "object"
-                  ? toolResult.result.value && typeof toolResult.result.value === "object"
-                    ? toolResult.result.value
-                    : toolResult.result
-                  : {};
-
-              return {
-                confirmationId:
-                  typeof resultPayload.confirmationId === "string"
-                    ? resultPayload.confirmationId
-                    : undefined,
-                command:
-                  typeof resultPayload.command === "string"
-                    ? resultPayload.command
-                    : undefined,
-                action:
-                  typeof resultPayload.action === "string"
-                    ? resultPayload.action
-                    : undefined,
-                target:
-                  typeof resultPayload.target === "string"
-                    ? resultPayload.target
-                    : undefined,
-                toolName:
-                  typeof toolResult?.name === "string" && toolResult.name.length > 0
-                    ? toolResult.name
-                    : "executeCommand",
-                toolArgs:
-                  toolResult?.args && typeof toolResult.args === "object"
-                    ? toolResult.args
-                    : {},
-              };
-            })
-            .filter((confirmation: AnyRecord) =>
-              typeof confirmation.command === "string" && confirmation.command.trim().length > 0,
-            );
-        };
-
         // Check if response requires user confirmation for commands
         if (response.data.requiresConfirmation) {
           const confirmations = response.data.pendingConfirmations || [];
@@ -2097,26 +1933,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           }
         }
 
-        let aiResponse: string = response.data.response;
-        const thoughtSteps = response.data.thoughtSteps || [];
-        const normalizedThoughtSteps = normalizeThoughtSteps(thoughtSteps);
-        const suspendedTools: AnyRecord[] = response.data.suspendedTools || [];
-        const toolCalls: AnyRecord[] = response.data.toolCalls || [];
-        const executedToolResults = response.data.executedToolResults || [];
-        const autoFixAttempted = Boolean(response.data.autoFixAttempted);
-        const autoFixFailureCount = Number.isFinite(response.data.autoFixFailureCount)
-          ? Number(response.data.autoFixFailureCount)
-          : 0;
-        const reflectionAttemptCount = Number.isFinite(response.data.reflectionAttemptCount)
-          ? Number(response.data.reflectionAttemptCount)
-          : 0;
-        const gitSafety =
-          response.data.gitSafety && typeof response.data.gitSafety === "object"
-            ? (response.data.gitSafety as GitSafetyPayload)
-            : undefined;
-        const maxStepsReached = response.data.maxStepsReached || false;
-        const stepsUsed = response.data.stepsUsed || 0;
-        const maxStepsLimit = response.data.maxSteps || maxSteps;
+        const {
+          aiResponse,
+          normalizedThoughtSteps,
+          suspendedTools,
+          toolCalls,
+          executedToolResults,
+          autoFixAttempted,
+          autoFixFailureCount,
+          reflectionAttemptCount,
+          gitSafety,
+          maxStepsReached,
+          stepsUsed,
+          maxStepsLimit,
+        } = normalizeAgentResponsePayload(response.data, maxSteps);
 
         // Track successful action
         if (aiResponse && aiResponse.trim().length > 0) {
@@ -2187,94 +2017,40 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         if (suspendedTools && suspendedTools.length > 0) {
           const firstSuspension = suspendedTools[0] || {};
-          const suspendPayload =
-            firstSuspension.suspendPayload &&
-            typeof firstSuspension.suspendPayload === "object"
-              ? firstSuspension.suspendPayload
-              : {};
-          const fallbackPrompt =
-            firstSuspension.name === "submit_plan"
-              ? "A plan needs your approval. Reply with approved/rejected and optional feedback."
-              : "I need your input before continuing.";
-
-          const suspensionPrompt =
-            typeof suspendPayload.question === "string" &&
-            suspendPayload.question.trim().length > 0
-              ? suspendPayload.question
-              : typeof suspendPayload.prompt === "string" &&
-                  suspendPayload.prompt.trim().length > 0
-                ? suspendPayload.prompt
-                : typeof suspendPayload.title === "string" &&
-                    suspendPayload.title.trim().length > 0
-                  ? `${suspendPayload.title}${
-                      typeof suspendPayload.plan === "string"
-                        && suspendPayload.plan.trim().length > 0
-                          ? `\n\n${suspendPayload.plan}`
-                          : ""
-                    }`
-                  : fallbackPrompt;
-
-          const finalSuspensionResponse =
-            typeof aiResponse === "string" && aiResponse.trim().length > 0
-              ? aiResponse
-              : suspensionPrompt;
-
           const isKeepUndoSuspension = isLikelyKeepUndoSuspension(firstSuspension);
           if (isKeepUndoSuspension) {
-            pendingKeepUndoResumeRef.current = {
-              active: true,
+            const keepUndoResult = buildSuspensionBranchResult({
+              aiResponse,
+              suspendedTools,
+              conversationHistory: conversationMessages,
+              allExecutedToolResults,
               requestId:
                 typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
                   ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
                   : `assistant-${Date.now()}`,
-              pendingToolResults: allExecutedToolResults,
+              isKeepUndoSuspension: true,
               shouldWaitForNavigation: shouldWaitForKeepUndoNavigation(firstSuspension),
-            };
+            });
 
-            return {
-              success: true,
-              response: finalSuspensionResponse,
-              conversationHistory: conversationMessages,
-              waitingForUserInput: false,
-              isMaxStepsPrompt: false,
-              suspendedTools,
-              toolResults: allExecutedToolResults,
-              deferredKeepUndoResume: true,
-            };
+            pendingKeepUndoResumeRef.current = keepUndoResult.pendingKeepUndoResumeState || null;
+            return keepUndoResult;
           }
-
-          const selectableRunValue =
-            typeof suspendPayload.runValue === "string" &&
-            suspendPayload.runValue.trim().length > 0
-              ? suspendPayload.runValue.trim()
-              : typeof suspendPayload.defaultValue === "string" &&
-                  suspendPayload.defaultValue.trim().length > 0
-                ? suspendPayload.defaultValue.trim()
-                : "run";
-
-          const selectableSkipValue =
-            typeof suspendPayload.skipValue === "string" &&
-            suspendPayload.skipValue.trim().length > 0
-              ? suspendPayload.skipValue.trim()
-              : "skip";
-
-          conversationMessages.push({
-            role: "assistant",
-            content: finalSuspensionResponse,
-            toolCalls: [],
-          });
 
           completionTracker.completeTask("Waiting for explicit user input");
           console.groupEnd();
 
-          return {
-            success: true,
-            response: finalSuspensionResponse,
+          return buildSuspensionBranchResult({
+            aiResponse,
+            suspendedTools,
             conversationHistory: conversationMessages,
-            waitingForUserInput: true,
-            isMaxStepsPrompt: true,
-            toolResults: allExecutedToolResults,
-          };
+            allExecutedToolResults,
+            requestId:
+              typeof (newMessages[newMessages.length - 1] as AnyRecord)?.id === "string"
+                ? String((newMessages[newMessages.length - 1] as AnyRecord).id)
+                : `assistant-${Date.now()}`,
+            isKeepUndoSuspension: false,
+            shouldWaitForNavigation: false,
+          });
         }
 
         // Process executed tool results (tools that already ran on server)
@@ -2300,19 +2076,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           );
 
           setMessages((prev: ChatMessagePayload[]) => {
-            const updated = [...prev];
-            const lastIdx = updated.length - 1;
-            if (lastIdx >= 0 && !updated[lastIdx].isUserSubmitted) {
-              const newToolResults = normalizeAndDedupeToolResults([
-                ...(updated[lastIdx].toolResults || []),
-                ...executedToolResults,
-              ]);
-              console.log("📊 Setting toolResults on message:", newToolResults);
-              updated[lastIdx] = {
-                ...updated[lastIdx],
-                toolResults: newToolResults,
-              };
-            }
+            const updated = mergeToolResultsIntoLastAssistantMessage(
+              prev,
+              executedToolResults,
+              normalizeAndDedupeToolResults,
+            );
+            const lastMessage = updated[updated.length - 1];
+            console.log("📊 Setting toolResults on message:", lastMessage?.toolResults || []);
             return updated;
           });
         }
@@ -2336,21 +2106,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             lastAIResponse = aiResponse;
           }
 
-          // Prompt user to start a new turn from the current context.
-          const continueMessage =
-            "🤖 **The agent has been working on this task for a while**\n\nI've made good progress, but I hit the step limit before finishing everything. If you want me to keep working, reply `yes` and I'll continue in a new turn from the current context. I may need to re-check or re-run some steps rather than resume the exact pending tool calls.\n\n*Reply 'yes' to keep going, or 'no' to stop here.*";
-
-          return {
-            success: true,
-            response:
-              lastAIResponse && lastAIResponse.trim().length > 0
-                ? `${lastAIResponse}\n\n${continueMessage}`
-                : continueMessage,
-            waitingForUserInput: true,
-            isMaxStepsPrompt: true,
+          return buildMaxStepsBranchResult({
+            aiResponse: lastAIResponse,
             conversationHistory: conversationMessages,
-            toolResults: allExecutedToolResults,
-          };
+            allExecutedToolResults,
+          });
         }
 
         // Check if previous message contained tool results
