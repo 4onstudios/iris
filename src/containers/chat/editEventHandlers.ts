@@ -204,14 +204,18 @@ export const handleChatFileResolvedPayload = <T extends PendingFileChange>({
 
 type ChatHunkResolvedDeps<T extends PendingFileChange> = {
   payload: AnyRecord;
+  session?: ChatEditingSession;
   setFileEntryStates: FileEntryStateSetter;
   setCurrentFileChanges: PendingChangesSetter<T>;
+  setEditLifecycleModel?: Dispatch<SetStateAction<EditLifecycleModel>>;
 };
 
 export const handleChatHunkResolvedPayload = <T extends PendingFileChange>({
   payload,
+  session,
   setFileEntryStates,
   setCurrentFileChanges,
+  setEditLifecycleModel,
 }: ChatHunkResolvedDeps<T>): void => {
   if (!payload?.filePath) {
     return;
@@ -219,11 +223,47 @@ export const handleChatHunkResolvedPayload = <T extends PendingFileChange>({
 
   const { filePath, action, remainingHunks } = payload;
   const isFileResolved = typeof remainingHunks === "number" && remainingHunks <= 0;
-  const nextState = action === "accept" ? "accepted" : "rejected";
+  const isAccept = action === "accept";
 
+  if (!isFileResolved) {
+    // Hunks remain: keep the entry pending, but refresh its contents and
+    // diff stats so the chat only reflects the still-unresolved hunks.
+    setCurrentFileChanges((prev) =>
+      prev.map((change) => {
+        if (!isSameFilePath(change.filePath, filePath)) {
+          return change;
+        }
+
+        const nextChange: AnyRecord = { ...change };
+        if (typeof payload.oldContent === "string") {
+          nextChange.oldContent = payload.oldContent;
+        }
+        if (typeof payload.newContent === "string") {
+          nextChange.newContent = payload.newContent;
+        }
+        if (typeof payload.diffContent === "string") {
+          nextChange.diff = payload.diffContent;
+        }
+        if (typeof payload.linesAdded === "number") {
+          nextChange.linesAdded = payload.linesAdded;
+        }
+        if (typeof payload.linesRemoved === "number") {
+          nextChange.linesRemoved = payload.linesRemoved;
+        }
+
+        return nextChange as T;
+      }),
+    );
+
+    return;
+  }
+
+  // Last hunk resolved: clear the chat entry synchronously, exactly like the
+  // Accept All / Undo All toolbar flow (CHAT_FILE_RESOLVED with
+  // skipDiffCloseDispatch) does.
   setFileEntryStates((prev) => ({
     ...prev,
-    [filePath]: nextState,
+    [filePath]: isAccept ? "accepted" : "rejected",
   }));
 
   setCurrentFileChanges((prev) => {
@@ -232,14 +272,26 @@ export const handleChatHunkResolvedPayload = <T extends PendingFileChange>({
       return prev;
     }
 
-    if (isFileResolved) {
-      return prev.filter((change) => !isSameFilePath(change.filePath, filePath));
+    const nextChanges = prev.filter(
+      (change) => !isSameFilePath(change.filePath, filePath),
+    );
+
+    if (session) {
+      revealNextPendingChatEdit({
+        session,
+        pendingChanges: nextChanges,
+        resolvedFilePath: filePath,
+      });
     }
 
-    return prev.map((change) =>
-      isSameFilePath(change.filePath, filePath)
-        ? { ...change, status: action === "accept" ? "accepted" : "rejected" }
-        : change,
-    );
+    if (nextChanges.length === 0 && setEditLifecycleModel) {
+      setEditLifecycleModel((prevModel) =>
+        applyEditLifecycleTransition(prevModel, {
+          type: isAccept ? "accepted" : "discarded",
+        }),
+      );
+    }
+
+    return nextChanges;
   });
 };

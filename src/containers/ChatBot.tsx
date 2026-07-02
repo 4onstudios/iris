@@ -1843,8 +1843,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       (payload: any) => {
         handleChatHunkResolvedPayload({
           payload,
+          session: chatEditingSessionRef.current,
           setFileEntryStates,
           setCurrentFileChanges,
+          setEditLifecycleModel,
         });
       },
     );

@@ -99,30 +99,34 @@ function joinLines(lines: string[], eol: string, trailingNewline: boolean): stri
   return trailingNewline ? `${joined}${eol}` : joined;
 }
 
-function getLineSlice(text: string, startLine: number, lineCount: number): string {
+function getLineSlice(text: string, startLine: number, lineCount: number): string[] {
   if (lineCount <= 0) {
-    return "";
+    return [];
   }
 
   const lines = splitLines(text);
   const startIndex = Math.max(0, startLine - 1);
   const endIndex = Math.max(startIndex, startIndex + lineCount);
-  const eol = detectEol(text);
-  return lines.slice(startIndex, endIndex).join(eol);
+  // Return the raw line array. Round-tripping the slice through a joined
+  // string loses blank lines (splitLines("") is [] and a trailing empty line
+  // is folded into the EOL), which made whitespace-only hunks unresolvable.
+  return lines.slice(startIndex, endIndex);
 }
 
 function replaceLineRange(
   text: string,
   startLine: number,
   lineCount: number,
-  replacementText: string,
+  replacementLines: string[],
   sourceTrailingNewline?: boolean,
+  sourceEol?: string,
 ): string {
   const targetLines = splitLines(text);
-  const replacementLines = splitLines(replacementText);
   const startIndex = Math.max(0, startLine - 1);
   const safeDeleteCount = Math.max(0, lineCount);
-  const eol = detectEol(text || replacementText);
+  // For an empty target (e.g. accepting into a new file) fall back to the
+  // source side's EOL so CRLF content round-trips.
+  const eol = text.length > 0 ? detectEol(text) : sourceEol ?? "\n";
 
   // When the replaced range reaches the end of the file, the trailing-newline
   // state must come from the source side of the diff — otherwise a hunk that
@@ -547,7 +551,7 @@ export function resolveDiffHunk(
   }
 
   if (action === "accept") {
-    const acceptedText = getLineSlice(
+    const acceptedLines = getLineSlice(
       session.modifiedContent,
       hunk.modifiedRangeStart,
       hunk.modifiedRangeLines,
@@ -556,8 +560,9 @@ export function resolveDiffHunk(
       session.originalContent,
       hunk.originalRangeStart,
       hunk.originalRangeLines,
-      acceptedText,
+      acceptedLines,
       hasTrailingNewline(session.modifiedContent),
+      detectEol(session.modifiedContent),
     );
     return createDiffSession(
       session.filePath,
@@ -567,7 +572,7 @@ export function resolveDiffHunk(
     );
   }
 
-  const restoredText = getLineSlice(
+  const restoredLines = getLineSlice(
     session.originalContent,
     hunk.originalRangeStart,
     hunk.originalRangeLines,
@@ -576,8 +581,9 @@ export function resolveDiffHunk(
     session.modifiedContent,
     hunk.modifiedRangeStart,
     hunk.modifiedRangeLines,
-    restoredText,
+    restoredLines,
     hasTrailingNewline(session.originalContent),
+    detectEol(session.originalContent),
   );
   return createDiffSession(
     session.filePath,

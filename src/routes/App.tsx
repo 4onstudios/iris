@@ -5136,6 +5136,9 @@ const App = (props: any) => {
         fileExisted: resolvedFileExisted,
         newContent: resolvedNewContent,
         oldContent: resolvedOldContent,
+        diffContent: nextSession.diffContent,
+        linesAdded: nextSession.linesAdded,
+        linesRemoved: nextSession.linesRemoved,
       });
 
       // When all hunks are resolved, emit an event so the ChatBot can
