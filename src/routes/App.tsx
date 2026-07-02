@@ -135,6 +135,7 @@ import "../styles/App.css";
 import "../styles/ImagePreview.css";
 import Sidebar from "../containers/SideBar";
 import { FolderOpen } from "../components/icons";
+import StatusFooter from "../components/StatusFooter";
 
 // Create context for file operations
 export const FileContext = createContext<any>(null);
@@ -6120,37 +6121,33 @@ const App = (props: any) => {
             </div>
 
             {/* Global Status Footer */}
-            <div className="app-footer-bar">
-              <div className="footer-section footer-section-left">
-                {gitBranch && <span className="footer-item footer-git-branch" title={`Git branch: ${gitBranch}`}>⎇ {gitBranch}</span>}
-                <span className="footer-item">Ln {editorCursorPosition.line}, Col {editorCursorPosition.col}</span>
-                {editorSelectionInfo.chars > 0 && <span className="footer-item">({editorSelectionInfo.chars} {editorSelectionInfo.chars === 1 ? "char" : "chars"}, {editorSelectionInfo.lines} {editorSelectionInfo.lines === 1 ? "line" : "lines"} selected)</span>}
-              </div>
-              <div className="footer-section footer-section-right">
-                <span className={["footer-item", "lsp-footer-item", `lsp-footer-status-${lspStatus}`].join(" ")} title={lspStatusMessage || "LSP status"}>
-                  {lspLanguage ? `LSP ${lspLanguage}` : "LSP"}: {lspStatus === "loading" ? "Starting" : lspStatus === "ready" ? "Ready" : lspStatus === "error" ? "Error" : "Off"}
-                </span>
-                <span className="footer-item">{editorTotalLines} {editorTotalLines === 1 ? "line" : "lines"}</span>
-
-                <span className="footer-divider" aria-hidden="true" />
-
-                <span className={["footer-item", "footer-item-interactive", editorOvertypeMode && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorOvertypeMode(v => !v)} title={editorOvertypeMode ? "Overtype Mode — click for Insert" : "Insert Mode — click for Overtype"}>{editorOvertypeMode ? "OVR" : "INS"}</span>
-                <span className={["footer-item", "footer-item-interactive", editorWordWrap === "off" && "footer-item-dimmed"].filter(Boolean).join(" ")} onClick={() => setEditorWordWrap(v => v === "on" ? "off" : "on")} title={editorWordWrap === "on" ? "Word Wrap On (Alt+Z) — click to disable" : "Word Wrap Off (Alt+Z) — click to enable"}>Wrap</span>
-                <span className={["footer-item", "footer-item-interactive", editorRenderWhitespace !== "none" && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorRenderWhitespace(v => v === "none" ? "selection" : v === "selection" ? "all" : "none")} title={`Render Whitespace: ${editorRenderWhitespace} — click to cycle`}>{editorRenderWhitespace === "none" ? "WS Off" : editorRenderWhitespace === "selection" ? "WS Sel" : "WS All"}</span>
-
-                <span className="footer-divider" aria-hidden="true" />
-
-                <span className={["footer-item", "footer-item-interactive", editorFormatOnSave && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorFormatOnSave(v => !v)} title={editorFormatOnSave ? "Format on Save: On — click to disable" : "Format on Save: Off — click to enable"}>Format</span>
-                <span className={["footer-item", "footer-item-interactive", editorAutoSave && "footer-item-active"].filter(Boolean).join(" ")} onClick={() => setEditorAutoSave(v => !v)} title={editorAutoSave ? "Auto Save: On — click to disable" : "Auto Save: Off — click to enable"}>Auto Save</span>
-
-                <span className="footer-divider" aria-hidden="true" />
-
-                <span className="footer-item footer-item-interactive language-selector" onClick={() => setEditorShowLanguageDropdown(!editorShowLanguageDropdown)}>{language.label}</span>
-                <span className="footer-item footer-item-interactive ruler-toggle" onClick={() => setEditorShowRuler(!editorShowRuler)} title={editorShowRuler ? "Hide Ruler" : "Show Ruler at Column 80"}>{editorShowRuler ? "Ruler: 80" : "Ruler: Off"}</span>
-                <span className="footer-item footer-item-interactive footer-item-indent" onClick={() => setEditorShowTabSizeDropdown(v => !v)} title="Click to change indentation">{editorInsertSpaces ? "Spaces" : "Tab"}: {editorTabSize}</span>
-                <span className="footer-item footer-item-encoding">UTF-8</span>
-              </div>
-            </div>
+            <StatusFooter
+              gitBranch={gitBranch}
+              editorCursorPosition={editorCursorPosition}
+              editorSelectionInfo={editorSelectionInfo}
+              lspStatus={lspStatus}
+              lspStatusMessage={lspStatusMessage}
+              lspLanguage={lspLanguage}
+              editorTotalLines={editorTotalLines}
+              editorOvertypeMode={editorOvertypeMode}
+              editorWordWrap={editorWordWrap}
+              editorRenderWhitespace={editorRenderWhitespace}
+              editorFormatOnSave={editorFormatOnSave}
+              editorAutoSave={editorAutoSave}
+              editorShowLanguageDropdown={editorShowLanguageDropdown}
+              languageLabel={language.label}
+              editorShowRuler={editorShowRuler}
+              editorInsertSpaces={editorInsertSpaces}
+              editorTabSize={editorTabSize}
+              onToggleOvertypeMode={() => setEditorOvertypeMode((v) => !v)}
+              onToggleWordWrap={() => setEditorWordWrap((v) => (v === "on" ? "off" : "on"))}
+              onCycleRenderWhitespace={() => setEditorRenderWhitespace((v) => (v === "none" ? "selection" : v === "selection" ? "all" : "none"))}
+              onToggleFormatOnSave={() => setEditorFormatOnSave((v) => !v)}
+              onToggleAutoSave={() => setEditorAutoSave((v) => !v)}
+              onToggleLanguageDropdown={() => setEditorShowLanguageDropdown((v) => !v)}
+              onToggleRuler={() => setEditorShowRuler((v) => !v)}
+              onToggleTabSizeDropdown={() => setEditorShowTabSizeDropdown((v) => !v)}
+            />
 
           </div>
 
