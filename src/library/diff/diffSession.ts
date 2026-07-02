@@ -116,13 +116,22 @@ function replaceLineRange(
   startLine: number,
   lineCount: number,
   replacementText: string,
+  sourceTrailingNewline?: boolean,
 ): string {
   const targetLines = splitLines(text);
   const replacementLines = splitLines(replacementText);
   const startIndex = Math.max(0, startLine - 1);
   const safeDeleteCount = Math.max(0, lineCount);
   const eol = detectEol(text || replacementText);
-  const trailingNewline = hasTrailingNewline(text);
+
+  // When the replaced range reaches the end of the file, the trailing-newline
+  // state must come from the source side of the diff — otherwise a hunk that
+  // adds/removes the final newline can never converge and stays unresolvable.
+  const replacesThroughEnd = startIndex + safeDeleteCount >= targetLines.length;
+  const trailingNewline =
+    replacesThroughEnd && sourceTrailingNewline !== undefined
+      ? sourceTrailingNewline
+      : hasTrailingNewline(text);
 
   targetLines.splice(startIndex, safeDeleteCount, ...replacementLines);
   return joinLines(targetLines, eol, trailingNewline);
@@ -548,6 +557,7 @@ export function resolveDiffHunk(
       hunk.originalRangeStart,
       hunk.originalRangeLines,
       acceptedText,
+      hasTrailingNewline(session.modifiedContent),
     );
     return createDiffSession(
       session.filePath,
@@ -567,6 +577,7 @@ export function resolveDiffHunk(
     hunk.modifiedRangeStart,
     hunk.modifiedRangeLines,
     restoredText,
+    hasTrailingNewline(session.originalContent),
   );
   return createDiffSession(
     session.filePath,
