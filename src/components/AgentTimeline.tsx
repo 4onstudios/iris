@@ -28,6 +28,10 @@ export interface TimelineEvent {
   label: string;
   detail?: string;
   badge?: string;
+  /** Lines added by an edit — rendered as a green "+N" stat like VS Code chat */
+  diffAdded?: number;
+  /** Lines removed by an edit — rendered as a red "−N" stat like VS Code chat */
+  diffRemoved?: number;
   status: TimelineEventStatus;
 }
 
@@ -105,10 +109,13 @@ const TimelineRow = memo(({
   event: TimelineEvent;
   isLast: boolean;
 }) => {
-  const { kind, label, detail, badge, status } = event;
+  const { kind, label, detail, badge, diffAdded, diffRemoved, status } = event;
   const isRunning = status === "running" || status === "pending";
   const isFailed  = status === "failed";
   const isDone    = status === "done";
+  const hasDiffStat =
+    (typeof diffAdded === "number" && diffAdded > 0) ||
+    (typeof diffRemoved === "number" && diffRemoved > 0);
 
   return (
     <div
@@ -155,6 +162,12 @@ const TimelineRow = memo(({
       <div className="atl-content">
         <span className="atl-verb">{label}</span>
         {detail && <span className="atl-detail">{detail}</span>}
+        {hasDiffStat && (
+          <span className="atl-diff-stat" aria-label={`${diffAdded ?? 0} lines added, ${diffRemoved ?? 0} lines removed`}>
+            <span className="atl-diff-stat-added">+{diffAdded ?? 0}</span>
+            <span className="atl-diff-stat-removed">−{diffRemoved ?? 0}</span>
+          </span>
+        )}
         {badge && (
           <span className={`atl-badge${isFailed ? " atl-badge--err" : ""}`}>
             {badge}

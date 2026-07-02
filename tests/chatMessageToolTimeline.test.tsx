@@ -105,6 +105,43 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).toContain("ChatBot.tsx, lines 10 to 42");
   });
 
+  it("renders +/− diff stats on edit rows like VS Code chat", async () => {
+    const turn: ChatTurn = {
+      id: "t-edit",
+      role: "assistant",
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-edit",
+            kind: "edit",
+            label: "Edited",
+            detail: "diffSession.ts",
+            diffAdded: 12,
+            diffRemoved: 1,
+            status: "done",
+          },
+        ],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "",
+          turn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".atl-diff-stat-added")?.textContent).toBe("+12");
+    expect(container.querySelector(".atl-diff-stat-removed")?.textContent).toBe("−1");
+    expect(container.textContent).toContain("diffSession.ts");
+  });
+
   it("shows an in-progress tool and the streaming 'Processing' tail", async () => {
     const turn: ChatTurn = {
       id: "t-run",

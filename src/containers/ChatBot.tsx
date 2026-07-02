@@ -258,6 +258,37 @@ const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string |
   return undefined;
 };
 
+const toolDiffStat = (
+  kind: ChatTimelineEvent["kind"],
+  rawResult: unknown,
+): { diffAdded?: number; diffRemoved?: number } => {
+  if (kind !== "edit" && kind !== "create" && kind !== "diff") {
+    return {};
+  }
+
+  const resolvedResult = getToolResultValue(rawResult);
+  const diffText = typeof resolvedResult.diff === "string" ? resolvedResult.diff : "";
+
+  const added =
+    typeof resolvedResult.linesAdded === "number"
+      ? resolvedResult.linesAdded
+      : diffText
+        ? (diffText.match(/^\+(?!\+)/gm) || []).length
+        : undefined;
+  const removed =
+    typeof resolvedResult.linesRemoved === "number"
+      ? resolvedResult.linesRemoved
+      : diffText
+        ? (diffText.match(/^-(?!-)/gm) || []).length
+        : undefined;
+
+  if (typeof added !== "number" && typeof removed !== "number") {
+    return {};
+  }
+
+  return { diffAdded: added ?? 0, diffRemoved: removed ?? 0 };
+};
+
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -275,11 +306,13 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
     (toolResult, index) => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
+      const kind = toolNameToKind(toolName);
       return {
         id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
-        kind: toolNameToKind(toolName),
+        kind,
         label: toolNameToLabel(toolName),
         detail: toolDetailFromArgs(toolName, toolResult.args),
+        ...toolDiffStat(kind, toolResult.result),
         status: toTimelineEventStatus(
           toolResult.status,
           Boolean(toolResult.result),
