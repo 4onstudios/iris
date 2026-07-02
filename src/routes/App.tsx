@@ -5061,86 +5061,95 @@ const App = (props: any) => {
         return;
       }
 
+      // Compute the resolution OUTSIDE the setDiffTabs updater. State updaters
+      // must be pure — under React.StrictMode they are invoked twice, which
+      // previously double-emitted CHAT_HUNK_RESOLVED / CHAT_FILE_RESOLVED and
+      // double-incremented the session version.
+      const existing = diffTabsRef.current[diffPath];
+      if (!existing?.session) {
+        return;
+      }
+
+      const currentSession = existing.session;
+      if (currentSession.sessionVersion !== sessionVersion) {
+        return;
+      }
+
+      const nextSessionVersion =
+        (diffSessionVersionRef.current[existing.filePath] || currentSession.sessionVersion) + 1;
+      diffSessionVersionRef.current = {
+        ...diffSessionVersionRef.current,
+        [existing.filePath]: nextSessionVersion,
+      };
+
+      const nextSession = resolveDiffHunk(currentSession, hunkId, action, {
+        version: nextSessionVersion,
+      });
+      const nextActiveHunkId = getNextActiveDiffHunkId(
+        currentSession,
+        hunkId,
+        nextSession,
+      );
+      const remainingHunks = nextSession.hunks.length;
+      const allResolved = remainingHunks === 0;
+
+      const resolvedFilePath = existing.filePath;
+      const resolvedFileExisted = existing.fileExisted !== false;
+      const resolvedNewContent = nextSession.modifiedContent;
+      const resolvedOldContent = nextSession.originalContent;
+
+      const nextEntry = {
+        ...existing,
+        originalContent: nextSession.originalContent,
+        modifiedContent: nextSession.modifiedContent,
+        diffContent: nextSession.diffContent,
+        linesAdded: nextSession.linesAdded,
+        linesRemoved: nextSession.linesRemoved,
+        session: nextSession,
+        activeHunkId: nextActiveHunkId,
+        resolved: allResolved,
+      };
+
+      // Sync the ref immediately so rapid successive resolutions (before the
+      // next render commits) validate against the fresh session version.
+      diffTabsRef.current = { ...diffTabsRef.current, [diffPath]: nextEntry };
+
       setDiffTabs((prev) => {
-        const existing = prev[diffPath];
-        if (!existing?.session) {
+        // The tab may have been closed between the ref read and this update.
+        if (!prev[diffPath]?.session) {
           return prev;
-        }
-
-        const currentSession = existing.session;
-        if (currentSession.sessionVersion !== sessionVersion) {
-          return prev;
-        }
-
-        const nextSessionVersion =
-          (diffSessionVersionRef.current[existing.filePath] || currentSession.sessionVersion) + 1;
-        diffSessionVersionRef.current = {
-          ...diffSessionVersionRef.current,
-          [existing.filePath]: nextSessionVersion,
-        };
-
-        const nextSession = resolveDiffHunk(currentSession, hunkId, action, {
-          version: nextSessionVersion,
-        });
-        const nextActiveHunkId = getNextActiveDiffHunkId(
-          currentSession,
-          hunkId,
-          nextSession,
-        );
-        const remainingHunks = nextSession.hunks.length;
-
-        const allResolved = remainingHunks === 0;
-
-        const resolvedFilePath = existing.filePath;
-        const resolvedAction = action;
-        const resolvedFileExisted = existing.fileExisted !== false;
-        const resolvedNewContent = nextSession.modifiedContent;
-        const resolvedOldContent = nextSession.originalContent;
-
-        queueMicrotask(() => {
-          eventBus.emit(Events.CHAT_HUNK_RESOLVED, {
-            filePath: resolvedFilePath,
-            hunkId,
-            action: resolvedAction,
-            remainingHunks,
-            sessionVersion: nextSessionVersion,
-            fileExisted: resolvedFileExisted,
-            newContent: resolvedNewContent,
-            oldContent: resolvedOldContent,
-          });
-        });
-
-        // When all hunks are resolved, emit an event so the ChatBot can
-        // update its composer state (currentFileChanges) and close the
-        // edit session. The ChatBot's handler runs the proper keep/undo
-        // flow which calls closeDiffTab with the right onComplete callbacks.
-        if (allResolved) {
-          queueMicrotask(() => {
-            eventBus.emit(Events.CHAT_FILE_RESOLVED, {
-              filePath: resolvedFilePath,
-              action: resolvedAction,
-              newContent: resolvedNewContent,
-              oldContent: resolvedOldContent,
-              fileExisted: resolvedFileExisted,
-            });
-          });
         }
 
         return {
           ...prev,
-          [diffPath]: {
-            ...existing,
-            originalContent: nextSession.originalContent,
-            modifiedContent: nextSession.modifiedContent,
-            diffContent: nextSession.diffContent,
-            linesAdded: nextSession.linesAdded,
-            linesRemoved: nextSession.linesRemoved,
-            session: nextSession,
-            activeHunkId: nextActiveHunkId,
-            resolved: allResolved,
-          },
+          [diffPath]: nextEntry,
         };
       });
+
+      eventBus.emit(Events.CHAT_HUNK_RESOLVED, {
+        filePath: resolvedFilePath,
+        hunkId,
+        action,
+        remainingHunks,
+        sessionVersion: nextSessionVersion,
+        fileExisted: resolvedFileExisted,
+        newContent: resolvedNewContent,
+        oldContent: resolvedOldContent,
+      });
+
+      // When all hunks are resolved, emit an event so the ChatBot can
+      // update its composer state (currentFileChanges) and close the
+      // edit session. The ChatBot's handler runs the proper keep/undo
+      // flow which calls closeDiffTab with the right onComplete callbacks.
+      if (allResolved) {
+        eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+          filePath: resolvedFilePath,
+          action,
+          newContent: resolvedNewContent,
+          oldContent: resolvedOldContent,
+          fileExisted: resolvedFileExisted,
+        });
+      }
     },
     [],
   );

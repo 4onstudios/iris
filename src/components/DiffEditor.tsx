@@ -689,9 +689,31 @@ const IrisDiffEditor = ({
     prevHunkIdsRef.current = currentIds;
   }, [hunks, activeHunkId, activeHunkIndex, onSelectHunk]);
 
-  // Keyboard shortcuts matching VS Code chat editing actions
+  // Keyboard shortcuts matching VS Code chat editing actions.
+  // Scoped to the diff editor: they only fire when the event originates from
+  // (or focus is inside) this editor's host container, so app-wide shortcuts
+  // like Cmd/Ctrl+N keep working while typing in the chat or other inputs.
   useEffect(() => {
+    const isEventInScope = (e: KeyboardEvent) => {
+      const host = hostContainerRef.current;
+      if (!host) {
+        return false;
+      }
+
+      const target = e.target;
+      if (target instanceof Node && host.contains(target)) {
+        return true;
+      }
+
+      const active = document.activeElement;
+      return Boolean(active && host.contains(active));
+    };
+
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isEventInScope(e)) {
+        return;
+      }
+
       const mod = e.metaKey || e.ctrlKey;
       const shift = e.shiftKey;
       const alt = e.altKey;
