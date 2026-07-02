@@ -190,10 +190,9 @@ export function startSequentialCommandConfirmations({
   onOpenTerminal,
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
-  let skippedAnyConfirmation = false;
 
   const resumeAfterConfirmations = async (_continuationMessageId?: string) => {
-    if (resolvedConfirmationResults.length === 0 || skippedAnyConfirmation) {
+    if (resolvedConfirmationResults.length === 0) {
       return;
     }
 
@@ -241,7 +240,7 @@ export function startSequentialCommandConfirmations({
         });
 
         resolvedConfirmationResults.push({
-            executedToolResults: [],
+          tool: confirmation.toolName,
           name: confirmation.toolName,
           args: confirmation.toolArgs,
           status: "completed",
@@ -303,8 +302,6 @@ export function startSequentialCommandConfirmations({
           await runApprovedConfirmation(true);
         },
         onSkip: () => {
-          skippedAnyConfirmation = true;
-
           markResolvedFromKeys(sourceConfirmationKeys);
 
           resolvedConfirmationResults.push({

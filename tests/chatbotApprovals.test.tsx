@@ -1226,7 +1226,7 @@ describe("ChatBot approval modes", () => {
     expect(container.textContent).toContain("Continuation after old confirmation");
   });
 
-  it("does not continue agent turn when confirmation is skipped", async () => {
+  it("continues agent turn with skip result when confirmation is skipped", async () => {
     let chatRequestCount = 0;
     fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
       const requestUrl = String(url);
@@ -1268,7 +1268,7 @@ describe("ChatBot approval modes", () => {
 
         return makeJsonResponse({
           success: true,
-          response: "Unexpected continuation",
+          response: "Continuation after skip",
           toolCalls: [],
           executedToolResults: [],
         });
@@ -1293,7 +1293,13 @@ describe("ChatBot approval modes", () => {
     await flush(8);
 
     const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
-    expect(chatCalls).toHaveLength(1);
+    expect(chatCalls).toHaveLength(2);
+
+    const continuationBody = JSON.parse(String(chatCalls[1][1]?.body || "{}"));
+    expect(String(continuationBody.message)).toContain("Tool execution results:");
+    expect(String(continuationBody.message)).toContain("skipped by user");
+
     expect(container.textContent).toContain("Command execution skipped");
+    expect(container.textContent).toContain("Continuation after skip");
   });
 });
