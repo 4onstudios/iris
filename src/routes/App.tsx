@@ -1767,14 +1767,16 @@ const App = (props: any) => {
           ) {
             console.log(`📝 File changed externally: ${tab.path}`);
             console.log(
-              `   Memory: ${currentContent?.length || 0} chars, Disk: ${diskContent.length
+              `   Memory: ${currentContent?.length || 0} chars, Disk: ${
+                diskContent.length
               } chars`,
             );
             console.log(
               `   First 100 chars of disk: ${diskContent.substring(0, 100)}`,
             );
             console.log(
-              `   First 100 chars of memory: ${currentContent?.substring(0, 100) || "undefined"
+              `   First 100 chars of memory: ${
+                currentContent?.substring(0, 100) || "undefined"
               }`,
             );
 
@@ -2856,7 +2858,8 @@ const App = (props: any) => {
         } catch (err) {
           console.error("❌ Error reloading file:", err);
           alert(
-            `Error loading file: ${getErrorMessage(err) || "Unknown error"
+            `Error loading file: ${
+              getErrorMessage(err) || "Unknown error"
             }`,
           );
           return;
@@ -4142,7 +4145,8 @@ const App = (props: any) => {
           } catch (err) {
             console.error(`❌ Failed to open file: ${path}`, err);
             alert(
-              `Failed to open file: ${path}. ${getErrorMessage(err) || "Unknown error"
+              `Failed to open file: ${path}. ${
+                getErrorMessage(err) || "Unknown error"
               }`,
             );
             return;
@@ -4478,7 +4482,8 @@ const App = (props: any) => {
           }
 
           alert(
-            `Could not load file: ${getErrorMessage(err) || "Unknown error"
+            `Could not load file: ${
+              getErrorMessage(err) || "Unknown error"
             }. Try clicking it from the sidebar.`,
           );
         }
@@ -4832,7 +4837,8 @@ const App = (props: any) => {
       console.log(`   Content length: ${content.length} chars`);
       console.log(`   First 100 chars: ${content.substring(0, 100)}`);
       console.log(
-        `   fileContents[${currentFile.path}] length: ${fileContents[currentFile.path]?.length || "N/A"
+        `   fileContents[${currentFile.path}] length: ${
+          fileContents[currentFile.path]?.length || "N/A"
         }`,
       );
 
@@ -5589,8 +5595,9 @@ const App = (props: any) => {
 
           <div className="body">
             <div
-              className={`main-content ${isTerminalOpen ? "with-terminal" : ""
-                }`}
+              className={`main-content ${
+                isTerminalOpen ? "with-terminal" : ""
+              }`}
             >
               {isSidebarVisible && (
                 <ResizablePanel
@@ -5619,8 +5626,9 @@ const App = (props: any) => {
 
               <div className="editor-column">
                 <div
-                  className={`editor-container${isSplitView ? " split-view" : ""
-                    }`}
+                  className={`editor-container${
+                    isSplitView ? " split-view" : ""
+                  }`}
                   ref={splitContainerRef}
                   onClick={() => {
                     if (focusedPane !== "left") setFocusedPane("left");
@@ -5628,17 +5636,18 @@ const App = (props: any) => {
                 >
                   {/* Left editor pane */}
                   <div
-                    className={`editor-pane${isSplitView && focusedPane === "left"
+                    className={`editor-pane${
+                      isSplitView && focusedPane === "left"
                         ? " pane-focused"
                         : ""
-                      }`}
+                    }`}
                     style={
                       isSplitView
                         ? {
-                          flexGrow: splitRatio,
-                          flexShrink: 1,
-                          flexBasis: 0,
-                          minWidth: 0,
+                            flexGrow: splitRatio,
+                            flexShrink: 1,
+                            flexBasis: 0,
+                            minWidth: 0,
                         }
                         : undefined
                     }
@@ -5926,8 +5935,9 @@ const App = (props: any) => {
                   {/* Right editor pane */}
                   {isSplitView && (
                     <div
-                      className={`editor-pane${focusedPane === "right" ? " pane-focused" : ""
-                        }`}
+                      className={`editor-pane${
+                        focusedPane === "right" ? " pane-focused" : ""
+                      }`}
                       style={{
                         flexGrow: 1 - splitRatio,
                         flexShrink: 1,
@@ -5957,22 +5967,22 @@ const App = (props: any) => {
                         onClosePane={closeSplitView}
                       />
                       {rightPaneCurrentFile?.isImage &&
-                        !isSvgFile(
-                          rightPaneCurrentFile.name || rightPaneCurrentFile.path,
-                        ) ? (
+                      !isSvgFile(
+                        rightPaneCurrentFile.name || rightPaneCurrentFile.path,
+                      ) ? (
                         renderImagePreview(rightPaneCurrentFile, "right")
                       ) :
                         rightPaneCurrentFile?.isHtmlPage &&
-                          typeof rightPaneCurrentFile?.htmlUrl === "string" &&
-                          rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
-                          renderHtmlPreview(rightPaneCurrentFile)
+                        typeof rightPaneCurrentFile?.htmlUrl === "string" &&
+                        rightPaneCurrentFile.htmlUrl.trim().length > 0 ? (
+                        renderHtmlPreview(rightPaneCurrentFile)
                         ) : rightPaneCurrentFile ? (
                           <CodeEditor
                             code={rightEditorCode}
                             diffs={rightEditorDiffs}
-                            onResolveDiff={() => { }}
-                            onRejectDiff={() => { }}
-                            onResolveAllDiffs={() => { }}
+                            onResolveDiff={() => {}}
+                            onRejectDiff={() => {}}
+                            onResolveAllDiffs={() => {}}
                             onChange={onRightPaneCodeChange}
                             language={rightPaneState.language}
                             onSelectLanguage={(lang) =>
@@ -5983,23 +5993,23 @@ const App = (props: any) => {
                             }
                             isRateLimited={false}
                             waitingForDiffResolution={false}
-                            onSuggestChanges={() => { }}
-                            onCloseDiffAlert={() => { }}
+                            onSuggestChanges={() => {}}
+                            onCloseDiffAlert={() => {}}
                             currentFile={
                               hasPendingRightDiff
                                 ? { ...rightPaneCurrentFile, readOnly: true }
                                 : rightPaneCurrentFile
                             }
                             onSaveFile={saveCurrentFile}
-                            onCursorMove={() => { }}
+                            onCursorMove={() => {}}
                             isSidebarVisible={isSidebarVisible}
                             currentDiffData={null}
-                            onViewDiff={() => { }}
+                            onViewDiff={() => {}}
                             activeHunkId={undefined}
                             editorZoom={editorZoom}
-                            onActiveDiffChange={() => { }}
+                            onActiveDiffChange={() => {}}
                             previewRevealState={{}}
-                            onRevealPreviewContext={() => { }}
+                            onRevealPreviewContext={() => {}}
                             onLspStatusChange={setLspStatus}
                             onLspStatusMessageChange={setLspStatusMessage}
                             onLspLanguageChange={setLspLanguage}
