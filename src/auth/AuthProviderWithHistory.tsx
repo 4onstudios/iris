@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { AuthContext, initialContext } from "./useAuth";
 import type { RedirectOptions } from "./useAuth";
@@ -63,7 +63,7 @@ const AuthProvider = ({
     }
   }, [user?.isAuthenticated]);
 
-  const handleLogin = async (options?: RedirectOptions) => {
+  const handleLogin = useCallback(async (options?: RedirectOptions) => {
     // Perform authentication logic here, e.g. call an API to verify user credentials
     // If successful, set isAuthenticated to true and setUser with the authenticated user data
     setIsAuthenticated(true);
@@ -78,22 +78,27 @@ const AuthProvider = ({
           ? { returnTo: returnToFromAuthParams }
           : undefined),
     );
-  };
+  }, [authorizationParams?.redirect_uri, onRedirectCallback]);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     // Perform logout logic here, e.g. remove tokens from local storage
 
     setIsAuthenticated(false);
     setUser(null);
-  };
+  }, []);
 
-  const value = {
-    ...initialContext,
-    isAuthenticated,
-    user: user || undefined,
-    loginWithRedirect: handleLogin,
-    logout: handleLogout,
-  };
+  // Memoized so context consumers (e.g. the memoized ChatBot via withAuth)
+  // keep a stable reference unless auth state actually changes.
+  const value = useMemo(
+    () => ({
+      ...initialContext,
+      isAuthenticated,
+      user: user || undefined,
+      loginWithRedirect: handleLogin,
+      logout: handleLogout,
+    }),
+    [isAuthenticated, user, handleLogin, handleLogout],
+  );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
