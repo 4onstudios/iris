@@ -52,11 +52,24 @@ export function usePendingConfirmationRegistry() {
       return false;
     }
 
-    return keys.some(
-      (key) =>
-        resolvedConfirmationKeysRef.current.has(key) ||
-        pendingConfirmationKeysRef.current.has(key),
-    );
+    return keys.some((key) => {
+      // Any key type dedupes against currently-pending confirmations. This
+      // catches the same confirmation arriving twice (e.g. via SSE stream
+      // and the final result payload) before the user resolves it.
+      if (pendingConfirmationKeysRef.current.has(key)) {
+        return true;
+      }
+
+      // Only unique confirmationId keys dedupe against resolved history.
+      // Command-text keys must NOT be checked against resolved history:
+      // doing so permanently blocked the agent from ever prompting to run
+      // the same command line again later in the session.
+      if (key.startsWith("id:") && resolvedConfirmationKeysRef.current.has(key)) {
+        return true;
+      }
+
+      return false;
+    });
   }, []);
 
   const filterUnseen = useCallback((confirmations: AnyRecord[]): AnyRecord[] => {
@@ -76,7 +89,11 @@ export function usePendingConfirmationRegistry() {
   const markResolvedFromKeys = useCallback((keys: string[]) => {
     keys.forEach((key) => {
       pendingConfirmationKeysRef.current.delete(key);
-      resolvedConfirmationKeysRef.current.add(key);
+      // Only retain unique confirmationId keys in resolved history so a
+      // repeat of the same command text can prompt again later.
+      if (key.startsWith("id:")) {
+        resolvedConfirmationKeysRef.current.add(key);
+      }
     });
   }, []);
 
