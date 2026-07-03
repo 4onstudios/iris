@@ -184,7 +184,7 @@ export class SiteFooter extends Component {
             <p className="footer-newsletter-label">STAY IN THE LOOP</p>
             <div className="footer-newsletter">
               <input type="email" placeholder="you@company.com" />
-              <button>Subscribe</button>
+              <button className="btn-primary">Subscribe</button>
             </div>
           </div>
 

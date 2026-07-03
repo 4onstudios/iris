@@ -447,41 +447,53 @@ class Landing extends Component<LandingProps, LandingState> {
           </p>
           <div className="plans">
             <div className="plan">
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+              </div>
               <div className="plan-name">Free</div>
-              <div className="plan-price">$0<span>/mo</span></div>
               <div className="plan-desc">For solo developers exploring AIRIS.</div>
+              <div className="plan-price">$0<span>/month</span></div>
+              <div className="plan-highlight">Base usage allowance included</div>
               <div className="plan-divider" />
               {["50 AI completions/day", "50 chat messages/day", "Local-first mode"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn ghost" onClick={this.onGetStarted}>Get started</button>
             </div>
 
             <div className="plan featured">
-              <div className="plan-badge">MOST POPULAR</div>
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+                <span className="plan-badge">Popular</span>
+              </div>
               <div className="plan-name">Unlimited</div>
-              <div className="plan-price">$5<span>/mo</span></div>
               <div className="plan-desc">For developers who ship daily.</div>
+              <div className="plan-price">$5<span>/month</span></div>
+              <div className="plan-highlight">Everything in Free, plus unlimited usage</div>
               <div className="plan-divider" />
               {["Unlimited completions", "Unlimited chat", "BYOK support"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn solid" onClick={() => navigate("/subscription")}>Start free trial</button>
             </div>
 
-            <div className="plan">
+            <div className="plan max">
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+                <span className="plan-badge max-badge">Max Usage</span>
+              </div>
               <div className="plan-name">Power</div>
-              <div className="plan-price">$15<span>/mo</span></div>
               <div className="plan-desc">For teams who need it all.</div>
+              <div className="plan-price">$15<span>/month</span></div>
+              <div className="plan-highlight">Everything in Unlimited, plus team tools</div>
               <div className="plan-divider" />
               {["Everything in Unlimited", "GitHub import", "On-site code execution"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn ghost" onClick={() => navigate("/subscription")}>Contact sales</button>
             </div>
           </div>
         </section>
-
 
         <FaqSection />
 
