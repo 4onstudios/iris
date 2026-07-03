@@ -639,37 +639,22 @@ const formatUsageLabel = (
 // meaningfully changed. Streaming updates to individual messages shouldn't
 // cascade re-renders to sibling messages or parent components.
 const isChatMessagePropsEqual = (prevProps: ChatMessageProps, nextProps: ChatMessageProps): boolean => {
-  // Always re-render if loading/streaming state changes
-  if (prevProps.isLoading !== nextProps.isLoading || prevProps.isStreaming !== nextProps.isStreaming) {
+  // Shallow-compare all props. This keeps sibling messages from re-rendering
+  // during streaming (their prop references stay stable), while guaranteeing
+  // that ANY changed prop (children, turn, toolResults, thoughtSteps, usage,
+  // isComplete, isLastMessage, ...) triggers a re-render. An allow-list
+  // comparator previously swallowed final-message updates and broke chat
+  // completion rendering.
+  const prevKeys = Object.keys(prevProps);
+  const nextKeys = Object.keys(nextProps);
+  if (prevKeys.length !== nextKeys.length) {
     return false;
   }
-
-  // Skip re-render if only isLastMessage changed (position/metadata)
-  if (prevProps.isLastMessage !== nextProps.isLastMessage) {
-    // But do re-render if transitioning to isLastMessage since it affects spacing
-    if (nextProps.isLastMessage && !prevProps.isLastMessage) {
+  for (const key of prevKeys) {
+    if (!Object.is(prevProps[key], nextProps[key])) {
       return false;
     }
-    // Otherwise skip the re-render
-    return true;
   }
-
-  // Check content changes
-  if (prevProps.children !== nextProps.children) {
-    return false;
-  }
-
-  // Check if tool results actually changed (by reference)
-  if (prevProps.toolResults !== nextProps.toolResults) {
-    return false;
-  }
-
-  // Check completion states
-  if (prevProps.isComplete !== nextProps.isComplete) {
-    return false;
-  }
-
-  // Skip re-render for other prop changes that don't affect visual output during streaming
   return true;
 };
 
