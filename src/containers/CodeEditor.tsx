@@ -846,6 +846,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const diffUIUpdateDebounceRef = useRef<number | null>(null);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -2032,7 +2033,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [closeLspDocument]);
 
   useEffect(() => {
-    updateDiffUI();
+    // Debounce updateDiffUI calls to prevent minimap flicker during rapid updates (streaming, etc)
+    if (diffUIUpdateDebounceRef.current !== null) {
+      clearTimeout(diffUIUpdateDebounceRef.current);
+    }
+    diffUIUpdateDebounceRef.current = window.setTimeout(() => {
+      updateDiffUI();
+      diffUIUpdateDebounceRef.current = null;
+    }, 16); // ~1 frame at 60fps
+
+    return () => {
+      if (diffUIUpdateDebounceRef.current !== null) {
+        clearTimeout(diffUIUpdateDebounceRef.current);
+        diffUIUpdateDebounceRef.current = null;
+      }
+    };
   }, [diffs, currentDiffIndex, activeHunkId, updateDiffUI]);
 
   useEffect(() => {
@@ -3011,22 +3026,23 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 // streaming. This stops the minimap canvas from reloading when chat is streaming.
 // The editor only re-renders when its own props (code, diffs, language) actually change.
 const memoizedCodeEditor = React.memo(CodeEditor, (prevProps, nextProps) => {
-  // Always re-render if code content changes
-  if (prevProps.code !== nextProps.code) return false;
+  // Compare code content (handle both string and string[] types)
+  const prevCode = Array.isArray(prevProps.code) ? prevProps.code.join("\n") : prevProps.code;
+  const nextCode = Array.isArray(nextProps.code) ? nextProps.code.join("\n") : nextProps.code;
+  if (prevCode !== nextCode) return false;
 
-  // Always re-render if language changes
+  // Compare language
   if (prevProps.language?.value !== nextProps.language?.value) return false;
 
-  // Always re-render if diffs change
-  if (prevProps.diffs !== nextProps.diffs) return false;
+  // Compare diffs by length and IDs (to avoid re-rendering on array reference changes)
+  const prevDiffIds = (prevProps.diffs || []).map((d: any) => d.id).join(",");
+  const nextDiffIds = (nextProps.diffs || []).map((d: any) => d.id).join(",");
+  if (prevDiffIds !== nextDiffIds) return false;
 
-  // Always re-render if diff index changes
-  if (prevProps.currentDiffIndex !== nextProps.currentDiffIndex) return false;
-
-  // Always re-render if active hunk changes
+  // Compare active hunk
   if (prevProps.activeHunkId !== nextProps.activeHunkId) return false;
 
-  // Skip re-render for other callback/state changes that don't affect visible content
+  // Skip re-render for callback/state changes that don't affect visible content
   return true;
 });
 
