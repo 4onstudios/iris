@@ -1468,10 +1468,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   // Memoized ELEMENT ARRAY (not a render function): keeps <ChatMessage>
-  // element identities stable across ChatBot re-renders (e.g. workspace
-  // currentFile changes when a file is opened), so React bails out of
-  // re-rendering every message. A useCallback invoked in JSX would rebuild
-  // fresh elements each render and repaint the whole transcript.
+  // element identities stable across ChatBot re-renders. Per-message signatures
+  // ensure we only recreate ChatMessage elements when that specific message's
+  // content changes, not when siblings are streaming. This prevents cascading
+  // re-renders to CodeEditor/minimap during streaming.
   const renderedChatMessages = useMemo(() => {
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);

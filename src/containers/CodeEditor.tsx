@@ -3007,4 +3007,27 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   );
 };
 
-export default CodeEditor;
+// Memoize CodeEditor to prevent re-renders from parent state changes during
+// streaming. This stops the minimap canvas from reloading when chat is streaming.
+// The editor only re-renders when its own props (code, diffs, language) actually change.
+const memoizedCodeEditor = React.memo(CodeEditor, (prevProps, nextProps) => {
+  // Always re-render if code content changes
+  if (prevProps.code !== nextProps.code) return false;
+
+  // Always re-render if language changes
+  if (prevProps.language?.value !== nextProps.language?.value) return false;
+
+  // Always re-render if diffs change
+  if (prevProps.diffs !== nextProps.diffs) return false;
+
+  // Always re-render if diff index changes
+  if (prevProps.currentDiffIndex !== nextProps.currentDiffIndex) return false;
+
+  // Always re-render if active hunk changes
+  if (prevProps.activeHunkId !== nextProps.activeHunkId) return false;
+
+  // Skip re-render for other callback/state changes that don't affect visible content
+  return true;
+});
+
+export default memoizedCodeEditor;
