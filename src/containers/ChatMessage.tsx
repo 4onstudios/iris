@@ -635,7 +635,45 @@ const formatUsageLabel = (
   };
 };
 
-const ChatMessage = ({
+// Custom comparison for React.memo to skip re-renders when content hasn't
+// meaningfully changed. Streaming updates to individual messages shouldn't
+// cascade re-renders to sibling messages or parent components.
+const isChatMessagePropsEqual = (prevProps: ChatMessageProps, nextProps: ChatMessageProps): boolean => {
+  // Always re-render if loading/streaming state changes
+  if (prevProps.isLoading !== nextProps.isLoading || prevProps.isStreaming !== nextProps.isStreaming) {
+    return false;
+  }
+
+  // Skip re-render if only isLastMessage changed (position/metadata)
+  if (prevProps.isLastMessage !== nextProps.isLastMessage) {
+    // But do re-render if transitioning to isLastMessage since it affects spacing
+    if (nextProps.isLastMessage && !prevProps.isLastMessage) {
+      return false;
+    }
+    // Otherwise skip the re-render
+    return true;
+  }
+
+  // Check content changes
+  if (prevProps.children !== nextProps.children) {
+    return false;
+  }
+
+  // Check if tool results actually changed (by reference)
+  if (prevProps.toolResults !== nextProps.toolResults) {
+    return false;
+  }
+
+  // Check completion states
+  if (prevProps.isComplete !== nextProps.isComplete) {
+    return false;
+  }
+
+  // Skip re-render for other prop changes that don't affect visual output during streaming
+  return true;
+};
+
+const ChatMessageContent = ({
   isLoading = false,
   isStreaming,
   children,
@@ -1466,4 +1504,4 @@ const ChatMessage = ({
   );
 };
 
-export default ChatMessage;
+export default React.memo(ChatMessageContent, isChatMessagePropsEqual);
