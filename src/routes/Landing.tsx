@@ -108,6 +108,7 @@ import "../styles/Landing.css";
 import FaqSection from "../components/FaqSection";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
 import { isTauri } from "../library/tauri";
+import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
 
 type LandingAuthUser = {
   sub?: string;
@@ -135,11 +136,12 @@ type LandingState = {
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/osimuka/iris/releases/latest";
 
-const PLATFORM_LABELS: Record<PlatformId, string> = {
-  macos: "macOS",
-  windows: "Windows",
-  linux: "Linux",
+const PLATFORM_LABELS: Record<PlatformId, { icon: JSX.Element; ext: string }> = {
+  macos: { icon: <AppleIcon width={28} height={28} color="#000" />, ext: ".dmg (Apple Silicon)" },
+  windows: { icon: <WindowsIcon width={28} height={28} color="#000" />, ext: ".exe (64-bit)" },
+  linux: { icon: <LinuxIcon width={28} height={28} color="#000" />, ext: ".AppImage" },
 };
+
 
 const HERO_COMMENTS = [
   "OpenRouter integrated: route across top models with one key",
@@ -307,7 +309,7 @@ class Landing extends Component<LandingProps, LandingState> {
   render() {
     const { navigate } = this.props.router;
     const { preferredPlatform, heroCommentIndex } = this.state;
-    const preferredPlatformLabel = PLATFORM_LABELS[preferredPlatform];
+    const { icon, ext } = PLATFORM_LABELS[preferredPlatform];
 
     return (
       <div id="landing">
@@ -351,10 +353,11 @@ class Landing extends Component<LandingProps, LandingState> {
 
           <div className="hero-actions">
             <button className="btn-lg download-primary" onClick={() => this.onDownload()}>
-              Download for {preferredPlatformLabel} ↓
-            </button>
-            <button className="btn-lg secondary" onClick={this.onGetStarted}>
-              Get started free
+              <span className="download-icon">{icon}</span>
+              <span className="download-text">
+                <span className="download-title">Download AIRIS</span>
+                <span className="download-subtitle">Download {ext}</span>
+              </span>
             </button>
           </div>
 
