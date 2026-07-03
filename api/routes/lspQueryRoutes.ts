@@ -1,6 +1,6 @@
 import path from "path";
 import type { NextFunction, Request, Response, Router } from "express";
-import { coreLsp } from "../../src/library/lsp/coreLsp";
+import { coreLsp } from "../core/library/lsp/coreLsp";
 
 type LspDiagnosticsRequestBody = {
   filePath?: string;
