@@ -754,9 +754,9 @@
 .code-block-container {
     position: relative;
     margin: 6px 0;
-    border: none;
+    border: 1px solid var(--vscode-editorHoverWidget-border, var(--color-border-light));
     border-radius: 6px;
-    background: var(--color-bg-input);
+    background: var(--vscode-textCodeBlock-background, var(--color-bg-input));
     overflow: hidden;
 }
 
@@ -764,55 +764,113 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    background-color: var(--color-overlay-subtle);
-    padding: 3px 6px;
-    border-bottom: none;
+    gap: 8px;
+    background: var(--vscode-editorHoverWidget-statusBarBackground, color-mix(in srgb, var(--color-bg-tertiary) 72%, transparent));
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--vscode-editorHoverWidget-border, var(--color-border-light));
+    min-height: 24px;
+}
+
+.code-block-header-section {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.code-block-header-actions {
+    flex: 0 0 auto;
 }
 
 .code-language {
-    font-size: 9px;
-    color: var(--color-text-secondary);
-    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    padding: 0;
+    font-size: 10px;
+    color: var(--vscode-foreground, var(--color-text-secondary));
+    font-weight: 400;
     letter-spacing: 0.04em;
-    line-height: 1;
+    line-height: 1.4;
     text-transform: uppercase;
+    opacity: 0.9;
 }
 
 /* Clickable file path in code block header */
 .code-file-path {
+    appearance: none;
+    border: 0;
+    background: transparent;
     font-family: var(--app-mono-font-family);
     font-size: 10px;
-    color: var(--color-primary-light);
+    color: var(--vscode-foreground, var(--color-primary-light));
     cursor: pointer;
     display: flex;
     align-items: center;
-    gap: 2px;
-    padding: 1px 3px;
-    border-radius: 3px;
+    gap: 4px;
+    padding: 1px 4px;
+    border-radius: 4px;
     transition: all 0.15s ease;
+    min-width: 0;
+    text-align: left;
 }
 
 .code-file-path:hover {
-    background-color: var(--color-overlay-hover);
+    background-color: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--color-overlay-hover) 82%, transparent));
     text-decoration: underline;
+}
+
+.code-file-path:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 1px;
+}
+
+.code-file-path-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.code-file-line,
+.code-block-header-detail {
+    color: var(--vscode-foreground, var(--color-text-secondary));
+    font-size: 9px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.code-block-header-separator {
+    width: 1px;
+    height: 10px;
+    background-color: var(--vscode-editorHoverWidget-border, var(--color-border));
+    flex: 0 0 auto;
 }
 
 .copy-code-btn {
     background: none;
     border: none;
-    color: var(--color-text-secondary);
+    color: var(--vscode-foreground, var(--color-text-secondary));
     padding: 1px 6px;
-    min-height: 20px;
-    border-radius: 5px;
+    min-height: 18px;
+    border-radius: 4px;
     font-size: 9px;
     font-weight: 600;
     cursor: pointer;
-    transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+    letter-spacing: 0.02em;
+    opacity: 0;
+    pointer-events: none;
+    transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, opacity 0.15s ease;
+}
+
+.code-block-container:hover .copy-code-btn,
+.code-block-container:focus-within .copy-code-btn {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 .copy-code-btn:hover {
-    background-color: color-mix(in srgb, var(--color-overlay-muted) 80%, transparent);
-    color: var(--color-text-primary);
+    background-color: var(--vscode-toolbar-hoverBackground, color-mix(in srgb, var(--color-overlay-muted) 82%, transparent));
+    color: var(--vscode-foreground, var(--color-text-primary));
 }
 
 .copy-code-btn:focus-visible {
@@ -830,17 +888,37 @@
     color: var(--color-error);
 }
 
+.copy-code-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    font-size: 12px;
+    line-height: 1;
+}
+
+.copy-code-icon svg {
+    display: block;
+}
+
+.copy-code-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
 .code-block-container .codeBlock {
     margin: 0 !important;
     border-radius: 0 !important;
-}
-
-.code-block-container .codeBlock pre {
-    margin: 0 !important;
-    border-radius: 0 !important;
-    border: none !important;
-    padding: 6px 8px 10px !important;
-    scrollbar-gutter: stable;
+    padding: 10px 12px 14px !important;
+    background: transparent !important;
 }
 
 /* File reference badge for inline file paths */

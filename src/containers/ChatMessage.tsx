@@ -27,7 +27,7 @@ import {
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
 
-import { Refresh, Files, Warning } from "../components/icons";
+import { Refresh, Files, Warning, Copy as CopyIcon, CheckMark, Close } from "../components/icons";
 import {
   linkifyAssistantMarkdown,
   parseWorkspaceFileLinkHref,
@@ -1156,43 +1156,65 @@ const ChatMessage = ({
 
                 return (
                   <div className="code-block-container">
-                    <div className="code-block-header">
-                      {filePath ? (
-                        <span
-                          className="code-file-path"
+                    <header className="code-block-header" aria-label="Code block header">
+                      <div className="code-block-header-section">
+                        {filePath ? (
+                          <button
+                            type="button"
+                            className="code-file-path"
+                            onClick={() =>
+                              onFileClick && onFileClick(filePath, startLine)
+                            }
+                            title={`Open ${filePath}`}
+                            aria-label={`Open ${filePath}${startLine ? `:${startLine}` : ""}`}
+                          >
+                            <Files width={14} height={14} aria-hidden="true" />
+                            <span className="code-file-path-text">
+                              {filePath}
+                            </span>
+                            {startLine ? (
+                              <span className="code-file-line">:{startLine}</span>
+                            ) : null}
+                          </button>
+                        ) : (
+                          <span className="code-language">{inferredLanguage}</span>
+                        )}
+                        {filePath ? (
+                          <>
+                            <span className="code-block-header-separator" aria-hidden="true" />
+                            <span className="code-block-header-detail">
+                              {inferredLanguage}
+                            </span>
+                          </>
+                        ) : null}
+                      </div>
+                      <div className="code-block-header-section code-block-header-actions">
+                        <button
+                          type="button"
+                          className={`copy-code-btn ${
+                            copyStatus === "success"
+                              ? "active"
+                              : copyStatus === "error"
+                              ? "error"
+                              : ""
+                          }`.trim()}
                           onClick={() =>
-                            onFileClick && onFileClick(filePath, startLine)
+                            handleCopyCodeBlock(blockId, cleanCode || codeString)
                           }
-                          title={`Open ${filePath}`}
+                          title={copyButtonTooltip}
+                          aria-label={copyButtonTooltip}
                         >
-                          <Files
-                            width={14}
-                            height={14}
-                            style={{ verticalAlign: "middle", marginRight: 4 }}
-                          />{" "}
-                          {filePath}
-                          {startLine ? `:${startLine}` : ""}
-                        </span>
-                      ) : (
-                        <span className="code-language">{inferredLanguage}</span>
-                      )}
-                      <button
-                        className={`copy-code-btn ${
-                          copyStatus === "success"
-                            ? "active"
-                            : copyStatus === "error"
-                            ? "error"
-                            : ""
-                        }`.trim()}
-                        onClick={() =>
-                          handleCopyCodeBlock(blockId, cleanCode || codeString)
-                        }
-                        title={copyButtonTooltip}
-                        aria-label={copyButtonTooltip}
-                      >
-                        {copyLabel}
-                      </button>
-                    </div>
+                          <span className="copy-code-icon" aria-hidden="true">
+                            {copyStatus === "success"
+                              ? <CheckMark width={12} height={12} />
+                              : copyStatus === "error"
+                              ? <Close width={10} height={10} />
+                              : <CopyIcon width={12} height={12} />}
+                          </span>
+                          <span className="copy-code-sr-only">{copyLabel}</span>
+                        </button>
+                      </div>
+                    </header>
                     <LazySyntaxHighlighter
                       language={inferredLanguage}
                       sourceFilePath={filePath || undefined}
