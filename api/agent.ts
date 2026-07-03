@@ -1,40 +1,40 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import os from "os";
-import { createCodingAgent, buildSkillsBlock, getSkillsList } from "../src/agent/index";
+import { createCodingAgent, buildSkillsBlock, getSkillsList } from "./core/agent/index";
 import fs from "fs/promises";
 import path from "path";
-import { truncateEnvironmentResponse } from "../src/agent/utils/agentUtils";
+import { truncateEnvironmentResponse } from "./helpers/agentUtils";
 import {
   getEnvironmentSnapshot,
   formatSnapshotAsMarkdown,
-} from "../src/agent/utils/environmentSnapshot";
-import { coreLsp } from "../src/library/lsp/coreLsp";
+} from "./core/agent/utils/environmentSnapshot";
+import { coreLsp } from "./core/library/lsp/coreLsp";
 import {
   sanitizeMcpServers,
   toStableMcpFingerprint,
   type McpServerConfig,
-} from "../src/library/mcpSettings";
+} from "./core/library/mcpSettings";
 import {
   getTerminalAutoApproveRulesFingerprint,
   sanitizeTerminalAutoApproveRules,
   type TerminalAutoApproveRules,
-} from "../src/library/terminalAutoApproveSettings";
-import { executeMcpToolByKey, listMcpServerTools } from "../src/agent/tools/mcpTools";
+} from "./core/library/terminalAutoApproveSettings";
+import { executeMcpToolByKey, listMcpServerTools } from "./core/agent/tools/mcpTools";
 import { 
   initializeLanguageModelTools,
   getAvailableTools,
-} from "../src/agent/tools/languageModelToolsIntegration";
-import { executeCommand } from "../src/agent/tools/executeCommand";
+} from "./core/agent/tools/languageModelToolsIntegration";
+import { executeCommand } from "./core/agent/tools/executeCommand";
 import {
   normalizeToolLifecycle,
   type PendingToolCall,
-} from "../src/agent/utils/toolLifecycle";
-import { serializeToolResultsForContinuation } from "../src/containers/chat/toolResultSerialization";
+} from "./core/agent/utils/toolLifecycle";
+import { serializeToolResultsForContinuation } from "./core/containers/chat/toolResultSerialization";
 import {
   createDefaultAgentRegistry,
   ExternalAgentLifecycleManager,
-} from "../src/agent/host";
+} from "./core/agent/host";
 import {
   truncateText,
   truncateMiddle,
@@ -2283,7 +2283,7 @@ router.post(
       // User approved - execute the command
       // Import executeCommand function
       const { executeCommand } = await import(
-        "../src/agent/tools/executeCommand.js"
+        "./core/agent/tools/executeCommand"
       );
 
       // Execute with approval bypass (since user already approved)

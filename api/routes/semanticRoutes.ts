@@ -1,6 +1,6 @@
 import path from "path";
 import type { Request, Response, Router } from "express";
-import { coreLsp } from "../../src/library/lsp/coreLsp";
+import { coreLsp } from "../core/library/lsp/coreLsp";
 
 type SemanticTokensRequestBody = {
   code?: string;
