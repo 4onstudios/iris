@@ -3026,23 +3026,37 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 // streaming. This stops the minimap canvas from reloading when chat is streaming.
 // The editor only re-renders when its own props (code, diffs, language) actually change.
 const memoizedCodeEditor = React.memo(CodeEditor, (prevProps, nextProps) => {
-  // Compare code content (handle both string and string[] types)
-  const prevCode = Array.isArray(prevProps.code) ? prevProps.code.join("\n") : prevProps.code;
-  const nextCode = Array.isArray(nextProps.code) ? nextProps.code.join("\n") : nextProps.code;
-  if (prevCode !== nextCode) return false;
+  // Compare all props except functions. Callback references are frequently
+  // recreated by the parent during unrelated state churn (e.g. chat streaming)
+  // and don't affect visible editor content, so ignoring them prevents
+  // unnecessary re-renders and minimap repaints. All data props (code,
+  // language, currentFile, diffs, activeHunkId, ...) must still trigger a
+  // re-render when they change — a previous allow-list comparator ignored
+  // currentFile and broke file/viewer switching.
+  const prevRecord = prevProps as Record<string, unknown>;
+  const nextRecord = nextProps as Record<string, unknown>;
+  const keys = new Set([...Object.keys(prevRecord), ...Object.keys(nextRecord)]);
 
-  // Compare language
-  if (prevProps.language?.value !== nextProps.language?.value) return false;
+  for (const key of keys) {
+    const prevValue = prevRecord[key];
+    const nextValue = nextRecord[key];
+    if (typeof prevValue === "function" && typeof nextValue === "function") {
+      continue;
+    }
+    if (key === "code") {
+      // Normalize string[] vs string so equivalent content doesn't re-render
+      const prevCode = Array.isArray(prevValue) ? prevValue.join("\n") : prevValue;
+      const nextCode = Array.isArray(nextValue) ? nextValue.join("\n") : nextValue;
+      if (prevCode !== nextCode) {
+        return false;
+      }
+      continue;
+    }
+    if (!Object.is(prevValue, nextValue)) {
+      return false;
+    }
+  }
 
-  // Compare diffs by length and IDs (to avoid re-rendering on array reference changes)
-  const prevDiffIds = (prevProps.diffs || []).map((d: any) => d.id).join(",");
-  const nextDiffIds = (nextProps.diffs || []).map((d: any) => d.id).join(",");
-  if (prevDiffIds !== nextDiffIds) return false;
-
-  // Compare active hunk
-  if (prevProps.activeHunkId !== nextProps.activeHunkId) return false;
-
-  // Skip re-render for callback/state changes that don't affect visible content
   return true;
 });
 
