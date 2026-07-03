@@ -5,13 +5,13 @@ const mockCreateCodingAgent = jest.fn();
 const mockExecuteMcpToolByKey = jest.fn();
 const mockListMcpServerTools = jest.fn();
 
-jest.mock("../src/agent/index", () => ({
+jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
   buildSkillsBlock: jest.fn(async () => ""),
   getSkillsList: jest.fn(async () => []),
 }));
 
-jest.mock("../src/agent/tools/mcpTools", () => ({
+jest.mock("../api/core/agent/tools/mcpTools", () => ({
   executeMcpToolByKey: (...args: unknown[]) => mockExecuteMcpToolByKey(...args),
   listMcpServerTools: (...args: unknown[]) => mockListMcpServerTools(...args),
 }));

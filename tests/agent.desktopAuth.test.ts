@@ -1,7 +1,7 @@
 import express from "express";
 import http from "http";
 
-jest.mock("../src/agent/index", () => ({
+jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: jest.fn(),
 }));
 
