@@ -4,13 +4,13 @@ import http from "http";
 const mockCreateCodingAgent = jest.fn();
 const mockExecuteCommand = jest.fn();
 
-jest.mock("../src/agent/index", () => ({
+jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
   buildSkillsBlock: jest.fn(async () => ""),
   getSkillsList: jest.fn(async () => []),
 }));
 
-jest.mock("../src/agent/tools/executeCommand", () => ({
+jest.mock("../api/core/agent/tools/executeCommand", () => ({
   executeCommand: (...args: unknown[]) => mockExecuteCommand(...args),
 }));
 

@@ -69,13 +69,13 @@ const mockCoreLsp = {
   getSemanticTokensForCode: jest.fn(),
 };
 
-jest.mock("../src/agent/index", () => ({
+jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: jest.fn(),
   buildSkillsBlock: jest.fn(async () => ""),
   getSkillsList: jest.fn(async () => []),
 }));
 
-jest.mock("../src/library/lsp/coreLsp", () => ({
+jest.mock("../api/core/library/lsp/coreLsp", () => ({
   coreLsp: mockCoreLsp,
 }));
 
