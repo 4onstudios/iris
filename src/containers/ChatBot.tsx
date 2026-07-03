@@ -1467,7 +1467,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const renderChatMessages = useCallback(() => {
+  // Memoized ELEMENT ARRAY (not a render function): keeps <ChatMessage>
+  // element identities stable across ChatBot re-renders (e.g. workspace
+  // currentFile changes when a file is opened), so React bails out of
+  // re-rendering every message. A useCallback invoked in JSX would rebuild
+  // fresh elements each render and repaint the whole transcript.
+  const renderedChatMessages = useMemo(() => {
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);
       const {
@@ -2278,7 +2283,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ) : (
         <div className="chatbot-messages-shell">
           <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
-            {renderChatMessages()}
+            {renderedChatMessages}
             <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
           </div>
         </div>
@@ -2920,4 +2925,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
 };
 
-export default withAuth(ChatBot);
+// Memoized so App-level state churn (cursor moves, tab focus, footer state)
+// doesn't re-render the entire chat panel. Re-renders only when its props
+// (auth, isExpanded, pendingDiffChanges, callbacks) actually change.
+export default withAuth(React.memo(ChatBot));

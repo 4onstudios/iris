@@ -21,7 +21,7 @@ jest.mock("../src/auth/withAuth", () => ({
   default:
     (Component: any) =>
     (props: any) =>
-      Component(props),
+      require("react").createElement(Component, props),
 }));
 
 jest.mock("../src/contexts/WorkspaceContext", () => ({
