@@ -201,6 +201,82 @@ const Explorer = () => {
     return isPathWithinRoot(targetPath, directoryPath);
   };
 
+  const expandAncestorsForFilePath = useCallback((targetFilePath: string) => {
+    if (!fileStructure || !targetFilePath) {
+      return;
+    }
+
+    const normalizeForMatch = (value: string): string =>
+      normalizePathForLookup(value).replace(/\/+$/, "").toLowerCase();
+
+    const isPathMatch = (target: string, candidate: string): boolean => {
+      if (!target || !candidate) {
+        return false;
+      }
+
+      return (
+        target === candidate ||
+        target.endsWith(`/${candidate}`) ||
+        candidate.endsWith(`/${target}`)
+      );
+    };
+
+    const normalizedTarget = normalizeForMatch(targetFilePath);
+    const stack: Array<{ node: ExplorerNode; ancestorFolders: string[] }> = [
+      { node: fileStructure, ancestorFolders: [] },
+    ];
+
+    let matchingAncestors: string[] | null = null;
+
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current) {
+        continue;
+      }
+
+      const { node, ancestorFolders } = current;
+      const nextAncestors = node.type === "folder"
+        ? [...ancestorFolders, node.path]
+        : ancestorFolders;
+
+      if (node.type === "file" && isPathMatch(normalizedTarget, normalizeForMatch(node.path))) {
+        matchingAncestors = ancestorFolders;
+        break;
+      }
+
+      if (!Array.isArray(node.children)) {
+        continue;
+      }
+
+      for (const child of node.children) {
+        stack.push({ node: child, ancestorFolders: nextAncestors });
+      }
+    }
+
+    if (!matchingAncestors || matchingAncestors.length === 0) {
+      return;
+    }
+
+    setExpandedFolders((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+
+      for (const folderPath of matchingAncestors) {
+        if (!next.has(folderPath)) {
+          next.add(folderPath);
+          changed = true;
+        }
+      }
+
+      if (!changed) {
+        return prev;
+      }
+
+      localStorage.setItem("expandedFolders", JSON.stringify([...next]));
+      return next;
+    });
+  }, [fileStructure]);
+
   const refreshGitStatuses = useCallback(async () => {
     const workspacePath = directoryPath || fileStructure?.path;
     if (!workspacePath) {
@@ -327,12 +403,13 @@ const Explorer = () => {
     const unsubscribe = eventBus.subscribe(Events.FILE_SELECT, (filePath: unknown) => {
       console.log(`📍 FILE_SELECT event received: ${filePath}`);
       if (typeof filePath === "string") {
+        expandAncestorsForFilePath(filePath);
         setSelectedFile(filePath);
       }
     });
 
     return unsubscribe;
-  }, []);
+  }, [expandAncestorsForFilePath]);
 
   useEffect(() => {
     const loadPreviousFolder = async () => {
