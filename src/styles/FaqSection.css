@@ -129,17 +129,48 @@
   border: 1px solid rgba(79, 142, 247, 0.25);
 }
 
-.faq-chevron {
-  font-size: 18px;
-  color: var(--text3);
-  transition: transform 0.25s, color 0.18s;
+.faq-toggle-icon {
+  position: relative;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
-  line-height: 1;
 }
 
-.faq-chevron.rotated {
-  transform: rotate(180deg);
-  color: var(--accent);
+.faq-toggle-bar {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  background: var(--text3);
+  border-radius: 2px;
+  transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), background 0.18s;
+}
+
+.faq-toggle-bar--v {
+  width: 2px;
+  height: 12px;
+  transform: translate(-50%, -50%);
+}
+
+.faq-toggle-bar--h {
+  width: 12px;
+  height: 2px;
+  transform: translate(-50%, -50%);
+}
+
+.faq-toggle-icon.open .faq-toggle-bar {
+  background: var(--accent);
+}
+
+.faq-toggle-icon.open .faq-toggle-bar--v {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.faq-toggle-icon.open .faq-toggle-bar--v {
+  transform: translate(-50%, -50%) rotate(135deg);
+}
+
+.faq-toggle-icon.open .faq-toggle-bar--h {
+  transform: translate(-50%, -50%) rotate(-45deg);
 }
 
 .faq-a {
