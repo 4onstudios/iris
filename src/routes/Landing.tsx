@@ -1,113 +1,19 @@
-
-//     return (
-//       <>
-//         <div id="landing">
-//           <Header isTransparent />
-
-//           <div id="overTheFold">
-//             <div id="landingHeading">
-//               <span id="landingTitle">
-//                 AI-native coding, <span>privacy first</span>
-//               </span>
-//               <p id="landingSubtitle">
-//                 AIRIS is the intelligent secure editor built for professional
-//                 teams: agent workflows, local-first controls, and enterprise
-//                 trust in one workspace.
-//               </p>
-//             </div>
-//             <Button id="getStartedButton" isPrimary onClick={this.onGetStarted}>
-//               Get started
-//             </Button>
-//           </div>
-
-//           <div id="underTheFold">
-//             <div id="featuresSection">
-//               <div id="debugFeature">
-//                 <img src="./images/debug_demo.jpg" alt="Debug workflow demo" />
-//                 <div className="featureOverview">
-//                   <span>Ship faster with AI-native workflows</span>
-//                   <p>
-//                     Debug, refactor, and orchestrate coding tasks from one
-//                     interface designed to feel like premium developer tooling.
-//                   </p>
-//                 </div>
-//               </div>
-//               <div id="chatbotFeature">
-//                 <div className="featureOverview">
-//                   <span>Keep security and control by default</span>
-//                   <p>
-//                     Bring your own model keys, keep credentials under your
-//                     policy, and collaborate with AIRIS Chat without giving up
-//                     ownership of your environment.
-//                   </p>
-//                 </div>
-//                 <img src="./images/chatbot_demo.jpg" alt="Chatbot workflow demo" />
-//               </div>
-//             </div>
-
-//             {/* ── TRUST STRIP ─────────────────────────────────── */}
-//             <div id="trustStrip">
-//               <p className="trust-label">Trusted by engineering teams at</p>
-//               <div className="logo-strip">
-//                 {["VERCEL", "STRIPE", "NOTION", "FIGMA", "LINEAR", "SUPABASE"].map(name => (
-//                   <span key={name} className="logo-item">{name}</span>
-//                 ))}
-//               </div>
-//             </div>
-
-//             {/* ── FEATURES ────────────────────────────────────── */}
-//             <section id="features" className="section">
-//               <p className="section-label">Capabilities</p>
-//               <h2 className="section-title">Everything your team needs,<br />nothing you don't.</h2>
-//               <p className="section-sub">
-//                 Built from the ground up for agentic development — not bolted on after the fact.
-//               </p>
-//               <div className="features-grid">
-//                 {[
-//                   { icon: "✦", title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents." },
-//                   { icon: "⊕", title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control." },
-//                   { icon: "◈", title: "Bring your own keys", desc: "Connect your own model API keys. Never share access tokens with a third-party proxy." },
-//                   { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state." },
-//                   { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval." },
-//                   { icon: "⊞", title: "GitHub integration", desc: "Import repos, review PRs, and manage branches — all from inside your AIRIS workspace." },
-//                 ].map(({ icon, title, desc }) => (
-//                   <div key={title} className="feat-card">
-//                     <div className="feat-icon">{icon}</div>
-//                     <div className="feat-title">{title}</div>
-//                     <div className="feat-desc">{desc}</div>
-//                   </div>
-//                 ))}
-//               </div>
-//             </section>
-
-//             {/* ── HOW IT WORKS ────────────────────────────────── */}
-//             <section id="how-it-works" className="how-section">
-//               <p className="section-label">How it works</p>
-//               <h2 className="section-title">From prompt to pull request.</h2>
-//               <div className="steps">
-//                 {[
-//                   { num: "01", label: "DESCRIBE", name: "State your intent", desc: "Type what you want to build or fix. AIRIS parses your intent and maps it to your codebase context.", active: true },
-//                   { num: "02", label: "PLAN", name: "Review the plan", desc: "AIRIS generates a task plan with discrete steps, dependencies, and acceptance criteria for you to approve.", active: true },
-//                   { num: "03", label: "SHIP", name: "Execute and review", desc: "Agents execute each step, propose diffs, run tests, and hand back control at every checkpoint.", active: false },
-//                 ].map(({ num, label, name, desc, active }) => (
-//                   <div key={num} className="step">
-//                     <div className={`step-line${active ? " active" : ""}`} />
-//                     <div className="step-num">{num} — {label}</div>
-//                     <div className="step-name">{name}</div>
-//                     <div className="step-desc">{desc}</div>
-//                   </div>
-//                 ))}
-//               </div>
-//             </section>
-
-
-
 import React, { Component } from "react";
 import { withRouter } from "../library/utilities";
 import "../styles/Landing.css";
 import FaqSection from "../components/FaqSection";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
 import { isTauri } from "../library/tauri";
+import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
+
+const APIKEYS = "/images/apikeys.png";
+const CHAT_IMAGE = "/images/chat.png";
+const MODELS = "/images/models.png";
+const DESKWEB_IMAGE = "/images/deskweb.png";
+const PRIVACY = "/images/privacy.png";
+const DEBUG_IMAGE = "/images/debug.png";
+const OPENSOURCE = "/images/opensource.png";
+const WORKFLOWS = "/images/workflow.png";
 
 type LandingAuthUser = {
   sub?: string;
@@ -135,11 +41,12 @@ type LandingState = {
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
 const GITHUB_RELEASES_API = "https://api.github.com/repos/osimuka/iris/releases/latest";
 
-const PLATFORM_LABELS: Record<PlatformId, string> = {
-  macos: "macOS",
-  windows: "Windows",
-  linux: "Linux",
+const PLATFORM_LABELS: Record<PlatformId, { icon: JSX.Element; ext: string }> = {
+  macos: { icon: <AppleIcon width={28} height={28} color="#000" />, ext: ".dmg (Apple Silicon)" },
+  windows: { icon: <WindowsIcon width={28} height={28} color="#000" />, ext: ".exe (64-bit)" },
+  linux: { icon: <LinuxIcon width={28} height={28} color="#000" />, ext: ".AppImage" },
 };
+
 
 const HERO_COMMENTS = [
   "OpenRouter integrated: route across top models with one key",
@@ -307,7 +214,7 @@ class Landing extends Component<LandingProps, LandingState> {
   render() {
     const { navigate } = this.props.router;
     const { preferredPlatform, heroCommentIndex } = this.state;
-    const preferredPlatformLabel = PLATFORM_LABELS[preferredPlatform];
+    const { icon, ext } = PLATFORM_LABELS[preferredPlatform];
 
     return (
       <div id="landing">
@@ -351,10 +258,11 @@ class Landing extends Component<LandingProps, LandingState> {
 
           <div className="hero-actions">
             <button className="btn-lg download-primary" onClick={() => this.onDownload()}>
-              Download for {preferredPlatformLabel} ↓
-            </button>
-            <button className="btn-lg secondary" onClick={this.onGetStarted}>
-              Get started free
+              <span className="download-icon">{icon}</span>
+              <span className="download-text">
+                <span className="download-title">Download AIRIS</span>
+                <span className="download-subtitle">Download {ext}</span>
+              </span>
             </button>
           </div>
 
@@ -393,19 +301,24 @@ class Landing extends Component<LandingProps, LandingState> {
           </p>
           <div className="features-grid">
             {[
-              { icon: "✦", title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents." },
-              { icon: "⊕", title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control." },
-              { icon: "◈", title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control." },
-              { icon: "⌘", title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency." },
-              { icon: "◎", title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing." },
-              { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state." },
-              { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval." },
-              { icon: "⊞", title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support." },
-            ].map(({ icon, title, desc }) => (
+              { icon: "✦", title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents.", image: WORKFLOWS },
+              { icon: "⊕", title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control.", image: PRIVACY },
+              { icon: "◈", title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control.", image: APIKEYS },
+              { icon: "⌘", title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency.", image: OPENSOURCE },
+              { icon: "◎", title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing.", image: MODELS },
+              { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state.", image: CHAT_IMAGE },
+              { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval.", image: DEBUG_IMAGE },
+              { icon: "⊞", title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support.", image: DESKWEB_IMAGE },
+            ].map(({ icon, title, desc, image }) => (
               <div key={title} className="feat-card">
-                <div className="feat-icon">{icon}</div>
-                <div className="feat-title">{title}</div>
-                <div className="feat-desc">{desc}</div>
+                <div className="feat-card-visual">
+                  <img src={image} alt={title} loading="lazy" />
+                </div>
+                <div className="feat-card-body">
+                  <div className="feat-icon">{icon}</div>
+                  <div className="feat-title">{title}</div>
+                  <div className="feat-desc">{desc}</div>
+                </div>
               </div>
             ))}
           </div>
@@ -444,41 +357,53 @@ class Landing extends Component<LandingProps, LandingState> {
           </p>
           <div className="plans">
             <div className="plan">
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+              </div>
               <div className="plan-name">Free</div>
-              <div className="plan-price">$0<span>/mo</span></div>
               <div className="plan-desc">For solo developers exploring AIRIS.</div>
+              <div className="plan-price">$0<span>/month</span></div>
+              <div className="plan-highlight">Base usage allowance included</div>
               <div className="plan-divider" />
               {["50 AI completions/day", "50 chat messages/day", "Local-first mode"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn ghost" onClick={this.onGetStarted}>Get started</button>
             </div>
 
             <div className="plan featured">
-              <div className="plan-badge">MOST POPULAR</div>
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+                <span className="plan-badge">Popular</span>
+              </div>
               <div className="plan-name">Unlimited</div>
-              <div className="plan-price">$5<span>/mo</span></div>
               <div className="plan-desc">For developers who ship daily.</div>
+              <div className="plan-price">$5<span>/month</span></div>
+              <div className="plan-highlight">Everything in Free, plus unlimited usage</div>
               <div className="plan-divider" />
               {["Unlimited completions", "Unlimited chat", "BYOK support"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn solid" onClick={() => navigate("/subscription")}>Start free trial</button>
             </div>
 
-            <div className="plan">
+            <div className="plan max">
+              <div className="plan-top">
+                <span className="plan-eyebrow">AIRIS</span>
+                <span className="plan-badge max-badge">Max Usage</span>
+              </div>
               <div className="plan-name">Power</div>
-              <div className="plan-price">$15<span>/mo</span></div>
               <div className="plan-desc">For teams who need it all.</div>
+              <div className="plan-price">$15<span>/month</span></div>
+              <div className="plan-highlight">Everything in Unlimited, plus team tools</div>
               <div className="plan-divider" />
               {["Everything in Unlimited", "GitHub import", "On-site code execution"].map(f => (
-                <div key={f} className="plan-feature">✓ {f}</div>
+                <div key={f} className="plan-feature"><span className="check">✓</span>{f}</div>
               ))}
               <button className="plan-btn ghost" onClick={() => navigate("/subscription")}>Contact sales</button>
             </div>
           </div>
         </section>
-
 
         <FaqSection />
 

@@ -1,3 +1,5 @@
+
+
 import React, { Component } from "react";
 import "../styles/FaqSection.css";
 
@@ -9,7 +11,7 @@ type FaqItem = {
 };
 
 type FaqState = {
-  openIndex: number | null;
+  openIndices: Set<number>;
   activeFilter: string;
 };
 
@@ -112,23 +114,29 @@ const CATS = [
 class FaqSection extends Component<{}, FaqState> {
   constructor(props: {}) {
     super(props);
-    this.state = { openIndex: null, activeFilter: "all" };
+    this.state = { openIndices: new Set(), activeFilter: "all" };
   }
 
   toggle(index: number) {
-    this.setState(prev => ({
-      openIndex: prev.openIndex === index ? null : index,
-    }));
+    this.setState((prev) => {
+      const next = new Set(prev.openIndices);
+      if (next.has(index)) {
+        next.delete(index);
+      } else {
+        next.add(index);
+      }
+      return { openIndices: next };
+    });
   }
 
   setFilter(cat: string) {
-    this.setState({ activeFilter: cat, openIndex: null });
+    this.setState({ activeFilter: cat, openIndices: new Set() });
   }
 
   render() {
-    const { openIndex, activeFilter } = this.state;
+    const { openIndices, activeFilter } = this.state;
     const visible = FAQ_ITEMS.filter(
-      item => activeFilter === "all" || item.cat === activeFilter
+      (item) => activeFilter === "all" || item.cat === activeFilter
     );
 
     return (
@@ -160,7 +168,7 @@ class FaqSection extends Component<{}, FaqState> {
 
         <div className="faq-list">
           {visible.map((item, i) => {
-            const isOpen = openIndex === i;
+            const isOpen = openIndices.has(i);
             return (
               <div
                 key={item.num}
@@ -174,7 +182,10 @@ class FaqSection extends Component<{}, FaqState> {
                       <span className="faq-tag">{item.cat.toUpperCase()}</span>
                     </span>
                   </div>
-                  <span className={`faq-chevron${isOpen ? " rotated" : ""}`}>⌄</span>
+                  <span className={`faq-toggle-icon${isOpen ? " open" : ""}`} aria-hidden="true">
+                    <span className="faq-toggle-bar faq-toggle-bar--v" />
+                    <span className="faq-toggle-bar faq-toggle-bar--h" />
+                  </span>
                 </div>
                 {isOpen && (
                   <div className="faq-a">

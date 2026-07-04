@@ -39,7 +39,7 @@
     border-bottom-right-radius: 4px;
 }
 
-.chatMessage > pre {
+.chatMessage>pre {
     background-color: var(--color-bg-input) !important;
     font-size: var(--app-chat-terminal-font-size) !important;
     margin-top: 12px !important;
@@ -103,6 +103,7 @@
     from {
         opacity: 0.62;
     }
+
     to {
         opacity: 1;
     }
@@ -144,6 +145,7 @@
     from {
         opacity: 0.35;
     }
+
     to {
         opacity: 1;
     }
@@ -267,6 +269,7 @@
         opacity: 0.45;
         transform: translateY(2px);
     }
+
     to {
         opacity: 1;
         transform: translateY(0);
@@ -282,10 +285,14 @@
 }
 
 @keyframes blink-cursor {
-    0%, 50% {
+
+    0%,
+    50% {
         opacity: 1;
     }
-    51%, 100% {
+
+    51%,
+    100% {
         opacity: 0;
     }
 }
@@ -340,12 +347,10 @@
 /* Shimmer effect on the thinking label while streaming, inspired by
    VS Code's shimmer-progress class in chatProgressContentPart.ts */
 .thinking-text.shimmer-progress {
-    background: linear-gradient(
-        90deg,
-        var(--color-text-tertiary) 0%,
-        var(--color-text-secondary) 50%,
-        var(--color-text-tertiary) 100%
-    );
+    background: linear-gradient(90deg,
+            var(--color-text-tertiary) 0%,
+            var(--color-text-secondary) 50%,
+            var(--color-text-tertiary) 100%);
     background-size: 200% 100%;
     -webkit-background-clip: text;
     background-clip: text;
@@ -357,6 +362,7 @@
     0% {
         background-position: 200% 0;
     }
+
     100% {
         background-position: -200% 0;
     }
@@ -387,12 +393,16 @@
 }
 
 @keyframes dot-blink {
-    0%, 20% {
+
+    0%,
+    20% {
         opacity: 0;
     }
+
     40% {
         opacity: 1;
     }
+
     100% {
         opacity: 0;
     }
@@ -417,7 +427,7 @@
     opacity: 0.75;
 }
 
-.suggestChangesButton > img {
+.suggestChangesButton>img {
     height: 20px;
     padding-right: 10px;
 }
@@ -632,7 +642,7 @@
     background: var(--color-overlay-subtle);
 }
 
-.markdown-body blockquote > :last-child {
+.markdown-body blockquote> :last-child {
     margin-bottom: 0;
 }
 
@@ -654,13 +664,13 @@
     margin: 2px 0;
 }
 
-.markdown-body li > p {
+.markdown-body li>p {
     margin: 0;
 }
 
-.markdown-body > :last-child,
-.markdown-body > :last-child.rendered-markdown > :last-child,
-.markdown-body > *:last-child {
+.markdown-body> :last-child,
+.markdown-body> :last-child.rendered-markdown> :last-child,
+.markdown-body>*:last-child {
     margin-bottom: 0;
 }
 
@@ -720,12 +730,23 @@
     margin: 1em 0 0.5em 0;
 }
 
-.markdown-body h1 { font-size: 1.38em; }
-.markdown-body h2 { font-size: 1.18em; }
-.markdown-body h3 { font-size: 1.04em; }
+.markdown-body h1 {
+    font-size: 1.38em;
+}
+
+.markdown-body h2 {
+    font-size: 1.18em;
+}
+
+.markdown-body h3 {
+    font-size: 1.04em;
+}
+
 .markdown-body h4,
 .markdown-body h5,
-.markdown-body h6 { font-size: 1em; }
+.markdown-body h6 {
+    font-size: 1em;
+}
 
 .markdown-body h6 {
     color: var(--color-text-secondary);
@@ -758,6 +779,7 @@
     border-radius: 6px;
     background: var(--vscode-textCodeBlock-background, var(--color-bg-input));
     overflow: hidden;
+
 }
 
 .code-block-header {
