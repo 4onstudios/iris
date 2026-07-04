@@ -3,7 +3,7 @@ import "../styles/SideBar.css";
 import { Files, PullRequest, Extensions, Account } from "../components/icons";
 import useAuth from "../auth/useAuth";
 import Search from "../components/icons/Search";
-import FileExplorer from "../components/FileExplorer";
+import FileExplorer from "../components/fileExplorer/Explorer";
 import SearchPanel from "../components/SearchPanel";
 import ExtensionsPanel from "../components/ExtensionsPanel";
 import { eventBus, Events } from "../library/eventBus";

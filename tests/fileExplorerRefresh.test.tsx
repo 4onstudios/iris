@@ -17,6 +17,7 @@ const mockTauriReadDir = jest.fn();
 const mockTauriReadFile = jest.fn();
 const mockTauriImport = jest.fn();
 const mockInvoke = jest.fn();
+const mockExplorerTreeRender = jest.fn();
 
 jest.mock("../src/styles/FileExplorer.css", () => ({}), { virtual: true });
 
@@ -115,7 +116,30 @@ jest.mock("../src/components/icons", () => ({
   Refresh: () => null,
 }));
 
-import FileExplorer from "../src/components/FileExplorer";
+jest.mock("../src/components/fileExplorer/ExplorerTree", () => {
+  const React = require("react");
+  return {
+    __esModule: true,
+    default: (props: any) => {
+      mockExplorerTreeRender(props);
+      const rootChildren = Array.isArray(props?.rootNode?.children)
+        ? props.rootNode.children.map((child: { name?: string }) => child?.name || "")
+        : [];
+
+      return React.createElement(
+        "div",
+        {
+          "data-testid": "mock-explorer-tree",
+          "data-expanded": JSON.stringify(Array.from(props?.expandedFolders || [])),
+          "data-selected": props?.selectedFile || "",
+        },
+        rootChildren.join(" "),
+      );
+    },
+  };
+});
+
+import FileExplorer from "../src/components/fileExplorer/Explorer";
 const { FileContext } = require("../src/routes/App") as {
   FileContext: React.Context<any>;
 };
@@ -444,6 +468,100 @@ describe("FileExplorer refresh bootstrap", () => {
         name: "test_site.py",
       }),
       expect.any(Object),
+    );
+  });
+
+  it("expands ancestor folders when FILE_SELECT is emitted", async () => {
+    mockIsTauri.mockReturnValue(true);
+    mockDialogOpen.mockResolvedValue("/Users/test/project");
+
+    const fileSelectHandlerRef: { current?: (payload?: unknown) => void } = {};
+    mockEventBusSubscribe.mockImplementation((eventName: unknown, handler: unknown) => {
+      if (eventName === "FILE_SELECT") {
+        fileSelectHandlerRef.current = handler as (payload?: unknown) => void;
+      }
+      return jest.fn();
+    });
+
+    mockInvoke.mockImplementation((command: string, args?: Record<string, unknown>) => {
+      if (command === "list_workspace_tree") {
+        const cwd = typeof args?.cwd === "string" ? args.cwd : "/Users/test/project";
+        return Promise.resolve([
+          {
+            name: "src",
+            path: `${cwd}/src`,
+            isDirectory: true,
+            isFile: false,
+            hasChildren: true,
+            children: [
+              {
+                name: "components",
+                path: `${cwd}/src/components`,
+                isDirectory: true,
+                isFile: false,
+                hasChildren: true,
+                children: [
+                  {
+                    name: "App.tsx",
+                    path: `${cwd}/src/components/App.tsx`,
+                    isDirectory: false,
+                    isFile: true,
+                    hasChildren: false,
+                  },
+                ],
+              },
+            ],
+          },
+        ]);
+      }
+
+      if (command === "get_git_status") {
+        return Promise.resolve({ files: [] });
+      }
+
+      return Promise.resolve(undefined);
+    });
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(
+          FileContext.Provider,
+          {
+            value: {
+              openFile: jest.fn(),
+              closeAllTabs: jest.fn(),
+            },
+          },
+          React.createElement(FileExplorer),
+        ),
+        container,
+      );
+    });
+
+    const openFolderButton = container.querySelector(
+      ".open-folder-btn",
+    ) as HTMLButtonElement | null;
+    expect(openFolderButton).toBeTruthy();
+
+    await act(async () => {
+      openFolderButton?.click();
+    });
+    await flushPromises();
+
+    await act(async () => {
+      fileSelectHandlerRef.current?.("/Users/test/project/src/components/App.tsx");
+    });
+    await flushPromises();
+
+    const latestTreeProps = mockExplorerTreeRender.mock.calls.at(-1)?.[0];
+    expect(latestTreeProps).toBeTruthy();
+    expect(latestTreeProps.selectedFile).toBe("/Users/test/project/src/components/App.tsx");
+    expect(Array.from(latestTreeProps.expandedFolders)).toEqual(
+      expect.arrayContaining([
+        "/Users/test/project",
+        "/Users/test/project/src",
+        "/Users/test/project/src/components",
+      ]),
     );
   });
 });

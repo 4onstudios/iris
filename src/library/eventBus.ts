@@ -138,6 +138,7 @@ export const Events = {
   FILE_SCAN: "file:scan",
   FILE_SELECT: "file:select", // Select file in explorer
   FILE_LOADED: "file:loaded", // File content has been loaded and is ready
+  WORKSPACE_FILES_CHANGED: "file:workspace_changed", // File tree changed (create/delete/rename)
 
   // Chat events
   CHAT_MESSAGE: "chat:message",

@@ -45,6 +45,44 @@ import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  "writeFile",
+  "editFile",
+  "deleteFile",
+  "renameFile",
+  "createDirectory",
+  "applyDiff",
+]);
+
+const isSuccessfulToolResult = (result: unknown): boolean => {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+
+  const typed = result as { success?: unknown; error?: unknown };
+  if (typed.success === false) {
+    return false;
+  }
+
+  if (typeof typed.error === "string" && typed.error.trim().length > 0) {
+    return false;
+  }
+
+  return true;
+};
+
+const getMutationPathFromArgs = (args: AnyRecord): string | null => {
+  const candidates = [args?.filePath, args?.newPath, args?.oldPath, args?.dirPath];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
 type RunConversationLoopParams<T extends AnyRecord> = {
   initialMessage: string;
   modelId: string;
@@ -964,6 +1002,13 @@ export async function runConversationLoop<T extends AnyRecord>({
             success: false,
             error: `Tool ${name} is not available for execution in this environment`,
           };
+        }
+
+        if (WORKSPACE_MUTATION_TOOLS.has(name) && isSuccessfulToolResult(result)) {
+          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+            tool: name,
+            path: getMutationPathFromArgs((args || {}) as AnyRecord),
+          });
         }
 
         toolResults.push({
