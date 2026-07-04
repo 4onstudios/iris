@@ -456,7 +456,7 @@ export const useChatConversationController = ({
       try {
         const preflight = await runModelProviderPreflight(selectedModel);
         if (!preflight.success) {
-          throw new Error(preflight.error);
+          throw new Error("error" in preflight ? preflight.error : "Model preflight failed");
         }
 
         let workspaceRootPath =

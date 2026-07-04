@@ -9,7 +9,6 @@ import {
   getEnvironmentSnapshot,
   formatSnapshotAsMarkdown,
 } from "./core/agent/utils/environmentSnapshot";
-import { coreLsp } from "./core/library/lsp/coreLsp";
 import {
   sanitizeMcpServers,
   toStableMcpFingerprint,
@@ -74,74 +73,45 @@ type ConversationMessage = {
   continuationType?: "tool_results";
 };
 
-type ContextSummaryItem = {
+type WorkspaceTreeNode = {
+  name: string;
+  type: "file" | "directory";
+  children?: WorkspaceTreeNode[];
 };
 
-type LspRangeRequestBody = {
-  filePath?: string;
+type AgentChatRequestBody = {
+  message: string;
+  conversationHistory?: ConversationMessage[];
+  toolResults?: Array<Record<string, unknown>>;
+  modelId?: string;
+  filesInContext?: Array<Record<string, any>>;
   workspaceRoot?: string;
-  startLine?: number;
-  startCharacter?: number;
-  endLine?: number;
-  endCharacter?: number;
+  workspaceStructure?: WorkspaceTreeNode;
+  isTauri?: boolean;
+  contextSummary?: Array<{ id: string; preview: string }>;
+  maxSteps?: number;
+  maxOutputTokens?: number;
+  stream?: boolean;
+  enableSlashCommands?: boolean;
+  enabledSkills?: string[];
+  approvalMode?: "Default Approvals" | "Bypass Approvals" | "Autopilot (Preview)";
+  preferredAgentId?: string;
+  mcpServers?: McpServerConfig[];
+  terminalAutoApproveRules?: TerminalAutoApproveRules;
 };
 
-type LspInlineValuesRequestBody = {
-  filePath?: string;
+type CommandConfirmationRequestBody = {
+  confirmationId?: string;
+  approved?: boolean;
+  toolArgs?: Record<string, unknown>;
   workspaceRoot?: string;
-  startLine?: number;
-  startCharacter?: number;
-  endLine?: number;
-  endCharacter?: number;
-  frameId?: number;
-  stoppedStartLine?: number;
-  stoppedStartCharacter?: number;
-  stoppedEndLine?: number;
-  stoppedEndCharacter?: number;
 };
 
-type LspExecuteCommandRequestBody = {
+type McpCallRequestBody = {
+  toolName?: string;
+  args?: Record<string, unknown>;
   workspaceRoot?: string;
-  command?: string;
-  args?: unknown[];
-  languageId?: string;
-  filePath?: string;
-};
-
-type LspColorPresentationRequestBody = {
-  filePath?: string;
-  workspaceRoot?: string;
-  color?: unknown;
-  startLine?: number;
-  startCharacter?: number;
-  endLine?: number;
-  endCharacter?: number;
-};
-
-type LspInlineCompletionRequestBody = {
-  filePath?: string;
-  workspaceRoot?: string;
-  line?: number;
-  character?: number;
-  context?: Record<string, unknown>;
-};
-
-type LspWorkspaceFoldersRequestBody = {
-  workspaceRoot?: string;
-  added?: Array<{ uri?: string; name?: string }>;
-  removed?: Array<{ uri?: string; name?: string }>;
-};
-
-type LspWillSaveRequestBody = {
-  filePath?: string;
-  workspaceRoot?: string;
-  reason?: number;
-};
-
-type LspWillSaveWaitUntilRequestBody = {
-  filePath?: string;
-  workspaceRoot?: string;
-  reason?: number;
+  mcpServers?: McpServerConfig[];
 };
 
 type AgentStepContentItem = {
@@ -172,6 +142,7 @@ type AgentGenerateResult = {
   text?: string;
   steps?: AgentStep[];
   toolCalls?: AgentToolCall[];
+  usage?: unknown;
 };
 
 type GeneratedAgent = {
@@ -460,7 +431,7 @@ async function getOrCreateAgent(
         description:
           externalRegistration.descriptor.description ||
           "Manifest-based external agent runtime.",
-        runtimeFactory: externalRegistration.runtimeFactory,
+        runtimeFactory: () => Promise.resolve(externalRegistration.runtimeFactory()),
       };
     } catch (error) {
       const err = error as Error;
@@ -1204,7 +1175,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
       // Check if files already have content (from web workspace)
       const filesHaveContent = safeFilesInContext.some(
-        (f) => f.content !== undefined,
+        (f: any) => f.content !== undefined,
       );
 
       if (filesHaveContent) {
@@ -1249,7 +1220,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       } else {
         // For web workspaces without content
         contextInfo += `\n${safeFilesInContext
-          .map((f) => `- ${f.name}: ${f.path}`)
+          .map((f: any) => `- ${f.name}: ${f.path}`)
           .join("\n")}`;
         contextInfo +=
           "\n\n**Note:** File contents should be provided by the user or requested through the interface.";

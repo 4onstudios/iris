@@ -93,6 +93,9 @@ describe("ExternalAgentLifecycleManager", () => {
       throw new Error("Expected health check failure");
     }
 
+    if (!("reason" in health)) {
+      throw new Error("Expected health check reason");
+    }
     expect(health.reason).toContain("runtime factory export");
   });
 });

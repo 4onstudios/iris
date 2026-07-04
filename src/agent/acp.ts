@@ -163,7 +163,7 @@ const getOrCreateAgentRuntime = async (
         description:
           externalRegistration.descriptor.description ||
           "Manifest-based external agent runtime.",
-        runtimeFactory: externalRegistration.runtimeFactory,
+        runtimeFactory: () => Promise.resolve(externalRegistration.runtimeFactory()),
       };
     } catch (error) {
       const err = error as Error;

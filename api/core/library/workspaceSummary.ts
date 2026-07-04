@@ -1,5 +1,6 @@
 export type WorkspaceNode = {
   type?: string;
+  name?: string;
   path?: string;
   children?: WorkspaceNode[];
 };
@@ -22,11 +23,16 @@ export const countWorkspaceFiles = (node?: WorkspaceNode | null): number => {
 
 export const getWorkspaceSummaryFromRoot = (
   root?: WorkspaceNode | null,
-): WorkspaceSummary => ({
-  hasRoot: Boolean(root),
-  fileCount: countWorkspaceFiles(root),
-  isDefinitelyEmpty: Boolean(root) && Array.isArray(root.children) && root.children.length === 0,
-});
+): WorkspaceSummary => {
+  const hasRoot = root != null;
+  const children = root?.children;
+
+  return {
+    hasRoot,
+    fileCount: countWorkspaceFiles(root),
+    isDefinitelyEmpty: hasRoot && Array.isArray(children) && children.length === 0,
+  };
+};
 
 export const collectWorkspaceFilePaths = (
   root?: WorkspaceNode | null,

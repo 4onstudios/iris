@@ -86,9 +86,7 @@ import {
 import { resolveCloseDiffTabNavigation } from "../library/diff";
 import { persistUndoToDisk } from "./undoPersistence";
 import {
-  APP_EDITOR_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
-  APP_UI_ZOOM_CONFIG,
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
@@ -116,7 +114,6 @@ import {
 } from "../addons/extensions";
 import {
   consumeFreshDesktopWorkspaceLaunch,
-  getDesktopWorkspacePath,
   getWindowId,
   registerWindowWorkspace,
   unregisterWindowWorkspace,

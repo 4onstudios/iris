@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
 import { CheckMark, ChevronRight, CircleOutline, Close } from "./icons";
-import { ICON_SIZE } from "../library/iconSizes";
 import "../styles/CommandConfirmation.css";
 
 type CommandConfirmationMode = "command" | "question";
