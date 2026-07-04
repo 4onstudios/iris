@@ -167,6 +167,7 @@ export const Events = {
   FILE_CONTENTS_RESPONSE: "ui:file_contents_response",
   OPEN_SEARCH_PANEL: "ui:search:open",
   OPEN_FILE_BY_PATH: "ui:file:open_by_path",
+  OPEN_DIFF_TAB: "ui:diff:open",
   OPEN_WORKSPACE_PATH: "ui:workspace:open_path",
   OPEN_WORKSPACE_DIALOG: "ui:workspace:open_dialog",
   CLOSE_WORKSPACE: "ui:workspace:close",

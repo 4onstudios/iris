@@ -59,21 +59,10 @@ import {
   type EditLifecycleModel,
   type EditLifecycleState,
 } from "../library/chatEditLifecycle";
-import {
-  type PendingFileChange,
-} from "../library/diff";
-import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import {
-  normalizeToolName,
-  toToolStatus,
-  upsertToolProgress,
-} from "./chat/toolProgress";
+import { normalizeToolName } from "./chat/toolProgress";
 import type { AnyRecord } from "./chat/core";
-import {
-  splitStreamingThoughtText,
-} from "./chat/streamReducer";
 import {
   getContextFileId,
   isExcludedContextEntry,
@@ -96,7 +85,6 @@ import {
   handleChatHunkResolvedPayload,
 } from "./chat/editEventHandlers";
 import {
-  shouldWaitForKeepUndoNavigation,
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
 } from "./chat/keepUndoResume";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
@@ -1674,11 +1662,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             name: filePath.split(/[\\/]/).pop(),
             path: filePath,
           }));
-      } else if (
-        typeof window !== "undefined" &&
-        typeof window.showOpenFilePicker === "function"
-      ) {
-        
       } else {
         const selected = await dialog.open({
           multiple: true,

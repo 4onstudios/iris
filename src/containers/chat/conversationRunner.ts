@@ -1,9 +1,11 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
 import { eventBus, Events } from "../../library/eventBus";
 import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
 import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
 import { isTauri } from "../../library/tauri";
+import { tauriTools, TAURI_LOCAL_TOOLS } from "../../library/tauriTools";
 import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
 import {
   getStoredTerminalAutoApproveRules,
@@ -40,7 +42,6 @@ import { shouldWaitForKeepUndoNavigation } from "./keepUndoResume";
 import type { AnyRecord, ChatToolResult } from "./core";
 import { startSequentialCommandConfirmations } from "./commandConfirmationFlow";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
-import { executeToolCalls } from "./toolExecution";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 
@@ -420,7 +421,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
         return startSequentialCommandConfirmations({
           confirmationsToHandle,
-          setMessages,
+          setMessages: setMessages as Dispatch<SetStateAction<AnyRecord[]>>,
           onSendMessage,
           markConfirmationPending,
           markResolvedFromKeys,

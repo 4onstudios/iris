@@ -1,5 +1,5 @@
 import { isExtensionTabPath } from "../../addons/extensions";
-import type { AnyRecord } from "./toolProgress";
+import type { AnyRecord } from "./core";
 
 const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
 const INLINE_TEXT_FILE_EXTENSIONS = new Set([

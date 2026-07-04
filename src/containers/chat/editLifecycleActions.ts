@@ -12,7 +12,7 @@ import {
 } from "../../library/chatEditLifecycle";
 import type { PendingFileChange } from "../../library/diff";
 import type { ChatEditingSession } from "../../library/chatEditingSession";
-import type { ChatToolResult } from "./toolProgress";
+import type { ChatToolResult } from "./core";
 
 export type PendingKeepUndoResumeState = {
   active: boolean;

@@ -140,7 +140,8 @@ export class ExternalAgentLifecycleManager<TRuntime> {
   ): Promise<ExternalAgentRegistration<TRuntime>> {
     const health = await this.healthCheck();
     if (!health.ok) {
-      throw new Error(`External agent failed health check: ${health.reason}`);
+      const reason = "reason" in health ? health.reason : "unknown";
+      throw new Error(`External agent failed health check: ${reason}`);
     }
 
     const manifest = await this.loadManifest();

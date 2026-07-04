@@ -5,7 +5,7 @@
 
 import { EventEmitter } from "events";
 import type { McpServerConfig } from "./mcpSettings";
-import { listMcpServerTools, executeMcpToolByKey, type McpToolSummary } from "../agent/tools/mcpTools";
+import { listMcpServerTools, executeMcpToolByKey } from "../agent/tools/mcpTools";
 
 /**
  * Represents a tool that can be invoked by a language model

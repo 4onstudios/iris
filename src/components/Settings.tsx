@@ -12,7 +12,7 @@ import { SKILLS_STORAGE_KEY, useSkillsPreferences } from "../hooks/useSkillsPref
 import { ICON_SIZE } from "../library/iconSizes";
 import { useTheme } from "../contexts/ThemeContext";
 import { THEME_MODES } from "../library/theme";
-import { clearDesktopWorkspacePath, clearWindowState, getWindowId } from "../library/desktopWorkspace";
+import { clearDesktopWorkspacePath, clearWindowState } from "../library/desktopWorkspace";
 import { isTauri, dialog } from "../library/tauri";
 import {
   resolveApiUrl,
@@ -75,8 +75,10 @@ type SettingsProps = {
   onClose: () => void;
   uiZoom?: number;
   editorZoom?: number;
-  onUiZoomChange?: (value: number) => void;
-  onEditorZoomChange?: (value: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onUiZoomChange?: (_value: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onEditorZoomChange?: (_value: number) => void;
 };
 
 type ProviderConfigField = {
@@ -1401,7 +1403,7 @@ const Settings = ({
                 className="setting-select-input"
               >
                 {(setting.options as Array<ThemeGroup | ThemeOption>).map((item) =>
-                  'group' in item ? (
+                  "group" in item ? (
                     <React.Fragment key={(item as ThemeGroup).group}>
                       <option disabled value={`__group__${(item as ThemeGroup).group}`}>
                         {(item as ThemeGroup).group}
@@ -1612,14 +1614,6 @@ const Settings = ({
     switch (activeTab) {
       case "skills":
         return (
-      {
-        id: "terminalAutoApproveRulesJson",
-        label: "Terminal Auto-Approve Rules",
-        description:
-          "Optional JSON rule map merged on top of the built-in safe defaults. Example: {\n  \"pwd\": false,\n  \"/^node\\\\s+-v$/\": { \"approve\": true, \"matchCommandLine\": true }\n}",
-        type: "textarea",
-        value: settings.terminalAutoApproveRulesJson,
-      },
           <div className="settings-list">
             <p className="settings-shortcut-hint">
               Toggle agent skills on or off. All skills are enabled by default.
@@ -1673,7 +1667,7 @@ const Settings = ({
               const isUnsynced =
                 backendStatusLoaded &&
                 hasLocalValue &&
-                !Boolean(backendKeyStatus[provider.id]);
+                !backendKeyStatus[provider.id];
               return (
                 <div key={provider.id} className="setting-item">
                   <div className="setting-info">
@@ -1809,7 +1803,7 @@ const Settings = ({
                       <circle cx="8" cy="10.5" r="0.8" fill="currentColor" />
                       <rect x="7.4" y="6" width="1.2" height="3.5" rx="0.3" fill="currentColor" />
                     </svg>
-                    These values have not been saved. Click "Save & Activate Keys" to apply them.
+                    These values have not been saved. Click &quot;Save &amp; Activate Keys&quot; to apply them.
                   </p>
                 )}
               </div>

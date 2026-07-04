@@ -44,31 +44,31 @@ const createTransportPair = () => {
   const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
 
   return {
-    agentStream: acp.ndJsonStream(agentToClient.writable, clientToAgent.readable),
-    clientStream: acp.ndJsonStream(clientToAgent.writable, agentToClient.readable),
+    agentStream: acp.ndJsonStream(agentToClient.writable as any, clientToAgent.readable as any),
+    clientStream: acp.ndJsonStream(clientToAgent.writable as any, agentToClient.readable as any),
   };
 };
 
 describe("ACP transport integration", () => {
   beforeAll(() => {
     if (typeof globalThis.ReadableStream === "undefined") {
-      (globalThis as typeof globalThis & { ReadableStream: typeof ReadableStream }).ReadableStream = ReadableStream;
+      (globalThis as any).ReadableStream = ReadableStream as any;
     }
 
     if (typeof globalThis.TransformStream === "undefined") {
-      (globalThis as typeof globalThis & { TransformStream: typeof TransformStream }).TransformStream = TransformStream;
+      (globalThis as any).TransformStream = TransformStream as any;
     }
 
     if (typeof globalThis.WritableStream === "undefined") {
-      (globalThis as typeof globalThis & { WritableStream: typeof WritableStream }).WritableStream = WritableStream;
+      (globalThis as any).WritableStream = WritableStream as any;
     }
 
     if (typeof globalThis.TextEncoder === "undefined") {
-      (globalThis as typeof globalThis & { TextEncoder: typeof TextEncoder }).TextEncoder = TextEncoder;
+      (globalThis as any).TextEncoder = TextEncoder as any;
     }
 
     if (typeof globalThis.TextDecoder === "undefined") {
-      (globalThis as typeof globalThis & { TextDecoder: typeof TextDecoder }).TextDecoder = TextDecoder;
+      (globalThis as any).TextDecoder = TextDecoder as any;
     }
   });
 
