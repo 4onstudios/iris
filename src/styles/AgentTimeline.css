@@ -627,6 +627,27 @@
   color: var(--atl-danger-strong);
 }
 
+.atl-live-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--atl-accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--atl-accent) 30%, transparent);
+  color: var(--atl-accent-strong);
+  font-family: var(--app-ui-font-family);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.atl-live-status-text {
+  display: inline-flex;
+  align-items: center;
+}
+
 /* ── streaming dots (opacity is animated by Framer Motion) ─────────────────── */
 .atl-dots {
   display: inline-flex;
