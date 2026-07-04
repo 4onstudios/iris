@@ -162,9 +162,9 @@ type ChatMessageProps = {
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
   onFileClick?:
-    // eslint-disable-next-line no-unused-vars
-    | ((...args: [string, (number | string | null)?]) => void)
-    | undefined;
+  // eslint-disable-next-line no-unused-vars
+  | ((...args: [string, (number | string | null)?]) => void)
+  | undefined;
   suppressDiffAutoOpen?: boolean;
   [key: string]: unknown;
 };
@@ -907,7 +907,7 @@ const ChatMessage = ({
                   filePath,
                   newContent: newContent ?? "",
                 },
-                () => {},
+                () => { },
               ),
             );
           },
@@ -920,7 +920,7 @@ const ChatMessage = ({
                   oldContent,
                   fileExisted,
                 },
-                () => {},
+                () => { },
               ),
             );
           },
@@ -1042,11 +1042,10 @@ const ChatMessage = ({
       .filter((hint): hint is string => typeof hint === "string" && hint.trim().length > 0)
       .map((hint) => hint.trim());
     const autoFixLabel = autoFixAttempted
-      ? `Auto-fix attempted${
-          autoFixFailureCount > 0
-            ? ` (${autoFixFailureCount} issue${autoFixFailureCount === 1 ? "" : "s"})`
-            : ""
-        }`
+      ? `Auto-fix attempted${autoFixFailureCount > 0
+        ? ` (${autoFixFailureCount} issue${autoFixFailureCount === 1 ? "" : "s"})`
+        : ""
+      }`
       : `Validation issues detected (${autoFixFailureCount})`;
     const funThinkingLabel = workingFunLabel;
 
@@ -1068,9 +1067,8 @@ const ChatMessage = ({
 
     return (
       <div
-        className={`messageContent ${isActivelyStreaming ? "streaming" : ""} ${
-          isFreshChunk ? "chunk-ease-in" : ""
-        }`.trim()}
+        className={`messageContent ${isActivelyStreaming ? "streaming" : ""} ${isFreshChunk ? "chunk-ease-in" : ""
+          }`.trim()}
       >
         {shouldShowAutoFixMeta && (
           <div className="assistant-autofix-meta" role="status" aria-live="polite">
@@ -1114,160 +1112,158 @@ const ChatMessage = ({
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkBreaks]}
             components={{
-            // Enhanced code block with file path detection
-            code({ inline, className, children, ...props }: any) {
-              const declaredLanguage = getLanguageFromClassName(className);
-              const codeString = String(children).replace(/\n$/, "");
+              // Enhanced code block with file path detection
+              code({ inline, className, children, ...props }: any) {
+                const declaredLanguage = getLanguageFromClassName(className);
+                const codeString = String(children).replace(/\n$/, "");
 
-              if (!inline) {
-                // Try to extract file path from code
-                const fileInfo = extractFilePathFromCode(codeString);
-                const filePath =
-                  typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
-                const startLine =
-                  typeof fileInfo === "object" ? fileInfo?.startLine : null;
+                if (!inline) {
+                  // Try to extract file path from code
+                  const fileInfo = extractFilePathFromCode(codeString);
+                  const filePath =
+                    typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
+                  const startLine =
+                    typeof fileInfo === "object" ? fileInfo?.startLine : null;
 
-                // Clean code (remove file path comment if present)
-                const cleanCode = codeString.replace(
-                  /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
-                  "",
-                );
+                  // Clean code (remove file path comment if present)
+                  const cleanCode = codeString.replace(
+                    /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
+                    "",
+                  );
 
-                const inferredLanguage =
-                  declaredLanguage ||
-                  inferLanguageFromPath(filePath) ||
-                  inferLanguageFromCode(cleanCode, languageInferencePreference) ||
-                  "text";
+                  const inferredLanguage =
+                    declaredLanguage ||
+                    inferLanguageFromPath(filePath) ||
+                    inferLanguageFromCode(cleanCode, languageInferencePreference) ||
+                    "text";
 
-                const blockId = [
-                  inferredLanguage,
-                  filePath || "inline",
-                  startLine || 0,
-                  hashString(codeString),
-                ].join(":");
-                const copyStatus = codeBlockCopyStatus[blockId];
-                const copyLabel =
-                  copyStatus === "success"
-                    ? COPY_BUTTON_SUCCESS_LABEL
-                    : copyStatus === "error"
-                    ? COPY_BUTTON_ERROR_LABEL
-                    : COPY_BUTTON_LABEL;
-                const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
+                  const blockId = [
+                    inferredLanguage,
+                    filePath || "inline",
+                    startLine || 0,
+                    hashString(codeString),
+                  ].join(":");
+                  const copyStatus = codeBlockCopyStatus[blockId];
+                  const copyLabel =
+                    copyStatus === "success"
+                      ? COPY_BUTTON_SUCCESS_LABEL
+                      : copyStatus === "error"
+                        ? COPY_BUTTON_ERROR_LABEL
+                        : COPY_BUTTON_LABEL;
+                  const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
 
-                return (
-                  <div className="code-block-container">
-                    <div className="code-block-header">
-                      {filePath ? (
-                        <span
-                          className="code-file-path"
+                  return (
+                    <div className="code-block-container">
+                      <div className="code-block-header">
+                        {filePath ? (
+                          <span
+                            className="code-file-path"
+                            onClick={() =>
+                              onFileClick && onFileClick(filePath, startLine)
+                            }
+                            title={`Open ${filePath}`}
+                          >
+                            <Files
+                              width={14}
+                              height={14}
+                              style={{ verticalAlign: "middle", marginRight: 4 }}
+                            />{" "}
+                            {filePath}
+                            {startLine ? `:${startLine}` : ""}
+                          </span>
+                        ) : (
+                          <span className="code-language">{inferredLanguage}</span>
+                        )}
+                        <button
+                          className={`copy-code-btn ${copyStatus === "success"
+                              ? "active"
+                              : copyStatus === "error"
+                                ? "error"
+                                : ""
+                            }`.trim()}
                           onClick={() =>
-                            onFileClick && onFileClick(filePath, startLine)
+                            handleCopyCodeBlock(blockId, cleanCode || codeString)
                           }
-                          title={`Open ${filePath}`}
+                          title={copyButtonTooltip}
+                          aria-label={copyButtonTooltip}
                         >
-                          <Files
-                            width={14}
-                            height={14}
-                            style={{ verticalAlign: "middle", marginRight: 4 }}
-                          />{" "}
-                          {filePath}
-                          {startLine ? `:${startLine}` : ""}
-                        </span>
-                      ) : (
-                        <span className="code-language">{inferredLanguage}</span>
-                      )}
-                      <button
-                        className={`copy-code-btn ${
-                          copyStatus === "success"
-                            ? "active"
-                            : copyStatus === "error"
-                            ? "error"
-                            : ""
-                        }`.trim()}
-                        onClick={() =>
-                          handleCopyCodeBlock(blockId, cleanCode || codeString)
-                        }
-                        title={copyButtonTooltip}
-                        aria-label={copyButtonTooltip}
+                          {copyLabel}
+                        </button>
+                      </div>
+                      <LazySyntaxHighlighter
+                        language={inferredLanguage}
+                        sourceFilePath={filePath || undefined}
+                        className="codeBlock"
+                        showLineNumbers={startLine != null}
+                        startingLineNumber={startLine || 1}
+                        {...props}
                       >
-                        {copyLabel}
-                      </button>
+                        {cleanCode || codeString}
+                      </LazySyntaxHighlighter>
                     </div>
-                    <LazySyntaxHighlighter
-                      language={inferredLanguage}
-                      sourceFilePath={filePath || undefined}
-                      className="codeBlock"
-                      showLineNumbers={startLine != null}
-                      startingLineNumber={startLine || 1}
-                      {...props}
+                  );
+                }
+
+                // Inline code - check if it looks like a file path
+                const inlineCode = String(children);
+                const filePathPattern =
+                  /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
+
+                if (inline && filePathPattern.test(inlineCode)) {
+                  const [path, lineRange] = inlineCode.split(":");
+                  return (
+                    <span
+                      className="file-reference-badge"
+                      onClick={() => onFileClick && onFileClick(path, lineRange)}
+                      title={`Open ${path}`}
                     >
-                      {cleanCode || codeString}
-                    </LazySyntaxHighlighter>
-                  </div>
-                );
-              }
+                      <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      {inlineCode}
+                    </span>
+                  );
+                }
 
-              // Inline code - check if it looks like a file path
-              const inlineCode = String(children);
-              const filePathPattern =
-                /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
-
-              if (inline && filePathPattern.test(inlineCode)) {
-                const [path, lineRange] = inlineCode.split(":");
                 return (
-                  <span
-                    className="file-reference-badge"
-                    onClick={() => onFileClick && onFileClick(path, lineRange)}
-                    title={`Open ${path}`}
-                  >
-                    <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                    {inlineCode}
-                  </span>
-                );
-              }
-
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            },
-            // Enhanced paragraph to detect file references
-            p({ children, ...props }: any) {
-              return <p {...props}>{children}</p>;
-            },
-            a({ href, children, ...props }: any) {
-              const parsed = parseWorkspaceFileLinkHref(
-                typeof href === "string" ? href : undefined,
-              );
-
-              if (parsed && onFileClick) {
-                return (
-                  <button
-                    type="button"
-                    className="file-reference-badge markdown-file-link"
-                    onClick={() => onFileClick(parsed.path, parsed.line)}
-                    title={`Open ${parsed.path}${
-                      parsed.line ? `:${parsed.line}` : ""
-                    }`}
-                  >
-                    <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                  <code className={className} {...props}>
                     {children}
-                  </button>
+                  </code>
                 );
-              }
+              },
+              // Enhanced paragraph to detect file references
+              p({ children, ...props }: any) {
+                return <p {...props}>{children}</p>;
+              },
+              a({ href, children, ...props }: any) {
+                const parsed = parseWorkspaceFileLinkHref(
+                  typeof href === "string" ? href : undefined,
+                );
 
-              return (
-                <a
-                  href={href}
-                  target="_blank"
-                  rel="noreferrer"
-                  {...props}
-                >
-                  {children}
-                </a>
-              );
-            },
+                if (parsed && onFileClick) {
+                  return (
+                    <button
+                      type="button"
+                      className="file-reference-badge markdown-file-link"
+                      onClick={() => onFileClick(parsed.path, parsed.line)}
+                      title={`Open ${parsed.path}${parsed.line ? `:${parsed.line}` : ""
+                        }`}
+                    >
+                      <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      {children}
+                    </button>
+                  );
+                }
+
+                return (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    {...props}
+                  >
+                    {children}
+                  </a>
+                );
+              },
             }}
           >
             {linkifiedMessageContent}
@@ -1310,8 +1306,8 @@ const ChatMessage = ({
       responseCopyStatus === "success"
         ? "Copied"
         : responseCopyStatus === "error"
-        ? COPY_BUTTON_ERROR_LABEL
-        : "Copy";
+          ? COPY_BUTTON_ERROR_LABEL
+          : "Copy";
     const canRetry = typeof onRegenerateResponse === "function";
     const canCopyResponse = typeof children === "string" && children.length > 0;
     const hasResponseText = typeof children === "string" && children.trim().length > 0;
@@ -1342,13 +1338,12 @@ const ChatMessage = ({
           ) : null}
           {canCopyResponse ? (
             <button
-              className={`chat-message-action-button ${
-                responseCopyStatus === "success"
+              className={`chat-message-action-button ${responseCopyStatus === "success"
                   ? "active"
                   : responseCopyStatus === "error"
-                  ? "error"
-                  : ""
-              }`.trim()}
+                    ? "error"
+                    : ""
+                }`.trim()}
               type="button"
               onClick={handleCopyResponse}
               title={copyButtonLabel}
@@ -1387,8 +1382,8 @@ const ChatMessage = ({
   const getVisibleThoughtSteps = (): string[] =>
     !isUserSubmitted
       ? thoughtSteps
-          .map((step) => (typeof step === "string" ? step.trim() : ""))
-          .filter((step) => step.length > 0)
+        .map((step) => (typeof step === "string" ? step.trim() : ""))
+        .filter((step) => step.length > 0)
       : [];
 
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
