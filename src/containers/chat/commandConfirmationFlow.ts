@@ -73,6 +73,21 @@ function setConfirmationRunningMessage(
   );
 }
 
+function extractCommandOutput(execResult: AnyRecord): string {
+  const candidates = [
+    execResult?.output,
+    execResult?.content,
+    execResult?.text,
+    execResult?.stdout,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return "";
+}
+
 function setConfirmationCompletedMessage(
   setMessages: SetMessagesFn,
   confirmationId: string,
@@ -81,6 +96,7 @@ function setConfirmationCompletedMessage(
   savedRule?: { ruleKey: string; strategy: "exact" | "narrow" },
 ) {
   const exitCode = execResult?.exitCode;
+  const output = extractCommandOutput(execResult);
 
   setMessages((messagesPrev: AnyRecord[]) =>
     messagesPrev.map((msg: AnyRecord) =>
@@ -93,9 +109,9 @@ function setConfirmationCompletedMessage(
                   ? `Always allow rule saved as \`${savedRule.ruleKey}\`. `
                   : "Always allow rule saved. "
                 : ""
-            }Command completed. Result was handed to the model for analysis.${
+            }Command completed.${
               exitCode !== undefined ? `\n\n**Exit code:** ${exitCode}` : ""
-            }`,
+            }${output ? `\n\n**Output:**\n\`\`\`\n${output}\n\`\`\`` : ""}`,
             isLoading: false,
             isStreaming: false,
             isComplete: true,
