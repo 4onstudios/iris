@@ -5,98 +5,70 @@ import React, {
   useEffect,
   useLayoutEffect,
   useCallback,
+  useMemo,
 } from "react";
-import { FileContext } from "../routes/App";
-import { useWorkspace } from "../contexts/WorkspaceContext";
-import "../styles/FileExplorer.css";
+import { FileContext } from "../../routes/App";
+import { useWorkspace } from "../../contexts/WorkspaceContext";
+import "../../styles/FileExplorer.css";
 import {
   saveDirectoryHandle,
   loadDirectoryHandle,
   clearPersistedData,
   saveFileHandle,
-} from "../library/fileSystemDB";
-import { isTauri, fileSystem as tauriFS, dialog } from "../library/tauri";
-import { ICON_SIZE } from "../library/iconSizes";
+} from "../../library/fileSystemDB";
+import { isTauri, fileSystem as tauriFS, dialog } from "../../library/tauri";
+import { ICON_SIZE } from "../../library/iconSizes";
 import {
   getFileConfig,
   isBinaryPreviewFile,
   isImageFile,
   resolveFileViewerType,
-} from "../library/fileTypes";
+} from "../../library/fileTypes";
 import {
   getFileOpenErrorMessage,
   getWorkspaceBoundaryErrorMessage,
   getWorkspaceSelectionErrorMessage,
-} from "../library/fileOpenErrors";
+} from "../../library/fileOpenErrors";
 import {
   clearDesktopWorkspacePath,
   getDesktopWorkspacePath,
   openDesktopWorkspaceInNewInstance,
   openDesktopWorkspaceWindow,
   setDesktopWorkspacePath,
-} from "../library/desktopWorkspace";
+} from "../../library/desktopWorkspace";
 import {
   saveRecentWorkspace,
   getRecentWorkspaces,
   workspacePathExists,
-} from "../library/workspaceRecents";
-import { tauriPath } from "../library/tauri";
-import { Folder, FolderOpen, ChevronRight, Refresh } from "./icons";
-import { tauriImport } from "../library/tauriImport";
-import { eventBus, Events } from "../library/eventBus";
+} from "../../library/workspaceRecents";
+import { tauriPath } from "../../library/tauri";
+import { Folder, FolderOpen, ChevronRight, Refresh } from "../icons";
+import ExplorerTree from "./ExplorerTree";
+import { tauriImport } from "../../library/tauriImport";
+import { eventBus, Events } from "../../library/eventBus";
 import {
   isPathWithinHomeDirectory,
   isPathWithinRoot,
-} from "../library/workspaceAccess";
-import { resolveApiUrl } from "../library/agentApi";
+} from "../../library/workspaceAccess";
+import { resolveApiUrl } from "../../library/agentApi";
 import {
   getErrorMessage,
   isTauriDirectoryEntry,
   resolveTauriEntryPath,
   type TauriDirectoryEntry,
-} from "../library/fileInteractionCore";
+} from "../../library/fileInteractionCore";
+import {
+  type CachedHandle,
+  type ContextMenuState,
+  type ExplorerNode,
+  type OpenFileOptions,
+  loadExpandedFoldersFromStorage,
+  normalizePathForLookup,
+  resolvePathWithinWorkspace,
+  resolveRefreshPathForChange,
+} from "./index";
 
-type ExplorerNodeType = "file" | "folder";
-
-type ExplorerNode = {
-  name: string;
-  path: string;
-  type: ExplorerNodeType;
-  children?: ExplorerNode[];
-  _needsLoad?: boolean;
-  _handle?: FileSystemDirectoryHandle;
-};
-
-type ContextMenuState = {
-  x: number;
-  y: number;
-  path: string;
-  name: string;
-  isFolder: boolean;
-};
-
-type OpenFileOptions = {
-  openInPreviewTab?: boolean;
-  openInNewTab?: boolean;
-  allowOutsideWorkspace?: boolean;
-};
-
-type CachedHandle = File | FileSystemDirectoryHandle | FileSystemFileHandle;
-
-const loadExpandedFoldersFromStorage = (): Set<string> => {
-  const saved = localStorage.getItem("expandedFolders");
-  if (!saved) return new Set<string>();
-
-  try {
-    const parsed = JSON.parse(saved);
-    if (!Array.isArray(parsed)) return new Set<string>();
-    return new Set(parsed.filter((item): item is string => typeof item === "string"));
-  } catch {
-    return new Set<string>();
-  }
-};
-
-const FileExplorer = () => {
+const Explorer = () => {
   const isTauriApp = isTauri();
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [contextMenuPosition, setContextMenuPosition] = useState<{
@@ -180,6 +152,7 @@ const FileExplorer = () => {
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const fileMenuRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRefreshDebounceRef = useRef<number | null>(null);
 
   useLayoutEffect(() => {
     if (!contextMenu) {
@@ -226,39 +199,6 @@ const FileExplorer = () => {
     }
 
     return isPathWithinRoot(targetPath, directoryPath);
-  };
-
-  const normalizePathForLookup = (value: string): string =>
-    value.replace(/\\/g, "/").replace(/\/+/g, "/");
-
-  const isAbsoluteWorkspacePath = (value: string): boolean => {
-    if (!value) return false;
-    return value.startsWith("/") || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith("\\\\");
-  };
-
-  const resolvePathWithinWorkspace = (targetPath: string): string => {
-    const normalizedTarget = normalizePathForLookup(targetPath.trim());
-    if (!normalizedTarget) {
-      return normalizedTarget;
-    }
-
-    if (isAbsoluteWorkspacePath(normalizedTarget)) {
-      return normalizedTarget;
-    }
-
-    const workspaceRootCandidate =
-      directoryPath ||
-      fileStructure?.path ||
-      getDesktopWorkspacePath() ||
-      "";
-
-    if (!workspaceRootCandidate) {
-      return normalizedTarget;
-    }
-
-    const normalizedRoot = normalizePathForLookup(workspaceRootCandidate).replace(/\/$/, "");
-    const trimmedTarget = normalizedTarget.replace(/^\.\//, "");
-    return `${normalizedRoot}/${trimmedTarget}`;
   };
 
   const refreshGitStatuses = useCallback(async () => {
@@ -412,7 +352,7 @@ const FileExplorer = () => {
           // This covers full app relaunch and restart scenarios.
           try {
             const { getMostRecentWorkspacePath, removeRecentWorkspace } = await import(
-              "../library/workspaceRecents"
+              "../../library/workspaceRecents"
             );
             const recentPath = await getMostRecentWorkspacePath();
             if (recentPath) {
@@ -1263,96 +1203,112 @@ const FileExplorer = () => {
     };
   }, [isTauriApp, refreshRecentWorkspaceMenu]);
 
+  const fileLookupIndex = useMemo(() => {
+    const byExactPath = new Map<string, ExplorerNode>();
+    const byNormalizedPath = new Map<string, ExplorerNode>();
+    const suffixCandidates = new Map<string, ExplorerNode[]>();
+    const basenameCandidates = new Map<string, ExplorerNode[]>();
+
+    const addCandidate = (
+      candidateMap: Map<string, ExplorerNode[]>,
+      key: string,
+      node: ExplorerNode,
+    ) => {
+      const existing = candidateMap.get(key);
+      if (existing) {
+        existing.push(node);
+        return;
+      }
+
+      candidateMap.set(key, [node]);
+    };
+
+    const stack: ExplorerNode[] = fileStructure ? [fileStructure] : [];
+    while (stack.length > 0) {
+      const current = stack.pop();
+      if (!current) {
+        continue;
+      }
+
+      if (current.type === "file") {
+        byExactPath.set(current.path, current);
+
+        const normalizedPath = normalizePathForLookup(current.path).toLowerCase();
+        byNormalizedPath.set(normalizedPath, current);
+
+        const segments = normalizedPath.split("/").filter(Boolean);
+        for (let depth = 2; depth <= Math.min(5, segments.length); depth += 1) {
+          const suffix = segments.slice(-depth).join("/");
+          addCandidate(suffixCandidates, suffix, current);
+        }
+
+        const basename = segments[segments.length - 1];
+        if (basename) {
+          addCandidate(basenameCandidates, basename, current);
+        }
+      }
+
+      if (Array.isArray(current.children)) {
+        for (const child of current.children) {
+          stack.push(child);
+        }
+      }
+    }
+
+    const byUniqueSuffix = new Map<string, ExplorerNode>();
+    for (const [suffix, candidates] of suffixCandidates.entries()) {
+      if (candidates.length === 1) {
+        byUniqueSuffix.set(suffix, candidates[0]);
+      }
+    }
+
+    const byUniqueBasename = new Map<string, ExplorerNode>();
+    for (const [basename, candidates] of basenameCandidates.entries()) {
+      if (candidates.length === 1) {
+        byUniqueBasename.set(basename, candidates[0]);
+      }
+    }
+
+    return {
+      byExactPath,
+      byNormalizedPath,
+      byUniqueSuffix,
+      byUniqueBasename,
+    };
+  }, [fileStructure]);
+
   useEffect(() => {
-    const findFileNodeByPath = (
-      node: ExplorerNode | null,
-      targetPath: string,
-    ): ExplorerNode | null => {
-      if (!node) return null;
-      if (node.type === "file" && node.path === targetPath) {
-        return node;
-      }
-
-      if (Array.isArray(node.children)) {
-        for (const child of node.children) {
-          const found = findFileNodeByPath(child, targetPath);
-          if (found) return found;
-        }
-      }
-
-      return null;
-    };
-
-    const collectFileNodes = (node: ExplorerNode | null): ExplorerNode[] => {
-      if (!node) return [];
-
-      const collected: ExplorerNode[] = [];
-      const stack: ExplorerNode[] = [node];
-
-      while (stack.length > 0) {
-        const current = stack.pop();
-        if (!current) continue;
-
-        if (current.type === "file") {
-          collected.push(current);
-          continue;
-        }
-
-        if (Array.isArray(current.children)) {
-          for (const child of current.children) {
-            stack.push(child);
-          }
-        }
-      }
-
-      return collected;
-    };
-
-    const findFileNodeBySuffix = (
-      node: ExplorerNode | null,
-      rawTargetPath: string,
-    ): ExplorerNode | null => {
-      if (!node || !rawTargetPath) {
+    const resolveFileNode = (candidatePath: string): ExplorerNode | null => {
+      if (!candidatePath) {
         return null;
       }
 
-      const normalizedTarget = normalizePathForLookup(rawTargetPath).toLowerCase();
-      const targetSegments = normalizedTarget.split("/").filter(Boolean);
-      if (!targetSegments.length) {
-        return null;
+      const directMatch = fileLookupIndex.byExactPath.get(candidatePath);
+      if (directMatch) {
+        return directMatch;
       }
 
-      const files = collectFileNodes(node);
-      if (!files.length) {
-        return null;
+      const normalizedPath = normalizePathForLookup(candidatePath).toLowerCase();
+      const normalizedMatch = fileLookupIndex.byNormalizedPath.get(normalizedPath);
+      if (normalizedMatch) {
+        return normalizedMatch;
       }
 
-      const normalizedCandidates = files.map((fileNode) => ({
-        fileNode,
-        normalizedPath: normalizePathForLookup(fileNode.path).toLowerCase(),
-      }));
-
+      const targetSegments = normalizedPath.split("/").filter(Boolean);
       for (let depth = Math.min(targetSegments.length, 5); depth >= 2; depth -= 1) {
         const suffix = targetSegments.slice(-depth).join("/");
-        const matches = normalizedCandidates.filter(({ normalizedPath }) => {
-          return normalizedPath === suffix || normalizedPath.endsWith(`/${suffix}`);
-        });
-
-        if (matches.length === 1) {
-          return matches[0].fileNode;
+        const suffixMatch = fileLookupIndex.byUniqueSuffix.get(suffix);
+        if (suffixMatch) {
+          return suffixMatch;
         }
       }
 
       const basename = targetSegments[targetSegments.length - 1];
-      const basenameMatches = normalizedCandidates.filter(({ normalizedPath }) => {
-        return normalizedPath === basename || normalizedPath.endsWith(`/${basename}`);
-      });
-
-      if (basenameMatches.length === 1) {
-        return basenameMatches[0].fileNode;
+      if (!basename) {
+        return null;
       }
 
-      return null;
+      return fileLookupIndex.byUniqueBasename.get(basename) || null;
     };
 
     const unsubscribe = eventBus.subscribe(Events.OPEN_FILE_BY_PATH, (payload) => {
@@ -1364,13 +1320,16 @@ const FileExplorer = () => {
       const openInNewTab = Boolean(typedPayload?.openInNewTab);
       if (!rawTargetPath) return;
 
-      const targetPath = resolvePathWithinWorkspace(rawTargetPath);
+      const targetPath = resolvePathWithinWorkspace({
+        targetPath: rawTargetPath,
+        directoryPath,
+        fileStructurePath: fileStructure?.path,
+        desktopWorkspacePath: getDesktopWorkspacePath(),
+      });
 
       const matchingFile =
-        findFileNodeByPath(fileStructure, targetPath) ||
-        findFileNodeByPath(fileStructure, rawTargetPath) ||
-        findFileNodeBySuffix(fileStructure, targetPath) ||
-        findFileNodeBySuffix(fileStructure, rawTargetPath);
+        resolveFileNode(targetPath) ||
+        resolveFileNode(rawTargetPath);
       if (matchingFile) {
         handleFileClick(matchingFile, {
           openInNewTab,
@@ -1399,7 +1358,7 @@ const FileExplorer = () => {
 
     return () => unsubscribe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileStructure, isTauriApp]);
+  }, [directoryPath, fileStructure, fileLookupIndex, isTauriApp]);
 
   const closeWorkspace = useCallback(() => {
     if (!isTauriApp) {
@@ -2013,13 +1972,204 @@ const FileExplorer = () => {
     void handleFolderSelect();
   }, [handleFolderSelect]);
 
-  const refreshFileStructure = async () => {
+  const refreshFileStructure = useCallback(async () => {
     if (isTauriApp && directoryPath) {
       await loadTauriFolder(directoryPath);
-    } else if (directoryHandle) {
+      return;
+    }
+
+    if (directoryHandle) {
       await loadFolderFromHandle(directoryHandle);
     }
-  };
+  }, [directoryHandle, directoryPath, isTauriApp]);
+
+  const loadFolderChildren = useCallback(async (folderPath: string): Promise<ExplorerNode[]> => {
+    if (isTauriApp) {
+      try {
+        const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+        type ListWorkspaceDirCommand = (
+          command: "list_workspace_dir",
+          args: { path: string },
+        ) => Promise<TauriDirectoryEntry[]>;
+
+        const listWorkspaceDir = invoke as ListWorkspaceDirCommand;
+        const dirEntries = await listWorkspaceDir("list_workspace_dir", { path: folderPath });
+        return mapRustTreeToExplorerNodes(dirEntries);
+      } catch {
+        return [];
+      }
+    }
+
+    if (!directoryHandle || !fileStructure?.path) {
+      return [];
+    }
+
+    const normalizedTarget = normalizePathForLookup(folderPath).replace(/\/+$/, "");
+    const normalizedRoot = normalizePathForLookup(fileStructure.path).replace(/\/+$/, "");
+
+    let targetHandle: FileSystemDirectoryHandle = directoryHandle;
+    const relativePath = normalizedTarget.startsWith(`${normalizedRoot}/`)
+      ? normalizedTarget.slice(normalizedRoot.length + 1)
+      : normalizedTarget === normalizedRoot
+        ? ""
+        : normalizedTarget;
+
+    if (relativePath) {
+      const parts = relativePath.split("/").filter(Boolean);
+      for (const part of parts) {
+        targetHandle = await targetHandle.getDirectoryHandle(part);
+      }
+    }
+
+    const entries: ExplorerNode[] = [];
+    for await (const entry of iterateDirectoryHandles(targetHandle)) {
+      if (isDirectoryHandle(entry) && IGNORE_FOLDERS.includes(entry.name)) {
+        continue;
+      }
+
+      const childPath = normalizedTarget
+        ? `${normalizedTarget}/${entry.name}`
+        : entry.name;
+
+      if (isDirectoryHandle(entry)) {
+        entries.push({
+          name: entry.name,
+          path: childPath,
+          type: "folder",
+          children: [],
+          _needsLoad: true,
+          _handle: entry,
+        });
+      } else {
+        entries.push({
+          name: entry.name,
+          path: childPath,
+          type: "file",
+        });
+      }
+    }
+
+    entries.sort((a, b) => {
+      if (a.type === b.type) return a.name.localeCompare(b.name);
+      return a.type === "folder" ? -1 : 1;
+    });
+
+    return entries;
+  }, [directoryHandle, fileStructure?.path, isTauriApp]);
+
+  const refreshFolderBranch = useCallback(async (folderPath: string): Promise<boolean> => {
+    const children = await loadFolderChildren(folderPath);
+
+    let updatedAny = false;
+
+    setFileStructure((prev) => {
+      if (!prev) {
+        return prev;
+      }
+
+      const updateNode = (node: ExplorerNode): ExplorerNode => {
+        if (node.type === "folder" && node.path === folderPath) {
+          updatedAny = true;
+          return {
+            ...node,
+            children,
+            _needsLoad: false,
+          };
+        }
+
+        if (node.children) {
+          return {
+            ...node,
+            children: node.children.map(updateNode),
+          };
+        }
+
+        return node;
+      };
+
+      const updated = updateNode(prev);
+      if (updatedAny) {
+        window.workspaceStructure = updated;
+        if (isTauriApp) {
+          window.tauriWorkspaceStructure = updated;
+        }
+      }
+
+      return updated;
+    });
+
+    return updatedAny;
+  }, [isTauriApp, loadFolderChildren]);
+
+  useEffect(() => {
+    const unsubscribe = eventBus.subscribe(Events.WORKSPACE_FILES_CHANGED, (payload) => {
+      if (!fileStructure && !directoryPath && !directoryHandle) {
+        return;
+      }
+
+      const details = payload && typeof payload === "object"
+        ? (payload as { path?: unknown; tool?: unknown })
+        : undefined;
+      const changedPath = details?.path;
+      const changedTool = typeof details?.tool === "string" ? details.tool : null;
+
+      if (
+        typeof changedPath === "string" &&
+        changedPath.trim().length > 0 &&
+        !isWithinActiveWorkspace(changedPath)
+      ) {
+        return;
+      }
+
+      if (workspaceRefreshDebounceRef.current) {
+        window.clearTimeout(workspaceRefreshDebounceRef.current);
+      }
+
+      workspaceRefreshDebounceRef.current = window.setTimeout(() => {
+        workspaceRefreshDebounceRef.current = null;
+
+        void (async () => {
+          if (typeof changedPath !== "string" || changedPath.trim().length === 0) {
+            await refreshFileStructure();
+            return;
+          }
+
+          const refreshPath = resolveRefreshPathForChange({
+            changedPath,
+            changedTool,
+            directoryPath,
+            fileStructurePath: fileStructure?.path,
+            desktopWorkspacePath: getDesktopWorkspacePath(),
+            fileStructure,
+          });
+
+          if (!refreshPath) {
+            await refreshFileStructure();
+            return;
+          }
+
+          const updated = await refreshFolderBranch(refreshPath);
+          if (!updated) {
+            await refreshFileStructure();
+          }
+        })();
+      }, 300);
+    });
+
+    return () => {
+      unsubscribe();
+      if (workspaceRefreshDebounceRef.current) {
+        window.clearTimeout(workspaceRefreshDebounceRef.current);
+        workspaceRefreshDebounceRef.current = null;
+      }
+    };
+  }, [
+    directoryHandle,
+    directoryPath,
+    fileStructure,
+    refreshFileStructure,
+    refreshFolderBranch,
+  ]);
 
   useEffect(() => {
     if (newFileParentPath && newFileInputRef.current) {
@@ -2106,6 +2256,53 @@ const FileExplorer = () => {
     } else {
       alert("Deletion is only supported in the desktop application.");
       return;
+    }
+  };
+
+  const moveExplorerNode = async (sourcePath: string, destinationFolderPath: string) => {
+    const normalizedSource = normalizePathForLookup(sourcePath).replace(/\/+$/, "");
+    const normalizedDestination = normalizePathForLookup(destinationFolderPath).replace(/\/+$/, "");
+
+    if (!normalizedSource || !normalizedDestination) {
+      return;
+    }
+
+    const sourceName = normalizedSource.split("/").pop();
+    if (!sourceName) {
+      return;
+    }
+
+    if (fileStructure?.path && normalizedSource === normalizePathForLookup(fileStructure.path)) {
+      return;
+    }
+
+    const sourceParentIndex = normalizedSource.lastIndexOf("/");
+    const sourceParent = sourceParentIndex > 0 ? normalizedSource.slice(0, sourceParentIndex) : "";
+    if (sourceParent === normalizedDestination) {
+      return;
+    }
+
+    if (normalizedDestination === normalizedSource || normalizedDestination.startsWith(`${normalizedSource}/`)) {
+      return;
+    }
+
+    const targetPath = `${normalizedDestination}/${sourceName}`;
+    if (targetPath === normalizedSource) {
+      return;
+    }
+
+    if (!isTauriApp) {
+      alert("Drag-and-drop move is only supported in the desktop application.");
+      return;
+    }
+
+    try {
+      const { rename } = await tauriImport("@tauri-apps/plugin-fs");
+      await rename(sourcePath, targetPath);
+      await refreshFileStructure();
+    } catch (error) {
+      console.error("Move failed:", error);
+      alert(`Failed to move ${sourceName}`);
     }
   };
 
@@ -2407,7 +2604,59 @@ const FileExplorer = () => {
 
       <div className="file-tree">
         {fileStructure ? (
-          renderFileTree(fileStructure)
+          <ExplorerTree
+            rootNode={fileStructure}
+            selectedFile={selectedFile}
+            expandedFolders={expandedFolders}
+            dirtyByPath={dirtyByPath}
+            gitStatusByPath={gitStatusByPath}
+            renamingPath={renamingPath}
+            renameValue={renameValue}
+            onRenameValueChange={setRenameValue}
+            onConfirmRename={() => {
+              void confirmRename();
+            }}
+            onCancelRename={() => {
+              setRenamingPath(null);
+              setRenameValue("");
+            }}
+            newFileParentPath={newFileParentPath}
+            newFileName={newFileName}
+            onNewFileNameChange={setNewFileName}
+            onConfirmNewFile={() => {
+              void confirmNewFile();
+            }}
+            onCancelNewFile={() => {
+              setNewFileParentPath(null);
+              setNewFileName("");
+            }}
+            newFolderParentPath={newFolderParentPath}
+            newFolderName={newFolderName}
+            onNewFolderNameChange={setNewFolderName}
+            onConfirmNewFolder={() => {
+              void confirmNewFolder();
+            }}
+            onCancelNewFolder={() => {
+              setNewFolderParentPath(null);
+              setNewFolderName("");
+            }}
+            onMoveItem={async (sourcePath, destinationFolderPath) => {
+              await moveExplorerNode(sourcePath, destinationFolderPath);
+            }}
+            onSelectPath={(path) => {
+              setSelectedFile(path);
+            }}
+            onExternalFileDragStart={(e, file) => {
+              handleDragStart(e, file);
+            }}
+            onToggleFolder={(path) => {
+              void toggleFolder(path);
+            }}
+            onOpenFile={(node) => {
+              void handleFileClick(node);
+            }}
+            onContextMenu={handleContextMenu}
+          />
         ) : (
           <div className="empty-folder-state">
             <p>No folder opened</p>
@@ -2427,4 +2676,4 @@ const FileExplorer = () => {
   );
 };
 
-export default FileExplorer;
+export default Explorer;

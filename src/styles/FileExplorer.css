@@ -452,3 +452,111 @@
   color: white;
   font-size: 13px;
 }
+
+.file-explorer-rct ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.file-explorer-rct .rct-item-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 22px;
+  padding: 4px 8px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+  font-size: var(--app-sidebar-font-size);
+  font-family: var(--app-mono-font-family);
+  white-space: nowrap;
+}
+
+.file-explorer-rct .rct-arrow-slot {
+  width: 16px;
+  min-width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-tertiary);
+}
+
+.file-explorer-rct .rct-tree-item-arrow {
+  color: color-mix(in srgb, var(--color-text-primary) 86%, var(--color-text-tertiary) 14%);
+  opacity: 0.95;
+  transition: color 0.15s ease, opacity 0.15s ease;
+}
+
+.file-explorer-rct .rct-tree-item-arrow-path {
+  fill: currentColor;
+}
+
+.file-explorer-rct .rct-item-row:hover .rct-tree-item-arrow,
+.file-explorer-rct .rct-item-row.selected .rct-tree-item-arrow,
+.file-explorer-rct .rct-item-row[aria-selected="true"] .rct-tree-item-arrow {
+  color: var(--color-text-primary);
+  opacity: 1;
+}
+
+[data-theme="light"] .file-explorer-rct .rct-tree-item-arrow,
+[data-theme="quiet-light"] .file-explorer-rct .rct-tree-item-arrow {
+  color: color-mix(in srgb, var(--color-text-primary) 66%, var(--color-text-tertiary) 34%);
+}
+
+.file-explorer-rct .rct-item-label {
+  color: var(--color-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+.file-explorer-rct .rct-item-row .folder-icon,
+.file-explorer-rct .rct-item-row .file-icon {
+  width: 16px;
+  min-width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.file-explorer-rct .rct-item-row:hover {
+  background-color: var(--color-bg-hover);
+}
+
+.file-explorer-rct .rct-item-row.selected,
+.file-explorer-rct .rct-item-row[aria-selected="true"],
+.file-explorer-rct .rct-item-row.selected:hover,
+.file-explorer-rct .rct-item-row[aria-selected="true"]:hover {
+  background-color: var(--color-bg-selected);
+}
+
+.file-explorer-rct .rct-item-row.focused {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 45%, transparent 55%);
+}
+
+.file-explorer-rct .rct-item-row:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 72%, var(--color-border) 28%);
+  outline-offset: -2px;
+}
+
+.file-explorer-rct .rct-item-row.drag-over {
+  background-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-bg-hover) 72%);
+  outline: 1px solid color-mix(in srgb, var(--color-primary) 78%, var(--color-border) 22%);
+  outline-offset: -1px;
+}
+
+.file-explorer-rct .rct-item-row.drag-over:hover {
+  background-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-bg-hover) 72%);
+}
+
+.file-explorer-rct .rct-item-node.drag-over-parent > .rct-item-row {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-primary) 42%, transparent 58%);
+}
+
+.file-explorer-rct .rct-inline-input-row {
+  padding-left: 50px;
+  margin: 2px 0;
+}

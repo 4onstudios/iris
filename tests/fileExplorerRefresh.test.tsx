@@ -115,7 +115,7 @@ jest.mock("../src/components/icons", () => ({
   Refresh: () => null,
 }));
 
-import FileExplorer from "../src/components/FileExplorer";
+import FileExplorer from "../src/components/fileExplorer/Explorer";
 const { FileContext } = require("../src/routes/App") as {
   FileContext: React.Context<any>;
 };
