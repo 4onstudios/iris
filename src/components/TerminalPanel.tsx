@@ -22,6 +22,8 @@ import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import type {
   ExecuteInTerminalResult,
+  GetTerminalOutputParams,
+  GetTerminalOutputResult,
   TerminalBridgeHandle,
   TerminalContext,
   WaitForCommandOutputParams,

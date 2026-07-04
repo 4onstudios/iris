@@ -125,7 +125,7 @@ describe("agent file tool terminal fallback", () => {
     });
 
     expect(result.success).toBe(false);
-    if (result.success) {
+    if (result.success || !("error" in result)) {
       throw new Error("Expected a validation error when endLine is missing");
     }
 

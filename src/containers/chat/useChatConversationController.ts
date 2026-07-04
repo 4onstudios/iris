@@ -348,6 +348,16 @@ export const useChatConversationController = ({
   const [activeQueuedPromptIndex, setActiveQueuedPromptIndex] = useState(0);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // currentFile / filesInContext change on every file click (auto-add to
+  // context). They are only read at send time, so route them through refs —
+  // keeping them in onSendMessage's deps recreated the callback on each file
+  // switch, which cascaded through onRegenerateResponse into re-rendering
+  // every chat message (visible "reload" of the chat panel).
+  const filesInContextRef = useRef(filesInContext);
+  filesInContextRef.current = filesInContext;
+  const currentFileRef = useRef(currentFile);
+  currentFileRef.current = currentFile;
+
   const onSendMessage = useCallback(
     async (
       message: string,
@@ -358,6 +368,10 @@ export const useChatConversationController = ({
         toolResults?: ChatToolResult[];
       },
     ) => {
+      // Snapshot the latest context state for this send.
+      const filesInContext = filesInContextRef.current;
+      const currentFile = currentFileRef.current;
+
       console.group("🚀 onSendMessage Called");
       console.log("📝 Message:", message);
       console.log("🔄 Is Regeneration:", isRegeneration);
@@ -442,7 +456,7 @@ export const useChatConversationController = ({
       try {
         const preflight = await runModelProviderPreflight(selectedModel);
         if (!preflight.success) {
-          throw new Error(preflight.error);
+          throw new Error("error" in preflight ? preflight.error : "Model preflight failed");
         }
 
         let workspaceRootPath =
@@ -963,9 +977,7 @@ export const useChatConversationController = ({
       auth,
       buildQuestionKnowledgeContext,
       clearPendingFromKeys,
-      currentFile,
       enabledSkillIds,
-      filesInContext,
       filterUnseenConfirmations,
       isGenerating,
       markConfirmationPending,

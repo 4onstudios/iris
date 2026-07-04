@@ -7,7 +7,7 @@
  */
 
 import React from "react";
-import type { TimelineEventKind } from "../components/AgentTimeline";
+import type { TimelineEventKind } from "../AgentTimeline";
 
 type IconProps = {
   width?: number | string;

@@ -47,7 +47,6 @@ import {
   getMonacoOverflowWidgetOptions,
   getScrollThumbLine,
 } from "../src/containers/CodeEditor";
-import { getTheme } from "../src/library/theme";
 import { isTauri } from "../src/library/tauri";
 
 describe("getCodeEditorFontSizePx", () => {

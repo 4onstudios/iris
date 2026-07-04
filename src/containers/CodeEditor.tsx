@@ -846,6 +846,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const lspNavigationProvidersRef = useRef<MonacoType.IDisposable[]>([]);
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
+  const diffUIUpdateDebounceRef = useRef<number | null>(null);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -2032,7 +2033,21 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   }, [closeLspDocument]);
 
   useEffect(() => {
-    updateDiffUI();
+    // Debounce updateDiffUI calls to prevent minimap flicker during rapid updates (streaming, etc)
+    if (diffUIUpdateDebounceRef.current !== null) {
+      clearTimeout(diffUIUpdateDebounceRef.current);
+    }
+    diffUIUpdateDebounceRef.current = window.setTimeout(() => {
+      updateDiffUI();
+      diffUIUpdateDebounceRef.current = null;
+    }, 16); // ~1 frame at 60fps
+
+    return () => {
+      if (diffUIUpdateDebounceRef.current !== null) {
+        clearTimeout(diffUIUpdateDebounceRef.current);
+        diffUIUpdateDebounceRef.current = null;
+      }
+    };
   }, [diffs, currentDiffIndex, activeHunkId, updateDiffUI]);
 
   useEffect(() => {
@@ -3007,4 +3022,42 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   );
 };
 
-export default CodeEditor;
+// Memoize CodeEditor to prevent re-renders from parent state changes during
+// streaming. This stops the minimap canvas from reloading when chat is streaming.
+// The editor only re-renders when its own props (code, diffs, language) actually change.
+const memoizedCodeEditor = React.memo(CodeEditor, (prevProps, nextProps) => {
+  // Compare all props except functions. Callback references are frequently
+  // recreated by the parent during unrelated state churn (e.g. chat streaming)
+  // and don't affect visible editor content, so ignoring them prevents
+  // unnecessary re-renders and minimap repaints. All data props (code,
+  // language, currentFile, diffs, activeHunkId, ...) must still trigger a
+  // re-render when they change — a previous allow-list comparator ignored
+  // currentFile and broke file/viewer switching.
+  const prevRecord = prevProps as Record<string, unknown>;
+  const nextRecord = nextProps as Record<string, unknown>;
+  const keys = new Set([...Object.keys(prevRecord), ...Object.keys(nextRecord)]);
+
+  for (const key of keys) {
+    const prevValue = prevRecord[key];
+    const nextValue = nextRecord[key];
+    if (typeof prevValue === "function" && typeof nextValue === "function") {
+      continue;
+    }
+    if (key === "code") {
+      // Normalize string[] vs string so equivalent content doesn't re-render
+      const prevCode = Array.isArray(prevValue) ? prevValue.join("\n") : prevValue;
+      const nextCode = Array.isArray(nextValue) ? nextValue.join("\n") : nextValue;
+      if (prevCode !== nextCode) {
+        return false;
+      }
+      continue;
+    }
+    if (!Object.is(prevValue, nextValue)) {
+      return false;
+    }
+  }
+
+  return true;
+});
+
+export default memoizedCodeEditor;

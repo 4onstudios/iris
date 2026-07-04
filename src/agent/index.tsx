@@ -7,14 +7,19 @@ import fs from "fs/promises";
 import path from "path";
 import { exec } from "child_process";
 import { promisify } from "util";
-import { fileURLToPath } from "url";
 
-// Resolve iris's own skills directory relative to this module so it works
-// regardless of what workspacePath the caller passes in.
-const sourceSkillsDir = fileURLToPath(new URL("../skills", import.meta.url));
+// Prefer module-relative paths when running in CJS (Jest transpilation),
+// otherwise fall back to workspace-root conventions.
+const sourceSkillsDir =
+  typeof __dirname === "string"
+    ? path.resolve(__dirname, "..", "skills")
+    : path.join(process.cwd(), "src", "skills");
 
 const getCandidateSkillsDirs = (): string[] => {
-  const runtimeDir = path.dirname(fileURLToPath(import.meta.url));
+  const runtimeDir =
+    typeof __dirname === "string"
+      ? __dirname
+      : path.join(process.cwd(), "src", "agent");
   return Array.from(
     new Set([
       sourceSkillsDir,

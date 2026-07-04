@@ -4,7 +4,7 @@ import {
   CHAT_EDITING_REVEAL_NEXT_CHANGE_SETTING_KEY,
   type AnyRecord,
 } from "./core";
-import type { ChatToolResult } from "./toolProgress";
+import type { ChatToolResult } from "./core";
 
 export const waitForAnimationFrames = async (count = 1): Promise<void> => {
   for (let index = 0; index < count; index += 1) {

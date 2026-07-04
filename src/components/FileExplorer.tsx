@@ -1283,6 +1283,78 @@ const FileExplorer = () => {
       return null;
     };
 
+    const collectFileNodes = (node: ExplorerNode | null): ExplorerNode[] => {
+      if (!node) return [];
+
+      const collected: ExplorerNode[] = [];
+      const stack: ExplorerNode[] = [node];
+
+      while (stack.length > 0) {
+        const current = stack.pop();
+        if (!current) continue;
+
+        if (current.type === "file") {
+          collected.push(current);
+          continue;
+        }
+
+        if (Array.isArray(current.children)) {
+          for (const child of current.children) {
+            stack.push(child);
+          }
+        }
+      }
+
+      return collected;
+    };
+
+    const findFileNodeBySuffix = (
+      node: ExplorerNode | null,
+      rawTargetPath: string,
+    ): ExplorerNode | null => {
+      if (!node || !rawTargetPath) {
+        return null;
+      }
+
+      const normalizedTarget = normalizePathForLookup(rawTargetPath).toLowerCase();
+      const targetSegments = normalizedTarget.split("/").filter(Boolean);
+      if (!targetSegments.length) {
+        return null;
+      }
+
+      const files = collectFileNodes(node);
+      if (!files.length) {
+        return null;
+      }
+
+      const normalizedCandidates = files.map((fileNode) => ({
+        fileNode,
+        normalizedPath: normalizePathForLookup(fileNode.path).toLowerCase(),
+      }));
+
+      for (let depth = Math.min(targetSegments.length, 5); depth >= 2; depth -= 1) {
+        const suffix = targetSegments.slice(-depth).join("/");
+        const matches = normalizedCandidates.filter(({ normalizedPath }) => {
+          return normalizedPath === suffix || normalizedPath.endsWith(`/${suffix}`);
+        });
+
+        if (matches.length === 1) {
+          return matches[0].fileNode;
+        }
+      }
+
+      const basename = targetSegments[targetSegments.length - 1];
+      const basenameMatches = normalizedCandidates.filter(({ normalizedPath }) => {
+        return normalizedPath === basename || normalizedPath.endsWith(`/${basename}`);
+      });
+
+      if (basenameMatches.length === 1) {
+        return basenameMatches[0].fileNode;
+      }
+
+      return null;
+    };
+
     const unsubscribe = eventBus.subscribe(Events.OPEN_FILE_BY_PATH, (payload) => {
       const typedPayload = payload as
         | { path?: string; allowOutsideWorkspace?: boolean; openInNewTab?: boolean }
@@ -1296,7 +1368,9 @@ const FileExplorer = () => {
 
       const matchingFile =
         findFileNodeByPath(fileStructure, targetPath) ||
-        findFileNodeByPath(fileStructure, rawTargetPath);
+        findFileNodeByPath(fileStructure, rawTargetPath) ||
+        findFileNodeBySuffix(fileStructure, targetPath) ||
+        findFileNodeBySuffix(fileStructure, rawTargetPath);
       if (matchingFile) {
         handleFileClick(matchingFile, {
           openInNewTab,

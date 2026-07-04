@@ -105,7 +105,7 @@ describe("runConversationLoop", () => {
       })),
     });
 
-    const result = await runConversationLoop(params);
+    const result = await runConversationLoop(params as any);
 
     expect(global.fetch).not.toHaveBeenCalled();
     expect(result).toMatchObject({
@@ -136,7 +136,7 @@ describe("runConversationLoop", () => {
     });
 
     const { params } = createParams({});
-    params.approvalMode = "Bypass Approvals";
+    params.approvalMode = "Bypass Approvals" as any;
     params.executeCommandConfirmation = jest.fn().mockResolvedValue({
       result: {
         success: true,
@@ -144,7 +144,7 @@ describe("runConversationLoop", () => {
       },
     });
 
-    const result = await runConversationLoop(params);
+    const result = await runConversationLoop(params as any);
 
     expect(params.executeCommandConfirmation).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -183,7 +183,7 @@ describe("runConversationLoop", () => {
 
     const { params, getMessages } = createParams();
 
-    const result = await runConversationLoop(params);
+    const result = await runConversationLoop(params as any);
 
     expect(result).toMatchObject({
       success: true,

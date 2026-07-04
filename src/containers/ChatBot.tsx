@@ -59,21 +59,10 @@ import {
   type EditLifecycleModel,
   type EditLifecycleState,
 } from "../library/chatEditLifecycle";
-import {
-  type PendingFileChange,
-} from "../library/diff";
-import { revealNextPendingChatEdit } from "../library/chatEditingCodeEditorIntegration";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import {
-  normalizeToolName,
-  toToolStatus,
-  upsertToolProgress,
-} from "./chat/toolProgress";
+import { normalizeToolName } from "./chat/toolProgress";
 import type { AnyRecord } from "./chat/core";
-import {
-  splitStreamingThoughtText,
-} from "./chat/streamReducer";
 import {
   getContextFileId,
   isExcludedContextEntry,
@@ -96,7 +85,6 @@ import {
   handleChatHunkResolvedPayload,
 } from "./chat/editEventHandlers";
 import {
-  shouldWaitForKeepUndoNavigation,
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
 } from "./chat/keepUndoResume";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
@@ -1467,7 +1455,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  const renderChatMessages = useCallback(() => {
+  // Memoized ELEMENT ARRAY (not a render function): keeps <ChatMessage>
+  // element identities stable across ChatBot re-renders. Per-message signatures
+  // ensure we only recreate ChatMessage elements when that specific message's
+  // content changes, not when siblings are streaming. This prevents cascading
+  // re-renders to CodeEditor/minimap during streaming.
+  const renderedChatMessages = useMemo(() => {
     return messages.map((messagePayload, index) => {
       const turn = buildTurnFromMessage(messagePayload);
       const {
@@ -1669,11 +1662,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             name: filePath.split(/[\\/]/).pop(),
             path: filePath,
           }));
-      } else if (
-        typeof window !== "undefined" &&
-        typeof window.showOpenFilePicker === "function"
-      ) {
-        
       } else {
         const selected = await dialog.open({
           multiple: true,
@@ -2278,7 +2266,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ) : (
         <div className="chatbot-messages-shell">
           <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
-            {renderChatMessages()}
+            {renderedChatMessages}
             <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
           </div>
         </div>
@@ -2920,4 +2908,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
 };
 
-export default withAuth(ChatBot);
+// Memoized so App-level state churn (cursor moves, tab focus, footer state)
+// doesn't re-render the entire chat panel. Re-renders only when its props
+// (auth, isExpanded, pendingDiffChanges, callbacks) actually change.
+export default withAuth(React.memo(ChatBot));

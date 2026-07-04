@@ -75,6 +75,8 @@ const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) =>
   </span>
 );
 
+const LIVE_STATUS_PHRASES = ["Processing", "Working", "Resolving", "Analyzing"];
+
 const usePrefersReducedMotion = (): boolean => {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
@@ -98,6 +100,31 @@ const usePrefersReducedMotion = (): boolean => {
   }, []);
 
   return prefersReducedMotion;
+};
+
+const LiveStatusLabel = () => {
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const [phraseIndex, setPhraseIndex] = useState(0);
+
+  useEffect(() => {
+    if (prefersReducedMotion) {
+      setPhraseIndex(0);
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      setPhraseIndex((previous) => (previous + 1) % LIVE_STATUS_PHRASES.length);
+    }, 2200);
+
+    return () => window.clearInterval(intervalId);
+  }, [prefersReducedMotion]);
+
+  return (
+    <span className="atl-live-status" role="status" aria-live="polite">
+      <span className="atl-live-status-text">{LIVE_STATUS_PHRASES[phraseIndex]}</span>
+      <AnimatedDots reducedMotion={prefersReducedMotion} />
+    </span>
+  );
 };
 
 // ─── Single animated row ──────────────────────────────────────────────────────
@@ -181,18 +208,15 @@ const TimelineRow = memo(({
 // ─── Streaming tail ───────────────────────────────────────────────────────────
 
 const StreamingTail = () => {
-  const prefersReducedMotion = usePrefersReducedMotion();
-
   return (
     <div className="atl-row atl-row--running">
       <div className="atl-rail">
         <div className="atl-node atl-node--running">
-          <Spinner reducedMotion={prefersReducedMotion} />
+          <Spinner />
         </div>
       </div>
       <div className="atl-content">
-        <span className="atl-verb">Processing</span>
-        <AnimatedDots reducedMotion={prefersReducedMotion} />
+        <LiveStatusLabel />
       </div>
     </div>
   );

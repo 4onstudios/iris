@@ -12,6 +12,7 @@ export { default as AiAgent } from "./AiAgent";
 export { default as AIAssistant } from "./AIAssistant";
 export { default as Menu } from "./Menu";
 export { default as Search } from "./Search";
+export { default as Copy } from "./Copy";
 export { default as Files } from "./Files";
 export { default as Folder } from "./Folder";
 export { default as FolderOpen } from "./FolderOpen";

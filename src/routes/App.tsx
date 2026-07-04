@@ -86,9 +86,7 @@ import {
 import { resolveCloseDiffTabNavigation } from "../library/diff";
 import { persistUndoToDisk } from "./undoPersistence";
 import {
-  APP_EDITOR_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
-  APP_UI_ZOOM_CONFIG,
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
@@ -116,7 +114,6 @@ import {
 } from "../addons/extensions";
 import {
   consumeFreshDesktopWorkspaceLaunch,
-  getDesktopWorkspacePath,
   getWindowId,
   registerWindowWorkspace,
   unregisterWindowWorkspace,
@@ -595,6 +592,13 @@ const App = (props: any) => {
 
   const terminalRef = useRef<TerminalBridgeHandle | null>(null);
   const diffSessionVersionRef = useRef<Record<string, number>>({});
+
+  // Stable callbacks for ChatBot — inline arrows would create a new reference
+  // on every App render and defeat ChatBot's React.memo.
+  const handleHideChatBot = useCallback(() => setIsChatBotVisible(false), []);
+  const handleOpenTerminalFromChat = useCallback(() => {
+    setIsTerminalOpen(true);
+  }, []);
 
   // Split editor state
   const [isSplitView, setIsSplitView] = useState(false);
@@ -6109,15 +6113,9 @@ const App = (props: any) => {
                   <ChatBot
                     isExpanded={isChatBotVisible}
                     pendingDiffChanges={pendingDiffChanges}
-                    onHide={() => setIsChatBotVisible(false)}
+                    onHide={handleHideChatBot}
                     terminalRef={terminalRef}
-                    onOpenTerminal={() => {
-                      console.log(
-                        "🚀 onOpenTerminal callback triggered, setting isTerminalOpen to true",
-                      );
-                      setIsTerminalOpen(true);
-                      console.log("✅ setIsTerminalOpen(true) called");
-                    }}
+                    onOpenTerminal={handleOpenTerminalFromChat}
                   />
                 </ResizablePanel>
               )}

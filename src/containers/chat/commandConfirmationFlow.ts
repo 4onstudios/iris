@@ -93,7 +93,7 @@ function setConfirmationCompletedMessage(
                   ? `Always allow rule saved as \`${savedRule.ruleKey}\`. `
                   : "Always allow rule saved. "
                 : ""
-            }Command completed. Result was handed to the model for analysis.${
+            }Command completed.${
               exitCode !== undefined ? `\n\n**Exit code:** ${exitCode}` : ""
             }`,
             isLoading: false,

@@ -37,7 +37,7 @@ export const patchAssistantMessage = <T extends AnyRecord>(
     return updated;
   }
 
-  return [...updated, { ...patch, isUserSubmitted: false } as T];
+  return [...updated, { ...patch, isUserSubmitted: false } as unknown as T];
 };
 
 export const mergeToolResultsIntoLastAssistantMessage = <T extends AnyRecord>(
