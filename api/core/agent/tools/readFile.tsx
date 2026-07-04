@@ -198,14 +198,19 @@ export async function readFile({
       };
     }
 
-    if (
-      startLine !== undefined
-      && (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < 1)
-    ) {
-      return {
-        success: false,
-        error: "startLine and endLine must be positive integers",
-      };
+    if (startLine !== undefined && endLine !== undefined) {
+      const validatedEndLine = endLine;
+      if (
+        !Number.isInteger(startLine)
+        || !Number.isInteger(validatedEndLine)
+        || startLine < 1
+        || validatedEndLine < 1
+      ) {
+        return {
+          success: false,
+          error: "startLine and endLine must be positive integers",
+        };
+      }
     }
 
     if (

@@ -115,6 +115,9 @@ type QueryKnowledgeGraphResult =
       error: string;
     };
 
+const getNodeDisplayName = (id: string, name?: string): string =>
+  name ?? id.split(":").pop() ?? id;
+
 /**
  * Query the knowledge graph for code insights
  * @param {Object} params
@@ -161,7 +164,7 @@ export async function queryKnowledgeGraph({
         .map((node) => ({
           id: node.id,
           type: node.type,
-          name: node.metadata.name || node.id.split(":").pop(),
+            name: getNodeDisplayName(node.id, node.metadata.name),
         }));
 
       return {
@@ -242,7 +245,7 @@ function getFileSummary(filePath: string, node: KnowledgeNode): FileSummary {
     if (n.metadata.filePath === filePath && n.id !== filePath) {
       components.push({
         type: n.type,
-        name: n.metadata.name || n.id.split(":").pop(),
+        name: String(getNodeDisplayName(n.id, n.metadata.name)),
         line: n.metadata.startLine,
         tokenCount: n.tokenCount,
       });
@@ -279,10 +282,10 @@ function getRelationships(
   // Direct relationships
   node.relationships.forEach(({ nodeId, type, metadata }: KnowledgeRelationship) => {
     const relNode = knowledgeGraph.nodes.get(nodeId);
-    const relInfo = {
+    const relInfo: RelationshipInfo = {
       nodeId,
       type,
-      name: relNode?.metadata?.name || nodeId.split(":").pop(),
+      name: String(getNodeDisplayName(nodeId, relNode?.metadata?.name)),
       metadata,
     };
 
@@ -302,7 +305,7 @@ function getRelationships(
         relationships.usedBy.push({
           nodeId: n.id,
           type,
-          name: n.metadata.name || n.id.split(":").pop(),
+          name: String(getNodeDisplayName(n.id, n.metadata.name)),
         });
       }
     });
@@ -326,14 +329,14 @@ function getComponents(filePath: string): ComponentGroups {
   knowledgeGraph.nodes.forEach((node) => {
     if (node.metadata.filePath === filePath && node.id !== filePath) {
       const component = {
-        name: node.metadata.name || node.id.split(":").pop(),
+        name: getNodeDisplayName(node.id, node.metadata.name),
         type: node.type,
         line: node.metadata.startLine,
         tokenCount: node.tokenCount,
         metadata: node.metadata,
         relationships: Array.from(node.relationships).map((rel) => ({
           type: rel.type,
-          target: rel.nodeId.split(":").pop(),
+          target: rel.nodeId.split(":").pop() || rel.nodeId,
         })),
       };
 

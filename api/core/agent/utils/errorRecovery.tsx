@@ -163,7 +163,7 @@ export const executeToolWithRecovery = async <
  * @returns {Promise<object>} {recovered, strategy, params}
  */
 const attemptRecovery = async (
-  tool: ToolLike,
+  tool: { name?: string },
   params: ToolParams,
   error: ErrnoError,
   context: RecoveryOptions = {}

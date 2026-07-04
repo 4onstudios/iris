@@ -7,6 +7,12 @@ type DiffResult = {
   linesRemoved: number;
 };
 
+type DiffPart = {
+  value: string;
+  added?: boolean;
+  removed?: boolean;
+};
+
 /**
  * Generate a unified diff string from old and new content
  * @param {string} oldContent - The original content
@@ -19,7 +25,7 @@ export function generateDiff(
   newContent: string,
   filePath: string
 ): DiffResult {
-  const changes = diffLines(oldContent, newContent);
+  const changes = diffLines(oldContent, newContent) as DiffPart[];
   let diff = `--- a/${path.basename(filePath)}\n+++ b/${path.basename(
     filePath
   )}\n`;
@@ -27,24 +33,24 @@ export function generateDiff(
   let linesAdded = 0;
   let linesRemoved = 0;
 
-  changes.forEach((part) => {
+  changes.forEach((part: DiffPart) => {
     const lines = part.value
       .split("\n")
-      .filter((line, idx, arr) => idx < arr.length - 1 || line !== "");
+      .filter((line: string, idx: number, arr: string[]) => idx < arr.length - 1 || line !== "");
 
     if (part.added) {
       linesAdded += lines.length;
-      lines.forEach((line) => {
+      lines.forEach((line: string) => {
         diff += `+${line}\n`;
       });
     } else if (part.removed) {
       linesRemoved += lines.length;
-      lines.forEach((line) => {
+      lines.forEach((line: string) => {
         diff += `-${line}\n`;
       });
     } else {
       // Context lines (unchanged)
-      lines.forEach((line) => {
+      lines.forEach((line: string) => {
         diff += ` ${line}\n`;
       });
     }

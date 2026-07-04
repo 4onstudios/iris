@@ -3,9 +3,9 @@
  * Inspired by spaCy's pattern matching for code analysis
  */
 
-type PatternRuleValue = string | string[];
+type PatternRuleValue = CodeToken[keyof CodeToken] | CodeToken[keyof CodeToken][];
 
-type PatternRule = Record<string, PatternRuleValue>;
+type PatternRule = Partial<Record<keyof CodeToken | "OP", PatternRuleValue>>;
 
 type CodeToken = {
   text: string;
@@ -66,15 +66,20 @@ export class Pattern {
     return matches.length > 0 ? matches : null;
   }
 
-  tokenMatchesRule(token: CodeToken, rule: PatternRule) {
+  tokenMatchesRule(token: CodeToken, rule: PatternRule): boolean {
     // Check if token matches the rule criteria
-    for (const [key, value] of Object.entries(rule)) {
+    for (const [key, value] of Object.entries(rule) as [
+      keyof PatternRule,
+      PatternRuleValue
+    ][]) {
       if (key === "OP") continue; // Optional operator, handle separately
 
+      const tokenValue = token[key as keyof CodeToken];
+
       if (Array.isArray(value)) {
-        if (!value.includes(token[key])) return false;
+        if (!value.includes(tokenValue)) return false;
       } else {
-        if (token[key] !== value) return false;
+        if (tokenValue !== value) return false;
       }
     }
 
@@ -109,12 +114,15 @@ export class CodeMatcher {
   /**
    * Match patterns in code
    */
-  match(code: string, patternNames: string[] | null = null) {
+  match(code: string, patternNames: string[] | null = null): PatternMatch[] {
     const tokens = this.tokenize(code);
-    const allMatches = [];
+    const allMatches: PatternMatch[] = [];
 
-    const patternsToMatch = patternNames
-      ? patternNames.map((name) => this.patterns.get(name)).filter(Boolean)
+    const patternsToMatch: Pattern[] = patternNames
+      ? patternNames.flatMap((name) => {
+          const pattern = this.patterns.get(name);
+          return pattern ? [pattern] : [];
+        })
       : Array.from(this.patterns.values());
 
     patternsToMatch.forEach((pattern) => {
@@ -130,13 +138,14 @@ export class CodeMatcher {
   /**
    * Tokenize code into analyzable tokens
    */
-  tokenize(code: string) {
+  tokenize(code: string): CodeToken[] {
     const cacheKey = code.substring(0, 100); // Cache based on first 100 chars
-    if (this.tokenCache.has(cacheKey)) {
-      return this.tokenCache.get(cacheKey);
+    const cachedTokens = this.tokenCache.get(cacheKey);
+    if (cachedTokens) {
+      return cachedTokens;
     }
 
-    const tokens = [];
+    const tokens: CodeToken[] = [];
     const lines = code.split("\n");
 
     lines.forEach((line, lineNum) => {
@@ -152,13 +161,13 @@ export class CodeMatcher {
   /**
    * Tokenize a single line
    */
-  tokenizeLine(line: string, lineNum: number) {
+  tokenizeLine(line: string, lineNum: number): CodeToken[] {
     const tokens: CodeToken[] = [];
 
     // Simple tokenization - split by whitespace and operators
     const regex =
       /(\w+|\[|\]|[{}();,.]|=>|===|==|=|!==|!=|<=|>=|<|>|\+\+|--|\+|-|\*|\/|&&|\|\||!)/g;
-    let match;
+    let match: RegExpExecArray | null;
 
     while ((match = regex.exec(line)) !== null) {
       const token = match[0];
@@ -255,7 +264,7 @@ export class CodeMatcher {
 }
 
 // Pre-defined patterns for common code structures
-export const CommonPatterns = {
+export const CommonPatterns: Record<string, PatternRule[]> = {
   // Function declaration: function name() {}
   FUNCTION_DECLARATION: [
     { type: "KEYWORD", text: "function" },

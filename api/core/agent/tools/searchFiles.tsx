@@ -17,6 +17,8 @@ const normalizeRelativeInputPath = (value: string): string =>
 
 const hasGlobMeta = (value: string): boolean => /[*?[\]{}]/.test(value);
 
+const isNumber = (value: unknown): value is number => typeof value === "number";
+
 const isPathInsideBase = (basePath: string, targetPath: string): boolean => {
   const relative = path.relative(basePath, targetPath);
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
@@ -157,32 +159,35 @@ export async function searchFiles({
   encoding = "utf8",
 }: SearchFilesParams): Promise<SearchFilesResult> {
   try {
-    if ((startLine === undefined) !== (endLine === undefined)) {
-      return {
-        success: false,
-        error: "Both startLine and endLine must be provided together",
-      };
-    }
+    const requestedStartLine = startLine;
+    const requestedEndLine = endLine;
 
-    if (
-      startLine !== undefined
-      && (!Number.isInteger(startLine) || !Number.isInteger(endLine) || startLine < 1 || endLine < 1)
-    ) {
-      return {
-        success: false,
-        error: "startLine and endLine must be positive integers",
-      };
-    }
+    if (isNumber(requestedStartLine) || isNumber(requestedEndLine)) {
+      if (!isNumber(requestedStartLine) || !isNumber(requestedEndLine)) {
+        return {
+          success: false,
+          error: "Both startLine and endLine must be provided together",
+        };
+      }
 
-    if (
-      startLine !== undefined
-      && endLine !== undefined
-      && startLine > endLine
-    ) {
-      return {
-        success: false,
-        error: "startLine cannot be greater than endLine",
-      };
+      if (
+        !Number.isInteger(requestedStartLine)
+        || !Number.isInteger(requestedEndLine)
+        || requestedStartLine < 1
+        || requestedEndLine < 1
+      ) {
+        return {
+          success: false,
+          error: "startLine and endLine must be positive integers",
+        };
+      }
+
+      if (requestedStartLine > requestedEndLine) {
+        return {
+          success: false,
+          error: "startLine cannot be greater than endLine",
+        };
+      }
     }
 
     const absoluteCwd = path.resolve(cwd);

@@ -1,11 +1,13 @@
 //creating a class to manage the browsing activities and how it will be handled
 
-class BrowserManager {
-  static instance;
-  static initPromise = null; // shared promise so concurrent callers all await the same init
-  browser = null;
+import type { Browser, Page } from "puppeteer";
 
-  static async getInstance() {
+class BrowserManager {
+  static instance: BrowserManager | null = null;
+  static initPromise: Promise<void> | null = null; // shared promise so concurrent callers all await the same init
+  browser: Browser | null = null;
+
+  static async getInstance(): Promise<BrowserManager> {
     if (!BrowserManager.initPromise) {
       BrowserManager.initPromise = (async () => {
         BrowserManager.instance = new BrowserManager();
@@ -18,10 +20,13 @@ class BrowserManager {
       });
     }
     await BrowserManager.initPromise;
+    if (!BrowserManager.instance) {
+      throw new Error("Failed to initialize browser manager instance");
+    }
     return BrowserManager.instance;
   }
 
-  async init() {
+  async init(): Promise<void> {
     // Running in headless mode so no visible browser window is opened.
     // --no-sandbox / --disable-setuid-sandbox disable a major Chromium security
     // boundary and should only be used in constrained environments (e.g. CI/Docker)
@@ -39,7 +44,7 @@ class BrowserManager {
     });
   }
 
-  async newPage() {
+  async newPage(): Promise<Page> {
     //before create a new page we need to verify of the browser instance is available first
     //because  a page cannot be created without no browser instance.
     //if there is none the we return a new page from the browser instance created

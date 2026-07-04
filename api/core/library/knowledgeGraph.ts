@@ -313,7 +313,7 @@ class KnowledgeGraph {
           nodeId: id,
           type,
           redactionCount: redactions.length,
-          types: node.redactionInfo.types,
+          types: node.redactionInfo?.types ?? [],
         });
       }
     } else {
@@ -322,11 +322,12 @@ class KnowledgeGraph {
       this.nodes.set(id, node);
 
       if (node.redacted) {
+        const redactionInfo = node.redactionInfo;
         console.warn("[Knowledge Graph] Created node with redacted content:", {
           nodeId: id,
           type,
-          redactionCount: node.redactionInfo.count,
-          types: node.redactionInfo.types,
+          redactionCount: redactionInfo?.count ?? 0,
+          types: redactionInfo?.types ?? [],
         });
       }
     }
@@ -339,13 +340,17 @@ class KnowledgeGraph {
    */
   indexFile(file: IndexedFile) {
     const { path, name, content, language } = file;
+    const fileMetadata: KnowledgeNodeMetadata = {
+      name,
+      path,
+    };
+
+    if (typeof language === "string") {
+      fileMetadata.language = language;
+    }
 
     // Create file node
-    const fileNode = this.upsertNode(path, "file", content, {
-      name,
-      language,
-      path,
-    });
+    const fileNode = this.upsertNode(path, "file", content, fileMetadata);
 
     // Parse and index components
     const components = this.parseComponents(content, language ?? undefined);
@@ -1204,8 +1209,9 @@ class KnowledgeGraph {
       let lruScore = Infinity;
 
       this.cache.forEach((value, k) => {
-        if (value.node.score < lruScore) {
-          lruScore = value.node.score;
+        const nodeScore = value.node?.score ?? Infinity;
+        if (nodeScore < lruScore) {
+          lruScore = nodeScore;
           lruKey = k;
         }
       });
@@ -1260,8 +1266,8 @@ class KnowledgeGraph {
    * Detect language from file extension
    */
   detectLanguage(filePath: string) {
-    const ext = filePath.split(".").pop();
-    const langMap = {
+    const ext = filePath.split(".").pop()?.toLowerCase();
+    const langMap: Record<string, string> = {
       js: "javascript",
       jsx: "jsx",
       ts: "typescript",
@@ -1270,6 +1276,9 @@ class KnowledgeGraph {
       java: "java",
       go: "go",
     };
+    if (!ext) {
+      return "text";
+    }
     return langMap[ext] || "text";
   }
 

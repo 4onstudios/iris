@@ -31,6 +31,12 @@ type ApplyDiffErrorResult = {
 
 type ApplyDiffResult = ApplyDiffSuccessResult | ApplyDiffErrorResult;
 
+type ParsedPatch = {
+  oldFileName?: string;
+  newFileName?: string;
+  hunks?: unknown[];
+};
+
 const normalizeDiffPath = (input?: string): string => {
   if (!input) return "";
 
@@ -77,7 +83,7 @@ export async function applyDiff({
 
     const absolutePath = path.resolve(filePath);
 
-    const parsedPatches = parsePatch(patch);
+    const parsedPatches = parsePatch(patch) as ParsedPatch[];
     if (parsedPatches.length === 0) {
       return {
         success: false,

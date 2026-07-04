@@ -7,21 +7,21 @@
     "node": ">=22.13.0"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "^1.0.0",
     "@ai-sdk/anthropic": "^2.0.53",
     "@ai-sdk/google": "^2.0.44",
     "@ai-sdk/openai": "^2.0.72",
-    "@agentclientprotocol/sdk": "^1.0.0",
     "@auth0/auth0-react": "^2.0.0",
-    "@mastra/core": "^1.42.0",
-    "@mastra/libsql": "^1.13.0",
-    "@mastra/memory": "^1.20.3",
+    "@mastra/core": "^1.49.0",
+    "@mastra/libsql": "^1.15.0",
+    "@mastra/memory": "^1.22.1",
     "@modelcontextprotocol/sdk": "^1.29.0",
     "@monaco-editor/react": "^4.7.0",
     "@openrouter/ai-sdk-provider": "^2.9.0",
     "@stripe/react-stripe-js": "^1.16.5",
     "@tauri-apps/api": "^2.11.1",
-    "@tauri-apps/plugin-dialog": "^2.7.1",
     "@tauri-apps/plugin-cli": "^2.4.1",
+    "@tauri-apps/plugin-dialog": "^2.7.1",
     "@tauri-apps/plugin-fs": "^2.5.1",
     "@tauri-apps/plugin-http": "^2.5.9",
     "@tauri-apps/plugin-shell": "^2.3.5",
@@ -84,9 +84,10 @@
     "setupFiles": [
       "<rootDir>/tests/mocks/setupEnv.ts"
     ],
-    "transformIgnorePatterns": [
-      "<rootDir>/node_modules/(?!@agentclientprotocol/sdk/)"
-    ],
+    "transform": {
+      "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest"
+    },
+    "transformIgnorePatterns": [],
     "testPathIgnorePatterns": [
       "<rootDir>/tests/dist/"
     ],
