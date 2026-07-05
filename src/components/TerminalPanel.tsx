@@ -589,7 +589,8 @@ const TerminalPanel = forwardRef(
         const resolvedTerminalId = trackedTask?.terminalId;
         const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
 
-        let lastObservedTerminalCount = 0;
+        let lastObservedTerminalChunkId = 0;
+        let lastCompletionScanTerminalChunkId = 0;
         let lastOutputAt = 0;
         let completionExitCode: number | undefined;
         let completed = false;
@@ -620,11 +621,22 @@ const TerminalPanel = forwardRef(
               matchesTaskTerminal(chunk),
           );
           const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
+          const latestTerminalChunkId =
+            terminalChunks.length > 0
+              ? terminalChunks[terminalChunks.length - 1].id
+              : 0;
           const hasTerminalOutput = terminalChunks.length > 0;
           const hasAnyOutput = chunks.length > 0;
 
-          if (completionRegex) {
-            const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
+          if (
+            completionRegex &&
+            latestTerminalChunkId > 0 &&
+            latestTerminalChunkId !== lastCompletionScanTerminalChunkId
+          ) {
+            lastCompletionScanTerminalChunkId = latestTerminalChunkId;
+            const combinedRawOutput = terminalChunks
+              .map((chunk) => chunk.text)
+              .join("");
             const completionMatch = combinedRawOutput.match(completionRegex);
             if (completionMatch) {
               const parsedExitCode = Number.parseInt(completionMatch[1], 10);
@@ -636,8 +648,8 @@ const TerminalPanel = forwardRef(
             }
           }
 
-          if (terminalChunks.length !== lastObservedTerminalCount) {
-            lastObservedTerminalCount = terminalChunks.length;
+          if (latestTerminalChunkId !== lastObservedTerminalChunkId) {
+            lastObservedTerminalChunkId = latestTerminalChunkId;
             lastOutputAt = Date.now();
           }
 
