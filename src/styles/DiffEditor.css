@@ -205,22 +205,44 @@
   height: 100% !important;
 }
 
+/* Monaco internal diff classes: explicit overrides keep added/removed
+   colors consistent and readable across both DiffEditor and GitDiffEditor. */
+.monaco-editor .line-insert,
+.monaco-diff-editor .line-insert {
+  background: color-mix(in srgb, var(--color-git-added) 30%, transparent) !important;
+}
+
+.monaco-editor .line-delete,
+.monaco-diff-editor .line-delete {
+  background: color-mix(in srgb, var(--color-git-deleted) 30%, transparent) !important;
+}
+
+.monaco-editor .char-insert,
+.monaco-diff-editor .char-insert {
+  background: color-mix(in srgb, var(--color-git-added) 48%, transparent) !important;
+}
+
+.monaco-editor .char-delete,
+.monaco-diff-editor .char-delete {
+  background: color-mix(in srgb, var(--color-git-deleted) 48%, transparent) !important;
+}
+
 .monaco-diff-hunk-range {
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--color-git-added) 22%, transparent);
 }
 
 .monaco-diff-hunk-active {
-  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-primary) 80%, white 20%);
+  background: color-mix(in srgb, var(--color-git-added) 34%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-git-added) 82%, white 18%);
 }
 
 .monaco-diff-hunk-range-original {
-  background: color-mix(in srgb, var(--color-status-error) 10%, transparent);
+  background: color-mix(in srgb, var(--color-git-deleted) 22%, transparent);
 }
 
 .monaco-diff-hunk-active-original {
-  background: color-mix(in srgb, var(--color-status-error) 18%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-status-error) 76%, white 24%);
+  background: color-mix(in srgb, var(--color-git-deleted) 32%, transparent);
+  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--color-git-deleted) 80%, white 20%);
 }
 
 /* ── Floating toolbar pill — pinned to bottom-right, VS Code style ── */

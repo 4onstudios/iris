@@ -143,19 +143,37 @@ export const defineGenericMonacoLanguage = (monaco: Monaco): void => {
 // this single definition so colors, gutters, scrollbars, and diff highlights
 // are visually consistent everywhere.
 
-/**
- * Convert an rgba() string to #RRGGBBAA hex — Monaco's defineTheme only
- * accepts hex colors, not rgba().
- */
-const rgbaToHex = (rgba: string): string => {
-  const match = rgba.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/);
-  if (!match) return rgba;
-  const r = parseInt(match[1], 10);
-  const g = parseInt(match[2], 10);
-  const b = parseInt(match[3], 10);
-  const a = match[4] !== undefined ? Math.round(parseFloat(match[4]) * 255) : 255;
-  const hex = (n: number) => n.toString(16).padStart(2, "0");
-  return `#${hex(r)}${hex(g)}${hex(b)}${hex(a)}`;
+const normalizeHex6 = (color: string, fallback: string): string => {
+  const raw = (color || "").trim();
+  const withHash = raw.startsWith("#") ? raw : `#${raw}`;
+
+  if (/^#[0-9a-fA-F]{6}$/.test(withHash)) {
+    return withHash.toUpperCase();
+  }
+
+  if (/^#[0-9a-fA-F]{3}$/.test(withHash)) {
+    return (`#${withHash[1]}${withHash[1]}${withHash[2]}${withHash[2]}${withHash[3]}${withHash[3]}`).toUpperCase();
+  }
+
+  return fallback.toUpperCase();
+};
+
+const blendHex = (foreground: string, background: string, foregroundAmount: number): string => {
+  const fg = normalizeHex6(foreground, "#3FB950");
+  const bg = normalizeHex6(background, "#0C1118");
+  const amount = Math.max(0, Math.min(1, foregroundAmount));
+
+  const fgR = parseInt(fg.slice(1, 3), 16);
+  const fgG = parseInt(fg.slice(3, 5), 16);
+  const fgB = parseInt(fg.slice(5, 7), 16);
+  const bgR = parseInt(bg.slice(1, 3), 16);
+  const bgG = parseInt(bg.slice(3, 5), 16);
+  const bgB = parseInt(bg.slice(5, 7), 16);
+
+  const mix = (top: number, bottom: number) => Math.round(top * amount + bottom * (1 - amount));
+  const toHex = (value: number) => value.toString(16).padStart(2, "0").toUpperCase();
+
+  return `#${toHex(mix(fgR, bgR))}${toHex(mix(fgG, bgG))}${toHex(mix(fgB, bgB))}`;
 };
 
 export const defineMonacoThemes = (monaco: Monaco): void => {
@@ -175,14 +193,18 @@ export const defineMonacoThemes = (monaco: Monaco): void => {
     const numberColor = toMonacoColor(theme.syntax.number);
 
     // ── Diff colors ───────────────────────────────────────────────────
-    // theme.diff.*Bg values are rgba() strings from hexToRgba().
-    // Monaco's defineTheme only accepts hex, so convert to #RRGGBBAA.
-    const diffAddedLine = rgbaToHex(theme.diff.addedBg);
-    const diffRemovedLine = rgbaToHex(theme.diff.removedBg);
-    const diffAddedText = isLightTheme ? "#16A34A66" : "#22C55E88";
-    const diffRemovedText = isLightTheme ? "#DC262666" : "#F8717188";
-    const overviewAdded = isLightTheme ? "#16A34A" : "#22C55E";
-    const overviewRemoved = isLightTheme ? "#DC2626" : "#F87171";
+    // Monaco alpha handling can vary by token/surface, so pre-blend with
+    // editor background and provide opaque colors for reliable rendering.
+    const diffAddedBase = normalizeHex6(theme.diff.added, "#3FB950");
+    const diffRemovedBase = normalizeHex6(theme.diff.removed, "#F85149");
+    const editorBackground = normalizeHex6(theme.bg.primary, "#0C1118");
+
+    const diffAddedLine = blendHex(diffAddedBase, editorBackground, isLightTheme ? 0.12 : 0.28);
+    const diffRemovedLine = blendHex(diffRemovedBase, editorBackground, isLightTheme ? 0.12 : 0.28);
+    const diffAddedText = blendHex(diffAddedBase, editorBackground, isLightTheme ? 0.2 : 0.4);
+    const diffRemovedText = blendHex(diffRemovedBase, editorBackground, isLightTheme ? 0.2 : 0.4);
+    const overviewAdded = diffAddedBase;
+    const overviewRemoved = diffRemovedBase;
 
     const monacoTheme: any = {
       base: isLightTheme ? "vs" : "vs-dark",
