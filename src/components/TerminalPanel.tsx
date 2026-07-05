@@ -536,6 +536,7 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "No active terminal session" };
         }
 
+        let taskId: string | undefined;
         try {
           const terminalId = session.terminalId as string;
 
@@ -549,7 +550,7 @@ const TerminalPanel = forwardRef(
           appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
           lastExecutedCommandRef.current = command;
           const completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
-          const taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           upsertCommandTask(taskId, {}, {
             command,
             commandMarkerId,
@@ -570,7 +571,17 @@ const TerminalPanel = forwardRef(
           return { success: true, commandMarkerId, completionToken, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          return { success: false, error: (error instanceof Error ? error.message : String(error)) };
+          if (taskId) {
+            upsertCommandTask(taskId, {
+              status: "failed",
+              finishedAt: Date.now(),
+            });
+          }
+          return {
+            success: false,
+            error: (error instanceof Error ? error.message : String(error)),
+            ...(taskId ? { taskId } : {}),
+          };
         }
       },
       waitForCommandOutput: async ({
