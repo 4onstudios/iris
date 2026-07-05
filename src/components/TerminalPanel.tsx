@@ -120,6 +120,36 @@ const MAX_TRACKED_COMMAND_TASKS = 200;
 
 type TerminalCommandTask = CommandTaskInfo;
 
+const isWindowsRuntime = (): boolean => {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+
+  const platform =
+    // userAgentData is preferred when available.
+    (navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    }).userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent;
+
+  return /win/i.test(platform);
+};
+
+const buildCompletionMarkerCommand = (completionToken: string): string => {
+  if (isWindowsRuntime()) {
+    return (
+      "$__irisExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } " +
+      "elseif ($?) { 0 } else { 1 }; " +
+      `Write-Output "${completionToken}:$__irisExit"\n`
+    );
+  }
+
+  return `printf "\\n${completionToken}:%s\\n" "$?"\n`;
+};
+
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
 
@@ -533,7 +563,7 @@ const TerminalPanel = forwardRef(
             terminalId,
             data:
               `${command}\n` +
-              `printf "\\n${completionToken}:%s\\n" "$?"\n`,
+              buildCompletionMarkerCommand(completionToken),
           });
           upsertCommandTask(taskId, { status: "running" });
           console.log("✅ Command successfully sent to terminal");
@@ -572,18 +602,29 @@ const TerminalPanel = forwardRef(
           upsertCommandTask(taskId, { status: "running" });
         }
 
+        const matchesTaskTerminal = (chunk: {
+          terminalId?: string;
+        }): boolean => {
+          if (!resolvedTerminalId) {
+            return true;
+          }
+
+          // Be tolerant of older chunks that were captured without terminalId.
+          return chunk.terminalId === undefined || chunk.terminalId === resolvedTerminalId;
+        };
+
         while (Date.now() - startTime < timeoutMs) {
           const chunks = terminalOutputChunksRef.current.filter(
             (chunk) =>
               chunk.id >= sinceChunkId &&
-              (!resolvedTerminalId || chunk.terminalId === resolvedTerminalId),
+              matchesTaskTerminal(chunk),
           );
           const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
           const hasTerminalOutput = terminalChunks.length > 0;
           const hasAnyOutput = chunks.length > 0;
-          const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
 
           if (completionRegex) {
+            const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
             const completionMatch = combinedRawOutput.match(completionRegex);
             if (completionMatch) {
               const parsedExitCode = Number.parseInt(completionMatch[1], 10);
@@ -621,7 +662,7 @@ const TerminalPanel = forwardRef(
         const matchedChunks = terminalOutputChunksRef.current.filter(
           (chunk) =>
             chunk.id >= sinceChunkId &&
-            (!resolvedTerminalId || chunk.terminalId === resolvedTerminalId),
+            matchesTaskTerminal(chunk),
         );
         let combined = sanitizeTerminalOutput(
           matchedChunks.map((chunk) => chunk.text).join(""),
@@ -880,7 +921,7 @@ const TerminalPanel = forwardRef(
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
-          appendTerminalOutputChunk(event.payload);
+          appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
         });
 
