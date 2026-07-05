@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { ControlledTreeEnvironment, Tree } from "react-complex-tree";
 import { Folder, FolderOpen } from "../icons";
 import { ICON_SIZE } from "../../library/iconSizes";
@@ -59,6 +59,8 @@ const ExplorerTree = ({
   onOpenFile,
   onContextMenu,
 }: FileExplorerTreeProps) => {
+  const itemRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
   const items = useMemo(() => {
     const map: Record<string, RctItem> = {};
 
@@ -241,6 +243,29 @@ const ExplorerTree = ({
     return memo;
   }, [dirtyByPath, gitStatusByPath, items]);
 
+  useEffect(() => {
+    if (!selectedFile) {
+      return;
+    }
+
+    const selectedRow = itemRowRefs.current[selectedFile];
+    if (!selectedRow) {
+      return;
+    }
+
+    const frame = window.requestAnimationFrame(() => {
+      selectedRow.scrollIntoView({
+        behavior: "smooth",
+        block: "nearest",
+        inline: "nearest",
+      });
+    });
+
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
+  }, [expandedFolders, selectedFile]);
+
   const getParentFolderPath = (path: string): string | null => {
     const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
     const idx = normalized.lastIndexOf("/");
@@ -382,6 +407,18 @@ const ExplorerTree = ({
               <div
                 {...context.itemContainerWithoutChildrenProps}
                 {...interactiveProps}
+                ref={(element) => {
+                  if (!itemPath) {
+                    return;
+                  }
+
+                  if (element) {
+                    itemRowRefs.current[itemPath] = element;
+                    return;
+                  }
+
+                  delete itemRowRefs.current[itemPath];
+                }}
                 className={`rct-item-row ${isSelected ? "selected" : ""} ${isDraggingOver ? "drag-over" : ""} ${isDraggingOverParent ? "drag-over-parent" : ""} ${isFocused ? "focused" : ""}`.trim()}
                 style={{
                   paddingLeft: `${(typeof depth === "number" ? depth : 0) * 12 + 8}px`,
