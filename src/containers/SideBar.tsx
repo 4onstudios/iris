@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import "../styles/SideBar.css";
 import { Files, PullRequest, Extensions, Account } from "../components/icons";
 import useAuth from "../auth/useAuth";
@@ -70,6 +70,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   const [sourceFilter, setSourceFilter] = useState<string>("");
   const [selectedSourcePath, setSelectedSourcePath] = useState<string>("");
   const [sourceActionBusyByPath, setSourceActionBusyByPath] = useState<Record<string, boolean>>({});
+  const sourceFilesRef = useRef<SourceControlFile[]>([]);
 
   // Initialize state: use parentExpanded if provided, otherwise use localStorage or default
   const [isExpanded, setIsExpanded] = useState(() => {
@@ -103,6 +104,10 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
   }, [isExpanded, activeTab]);
 
   useEffect(() => {
+    sourceFilesRef.current = sourceFiles;
+  }, [sourceFiles]);
+
+  useEffect(() => {
     if (!sourceToast) {
       return;
     }
@@ -132,10 +137,14 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     return getWorkspaceRoot() || "";
   }, []);
 
-  const loadSourceControlStatus = useCallback(async (force = false) => {
+  const loadSourceControlStatus = useCallback(async (
+    options?: { force?: boolean; background?: boolean },
+  ) => {
+    const force = Boolean(options?.force);
+    const background = Boolean(options?.background);
     const workspacePath = getWorkspacePath();
     if (!workspacePath) {
-      if (!sourceFiles.length) {
+      if (!sourceFilesRef.current.length) {
         setSourceFiles([]);
         setSourceRepoRoot("");
       }
@@ -143,7 +152,9 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       return;
     }
 
-    setSourceLoading(true);
+    if (!background) {
+      setSourceLoading(true);
+    }
     setSourceError("");
 
     try {
@@ -172,16 +183,18 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
         setSourceRepoRoot(typeof payload?.repoRoot === "string" ? payload.repoRoot : "");
       }
 
-      setSourceLoading(false);
       if (force) {
         setSourceToast({ kind: "success", message: "Source control refreshed" });
       }
     } catch {
-      setSourceLoading(false);
       setSourceError("Unable to read git status for this workspace.");
       setSourceToast({ kind: "error", message: "Refresh failed" });
+    } finally {
+      if (!background) {
+        setSourceLoading(false);
+      }
     }
-  }, [getWorkspacePath, sourceFiles.length]);
+  }, [getWorkspacePath]);
 
   useEffect(() => {
     void loadSourceControlStatus();
@@ -189,11 +202,11 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
 
   useEffect(() => {
     const refreshId = window.setInterval(() => {
-      void loadSourceControlStatus();
+      void loadSourceControlStatus({ background: true });
     }, 5000);
 
     const unsubscribe = eventBus.subscribe(Events.FILE_SAVE, () => {
-      void loadSourceControlStatus();
+      void loadSourceControlStatus({ background: true });
     });
 
     return () => {
@@ -243,7 +256,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
         }
       }
 
-      await loadSourceControlStatus();
+      await loadSourceControlStatus({ background: true });
       if (!options?.suppressToast) {
         const label = action === "stage_git_file"
           ? "Staged file"
@@ -303,7 +316,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
       }
 
       setSourceCommitMessage("");
-      await loadSourceControlStatus();
+      await loadSourceControlStatus({ background: true });
       setSourceToast({ kind: "success", message: "Commit created" });
     } catch (error) {
       const err = error as Error;
@@ -715,7 +728,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
                   <span>SOURCE CONTROL</span>
                   <button
                     className="source-refresh-button"
-                    onClick={() => void loadSourceControlStatus(true)}
+                    onClick={() => void loadSourceControlStatus({ force: true })}
                     disabled={sourceLoading}
                     title="Refresh source control status"
                   >
