@@ -12,6 +12,7 @@ import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import { resolveApiUrl } from "../library/agentApi";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
+import { getSourceDisplayPath } from "../library/sourceControlPath";
 
 type SidebarProps = {
   isExpanded?: boolean;
@@ -417,12 +418,6 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     }
   }, [orderedSourcePaths, runSourceControlAction, selectedSourcePath, sourceFilesByPath]);
 
-  const getDisplayPath = (filePath: string) => (
-    sourceRepoRoot && filePath.startsWith(sourceRepoRoot)
-      ? filePath.slice(sourceRepoRoot.length + 1)
-      : filePath
-  );
-
   const splitPathParts = (displayPath: string) => {
     const normalizedPath = displayPath.replace(/\\\\/g, "/");
     const slashIndex = normalizedPath.lastIndexOf("/");
@@ -554,7 +549,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
           ? "R"
           : "M";
 
-    const displayPath = getDisplayPath(file.path);
+    const displayPath = getSourceDisplayPath(file.path, sourceRepoRoot);
     const { fileName, folderPath } = splitPathParts(displayPath);
 
     const isBusy = Boolean(sourceActionBusyByPath[file.path]);
