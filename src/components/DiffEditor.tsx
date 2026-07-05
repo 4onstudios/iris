@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import * as MonacoReact from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
-import { CheckMark } from "./icons";
 import "../styles/DiffEditor.css";
 import {
   type EditorThemeId,
@@ -27,7 +26,6 @@ import {
 import { getSharedMonacoDiffEditorOptions } from "../library/diff";
 
 type DiffSide = "original" | "modified";
-type DiffAction = "accept" | "reject";
 type ViewMode = "auto" | "inline" | "split" | "file";
 
 type DiffEditorProps = {
@@ -240,17 +238,6 @@ const IrisDiffEditor = ({
 
   // Keep a stable ref for overlay widget click handlers (avoids stale closures)
   navigateHunksRef.current = navigateHunks;
-
-  const resolveActiveHunk = (action: DiffAction): void => {
-    if (!activeHunk) return;
-
-    if (action === "accept") {
-      onAcceptHunk?.(activeHunk.id, activeHunk.sessionVersion);
-      return;
-    }
-
-    onRejectHunk?.(activeHunk.id, activeHunk.sessionVersion);
-  };
 
   const getModifiedRangeForHunk = (
     hunk: DiffSessionHunk,
@@ -1074,57 +1061,6 @@ const IrisDiffEditor = ({
                   )}
                 </div>
 
-                {/* ── Resolve actions group ── */}
-                {canResolveHunks && (
-                  <div className="diff-toolbar-group diff-toolbar-actions">
-                    {isAccepted ? (
-                      <span className="diff-nav-accepted">
-                        <CheckMark
-                          width={12}
-                          height={12}
-                          style={{ verticalAlign: "middle", marginRight: 3 }}
-                        />
-                        Accepted
-                      </span>
-                    ) : hunks.length === 0 ? (
-                      <span className="diff-nav-accepted">All resolved</span>
-                    ) : (
-                      <>
-                        <button
-                          className="diff-nav-btn accept"
-                          onClick={() => resolveActiveHunk("accept")}
-                          title="Accept Current Change (Cmd/Ctrl+Y)"
-                        >
-                          Accept
-                        </button>
-                        <button
-                          className="diff-nav-btn reject"
-                          onClick={() => resolveActiveHunk("reject")}
-                          title="Discard Current Change (Cmd/Ctrl+N)"
-                        >
-                          Discard
-                        </button>
-                        <span className="diff-toolbar-sep" />
-                        <button
-                          className="diff-nav-btn accept-all"
-                          onClick={onAcceptAll}
-                          title="Accept All Changes (Cmd/Ctrl+Shift+Y)"
-                        >
-                          Accept All
-                        </button>
-                        {onUndoAll && (
-                          <button
-                            className="diff-nav-btn reject-all"
-                            onClick={onUndoAll}
-                            title="Undo All Changes (Cmd/Ctrl+Shift+N)"
-                          >
-                            Undo All
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
               </div>
             )}
           </div>
