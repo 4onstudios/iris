@@ -171,8 +171,14 @@
   align-items: center;
   flex: 1;
   min-width: 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
   gap: 0;
+  scrollbar-width: thin;
+}
+
+.editor-breadcrumb::-webkit-scrollbar {
+  height: 6px;
 }
 
 .breadcrumb-segment {
@@ -213,21 +219,29 @@
 #diffOptions {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex-shrink: 0;
 }
 
 .diff-nav-btn {
   background: transparent;
   border: none;
-  padding: 2px 7px;
+  padding: 1px 5px;
   border-radius: 4px;
   color: var(--color-text-secondary);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  line-height: 22px;
+  line-height: 18px;
+  min-width: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   transition: background 0.1s, color 0.1s;
+}
+
+.diff-nav-btn svg {
+  display: block;
 }
 
 .diff-nav-btn:hover {
@@ -282,30 +296,40 @@
 }
 
 .diff-nav-pos {
-  min-width: 30px;
+  min-width: 0;
   text-align: center;
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 600;
-  padding: 0 2px;
+  padding: 0 1px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ── Review toolbar (VS Code-style grouped layout) ── */
 .diff-review-toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex-wrap: wrap;
 }
 
 .diff-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 1px 4px;
-  border: 1px solid var(--color-border-light);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--color-bg-secondary) 60%, transparent);
+  gap: 1px;
+  padding: 0 6px;
+  margin-right: 4px;
+  border: none;
+  border-right: 1px solid var(--color-border-light);
+  border-radius: 0;
+  background: transparent;
+}
+
+.diff-review-toolbar > .diff-toolbar-group:last-child {
+  margin-right: 0;
+  padding-right: 0;
+  border-right: none;
 }
 
 .diff-toolbar-sep {

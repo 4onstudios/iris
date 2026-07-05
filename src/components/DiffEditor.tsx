@@ -2,6 +2,15 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import * as MonacoReact from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import type * as MonacoType from "monaco-editor";
+import {
+  DiffAuto,
+  DiffCollapse,
+  DiffFile,
+  DiffInline,
+  DiffMoves,
+  DiffReview,
+  DiffSplit,
+} from "./icons";
 import "../styles/DiffEditor.css";
 import {
   type EditorThemeId,
@@ -993,7 +1002,7 @@ const IrisDiffEditor = ({
                       <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12L3 7l1.06-1.06L8 9.88l3.94-3.94L13 7z"/></svg>
                     </button>
                     <span className="diff-nav-pos">
-                      {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0} / {hunks.length}
+                      {activeHunkIndex >= 0 ? activeHunkIndex + 1 : 0}/{hunks.length}
                     </span>
                     <button
                       className="diff-nav-btn"
@@ -1012,51 +1021,58 @@ const IrisDiffEditor = ({
                     className={`diff-nav-btn ${hideUnchangedRegions ? "active" : ""}`}
                     onClick={() => setHideUnchangedRegions((prev) => !prev)}
                     title="Toggle Collapse Unchanged Regions"
+                    aria-label="Toggle Collapse Unchanged Regions"
                   >
-                    ⇅
+                    <DiffCollapse aria-hidden="true" />
                   </button>
                   <button
                     className={`diff-nav-btn ${showMovedBlocks ? "active" : ""}`}
                     onClick={() => setShowMovedBlocks((prev) => !prev)}
                     title="Toggle Show Moved Code Blocks"
+                    aria-label="Toggle Show Moved Code Blocks"
                   >
-                    ⇄
+                    <DiffMoves aria-hidden="true" />
                   </button>
                   <button
                     className={`diff-nav-btn ${viewMode === "auto" ? "active" : ""}`}
                     onClick={() => setViewMode("auto")}
                     title="Auto Diff View"
+                    aria-label="Auto Diff View"
                   >
-                    Auto
+                    <DiffAuto aria-hidden="true" />
                   </button>
                   <button
                     className={`diff-nav-btn ${viewMode === "split" ? "active" : ""}`}
                     onClick={() => setViewMode("split")}
                     title="Split View"
+                    aria-label="Split View"
                   >
-                    ⧉
+                    <DiffSplit aria-hidden="true" />
                   </button>
                   <button
                     className={`diff-nav-btn ${viewMode === "inline" ? "active" : ""}`}
                     onClick={() => setViewMode("inline")}
                     title="Inline View"
+                    aria-label="Inline View"
                   >
-                    ≡
+                    <DiffInline aria-hidden="true" />
                   </button>
                   <button
                     className={`diff-nav-btn ${viewMode === "file" ? "active" : ""}`}
                     onClick={() => setViewMode("file")}
                     title="File View"
+                    aria-label="File View"
                   >
-                    ◫
+                    <DiffFile aria-hidden="true" />
                   </button>
                   {canResolveHunks && (
                     <button
                       className={`diff-nav-btn ${reviewMode ? "active" : ""}`}
                       onClick={() => setReviewMode((prev) => !prev)}
                       title="Review Changes"
+                      aria-label="Review Changes"
                     >
-                      👁
+                      <DiffReview aria-hidden="true" />
                     </button>
                   )}
                 </div>
