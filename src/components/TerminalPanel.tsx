@@ -36,9 +36,9 @@ import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
 
-// Global terminal session manager - keeps terminals alive across component mounts
-const terminalSessions = new Map();
-const terminalCreationLocks = new Map();
+// Shared registries are namespaced by instance key to avoid cross-instance collisions.
+const globalTerminalSessions = new Map();
+const globalTerminalCreationLocks = new Map();
 
 // Resolve xterm theme from the active app theme tokens.
 const getXtermTheme = (mode: string) => {
@@ -223,7 +223,13 @@ const toAbsolutePath = (cwd: string | null, filePath: string): string => {
 
 const TerminalPanel = forwardRef(
   (
-    { isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }: any,
+    {
+      isOpen = false,
+      onClose = undefined,
+      onToggle = undefined,
+      uiZoom = 0,
+      instanceId = "default",
+    }: any,
     ref: any,
   ) => {
   const { mode: themeMode } = useTheme();
@@ -244,6 +250,16 @@ const TerminalPanel = forwardRef(
         localStorage.getItem("terminalSecurityWarningDismissed") === "true"
       );
     },
+  );
+
+  const terminalInstanceKey =
+    typeof instanceId === "string" && instanceId.trim().length > 0
+      ? instanceId.trim()
+      : "default";
+  const getScopedSessionKey = useCallback(
+    (workspaceSessionKey?: string | null): string =>
+      `${terminalInstanceKey}::${workspaceSessionKey || "default"}`,
+    [terminalInstanceKey],
   );
 
   const isOpenRef = useRef(isOpen);
@@ -474,9 +490,10 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "Terminal not available" };
         }
 
-        const sessionKey = workingDir || "default";
+        const workspaceSessionKey = workingDir || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
         console.log("📡 Looking for session with key:", sessionKey);
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         console.log(
           "📡 Session found:",
           !!session,
@@ -719,8 +736,9 @@ const TerminalPanel = forwardRef(
         };
       },
       isTerminalReady: () => {
-        const sessionKey = workingDir || "default";
-        const session = terminalSessions.get(sessionKey);
+        const workspaceSessionKey = workingDir || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         const isReady =
           useRealTerminal && isOpen && session && session.terminalId;
         console.log("🔍 isTerminalReady check:", {
@@ -734,7 +752,7 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [cleanupTrackedTasks, isOpen, upsertCommandTask, useRealTerminal, workingDir],
+    [cleanupTrackedTasks, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
   );
 
   // Security warning modal ref for focus trapping
@@ -835,8 +853,9 @@ const TerminalPanel = forwardRef(
         );
 
         // Check if we should reuse an existing backend terminal session
-        const sessionKey = currentWorkingDir;
-        const existingSession = terminalSessions.get(sessionKey);
+        const workspaceSessionKey = currentWorkingDir;
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
+        const existingSession = globalTerminalSessions.get(sessionKey);
         const reuseId = existingSession?.reuseTerminalId;
 
         if (reuseId) {
@@ -876,7 +895,7 @@ const TerminalPanel = forwardRef(
         });
 
         // Handle user input - store disposable for cleanup
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           // Clean up old handlers if they exist
           if (session.unlisten) {
@@ -964,15 +983,16 @@ const TerminalPanel = forwardRef(
         }
         setConnected(false);
 
-        const sessionKey = workingDirRef.current || "default";
+        const workspaceSessionKey = workingDirRef.current || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
 
         // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
         try {
-          const session = terminalSessions.get(sessionKey);
+          const session = globalTerminalSessions.get(sessionKey);
           if (session) {
             // Session still exists — unexpected error, fall back to simulated mode
             if (session.pendingUnlisten) session.pendingUnlisten();
-            terminalSessions.delete(sessionKey);
+            globalTerminalSessions.delete(sessionKey);
             try {
               term.dispose();
             } catch (_) {
@@ -1013,15 +1033,16 @@ const TerminalPanel = forwardRef(
         return null;
       }
     },
-    [addOutput, appendTerminalOutputChunk],
+    [addOutput, appendTerminalOutputChunk, getScopedSessionKey],
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session
-  const cleanupTerminalSession = useCallback(async (sessionKey: string) => {
-    const session = terminalSessions.get(sessionKey);
+  const cleanupTerminalSession = useCallback(async (workspaceSessionKey: string) => {
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    const session = globalTerminalSessions.get(sessionKey);
 
     // Always clear the creation lock so the next init attempt isn't blocked
-    terminalCreationLocks.delete(sessionKey);
+    globalTerminalCreationLocks.delete(sessionKey);
 
     if (session) {
       // Clean up event handlers first
@@ -1055,10 +1076,13 @@ const TerminalPanel = forwardRef(
       }
 
       // Remove session from map after backend cleanup completes
-      terminalSessions.delete(sessionKey);
-      console.log("🧹 Cleaned up terminal session:", sessionKey);
+      globalTerminalSessions.delete(sessionKey);
+      console.log("🧹 Cleaned up terminal session:", {
+        instance: terminalInstanceKey,
+        workspaceSessionKey,
+      });
     }
-  }, []);
+  }, [getScopedSessionKey, terminalInstanceKey]);
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
@@ -1089,8 +1113,9 @@ const TerminalPanel = forwardRef(
     }
 
     // Check if we have an existing session for this workspace
-    const sessionKey = workingDir || "default";
-    const existingSession = terminalSessions.get(sessionKey);
+    const workspaceSessionKey = workingDir || "default";
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    const existingSession = globalTerminalSessions.get(sessionKey);
 
     if (existingSession) {
       // Check if terminal is already attached to current container
@@ -1126,7 +1151,7 @@ const TerminalPanel = forwardRef(
           "🔄 Creating new xterm instance for existing backend session",
         );
 
-        terminalSessions.set(sessionKey, {
+        globalTerminalSessions.set(sessionKey, {
           ...existingSession,
           term: null,
           fitAddon: null,
@@ -1147,11 +1172,11 @@ const TerminalPanel = forwardRef(
     }
 
     // Prevent race condition - check if creation is in progress
-    if (terminalCreationLocks.get(sessionKey)) {
+    if (globalTerminalCreationLocks.get(sessionKey)) {
       console.log("⏳ Terminal creation in progress:", sessionKey);
       return;
     }
-    terminalCreationLocks.set(sessionKey, true);
+    globalTerminalCreationLocks.set(sessionKey, true);
 
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const xtermTheme = getXtermTheme(themeMode);
@@ -1242,8 +1267,8 @@ const TerminalPanel = forwardRef(
 
     // Store session globally with all fields explicitly initialized
     // This prevents partially initialized state if initializeTerminal fails
-    const priorSession = terminalSessions.get(sessionKey);
-    terminalSessions.set(sessionKey, {
+    const priorSession = globalTerminalSessions.get(sessionKey);
+    globalTerminalSessions.set(sessionKey, {
       ...(priorSession || {}),
       term,
       fitAddon,
@@ -1273,7 +1298,7 @@ const TerminalPanel = forwardRef(
     requestAnimationFrame(() => {
       safeFit();
       // After fit, tell the backend about the real dimensions
-      const currentSession = terminalSessions.get(sessionKey);
+      const currentSession = globalTerminalSessions.get(sessionKey);
       if (currentSession?.terminalId && term.cols > 0 && term.rows > 0) {
         invoke("resize_terminal", {
           terminalId: currentSession.terminalId,
@@ -1306,7 +1331,7 @@ const TerminalPanel = forwardRef(
 
         // Check if component is still mounted before updating state
         if (!isMounted) {
-          const session = terminalSessions.get(sessionKey);
+          const session = globalTerminalSessions.get(sessionKey);
           if (session && id) {
             session.terminalId = id;
           } else if (id) {
@@ -1317,12 +1342,12 @@ const TerminalPanel = forwardRef(
 
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
           // Still release the creation lock so next open isn't blocked
-          terminalCreationLocks.delete(sessionKey);
+          globalTerminalCreationLocks.delete(sessionKey);
           return;
         }
 
         console.log("✅ Terminal initialized with ID:", id);
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           session.terminalId = id;
           console.log("✅ Session updated with terminalId:", id);
@@ -1353,7 +1378,7 @@ const TerminalPanel = forwardRef(
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
           // Still release the creation lock so next open isn't blocked
-          terminalCreationLocks.delete(sessionKey);
+          globalTerminalCreationLocks.delete(sessionKey);
           return;
         }
 
@@ -1361,7 +1386,7 @@ const TerminalPanel = forwardRef(
 
         // Clean up the orphaned xterm instance and session
         // Keep creation lock held during cleanup to prevent concurrent access
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           // Clean up event handlers
           if (session.unlisten) session.unlisten();
@@ -1374,7 +1399,7 @@ const TerminalPanel = forwardRef(
           }
 
           // Remove the session to prevent orphaned entries
-          terminalSessions.delete(sessionKey);
+          globalTerminalSessions.delete(sessionKey);
         }
 
         // Clear refs since terminal is disposed
@@ -1390,11 +1415,11 @@ const TerminalPanel = forwardRef(
         }
 
         // Release creation lock after cleanup is complete
-        terminalCreationLocks.delete(sessionKey);
+        globalTerminalCreationLocks.delete(sessionKey);
       })
       .then((result) => {
         // Release creation lock on success
-        terminalCreationLocks.delete(sessionKey);
+        globalTerminalCreationLocks.delete(sessionKey);
         return result;
       });
 
@@ -1402,7 +1427,7 @@ const TerminalPanel = forwardRef(
     // when the terminal container is detached during workspace switches.
     const handleResize = () => {
       safeFit();
-      const session = terminalSessions.get(sessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
       if (session && session.terminalId && terminalRef.current?.isConnected) {
         invoke("resize_terminal", {
           terminalId: session.terminalId,
@@ -1436,16 +1461,16 @@ const TerminalPanel = forwardRef(
         resizeObserver = null;
       }
       // Release the creation lock so the next init isn't blocked.
-      terminalCreationLocks.delete(sessionKey);
+      globalTerminalCreationLocks.delete(sessionKey);
 
-      const session = terminalSessions.get(sessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
       if (!session) return;
 
       if (isOpenRef.current) {
         // Effect re-running while panel is still open (e.g. workingDir changed).
         // Fully tear down the old backend session so the new effect iteration
         // starts fresh for the new workspace directory.
-        cleanupTerminalSession(sessionKey).catch((err) =>
+        cleanupTerminalSession(workspaceSessionKey).catch((err) =>
           console.error("Cleanup error during workspace change:", err),
         );
       } else {
@@ -1460,6 +1485,7 @@ const TerminalPanel = forwardRef(
     useRealTerminal,
     workingDir,
     addOutput,
+    getScopedSessionKey,
     initializeTerminal,
     safeFit,
   ]);
@@ -1727,8 +1753,9 @@ const TerminalPanel = forwardRef(
 
   const handleClear = async () => {
     if (useRealTerminal) {
-      const sessionKey = workingDirRef.current || workingDir || "default";
-      const session = terminalSessions.get(sessionKey);
+      const workspaceSessionKey = workingDirRef.current || workingDir || "default";
+      const sessionKey = getScopedSessionKey(workspaceSessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
 
       // Clear xterm viewport + scrollback immediately for responsive UX.
       if (xtermRef.current) {
@@ -1787,8 +1814,8 @@ const TerminalPanel = forwardRef(
               aria-label="Switch to Simulated Terminal"
               onClick={async () => {
                 // Cleanup real terminal session before switching to simulated mode
-                const sessionKey = workingDir || "default";
-                await cleanupTerminalSession(sessionKey);
+                const workspaceSessionKey = workingDir || "default";
+                await cleanupTerminalSession(workspaceSessionKey);
                 setUseRealTerminal(false);
               }}
             >
