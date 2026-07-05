@@ -143,7 +143,7 @@ const buildCompletionMarkerCommand = (completionToken: string): string => {
     return (
       "$__irisExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } " +
       "elseif ($?) { 0 } else { 1 }; " +
-      `Write-Output \"${completionToken}:$__irisExit\"\n`
+      `Write-Output "${completionToken}:$__irisExit"\n`
     );
   }
 
@@ -605,9 +605,9 @@ const TerminalPanel = forwardRef(
           const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
           const hasTerminalOutput = terminalChunks.length > 0;
           const hasAnyOutput = chunks.length > 0;
-          const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
 
           if (completionRegex) {
+            const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
             const completionMatch = combinedRawOutput.match(completionRegex);
             if (completionMatch) {
               const parsedExitCode = Number.parseInt(completionMatch[1], 10);
