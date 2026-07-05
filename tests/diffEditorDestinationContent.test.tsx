@@ -19,6 +19,13 @@ jest.mock("../src/components/icons", () => ({
   __esModule: true,
   Edit: () => null,
   CheckMark: () => null,
+  DiffAuto: () => null,
+  DiffCollapse: () => null,
+  DiffFile: () => null,
+  DiffInline: () => null,
+  DiffMoves: () => null,
+  DiffReview: () => null,
+  DiffSplit: () => null,
 }));
 
 const mockDiffEditorSpy = jest.fn();
@@ -158,7 +165,7 @@ describe("DiffEditor destination content", () => {
     });
 
     const acceptAllButton = Array.from(container.querySelectorAll("button")).find(
-      (button) => (button.getAttribute("title") || "").startsWith("Accept All Changes"),
+      (button) => button.getAttribute("title") === "Accept all changes",
     ) as HTMLButtonElement | undefined;
 
     expect(acceptAllButton).toBeDefined();
@@ -256,48 +263,38 @@ describe("DiffEditor destination content", () => {
       root.render(React.createElement(Harness));
     });
 
-    const findButtonByTitle = (title: string) =>
-      Array.from(container.querySelectorAll("button")).find(
-        (button) => button.getAttribute("title") === title,
-      ) as HTMLButtonElement | undefined;
+    const host = container.querySelector(".monaco-editor-host") as HTMLDivElement | null;
+    expect(host).toBeTruthy();
 
-    const nextButton = findButtonByTitle("Next Change (F7)");
-    const keepButton = findButtonByTitle("Accept Current Change (Cmd/Ctrl+Y)");
-    const undoButton = findButtonByTitle("Discard Current Change (Cmd/Ctrl+N)");
-
-    expect(nextButton).toBeDefined();
-    expect(keepButton).toBeDefined();
-    expect(undoButton).toBeDefined();
+    const fireShortcut = (eventInit: KeyboardEventInit) => {
+      host?.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          ...eventInit,
+        }),
+      );
+    };
 
     // 1) Accept first hunk (default active)
     await act(async () => {
-      keepButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
+      fireShortcut({ key: "y", ctrlKey: true });
     });
 
     // 2) Move to second hunk and undo it
     await act(async () => {
-      nextButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
+      fireShortcut({ key: "F7" });
     });
     await act(async () => {
-      undoButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
+      fireShortcut({ key: "n", ctrlKey: true });
     });
 
     // 3) Move to third hunk and accept it
     await act(async () => {
-      nextButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
+      fireShortcut({ key: "F7" });
     });
     await act(async () => {
-      keepButton?.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true }),
-      );
+      fireShortcut({ key: "y", ctrlKey: true });
     });
 
     expect(actionLog).toEqual([

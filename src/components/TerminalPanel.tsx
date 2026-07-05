@@ -17,10 +17,13 @@ import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { uiZoomLevelToScale } from "../library/appZoom";
+import { escapeRegExp } from "../library/regexEscape";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import type {
+  CommandTaskInfo,
+  CommandTaskStatus,
   ExecuteInTerminalResult,
   GetTerminalOutputParams,
   GetTerminalOutputResult,
@@ -113,6 +116,9 @@ const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
 const TERMINAL_INIT_TIMEOUT_MS = 90000;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1200;
 const MAX_TERMINAL_CAPTURE_CHARS = 12000;
+const MAX_TRACKED_COMMAND_TASKS = 200;
+
+type TerminalCommandTask = CommandTaskInfo;
 
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
@@ -249,19 +255,71 @@ const TerminalPanel = forwardRef(
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const terminalOutputChunksRef = useRef<
-    Array<{ id: number; text: string; timestamp: number }>
+    Array<{ id: number; text: string; timestamp: number; source: "terminal" | "synthetic"; terminalId?: string }>
   >([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandRef = useRef<string | null>(null);
+  const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
 
-  const appendTerminalOutputChunk = useCallback((text: string) => {
+  const cleanupTrackedTasks = useCallback(() => {
+    const tasks = terminalCommandTasksRef.current;
+    if (tasks.size <= MAX_TRACKED_COMMAND_TASKS) {
+      return;
+    }
+
+    const sorted = Array.from(tasks.values()).sort(
+      (a, b) => a.updatedAt - b.updatedAt,
+    );
+    const overflow = sorted.length - MAX_TRACKED_COMMAND_TASKS;
+    for (let i = 0; i < overflow; i++) {
+      const task = sorted[i];
+      if (task) {
+        tasks.delete(task.taskId);
+      }
+    }
+  }, []);
+
+  const upsertCommandTask = useCallback(
+    (
+      taskId: string,
+      patch: Partial<TerminalCommandTask>,
+      base?: Omit<TerminalCommandTask, "taskId" | "updatedAt">,
+    ) => {
+      const now = Date.now();
+      const current = terminalCommandTasksRef.current.get(taskId);
+
+      const next: TerminalCommandTask = {
+        taskId,
+        command: current?.command ?? base?.command ?? "",
+        commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
+        terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
+        completionToken: patch.completionToken ?? current?.completionToken ?? base?.completionToken,
+        status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
+        startedAt: current?.startedAt ?? base?.startedAt ?? now,
+        updatedAt: now,
+        finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
+        exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
+      };
+
+      terminalCommandTasksRef.current.set(taskId, next);
+      cleanupTrackedTasks();
+      return next;
+    },
+    [cleanupTrackedTasks],
+  );
+
+  const appendTerminalOutputChunk = useCallback((
+    text: string,
+    source: "terminal" | "synthetic" = "terminal",
+    terminalId?: string,
+  ) => {
     if (typeof text !== "string" || text.length === 0) {
       return;
     }
 
     const id = nextTerminalOutputChunkIdRef.current++;
     const chunks = terminalOutputChunksRef.current;
-    chunks.push({ id, text, timestamp: Date.now() });
+    chunks.push({ id, text, timestamp: Date.now(), source, terminalId });
 
     if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
       const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
@@ -432,20 +490,37 @@ const TerminalPanel = forwardRef(
         }
 
         try {
-          console.log("✍️ Writing to terminal:", session.terminalId);
-          // Capture the marker *after* appending the command line so the
+          const terminalId = session.terminalId as string;
+
+          // Capture the marker *before* appending the command line so the
           // output returned to the agent includes the command itself, matching
-          // VS Code's getTerminalOutput behavior.
-          appendTerminalOutputChunk(`${command}\n`);
-          lastExecutedCommandRef.current = command;
+          // VS Code's getTerminalOutput behavior. appendTerminalOutputChunk
+          // assigns the current ref value to the new chunk then increments it,
+          // so reading the ref afterwards would point past the command line and
+          // exclude it from the captured output.
           const commandMarkerId = nextTerminalOutputChunkIdRef.current;
+          appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
+          lastExecutedCommandRef.current = command;
+          const completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
+          const taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          upsertCommandTask(taskId, {}, {
+            command,
+            commandMarkerId,
+            terminalId,
+            completionToken,
+            status: "started",
+            startedAt: Date.now(),
+          });
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
-            terminalId: session.terminalId,
-            data: command + "\n",
+            terminalId,
+            data:
+              `${command}\n` +
+              `printf "\\n${completionToken}:%s\\n" "$?"\n`,
           });
+          upsertCommandTask(taskId, { status: "running" });
           console.log("✅ Command successfully sent to terminal");
-          return { success: true, commandMarkerId };
+          return { success: true, commandMarkerId, completionToken, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
           return { success: false, error: (error instanceof Error ? error.message : String(error)) };
@@ -453,34 +528,73 @@ const TerminalPanel = forwardRef(
       },
       waitForCommandOutput: async ({
         sinceChunkId,
+        taskId,
+        completionToken,
         timeoutMs = 25000,
         pollIntervalMs = 180,
         idleThresholdMs = 900,
         noOutputSettleMs = 1200,
       }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
         const startTime = Date.now();
-        let lastObservedCount = 0;
+        const trackedTask = taskId
+          ? terminalCommandTasksRef.current.get(taskId)
+          : undefined;
+        const resolvedTerminalId = trackedTask?.terminalId;
+        const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
+
+        let lastObservedTerminalCount = 0;
         let lastOutputAt = 0;
+        let completionExitCode: number | undefined;
+        let completed = false;
+
+        const completionRegex = resolvedCompletionToken
+          ? new RegExp(`${escapeRegExp(resolvedCompletionToken)}:(-?\\d+)`)
+          : null;
+
+        if (taskId) {
+          upsertCommandTask(taskId, { status: "running" });
+        }
 
         while (Date.now() - startTime < timeoutMs) {
           const chunks = terminalOutputChunksRef.current.filter(
-            (chunk) => chunk.id >= sinceChunkId,
+            (chunk) =>
+              chunk.id >= sinceChunkId &&
+              (!resolvedTerminalId || chunk.terminalId === resolvedTerminalId),
           );
-          const hasOutput = chunks.length > 0;
+          const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
+          const hasTerminalOutput = terminalChunks.length > 0;
+          const hasAnyOutput = chunks.length > 0;
+          const combinedRawOutput = chunks.map((chunk) => chunk.text).join("");
 
-          if (chunks.length !== lastObservedCount) {
-            lastObservedCount = chunks.length;
+          if (completionRegex) {
+            const completionMatch = combinedRawOutput.match(completionRegex);
+            if (completionMatch) {
+              const parsedExitCode = Number.parseInt(completionMatch[1], 10);
+              completionExitCode = Number.isFinite(parsedExitCode)
+                ? parsedExitCode
+                : undefined;
+              completed = true;
+              break;
+            }
+          }
+
+          if (terminalChunks.length !== lastObservedTerminalCount) {
+            lastObservedTerminalCount = terminalChunks.length;
             lastOutputAt = Date.now();
           }
 
           const elapsed = Date.now() - startTime;
           const idleFor = lastOutputAt > 0 ? Date.now() - lastOutputAt : 0;
 
-          if (hasOutput && idleFor >= idleThresholdMs) {
+          // Only real terminal chunks should be considered for command
+          // completion; synthetic chunks (the injected command line) would
+          // otherwise cause early completion for long-running silent commands.
+          if (!resolvedCompletionToken && hasTerminalOutput && idleFor >= idleThresholdMs) {
             break;
           }
 
-          if (!hasOutput && elapsed >= noOutputSettleMs) {
+          // Fallback: if no output at all ever arrives, settle early.
+          if (!resolvedCompletionToken && !hasAnyOutput && elapsed >= noOutputSettleMs) {
             break;
           }
 
@@ -488,23 +602,67 @@ const TerminalPanel = forwardRef(
         }
 
         const matchedChunks = terminalOutputChunksRef.current.filter(
-          (chunk) => chunk.id >= sinceChunkId,
+          (chunk) =>
+            chunk.id >= sinceChunkId &&
+            (!resolvedTerminalId || chunk.terminalId === resolvedTerminalId),
         );
-        const combined = sanitizeTerminalOutput(
+        let combined = sanitizeTerminalOutput(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
+
+        if (resolvedCompletionToken) {
+          // Remove every line that mentions the completion token: both the
+          // injected `printf` marker command echoed back by the PTY and its
+          // result line. The token is randomly generated per command, so this
+          // never strips genuine command output.
+          const markerLineRegex = new RegExp(
+            `^.*${escapeRegExp(resolvedCompletionToken)}.*$\\n?`,
+            "gm",
+          );
+          combined = combined.replace(markerLineRegex, "").replace(/\n{3,}/g, "\n\n");
+        }
+
         const trimmed = combined.trim();
         const output =
           trimmed.length > MAX_TERMINAL_CAPTURE_CHARS
             ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
             : trimmed;
 
+        if (taskId) {
+          if (completed) {
+            upsertCommandTask(taskId, {
+              status: completionExitCode === 0 || completionExitCode === undefined ? "completed" : "failed",
+              finishedAt: Date.now(),
+              exitCode: completionExitCode,
+            });
+          } else if (Date.now() - startTime >= timeoutMs) {
+            upsertCommandTask(taskId, {
+              status: "timed_out",
+              finishedAt: Date.now(),
+            });
+          }
+        }
+
         return {
           success: true,
           output,
           chunkCount: matchedChunks.length,
-          timedOut: Date.now() - startTime >= timeoutMs,
+          completed,
+          exitCode: completionExitCode,
+          timedOut: !completed && Date.now() - startTime >= timeoutMs,
         };
+      },
+      getCommandTaskStatus: (taskId: string): CommandTaskInfo | null => {
+        if (!taskId) {
+          return null;
+        }
+        const task = terminalCommandTasksRef.current.get(taskId);
+        return task ? { ...task } : null;
+      },
+      listCommandTasks: (): CommandTaskInfo[] => {
+        return Array.from(terminalCommandTasksRef.current.values()).sort(
+          (a, b) => b.updatedAt - a.updatedAt,
+        );
       },
       getOutput: ({
         sinceChunkId,
@@ -576,7 +734,7 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [useRealTerminal, isOpen, workingDir],
+    [cleanupTrackedTasks, isOpen, upsertCommandTask, useRealTerminal, workingDir],
   );
 
   // Security warning modal ref for focus trapping

@@ -2,6 +2,7 @@
 import { tauriImport } from "./tauriImport";
 import { openDiffTab } from "./diff/diffEventBridge";
 import { getWorkspaceTree } from "./workspaceIdentity";
+import { escapeRegExp } from "./regexEscape";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let readTextFile: any, readDir: any, exists: any, writeTextFile: any, mkdir: any, remove: any, renameFile: any;
@@ -655,8 +656,8 @@ export const tauriTools = {
       try {
         const results: any[] = [];
         const searchPattern = caseSensitive
-          ? new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-          : new RegExp(searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+          ? new RegExp(escapeRegExp(searchText))
+          : new RegExp(escapeRegExp(searchText), "i");
 
         // Helper to search files recursively
         const searchInDir = async (
@@ -736,7 +737,7 @@ export const tauriTools = {
       }
 
       const searchPattern = new RegExp(
-        searchText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        escapeRegExp(searchText),
         caseSensitive ? "g" : "gi",
       );
 

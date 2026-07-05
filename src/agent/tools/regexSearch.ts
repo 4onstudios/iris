@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { glob } from "glob";
 import { z } from "zod";
+import { escapeRegExp } from "../../library/regexEscape";
 
 type RegexSearchParams = {
   pattern: string;
@@ -88,7 +89,7 @@ export async function regexSearch({
       searchRegex = new RegExp(pattern, flags);
     } catch (err: unknown) {
       const flags = `g${caseSensitive ? "" : "i"}${multiline ? "m" : ""}`;
-      searchRegex = new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags);
+      searchRegex = new RegExp(escapeRegExp(pattern), flags);
       note = "Pattern treated as literal text (invalid regex). Use JavaScript regex syntax for regex search.";
     }
 

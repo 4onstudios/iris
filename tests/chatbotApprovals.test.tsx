@@ -596,7 +596,9 @@ describe("ChatBot approval modes", () => {
     expect(container.textContent).not.toContain("all tests passed");
 
     expect(executeInTerminal).toHaveBeenCalledWith("npm test");
-    expect(waitForCommandOutput).toHaveBeenCalledWith({ sinceChunkId: 17 });
+    expect(waitForCommandOutput).toHaveBeenCalledWith(
+      expect.objectContaining({ sinceChunkId: 17 }),
+    );
 
     const chatCalls = fetchMock.mock.calls.filter((call) => String(call[0]) === "/api/agent/chat");
     expect(chatCalls).toHaveLength(2);

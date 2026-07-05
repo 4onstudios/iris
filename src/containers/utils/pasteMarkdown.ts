@@ -1,5 +1,6 @@
 import TurndownService from "turndown";
 import { gfm } from "turndown-plugin-gfm";
+import { escapeRegExp } from "../../library/regexEscape";
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -117,7 +118,7 @@ function looksLikeCode(value: string): boolean {
 }
 
 function maxRunLength(value: string, character: string): number {
-  const escapedCharacter = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escapedCharacter = escapeRegExp(character);
   const matches = value.match(new RegExp(`${escapedCharacter}+`, "g"));
   if (!matches) {
     return 0;

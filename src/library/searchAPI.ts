@@ -1,6 +1,7 @@
 import { isTauri } from "./tauri";
 import { tauriImport } from "./tauriImport";
 import { getWorkspaceRoot } from "./workspaceIdentity";
+import { escapeRegExp } from "./regexEscape";
 
 type SearchWorkspaceParams = {
   query: string;
@@ -114,7 +115,7 @@ export async function searchWorkspace({
 
     if (wholeWord && !useRegex) {
       compiledWholeWordRegex = new RegExp(
-        `\\b${query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`,
+        `\\b${escapeRegExp(query)}\\b`,
         caseSensitive ? "g" : "gi",
       );
     }

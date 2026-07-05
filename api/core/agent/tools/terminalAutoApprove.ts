@@ -2,6 +2,7 @@ import type {
   TerminalAutoApproveRuleValue,
   TerminalAutoApproveRules,
 } from "../../library/terminalAutoApproveSettings";
+import { escapeRegExp } from "../../library/regexEscape";
 
 const WRAPPER_PROGRAMS = new Set([
   "sudo",
@@ -706,7 +707,7 @@ function convertAutoApproveEntryToRegex(value: string): RegExp {
     return NEVER_MATCH_REGEX;
   }
 
-  const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(value);
   return new RegExp(`^${escaped}\\b`, "i");
 }
 
