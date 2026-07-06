@@ -141,17 +141,19 @@ const isWindowsRuntime = (): boolean => {
     return false;
   }
 
-  // Match common Windows identifiers only; avoid false positives such as
-  // "darwin" containing "win".
+  if (normalized.includes("darwin")) {
+    return false;
+  }
+
+  // Match only explicit Windows identifiers (navigator.platform / UA strings).
   return /^(win32|win64|windows|wince)$/i.test(normalized) ||
-    /\bwindows\b/i.test(normalized) ||
+    /\bwindows(?:\s+nt)?\b/i.test(normalized) ||
     /\bwin(?:32|64)\b/i.test(normalized);
 };
 
-// Number of trailing terminal chunks to scan for the completion marker. The
-// marker is written last, so it lives in the most recent chunks; the small
-// window provides overlap in case the marker is split across a chunk boundary.
-const COMPLETION_SCAN_CHUNK_WINDOW = 8;
+// Bounded rolling buffer size for completion marker scanning. Keeping only the
+// tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
+const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
 
 const buildCompletionMarkerCommand = (completionToken: string): string => {
   if (isWindowsRuntime()) {
@@ -556,8 +558,12 @@ const TerminalPanel = forwardRef(
         }
 
         let taskId: string | undefined;
+        let commandMarkerId: number | undefined;
+        let completionToken: string | undefined;
+        let terminalId: string | undefined;
+        let taskStartedAt: number | undefined;
         try {
-          const terminalId = session.terminalId as string;
+          terminalId = session.terminalId as string;
 
           // Capture the marker *before* appending the command line so the
           // output returned to the agent includes the command itself, matching
@@ -565,19 +571,12 @@ const TerminalPanel = forwardRef(
           // assigns the current ref value to the new chunk then increments it,
           // so reading the ref afterwards would point past the command line and
           // exclude it from the captured output.
-          const commandMarkerId = nextTerminalOutputChunkIdRef.current;
+          commandMarkerId = nextTerminalOutputChunkIdRef.current;
           appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
           lastExecutedCommandRef.current = command;
-          const completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
+          completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-          upsertCommandTask(taskId, {}, {
-            command,
-            commandMarkerId,
-            terminalId,
-            completionToken,
-            status: "started",
-            startedAt: Date.now(),
-          });
+          taskStartedAt = Date.now();
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId,
@@ -585,16 +584,35 @@ const TerminalPanel = forwardRef(
               `${command}\n` +
               buildCompletionMarkerCommand(completionToken),
           });
-          upsertCommandTask(taskId, { status: "running" });
+          upsertCommandTask(taskId, {}, {
+            command,
+            commandMarkerId,
+            terminalId,
+            completionToken,
+            status: "running",
+            startedAt: taskStartedAt,
+          });
           console.log("✅ Command successfully sent to terminal");
           return { success: true, commandMarkerId, completionToken, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
           if (taskId) {
-            upsertCommandTask(taskId, {
-              status: "failed",
-              finishedAt: Date.now(),
-            });
+            if (terminalId && completionToken !== undefined && commandMarkerId !== undefined) {
+              upsertCommandTask(taskId, {}, {
+                command,
+                commandMarkerId,
+                terminalId,
+                completionToken,
+                status: "failed",
+                startedAt: taskStartedAt ?? Date.now(),
+                finishedAt: Date.now(),
+              });
+            } else {
+              upsertCommandTask(taskId, {
+                status: "failed",
+                finishedAt: Date.now(),
+              });
+            }
           }
           return {
             success: false,
@@ -621,10 +639,11 @@ const TerminalPanel = forwardRef(
         const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
 
         let lastObservedTerminalChunkId = 0;
-        let lastCompletionScanTerminalChunkId = 0;
+        let lastBufferedTerminalChunkId = 0;
         let lastOutputAt = 0;
         let completionExitCode: number | undefined;
         let completed = false;
+        let completionScanBuffer = "";
 
         const completionRegex = resolvedCompletionToken
           ? new RegExp(`${escapeRegExp(resolvedCompletionToken)}:(-?\\d+)`)
@@ -659,23 +678,21 @@ const TerminalPanel = forwardRef(
           const hasTerminalOutput = terminalChunks.length > 0;
           const hasAnyOutput = chunks.length > 0;
 
-          if (
-            completionRegex &&
-            latestTerminalChunkId > 0 &&
-            latestTerminalChunkId !== lastCompletionScanTerminalChunkId
-          ) {
-            lastCompletionScanTerminalChunkId = latestTerminalChunkId;
-            // The completion marker is always the last thing written to the
-            // terminal, so it only ever appears in the trailing chunks. Scan a
-            // small window of the most recent chunks (with overlap to tolerate
-            // a marker split across a chunk boundary) instead of re-joining the
-            // full accumulated output on every new chunk, which would be O(n^2)
-            // for high-volume long-running commands.
-            const recentChunks = terminalChunks.slice(-COMPLETION_SCAN_CHUNK_WINDOW);
-            const combinedRawOutput = recentChunks
+          if (completionRegex && latestTerminalChunkId > lastBufferedTerminalChunkId) {
+            const newOutput = terminalChunks
+              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
               .map((chunk) => chunk.text)
               .join("");
-            const completionMatch = combinedRawOutput.match(completionRegex);
+            lastBufferedTerminalChunkId = latestTerminalChunkId;
+
+            if (newOutput) {
+              completionScanBuffer += newOutput;
+              if (completionScanBuffer.length > COMPLETION_SCAN_BUFFER_MAX_CHARS) {
+                completionScanBuffer = completionScanBuffer.slice(-COMPLETION_SCAN_BUFFER_MAX_CHARS);
+              }
+            }
+
+            const completionMatch = completionScanBuffer.match(completionRegex);
             if (completionMatch) {
               const parsedExitCode = Number.parseInt(completionMatch[1], 10);
               completionExitCode = Number.isFinite(parsedExitCode)
