@@ -148,11 +148,20 @@ const isWindowsRuntime = (): boolean => {
     /\bwin(?:32|64)\b/i.test(normalized);
 };
 
+// Number of trailing terminal chunks to scan for the completion marker. The
+// marker is written last, so it lives in the most recent chunks; the small
+// window provides overlap in case the marker is split across a chunk boundary.
+const COMPLETION_SCAN_CHUNK_WINDOW = 8;
+
 const buildCompletionMarkerCommand = (completionToken: string): string => {
   if (isWindowsRuntime()) {
+    // Check $? first: $LASTEXITCODE is only set by native/external programs and
+    // persists across later cmdlet calls, so a successful cmdlet would otherwise
+    // report a stale exit code from an earlier native command. Fall back to
+    // $LASTEXITCODE only when the command actually failed.
     return (
-      "$__irisExit = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } " +
-      "elseif ($?) { 0 } else { 1 }; " +
+      "$__irisExit = if ($?) { 0 } " +
+      "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
       `Write-Output "${completionToken}:$__irisExit"\n`
     );
   }
@@ -656,7 +665,14 @@ const TerminalPanel = forwardRef(
             latestTerminalChunkId !== lastCompletionScanTerminalChunkId
           ) {
             lastCompletionScanTerminalChunkId = latestTerminalChunkId;
-            const combinedRawOutput = terminalChunks
+            // The completion marker is always the last thing written to the
+            // terminal, so it only ever appears in the trailing chunks. Scan a
+            // small window of the most recent chunks (with overlap to tolerate
+            // a marker split across a chunk boundary) instead of re-joining the
+            // full accumulated output on every new chunk, which would be O(n^2)
+            // for high-volume long-running commands.
+            const recentChunks = terminalChunks.slice(-COMPLETION_SCAN_CHUNK_WINDOW);
+            const combinedRawOutput = recentChunks
               .map((chunk) => chunk.text)
               .join("");
             const completionMatch = combinedRawOutput.match(completionRegex);
