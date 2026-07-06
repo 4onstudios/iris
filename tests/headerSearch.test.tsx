@@ -550,7 +550,7 @@ describe("Header – search input (Tauri desktop mode)", () => {
     expect(mockInvoke).toHaveBeenCalledWith("quick_open_files", {
       cwd: "/Users/test/iris",
       query: "",
-      limit: 60,
+      limit: 120,
     });
   });
 
@@ -586,6 +586,25 @@ describe("Header – search input (Tauri desktop mode)", () => {
 
     expect(document.activeElement).toBe(input);
     expect(input.selectionStart).toBe(input.selectionEnd);
+  });
+
+  test("typing in the quick open input does not refetch workspace files", async () => {
+    render(container);
+    const input = getSearchInput(container);
+
+    await act(async () => {
+      input.focus();
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    mockInvoke.mockClear();
+
+    fireChange(input, "hea");
+
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(document.body.querySelectorAll(".header-search-result").length).toBeGreaterThan(0);
   });
 
   test("populates dropdown with files returned by the Tauri command", async () => {
@@ -681,7 +700,7 @@ describe("Header – search input (Tauri desktop mode)", () => {
     expect(mockInvoke).toHaveBeenCalledWith("quick_open_files", {
       cwd: "/Users/test/iris",
       query: "",
-      limit: 60,
+      limit: 120,
     });
   });
 

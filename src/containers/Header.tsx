@@ -138,12 +138,17 @@ const Header = ({
       if (workspaceRoot) {
         tauriImport("@tauri-apps/api")
           .then(({ invoke }) => {
-            type ListResult = { files: Array<{ name: string; path: string; relativePath: string }> };
-            const typedInvoke = invoke as (cmd: string, args?: unknown) => Promise<ListResult>;
+            type ListResult = {
+              files: Array<{ name: string; path: string; relativePath: string }>;
+            };
+            const typedInvoke = invoke as (
+              cmd: string,
+              args?: unknown,
+            ) => Promise<ListResult>;
             return typedInvoke("quick_open_files", {
               cwd: workspaceRoot,
-              query: headerSearchQuery.trim(),
-              limit: headerSearchQuery.trim() ? 120 : 60,
+              query: "",
+              limit: 120,
             });
           })
           .then((res) => {
@@ -197,7 +202,7 @@ const Header = ({
       walk(root);
       setWorkspaceFiles(files);
     }
-  }, [headerSearchQuery]);
+  }, []);
 
   React.useEffect(() => {
     refreshWorkspaceFiles();
@@ -224,10 +229,8 @@ const Header = ({
         updateDropdownRect();
         setIsQuickOpenVisible(true);
         refreshWorkspaceFiles();
-        requestAnimationFrame(() => {
-          quickOpenInputRef.current?.focus();
-          updateDropdownRect(); // re-measure after focus shifts layout
-        });
+        quickOpenInputRef.current?.focus();
+        updateDropdownRect(); // re-measure after focus shifts layout
       },
     );
 
