@@ -536,7 +536,7 @@ describe("Header – search input (Tauri desktop mode)", () => {
     jest.clearAllMocks();
   });
 
-  test("calls quick_open_files with the workspace root on focus", async () => {
+  test("calls list_workspace_files with the workspace root on focus", async () => {
     render(container);
     const input = getSearchInput(container);
 
@@ -547,10 +547,8 @@ describe("Header – search input (Tauri desktop mode)", () => {
       await Promise.resolve();
     });
 
-    expect(mockInvoke).toHaveBeenCalledWith("quick_open_files", {
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_files", {
       cwd: "/Users/test/iris",
-      query: "",
-      limit: 120,
     });
   });
 
@@ -697,10 +695,8 @@ describe("Header – search input (Tauri desktop mode)", () => {
     });
 
     // Should still call the Tauri command using workspaceStructure.path
-    expect(mockInvoke).toHaveBeenCalledWith("quick_open_files", {
+    expect(mockInvoke).toHaveBeenCalledWith("list_workspace_files", {
       cwd: "/Users/test/iris",
-      query: "",
-      limit: 120,
     });
   });
 

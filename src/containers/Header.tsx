@@ -6,7 +6,6 @@ import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import {
-  getWorkspaceDisplayName,
   getWorkspaceRoot,
   getWorkspaceTree,
 } from "../library/workspaceIdentity";
@@ -145,10 +144,8 @@ const Header = ({
               cmd: string,
               args?: unknown,
             ) => Promise<ListResult>;
-            return typedInvoke("quick_open_files", {
+            return typedInvoke("list_workspace_files", {
               cwd: workspaceRoot,
-              query: "",
-              limit: 120,
             });
           })
           .then((res) => {
@@ -204,6 +201,12 @@ const Header = ({
     }
   }, []);
 
+  const maybeRefreshWorkspaceFiles = React.useCallback(() => {
+    if (workspaceFiles.length === 0) {
+      refreshWorkspaceFiles();
+    }
+  }, [workspaceFiles.length, refreshWorkspaceFiles]);
+
   React.useEffect(() => {
     refreshWorkspaceFiles();
 
@@ -228,9 +231,9 @@ const Header = ({
       () => {
         updateDropdownRect();
         setIsQuickOpenVisible(true);
-        refreshWorkspaceFiles();
         quickOpenInputRef.current?.focus();
         updateDropdownRect(); // re-measure after focus shifts layout
+        maybeRefreshWorkspaceFiles();
       },
     );
 
@@ -239,7 +242,7 @@ const Header = ({
       document.removeEventListener("mousedown", handleOutsideClick);
       unsubscribeQuickOpenFocus();
     };
-  }, [refreshWorkspaceFiles]);
+  }, [refreshWorkspaceFiles, maybeRefreshWorkspaceFiles]);
 
   React.useEffect(() => {
     if (!isDesktopShell) {
@@ -293,14 +296,6 @@ const Header = ({
     return [...startsWithName, ...includesName, ...includesPath].slice(0, 20);
   }, [headerSearchQuery, workspaceFiles]);
 
-  const workspacePlaceholder = React.useMemo(() => {
-    if (isWorkspaceChildWindow) {
-      return "Workspace";
-    }
-
-    return getWorkspaceDisplayName();
-  }, [isWorkspaceChildWindow, workspaceFiles]);
-
   const onLogout = () => {
     logout({ returnTo: window.location.origin });
   };
@@ -340,7 +335,7 @@ const Header = ({
 
   const handleQuickOpenFocus = () => {
     updateDropdownRect();
-    refreshWorkspaceFiles();
+    maybeRefreshWorkspaceFiles();
     setIsQuickOpenVisible(true);
     setHighlightedResultIndex(0);
   };
@@ -448,7 +443,7 @@ const Header = ({
             onFocus={handleQuickOpenFocus}
             onKeyDown={handleQuickOpenKeyDown}
             className="header-search-input"
-            placeholder={isDesktopShell ? workspacePlaceholder : "Quick Open File"}
+            placeholder="Quick open file"
             aria-label="Quick open file"
           />
 

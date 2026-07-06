@@ -14,6 +14,9 @@ const isTerminalToggleShortcut = (event: KeyboardEvent): boolean =>
   (event.metaKey || event.ctrlKey) &&
   (event.key === "`" || event.code === "Backquote");
 
+const isQuickOpenShortcut = (event: KeyboardEvent): boolean =>
+  (event.metaKey || event.ctrlKey) && !event.altKey && event.code === "KeyP";
+
 export const createAppKeydownHandler = ({
   isSettingsOpen,
   isSplitView,
@@ -36,6 +39,14 @@ export const createAppKeydownHandler = ({
     if (isTerminalToggleShortcut(event)) {
       event.preventDefault();
       toggleTerminal();
+      return;
+    }
+
+    // Quick open should be globally available and not depend on key casing.
+    if (isQuickOpenShortcut(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusQuickOpen();
       return;
     }
 
@@ -124,11 +135,6 @@ export const createAppKeydownHandler = ({
     if ((event.metaKey || event.ctrlKey) && event.key === "j") {
       event.preventDefault();
       toggleChatBot();
-    }
-
-    if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "p") {
-      event.preventDefault();
-      focusQuickOpen();
     }
 
     if ((event.metaKey || event.ctrlKey) && event.key === ",") {
