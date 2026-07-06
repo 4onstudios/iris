@@ -226,7 +226,6 @@ const Header = ({
         refreshWorkspaceFiles();
         requestAnimationFrame(() => {
           quickOpenInputRef.current?.focus();
-          quickOpenInputRef.current?.select();
           updateDropdownRect(); // re-measure after focus shifts layout
         });
       },

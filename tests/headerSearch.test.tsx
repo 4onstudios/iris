@@ -554,6 +554,40 @@ describe("Header – search input (Tauri desktop mode)", () => {
     });
   });
 
+  test("focus event does not select the header search text", async () => {
+    render(container);
+    const input = getSearchInput(container);
+
+    fireChange(input, "Header.tsx");
+
+    const rafSpy = jest
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => {
+        callback(0);
+        return 0;
+      });
+
+    const subscribeCalls = mockEventBusSubscribe.mock.calls as unknown as Array<
+      [string, () => void]
+    >;
+    const focusHandler = subscribeCalls.find(
+      ([event]) => event === Events.FOCUS_FILE_QUICK_OPEN,
+    )?.[1];
+
+    expect(focusHandler).toBeDefined();
+
+    await act(async () => {
+      focusHandler?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    rafSpy.mockRestore();
+
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(input.selectionEnd);
+  });
+
   test("populates dropdown with files returned by the Tauri command", async () => {
     render(container);
     const input = getSearchInput(container);
