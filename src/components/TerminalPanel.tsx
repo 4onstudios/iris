@@ -135,7 +135,17 @@ const isWindowsRuntime = (): boolean => {
     navigator.platform ||
     navigator.userAgent;
 
-  return /win/i.test(platform);
+  const normalized = String(platform || "").trim().toLowerCase();
+
+  if (!normalized) {
+    return false;
+  }
+
+  // Match common Windows identifiers only; avoid false positives such as
+  // "darwin" containing "win".
+  return /^(win32|win64|windows|wince)$/i.test(normalized) ||
+    /\bwindows\b/i.test(normalized) ||
+    /\bwin(?:32|64)\b/i.test(normalized);
 };
 
 const buildCompletionMarkerCommand = (completionToken: string): string => {
@@ -597,6 +607,7 @@ const TerminalPanel = forwardRef(
         const trackedTask = taskId
           ? terminalCommandTasksRef.current.get(taskId)
           : undefined;
+        const hasTrackedTask = Boolean(taskId && trackedTask);
         const resolvedTerminalId = trackedTask?.terminalId;
         const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
 
@@ -610,7 +621,7 @@ const TerminalPanel = forwardRef(
           ? new RegExp(`${escapeRegExp(resolvedCompletionToken)}:(-?\\d+)`)
           : null;
 
-        if (taskId) {
+        if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
         }
 
@@ -709,7 +720,7 @@ const TerminalPanel = forwardRef(
             ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
             : trimmed;
 
-        if (taskId) {
+        if (hasTrackedTask && taskId) {
           if (completed) {
             upsertCommandTask(taskId, {
               status: completionExitCode === 0 || completionExitCode === undefined ? "completed" : "failed",

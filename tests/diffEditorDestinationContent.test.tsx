@@ -265,9 +265,10 @@ describe("DiffEditor destination content", () => {
 
     const host = container.querySelector(".monaco-editor-host") as HTMLDivElement | null;
     expect(host).toBeTruthy();
+    const hostElement = host as HTMLDivElement;
 
     const fireShortcut = (eventInit: KeyboardEventInit) => {
-      host?.dispatchEvent(
+      hostElement.dispatchEvent(
         new KeyboardEvent("keydown", {
           bubbles: true,
           cancelable: true,
