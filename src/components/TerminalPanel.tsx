@@ -17,10 +17,13 @@ import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { uiZoomLevelToScale } from "../library/appZoom";
+import { escapeRegExp } from "../library/regexEscape";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
 import type {
+  CommandTaskInfo,
+  CommandTaskStatus,
   ExecuteInTerminalResult,
   GetTerminalOutputParams,
   GetTerminalOutputResult,
@@ -33,9 +36,9 @@ import "../styles/Xterm.css";
 import "../styles/TerminalPanel.css";
 import "../styles/TerminalSecurity.css";
 
-// Global terminal session manager - keeps terminals alive across component mounts
-const terminalSessions = new Map();
-const terminalCreationLocks = new Map();
+// Shared registries are namespaced by instance key to avoid cross-instance collisions.
+const globalTerminalSessions = new Map();
+const globalTerminalCreationLocks = new Map();
 
 // Resolve xterm theme from the active app theme tokens.
 const getXtermTheme = (mode: string) => {
@@ -113,6 +116,60 @@ const DEFAULT_TERMINAL_FONT_SIZE_BASE_PX = 10;
 const TERMINAL_INIT_TIMEOUT_MS = 90000;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1200;
 const MAX_TERMINAL_CAPTURE_CHARS = 12000;
+const MAX_TRACKED_COMMAND_TASKS = 200;
+
+type TerminalCommandTask = CommandTaskInfo;
+
+const isWindowsRuntime = (): boolean => {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+
+  const platform =
+    // userAgentData is preferred when available.
+    (navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    }).userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent;
+
+  const normalized = String(platform || "").trim().toLowerCase();
+
+  if (!normalized) {
+    return false;
+  }
+
+  if (normalized.includes("darwin")) {
+    return false;
+  }
+
+  // Match only explicit Windows identifiers (navigator.platform / UA strings).
+  return /^(win32|win64|windows|wince)$/i.test(normalized) ||
+    /\bwindows(?:\s+nt)?\b/i.test(normalized) ||
+    /\bwin(?:32|64)\b/i.test(normalized);
+};
+
+// Bounded rolling buffer size for completion marker scanning. Keeping only the
+// tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
+const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
+
+const buildCompletionMarkerCommand = (completionToken: string): string => {
+  if (isWindowsRuntime()) {
+    // Check $? first: $LASTEXITCODE is only set by native/external programs and
+    // persists across later cmdlet calls, so a successful cmdlet would otherwise
+    // report a stale exit code from an earlier native command. Fall back to
+    // $LASTEXITCODE only when the command actually failed.
+    return (
+      "$__irisExit = if ($?) { 0 } " +
+      "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
+      `Write-Output "${completionToken}:$__irisExit"\n`
+    );
+  }
+
+  return `printf "\\n${completionToken}:%s\\n" "$?"\n`;
+};
 
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
@@ -217,7 +274,13 @@ const toAbsolutePath = (cwd: string | null, filePath: string): string => {
 
 const TerminalPanel = forwardRef(
   (
-    { isOpen = false, onClose = undefined, onToggle = undefined, uiZoom = 0 }: any,
+    {
+      isOpen = false,
+      onClose = undefined,
+      onToggle = undefined,
+      uiZoom = 0,
+      instanceId = "default",
+    }: any,
     ref: any,
   ) => {
   const { mode: themeMode } = useTheme();
@@ -240,6 +303,16 @@ const TerminalPanel = forwardRef(
     },
   );
 
+  const terminalInstanceKey =
+    typeof instanceId === "string" && instanceId.trim().length > 0
+      ? instanceId.trim()
+      : "default";
+  const getScopedSessionKey = useCallback(
+    (workspaceSessionKey?: string | null): string =>
+      `${terminalInstanceKey}::${workspaceSessionKey || "default"}`,
+    [terminalInstanceKey],
+  );
+
   const isOpenRef = useRef(isOpen);
   isOpenRef.current = isOpen;
 
@@ -249,19 +322,71 @@ const TerminalPanel = forwardRef(
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const terminalOutputChunksRef = useRef<
-    Array<{ id: number; text: string; timestamp: number }>
+    Array<{ id: number; text: string; timestamp: number; source: "terminal" | "synthetic"; terminalId?: string }>
   >([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandRef = useRef<string | null>(null);
+  const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
 
-  const appendTerminalOutputChunk = useCallback((text: string) => {
+  const cleanupTrackedTasks = useCallback(() => {
+    const tasks = terminalCommandTasksRef.current;
+    if (tasks.size <= MAX_TRACKED_COMMAND_TASKS) {
+      return;
+    }
+
+    const sorted = Array.from(tasks.values()).sort(
+      (a, b) => a.updatedAt - b.updatedAt,
+    );
+    const overflow = sorted.length - MAX_TRACKED_COMMAND_TASKS;
+    for (let i = 0; i < overflow; i++) {
+      const task = sorted[i];
+      if (task) {
+        tasks.delete(task.taskId);
+      }
+    }
+  }, []);
+
+  const upsertCommandTask = useCallback(
+    (
+      taskId: string,
+      patch: Partial<TerminalCommandTask>,
+      base?: Omit<TerminalCommandTask, "taskId" | "updatedAt">,
+    ) => {
+      const now = Date.now();
+      const current = terminalCommandTasksRef.current.get(taskId);
+
+      const next: TerminalCommandTask = {
+        taskId,
+        command: current?.command ?? base?.command ?? "",
+        commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
+        terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
+        completionToken: patch.completionToken ?? current?.completionToken ?? base?.completionToken,
+        status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
+        startedAt: current?.startedAt ?? base?.startedAt ?? now,
+        updatedAt: now,
+        finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
+        exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
+      };
+
+      terminalCommandTasksRef.current.set(taskId, next);
+      cleanupTrackedTasks();
+      return next;
+    },
+    [cleanupTrackedTasks],
+  );
+
+  const appendTerminalOutputChunk = useCallback((
+    text: string,
+    source: "terminal" | "synthetic" = "terminal",
+    terminalId?: string,
+  ) => {
     if (typeof text !== "string" || text.length === 0) {
       return;
     }
 
     const id = nextTerminalOutputChunkIdRef.current++;
     const chunks = terminalOutputChunksRef.current;
-    chunks.push({ id, text, timestamp: Date.now() });
+    chunks.push({ id, text, timestamp: Date.now(), source, terminalId });
 
     if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
       const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
@@ -416,9 +541,10 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "Terminal not available" };
         }
 
-        const sessionKey = workingDir || "default";
+        const workspaceSessionKey = workingDir || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
         console.log("📡 Looking for session with key:", sessionKey);
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         console.log(
           "📡 Session found:",
           !!session,
@@ -431,56 +557,169 @@ const TerminalPanel = forwardRef(
           return { success: false, error: "No active terminal session" };
         }
 
+        let taskId: string | undefined;
+        let commandMarkerId: number | undefined;
+        let completionToken: string | undefined;
+        let terminalId: string | undefined;
+        let taskStartedAt: number | undefined;
         try {
-          console.log("✍️ Writing to terminal:", session.terminalId);
-          // Capture the marker *after* appending the command line so the
+          terminalId = session.terminalId as string;
+
+          // Capture the marker *before* appending the command line so the
           // output returned to the agent includes the command itself, matching
-          // VS Code's getTerminalOutput behavior.
-          appendTerminalOutputChunk(`${command}\n`);
+          // VS Code's getTerminalOutput behavior. appendTerminalOutputChunk
+          // assigns the current ref value to the new chunk then increments it,
+          // so reading the ref afterwards would point past the command line and
+          // exclude it from the captured output.
+          commandMarkerId = nextTerminalOutputChunkIdRef.current;
+          appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
           lastExecutedCommandRef.current = command;
-          const commandMarkerId = nextTerminalOutputChunkIdRef.current;
+          completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
+          taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          taskStartedAt = Date.now();
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
-            terminalId: session.terminalId,
-            data: command + "\n",
+            terminalId,
+            data:
+              `${command}\n` +
+              buildCompletionMarkerCommand(completionToken),
+          });
+          upsertCommandTask(taskId, {}, {
+            command,
+            commandMarkerId,
+            terminalId,
+            completionToken,
+            status: "running",
+            startedAt: taskStartedAt,
           });
           console.log("✅ Command successfully sent to terminal");
-          return { success: true, commandMarkerId };
+          return { success: true, commandMarkerId, completionToken, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
-          return { success: false, error: (error instanceof Error ? error.message : String(error)) };
+          if (taskId) {
+            if (terminalId && completionToken !== undefined && commandMarkerId !== undefined) {
+              upsertCommandTask(taskId, {}, {
+                command,
+                commandMarkerId,
+                terminalId,
+                completionToken,
+                status: "failed",
+                startedAt: taskStartedAt ?? Date.now(),
+                finishedAt: Date.now(),
+              });
+            } else {
+              upsertCommandTask(taskId, {
+                status: "failed",
+                finishedAt: Date.now(),
+              });
+            }
+          }
+          return {
+            success: false,
+            error: (error instanceof Error ? error.message : String(error)),
+            ...(taskId ? { taskId } : {}),
+          };
         }
       },
       waitForCommandOutput: async ({
         sinceChunkId,
+        taskId,
+        completionToken,
         timeoutMs = 25000,
         pollIntervalMs = 180,
         idleThresholdMs = 900,
         noOutputSettleMs = 1200,
       }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
         const startTime = Date.now();
-        let lastObservedCount = 0;
+        const trackedTask = taskId
+          ? terminalCommandTasksRef.current.get(taskId)
+          : undefined;
+        const hasTrackedTask = Boolean(taskId && trackedTask);
+        const resolvedTerminalId = trackedTask?.terminalId;
+        const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
+
+        let lastObservedTerminalChunkId = 0;
+        let lastBufferedTerminalChunkId = 0;
         let lastOutputAt = 0;
+        let completionExitCode: number | undefined;
+        let completed = false;
+        let completionScanBuffer = "";
+
+        const completionRegex = resolvedCompletionToken
+          ? new RegExp(`${escapeRegExp(resolvedCompletionToken)}:(-?\\d+)`)
+          : null;
+
+        if (hasTrackedTask && taskId) {
+          upsertCommandTask(taskId, { status: "running" });
+        }
+
+        const matchesTaskTerminal = (chunk: {
+          terminalId?: string;
+        }): boolean => {
+          if (!resolvedTerminalId) {
+            return true;
+          }
+
+          // Be tolerant of older chunks that were captured without terminalId.
+          return chunk.terminalId === undefined || chunk.terminalId === resolvedTerminalId;
+        };
 
         while (Date.now() - startTime < timeoutMs) {
           const chunks = terminalOutputChunksRef.current.filter(
-            (chunk) => chunk.id >= sinceChunkId,
+            (chunk) =>
+              chunk.id >= sinceChunkId &&
+              matchesTaskTerminal(chunk),
           );
-          const hasOutput = chunks.length > 0;
+          const terminalChunks = chunks.filter((chunk) => chunk.source === "terminal");
+          const latestTerminalChunkId =
+            terminalChunks.length > 0
+              ? terminalChunks[terminalChunks.length - 1].id
+              : 0;
+          const hasTerminalOutput = terminalChunks.length > 0;
+          const hasAnyOutput = chunks.length > 0;
 
-          if (chunks.length !== lastObservedCount) {
-            lastObservedCount = chunks.length;
+          if (completionRegex && latestTerminalChunkId > lastBufferedTerminalChunkId) {
+            const newOutput = terminalChunks
+              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
+              .map((chunk) => chunk.text)
+              .join("");
+            lastBufferedTerminalChunkId = latestTerminalChunkId;
+
+            if (newOutput) {
+              completionScanBuffer += newOutput;
+              if (completionScanBuffer.length > COMPLETION_SCAN_BUFFER_MAX_CHARS) {
+                completionScanBuffer = completionScanBuffer.slice(-COMPLETION_SCAN_BUFFER_MAX_CHARS);
+              }
+            }
+
+            const completionMatch = completionScanBuffer.match(completionRegex);
+            if (completionMatch) {
+              const parsedExitCode = Number.parseInt(completionMatch[1], 10);
+              completionExitCode = Number.isFinite(parsedExitCode)
+                ? parsedExitCode
+                : undefined;
+              completed = true;
+              break;
+            }
+          }
+
+          if (latestTerminalChunkId !== lastObservedTerminalChunkId) {
+            lastObservedTerminalChunkId = latestTerminalChunkId;
             lastOutputAt = Date.now();
           }
 
           const elapsed = Date.now() - startTime;
           const idleFor = lastOutputAt > 0 ? Date.now() - lastOutputAt : 0;
 
-          if (hasOutput && idleFor >= idleThresholdMs) {
+          // Only real terminal chunks should be considered for command
+          // completion; synthetic chunks (the injected command line) would
+          // otherwise cause early completion for long-running silent commands.
+          if (!resolvedCompletionToken && hasTerminalOutput && idleFor >= idleThresholdMs) {
             break;
           }
 
-          if (!hasOutput && elapsed >= noOutputSettleMs) {
+          // Fallback: if no output at all ever arrives, settle early.
+          if (!resolvedCompletionToken && !hasAnyOutput && elapsed >= noOutputSettleMs) {
             break;
           }
 
@@ -488,23 +727,67 @@ const TerminalPanel = forwardRef(
         }
 
         const matchedChunks = terminalOutputChunksRef.current.filter(
-          (chunk) => chunk.id >= sinceChunkId,
+          (chunk) =>
+            chunk.id >= sinceChunkId &&
+            matchesTaskTerminal(chunk),
         );
-        const combined = sanitizeTerminalOutput(
+        let combined = sanitizeTerminalOutput(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
+
+        if (resolvedCompletionToken) {
+          // Remove every line that mentions the completion token: both the
+          // injected `printf` marker command echoed back by the PTY and its
+          // result line. The token is randomly generated per command, so this
+          // never strips genuine command output.
+          const markerLineRegex = new RegExp(
+            `^.*${escapeRegExp(resolvedCompletionToken)}.*$\\n?`,
+            "gm",
+          );
+          combined = combined.replace(markerLineRegex, "").replace(/\n{3,}/g, "\n\n");
+        }
+
         const trimmed = combined.trim();
         const output =
           trimmed.length > MAX_TERMINAL_CAPTURE_CHARS
             ? `${trimmed.slice(0, MAX_TERMINAL_CAPTURE_CHARS)}\n…[truncated]`
             : trimmed;
 
+        if (hasTrackedTask && taskId) {
+          if (completed) {
+            upsertCommandTask(taskId, {
+              status: completionExitCode === 0 || completionExitCode === undefined ? "completed" : "failed",
+              finishedAt: Date.now(),
+              exitCode: completionExitCode,
+            });
+          } else if (Date.now() - startTime >= timeoutMs) {
+            upsertCommandTask(taskId, {
+              status: "timed_out",
+              finishedAt: Date.now(),
+            });
+          }
+        }
+
         return {
           success: true,
           output,
           chunkCount: matchedChunks.length,
-          timedOut: Date.now() - startTime >= timeoutMs,
+          completed,
+          exitCode: completionExitCode,
+          timedOut: !completed && Date.now() - startTime >= timeoutMs,
         };
+      },
+      getCommandTaskStatus: (taskId: string): CommandTaskInfo | null => {
+        if (!taskId) {
+          return null;
+        }
+        const task = terminalCommandTasksRef.current.get(taskId);
+        return task ? { ...task } : null;
+      },
+      listCommandTasks: (): CommandTaskInfo[] => {
+        return Array.from(terminalCommandTasksRef.current.values()).sort(
+          (a, b) => b.updatedAt - a.updatedAt,
+        );
       },
       getOutput: ({
         sinceChunkId,
@@ -561,8 +844,9 @@ const TerminalPanel = forwardRef(
         };
       },
       isTerminalReady: () => {
-        const sessionKey = workingDir || "default";
-        const session = terminalSessions.get(sessionKey);
+        const workspaceSessionKey = workingDir || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         const isReady =
           useRealTerminal && isOpen && session && session.terminalId;
         console.log("🔍 isTerminalReady check:", {
@@ -576,7 +860,7 @@ const TerminalPanel = forwardRef(
         return isReady;
       },
     }),
-    [useRealTerminal, isOpen, workingDir],
+    [cleanupTrackedTasks, getScopedSessionKey, isOpen, upsertCommandTask, useRealTerminal, workingDir],
   );
 
   // Security warning modal ref for focus trapping
@@ -677,8 +961,9 @@ const TerminalPanel = forwardRef(
         );
 
         // Check if we should reuse an existing backend terminal session
-        const sessionKey = currentWorkingDir;
-        const existingSession = terminalSessions.get(sessionKey);
+        const workspaceSessionKey = currentWorkingDir;
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
+        const existingSession = globalTerminalSessions.get(sessionKey);
         const reuseId = existingSession?.reuseTerminalId;
 
         if (reuseId) {
@@ -703,7 +988,7 @@ const TerminalPanel = forwardRef(
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
-          appendTerminalOutputChunk(event.payload);
+          appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
         });
 
@@ -718,7 +1003,7 @@ const TerminalPanel = forwardRef(
         });
 
         // Handle user input - store disposable for cleanup
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           // Clean up old handlers if they exist
           if (session.unlisten) {
@@ -806,15 +1091,16 @@ const TerminalPanel = forwardRef(
         }
         setConnected(false);
 
-        const sessionKey = workingDirRef.current || "default";
+        const workspaceSessionKey = workingDirRef.current || "default";
+        const sessionKey = getScopedSessionKey(workspaceSessionKey);
 
         // Wrap disposal in try-catch to ensure we always return (allowing outer catch to release lock)
         try {
-          const session = terminalSessions.get(sessionKey);
+          const session = globalTerminalSessions.get(sessionKey);
           if (session) {
             // Session still exists — unexpected error, fall back to simulated mode
             if (session.pendingUnlisten) session.pendingUnlisten();
-            terminalSessions.delete(sessionKey);
+            globalTerminalSessions.delete(sessionKey);
             try {
               term.dispose();
             } catch (_) {
@@ -855,15 +1141,16 @@ const TerminalPanel = forwardRef(
         return null;
       }
     },
-    [addOutput, appendTerminalOutputChunk],
+    [addOutput, appendTerminalOutputChunk, getScopedSessionKey],
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session
-  const cleanupTerminalSession = useCallback(async (sessionKey: string) => {
-    const session = terminalSessions.get(sessionKey);
+  const cleanupTerminalSession = useCallback(async (workspaceSessionKey: string) => {
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    const session = globalTerminalSessions.get(sessionKey);
 
     // Always clear the creation lock so the next init attempt isn't blocked
-    terminalCreationLocks.delete(sessionKey);
+    globalTerminalCreationLocks.delete(sessionKey);
 
     if (session) {
       // Clean up event handlers first
@@ -897,10 +1184,13 @@ const TerminalPanel = forwardRef(
       }
 
       // Remove session from map after backend cleanup completes
-      terminalSessions.delete(sessionKey);
-      console.log("🧹 Cleaned up terminal session:", sessionKey);
+      globalTerminalSessions.delete(sessionKey);
+      console.log("🧹 Cleaned up terminal session:", {
+        instance: terminalInstanceKey,
+        workspaceSessionKey,
+      });
     }
-  }, []);
+  }, [getScopedSessionKey, terminalInstanceKey]);
 
   // Get workspace path on mount and when it changes
   useEffect(() => {
@@ -931,8 +1221,9 @@ const TerminalPanel = forwardRef(
     }
 
     // Check if we have an existing session for this workspace
-    const sessionKey = workingDir || "default";
-    const existingSession = terminalSessions.get(sessionKey);
+    const workspaceSessionKey = workingDir || "default";
+    const sessionKey = getScopedSessionKey(workspaceSessionKey);
+    const existingSession = globalTerminalSessions.get(sessionKey);
 
     if (existingSession) {
       // Check if terminal is already attached to current container
@@ -968,7 +1259,7 @@ const TerminalPanel = forwardRef(
           "🔄 Creating new xterm instance for existing backend session",
         );
 
-        terminalSessions.set(sessionKey, {
+        globalTerminalSessions.set(sessionKey, {
           ...existingSession,
           term: null,
           fitAddon: null,
@@ -989,11 +1280,11 @@ const TerminalPanel = forwardRef(
     }
 
     // Prevent race condition - check if creation is in progress
-    if (terminalCreationLocks.get(sessionKey)) {
+    if (globalTerminalCreationLocks.get(sessionKey)) {
       console.log("⏳ Terminal creation in progress:", sessionKey);
       return;
     }
-    terminalCreationLocks.set(sessionKey, true);
+    globalTerminalCreationLocks.set(sessionKey, true);
 
     // Initialize xterm.js — read theme synchronously from DOM to avoid flash.
     const xtermTheme = getXtermTheme(themeMode);
@@ -1084,8 +1375,8 @@ const TerminalPanel = forwardRef(
 
     // Store session globally with all fields explicitly initialized
     // This prevents partially initialized state if initializeTerminal fails
-    const priorSession = terminalSessions.get(sessionKey);
-    terminalSessions.set(sessionKey, {
+    const priorSession = globalTerminalSessions.get(sessionKey);
+    globalTerminalSessions.set(sessionKey, {
       ...(priorSession || {}),
       term,
       fitAddon,
@@ -1115,7 +1406,7 @@ const TerminalPanel = forwardRef(
     requestAnimationFrame(() => {
       safeFit();
       // After fit, tell the backend about the real dimensions
-      const currentSession = terminalSessions.get(sessionKey);
+      const currentSession = globalTerminalSessions.get(sessionKey);
       if (currentSession?.terminalId && term.cols > 0 && term.rows > 0) {
         invoke("resize_terminal", {
           terminalId: currentSession.terminalId,
@@ -1148,7 +1439,7 @@ const TerminalPanel = forwardRef(
 
         // Check if component is still mounted before updating state
         if (!isMounted) {
-          const session = terminalSessions.get(sessionKey);
+          const session = globalTerminalSessions.get(sessionKey);
           if (session && id) {
             session.terminalId = id;
           } else if (id) {
@@ -1159,12 +1450,12 @@ const TerminalPanel = forwardRef(
 
           console.log("⚠️ Terminal initialized after unmount, ignoring result");
           // Still release the creation lock so next open isn't blocked
-          terminalCreationLocks.delete(sessionKey);
+          globalTerminalCreationLocks.delete(sessionKey);
           return;
         }
 
         console.log("✅ Terminal initialized with ID:", id);
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           session.terminalId = id;
           console.log("✅ Session updated with terminalId:", id);
@@ -1195,7 +1486,7 @@ const TerminalPanel = forwardRef(
         if (!isMounted) {
           console.log("⚠️ Terminal error after unmount, ignoring");
           // Still release the creation lock so next open isn't blocked
-          terminalCreationLocks.delete(sessionKey);
+          globalTerminalCreationLocks.delete(sessionKey);
           return;
         }
 
@@ -1203,7 +1494,7 @@ const TerminalPanel = forwardRef(
 
         // Clean up the orphaned xterm instance and session
         // Keep creation lock held during cleanup to prevent concurrent access
-        const session = terminalSessions.get(sessionKey);
+        const session = globalTerminalSessions.get(sessionKey);
         if (session) {
           // Clean up event handlers
           if (session.unlisten) session.unlisten();
@@ -1216,7 +1507,7 @@ const TerminalPanel = forwardRef(
           }
 
           // Remove the session to prevent orphaned entries
-          terminalSessions.delete(sessionKey);
+          globalTerminalSessions.delete(sessionKey);
         }
 
         // Clear refs since terminal is disposed
@@ -1232,11 +1523,11 @@ const TerminalPanel = forwardRef(
         }
 
         // Release creation lock after cleanup is complete
-        terminalCreationLocks.delete(sessionKey);
+        globalTerminalCreationLocks.delete(sessionKey);
       })
       .then((result) => {
         // Release creation lock on success
-        terminalCreationLocks.delete(sessionKey);
+        globalTerminalCreationLocks.delete(sessionKey);
         return result;
       });
 
@@ -1244,7 +1535,7 @@ const TerminalPanel = forwardRef(
     // when the terminal container is detached during workspace switches.
     const handleResize = () => {
       safeFit();
-      const session = terminalSessions.get(sessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
       if (session && session.terminalId && terminalRef.current?.isConnected) {
         invoke("resize_terminal", {
           terminalId: session.terminalId,
@@ -1278,16 +1569,16 @@ const TerminalPanel = forwardRef(
         resizeObserver = null;
       }
       // Release the creation lock so the next init isn't blocked.
-      terminalCreationLocks.delete(sessionKey);
+      globalTerminalCreationLocks.delete(sessionKey);
 
-      const session = terminalSessions.get(sessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
       if (!session) return;
 
       if (isOpenRef.current) {
         // Effect re-running while panel is still open (e.g. workingDir changed).
         // Fully tear down the old backend session so the new effect iteration
         // starts fresh for the new workspace directory.
-        cleanupTerminalSession(sessionKey).catch((err) =>
+        cleanupTerminalSession(workspaceSessionKey).catch((err) =>
           console.error("Cleanup error during workspace change:", err),
         );
       } else {
@@ -1302,6 +1593,7 @@ const TerminalPanel = forwardRef(
     useRealTerminal,
     workingDir,
     addOutput,
+    getScopedSessionKey,
     initializeTerminal,
     safeFit,
   ]);
@@ -1569,8 +1861,9 @@ const TerminalPanel = forwardRef(
 
   const handleClear = async () => {
     if (useRealTerminal) {
-      const sessionKey = workingDirRef.current || workingDir || "default";
-      const session = terminalSessions.get(sessionKey);
+      const workspaceSessionKey = workingDirRef.current || workingDir || "default";
+      const sessionKey = getScopedSessionKey(workspaceSessionKey);
+      const session = globalTerminalSessions.get(sessionKey);
 
       // Clear xterm viewport + scrollback immediately for responsive UX.
       if (xtermRef.current) {
@@ -1629,8 +1922,8 @@ const TerminalPanel = forwardRef(
               aria-label="Switch to Simulated Terminal"
               onClick={async () => {
                 // Cleanup real terminal session before switching to simulated mode
-                const sessionKey = workingDir || "default";
-                await cleanupTerminalSession(sessionKey);
+                const workspaceSessionKey = workingDir || "default";
+                await cleanupTerminalSession(workspaceSessionKey);
                 setUseRealTerminal(false);
               }}
             >

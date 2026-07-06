@@ -19,6 +19,8 @@ import type { ChatMessagePayload } from "./chatMessagePayload";
 const isDevelopment = process.env.NODE_ENV !== "production";
 const TERMINAL_REF_TIMEOUT = 6000;
 const TERMINAL_READY_TIMEOUT = 15000;
+const DEFAULT_TERMINAL_OUTPUT_WAIT_MS = 25000;
+const MAX_TERMINAL_OUTPUT_WAIT_MS = 10 * 60 * 1000;
 
 type CommandExecutionResult = {
   result: AnyRecord;
@@ -173,16 +175,31 @@ const executeCommandConfirmation = async ({
     }
 
     const commandMarkerId = terminalExecutionResult?.commandMarkerId;
+    const completionToken = terminalExecutionResult?.completionToken;
+    const taskId = terminalExecutionResult?.taskId;
     const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
     const getOutput = terminalRef.current?.getOutput;
+    const toolTimeoutMsRaw =
+      typeof confirmation?.toolArgs?.timeout === "number"
+        ? Number(confirmation.toolArgs.timeout)
+        : NaN;
+    const waitTimeoutMs = Number.isFinite(toolTimeoutMsRaw)
+      ? Math.max(DEFAULT_TERMINAL_OUTPUT_WAIT_MS, Math.min(toolTimeoutMsRaw + 2000, MAX_TERMINAL_OUTPUT_WAIT_MS))
+      : DEFAULT_TERMINAL_OUTPUT_WAIT_MS;
 
     if (typeof commandMarkerId === "number") {
       if (typeof waitForCommandOutput === "function") {
-        const polledOutput = await waitForCommandOutput({ sinceChunkId: commandMarkerId });
+        const polledOutput = await waitForCommandOutput({
+          sinceChunkId: commandMarkerId,
+          taskId,
+          completionToken,
+          timeoutMs: waitTimeoutMs,
+        });
         if (!polledOutput?.output && typeof getOutput === "function") {
           const fallback = getOutput({ sinceChunkId: commandMarkerId });
           return {
             result: {
+              ...(typeof taskId === "string" ? { taskId } : {}),
               commandMarkerId,
               ...polledOutput,
               output: fallback.output || polledOutput.output,
@@ -191,6 +208,7 @@ const executeCommandConfirmation = async ({
         }
         return {
           result: {
+            ...(typeof taskId === "string" ? { taskId } : {}),
             commandMarkerId,
             ...(polledOutput || {}),
           },
@@ -201,6 +219,7 @@ const executeCommandConfirmation = async ({
         const snapshot = getOutput({ sinceChunkId: commandMarkerId });
         return {
           result: {
+            ...(typeof taskId === "string" ? { taskId } : {}),
             commandMarkerId,
             output: snapshot.output,
             chunkCount: snapshot.chunkCount,
@@ -212,6 +231,7 @@ const executeCommandConfirmation = async ({
     return {
       result: {
         output: "Command sent to terminal",
+        ...(typeof taskId === "string" ? { taskId } : {}),
         ...(typeof commandMarkerId === "number" ? { commandMarkerId } : {}),
       },
     };

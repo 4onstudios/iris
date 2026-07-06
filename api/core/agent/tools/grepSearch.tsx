@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { glob } from "glob";
 import { z } from "zod";
+import { escapeRegExp } from "../../library/regexEscape";
 
 type GrepSearchParams = {
   searchText: string;
@@ -59,9 +60,6 @@ type GrepSearchErrorResult = {
 };
 
 type GrepSearchResult = GrepSearchSuccessResult | GrepSearchErrorResult;
-
-const escapeRegexLiteral = (value: string): string =>
-  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const isProbablyBinary = (data: Buffer): boolean => {
   if (data.length === 0) {
@@ -134,14 +132,14 @@ export async function grepSearch({
       } catch (err) {
         void err;
         searchPattern = new RegExp(
-          escapeRegexLiteral(searchText),
+          escapeRegExp(searchText),
           caseSensitive ? "g" : "gi",
         );
         note =
           "Search text treated as literal text (invalid regex). Use JavaScript regex syntax for regex search.";
       }
     } else {
-      const escapedText = escapeRegexLiteral(searchText);
+      const escapedText = escapeRegExp(searchText);
       searchPattern = new RegExp(escapedText, caseSensitive ? "g" : "gi");
     }
 

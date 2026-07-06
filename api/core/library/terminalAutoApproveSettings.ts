@@ -1,3 +1,5 @@
+import { escapeRegExp } from "./regexEscape";
+
 export type TerminalAutoApproveRuleValue =
   | boolean
   | {
@@ -477,13 +479,9 @@ export function getStoredTerminalAutoApproveRules(
   }
 }
 
-function escapeRegExpCharacters(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function buildExactCommandLineAutoApproveRuleKey(commandLine: string): string {
   const trimmed = commandLine.trim();
-  return `/^${escapeRegExpCharacters(trimmed)}$/`;
+  return `/^${escapeRegExp(trimmed)}$/`;
 }
 
 export function suggestTerminalAutoApproveRule(
