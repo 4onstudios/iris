@@ -1080,7 +1080,7 @@ const ChatMessageContent = ({
       !useRichMarkdownRender &&
       !isUserSubmitted &&
       hasMessageContent;
-    const linkifiedMessageContent = !isUserSubmitted
+    const linkifiedMessageContent = !isUserSubmitted && !shouldUsePlainStreamingRender
       ? linkifyAssistantMarkdown(renderedMessageContent)
       : renderedMessageContent;
     const shouldShowAutoFixMeta =

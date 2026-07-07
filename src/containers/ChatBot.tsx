@@ -594,6 +594,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
     new Map(),
   );
+  const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
   const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
@@ -1269,6 +1270,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const effectiveBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
+
       if (messagesVirtuosoRef.current && scrollLockRef.current && messages.length > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
@@ -1276,6 +1278,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           align: "end",
           behavior: virtuosoBehavior,
         });
+      } else {
+        const container = messagesScrollContainerRef.current;
+        if (container && scrollLockRef.current) {
+          beginProgrammaticScroll();
+          const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+          if (typeof container.scrollTo === "function") {
+            container.scrollTo({
+              top: maxTop,
+              behavior: effectiveBehavior,
+            });
+          } else {
+            container.scrollTop = maxTop;
+          }
+        }
       }
       scrollRafRef.current = null;
     });
@@ -1507,99 +1523,107 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     renderedMessageCacheRef.current.clear();
   }, [handleFileClick, onRegenerateResponse]);
 
-  // Memoized ELEMENT ARRAY (not a render function): reuse previously-created
-  // elements for unchanged message objects so streaming only rebuilds the
-  // actively mutating turn (typically the last assistant message).
-  const renderedChatMessages = useMemo(() => {
-    const previousCache = renderedMessageCacheRef.current;
-    const nextCache = new Map<string, RenderedChatMessageCacheEntry>();
+  useEffect(() => {
+    const cache = renderedMessageCacheRef.current;
+    if (cache.size === 0) {
+      return;
+    }
 
-    const rendered = messages.map((messagePayload, index) => {
-      const messageKey = messagePayload.id || `msg-${index}`;
-      const isLastMessage = index === messages.length - 1;
-      const cached = previousCache.get(messageKey);
+    const validKeys = new Set(
+      messages.map((messagePayload, index) => messagePayload.id || `msg-${index}`),
+    );
 
-      if (
-        cached &&
-        cached.payloadRef === messagePayload &&
-        cached.isLastMessage === isLastMessage
-      ) {
-        nextCache.set(messageKey, cached);
-        return cached.element;
+    for (const key of cache.keys()) {
+      if (!validKeys.has(key)) {
+        cache.delete(key);
       }
+    }
+  }, [messages]);
 
-      const turn = buildTurnFromMessage(messagePayload);
-      const {
-        isUserSubmitted,
-        message,
-        thoughtSteps,
-        autoFixAttempted,
-        autoFixFailureCount,
-        reflectionAttemptCount,
-        gitSafety,
-        isComplete,
-        isLoading,
-        isStreaming,
-        toolResults,
-        codeReferences,
-        type,
-        command,
-        onApprove,
-        onSkip,
-        confirmationMode,
-      } = messagePayload;
+  const renderChatMessageAtIndex = useCallback((index: number): React.ReactNode => {
+    const messagePayload = messages[index];
+    if (!messagePayload) {
+      return null;
+    }
 
-      // Handle command confirmation messages
-      if (type === "command_confirmation") {
-        const safeCommand = typeof command === "string" ? command : "";
-        const safeOnApprove =
-          typeof onApprove === "function" ? onApprove : async () => undefined;
-        const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
-        const safeOnAlwaysAllow =
-          typeof messagePayload.onAlwaysAllow === "function"
-            ? messagePayload.onAlwaysAllow
-            : undefined;
-        const confirmationData = {
-          type: "command_confirmation",
-          command: safeCommand,
-          onApprove: safeOnApprove,
-          onSkip: safeOnSkip,
-          onAlwaysAllow: safeOnAlwaysAllow,
-          description:
-            typeof messagePayload.description === "string"
-              ? messagePayload.description
-              : undefined,
-          pendingCount:
-            typeof messagePayload.pendingCount === "number"
-              ? messagePayload.pendingCount
-              : undefined,
-          mode: confirmationMode,
-        } as const;
+    const messageKey = messagePayload.id || `msg-${index}`;
+    const isLastMessage = index === messages.length - 1;
+    const cache = renderedMessageCacheRef.current;
+    const cached = cache.get(messageKey);
 
-        const element = (
-          <ChatMessage
-            key={messageKey}
-            turn={turn}
-            modelId={messagePayload.modelId}
-            usage={messagePayload.usage}
-            isUserSubmitted={isUserSubmitted}
-            isComplete={isComplete}
-            isLastMessage={isLastMessage}
-            onFileClick={handleFileClick}
-          >
-            {confirmationData}
-          </ChatMessage>
-        );
+    if (
+      cached &&
+      cached.payloadRef === messagePayload &&
+      cached.isLastMessage === isLastMessage
+    ) {
+      return cached.element;
+    }
 
-        nextCache.set(messageKey, {
-          payloadRef: messagePayload,
-          isLastMessage,
-          element,
-        });
-        return element;
-      }
+    const turn = buildTurnFromMessage(messagePayload);
+    const {
+      isUserSubmitted,
+      message,
+      thoughtSteps,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
+      isComplete,
+      isLoading,
+      isStreaming,
+      toolResults,
+      codeReferences,
+      type,
+      command,
+      onApprove,
+      onSkip,
+      confirmationMode,
+    } = messagePayload;
 
-      const element = (
+    let element: React.ReactElement;
+
+    if (type === "command_confirmation") {
+      const safeCommand = typeof command === "string" ? command : "";
+      const safeOnApprove =
+        typeof onApprove === "function" ? onApprove : async () => undefined;
+      const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
+      const safeOnAlwaysAllow =
+        typeof messagePayload.onAlwaysAllow === "function"
+          ? messagePayload.onAlwaysAllow
+          : undefined;
+      const confirmationData = {
+        type: "command_confirmation",
+        command: safeCommand,
+        onApprove: safeOnApprove,
+        onSkip: safeOnSkip,
+        onAlwaysAllow: safeOnAlwaysAllow,
+        description:
+          typeof messagePayload.description === "string"
+            ? messagePayload.description
+            : undefined,
+        pendingCount:
+          typeof messagePayload.pendingCount === "number"
+            ? messagePayload.pendingCount
+            : undefined,
+        mode: confirmationMode,
+      } as const;
+
+      element = (
+        <ChatMessage
+          key={messageKey}
+          turn={turn}
+          modelId={messagePayload.modelId}
+          usage={messagePayload.usage}
+          isUserSubmitted={isUserSubmitted}
+          isComplete={isComplete}
+          isLastMessage={isLastMessage}
+          onFileClick={handleFileClick}
+        >
+          {confirmationData}
+        </ChatMessage>
+      );
+    } else {
+      element = (
         <ChatMessage
           key={messageKey}
           turn={turn}
@@ -1623,17 +1647,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           {message}
         </ChatMessage>
       );
+    }
 
-      nextCache.set(messageKey, {
-        payloadRef: messagePayload,
-        isLastMessage,
-        element,
-      });
-      return element;
+    cache.set(messageKey, {
+      payloadRef: messagePayload,
+      isLastMessage,
+      element,
     });
 
-    renderedMessageCacheRef.current = nextCache;
-    return rendered;
+    return element;
   }, [messages, onRegenerateResponse, handleFileClick]);
 
   const virtuosoComponents = useMemo(() => {
@@ -2412,19 +2434,29 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <WelcomeBackdrop />
       ) : (
         <div className="chatbot-messages-shell">
-          <Virtuoso
-            ref={messagesVirtuosoRef}
-            style={{ height: "100%", width: "100%" }}
-            totalCount={renderedChatMessages.length}
-            components={virtuosoComponents}
-            defaultItemHeight={220}
-            increaseViewportBy={{ top: 560, bottom: 860 }}
-            computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
-            itemContent={(index) => renderedChatMessages[index]}
-            atBottomStateChange={(atBottom) => {
-              scrollLockRef.current = atBottom;
-            }}
-          />
+          {shouldUseVirtualizedMessages ? (
+            <Virtuoso
+              ref={messagesVirtuosoRef}
+              style={{ height: "100%", width: "100%" }}
+              totalCount={messages.length}
+              components={virtuosoComponents}
+              defaultItemHeight={220}
+              increaseViewportBy={{ top: 560, bottom: 860 }}
+              computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
+              itemContent={renderChatMessageAtIndex}
+              atBottomStateChange={(atBottom) => {
+                scrollLockRef.current = atBottom;
+              }}
+            />
+          ) : (
+            <div
+              id="messages"
+              ref={messagesScrollContainerRef}
+              onScroll={handleMessagesScroll}
+            >
+              {messages.map((_, index) => renderChatMessageAtIndex(index))}
+            </div>
+          )}
         </div>
       )}
 

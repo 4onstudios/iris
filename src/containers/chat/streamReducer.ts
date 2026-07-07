@@ -130,10 +130,9 @@ export const applyStreamStateToMessageList = (
     return prev;
   }
 
-  const nextThoughtSteps =
-    Array.isArray(state.thoughtSteps) && state.thoughtSteps.length > 0
-      ? state.thoughtSteps
-      : splitStreamingThoughtText(state.thoughtText);
+  const nextThoughtSteps = Array.isArray(state.thoughtSteps)
+    ? state.thoughtSteps
+    : splitStreamingThoughtText(state.thoughtText);
   const previous = updated[lastIdx];
 
   const thoughtStepsUnchanged =

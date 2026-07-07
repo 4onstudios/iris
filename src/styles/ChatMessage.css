@@ -637,12 +637,13 @@
     border: 0;
 }
 
-.chat-streaming-plain-text {
+.markdown-body pre.chat-streaming-plain-text {
     margin: 0;
     padding: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     word-break: break-word;
+    overflow-x: visible;
     font: inherit;
     color: inherit;
     background: transparent;
