@@ -709,7 +709,7 @@
   max-height: 160px;
   overflow: hidden;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--color-bg-secondary, #111824) 72%, transparent);
+  background: var(--color-bg-primary);
 }
 
 .atl-row--task {

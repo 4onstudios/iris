@@ -2461,6 +2461,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
               itemContent={renderChatMessageAtIndex}
               atBottomStateChange={(atBottom) => {
+                if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
+                  return;
+                }
                 scrollLockRef.current = atBottom;
               }}
             />
