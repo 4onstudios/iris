@@ -275,7 +275,9 @@ export const consumeAgentChatSse = async (
             ? payload.status
             : "pending",
         toolCallId:
-          typeof payload?.toolCallId === "string" ? payload.toolCallId : undefined,
+          typeof payload?.toolCallId === "string" && payload.toolCallId.trim().length > 0
+            ? payload.toolCallId.trim()
+            : undefined,
       });
 
       if (handlers.onToolCall) {
