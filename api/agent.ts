@@ -1416,6 +1416,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               writeEvent("tool_call", {
                 name: call.name,
                 args: call.args,
+                toolCallId:
+                  typeof call.toolCallId === "string" ? call.toolCallId : undefined,
                 status: "pending",
               });
             }

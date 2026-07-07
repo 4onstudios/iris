@@ -33,6 +33,108 @@ type SseConsumeOptions = {
 
 const DEFAULT_SSE_READ_TIMEOUT_MS = 45_000;
 
+const getToolLifecycleKey = (payload: AnyRecord): string => {
+  const toolCallId =
+    typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
+  if (toolCallId.length > 0) {
+    return `id:${toolCallId}`;
+  }
+
+  const name =
+    typeof payload?.name === "string"
+      ? payload.name
+      : typeof payload?.toolName === "string"
+        ? payload.toolName
+        : "tool";
+
+  const args =
+    payload?.args && typeof payload.args === "object"
+      ? JSON.stringify(payload.args)
+      : "";
+
+  return `sig:${name}:${args}`;
+};
+
+// A pending tool_call is emitted by the server WITHOUT a toolCallId, while the
+// matching tool_result includes one. To reconcile them we must be able to match
+// on either the id-based key or the name+args signature key.
+const getToolLifecycleMatchKeys = (payload: AnyRecord): string[] => {
+  const keys: string[] = [];
+
+  const toolCallId =
+    typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
+  if (toolCallId.length > 0) {
+    keys.push(`id:${toolCallId}`);
+  }
+
+  const name =
+    typeof payload?.name === "string"
+      ? payload.name
+      : typeof payload?.toolName === "string"
+        ? payload.toolName
+        : "tool";
+
+  const args =
+    payload?.args && typeof payload.args === "object"
+      ? JSON.stringify(payload.args)
+      : "";
+
+  keys.push(`sig:${name}:${args}`);
+
+  return keys;
+};
+
+const resolveToolResultStatus = (payload: AnyRecord): string => {
+  const directStatus =
+    typeof payload?.status === "string" ? payload.status.trim() : "";
+  if (directStatus.length > 0) {
+    return directStatus;
+  }
+
+  const resultPayload =
+    payload?.result && typeof payload.result === "object" ? payload.result : null;
+  const nestedValue =
+    resultPayload?.value && typeof resultPayload.value === "object"
+      ? resultPayload.value
+      : resultPayload;
+
+  const nestedStatus =
+    typeof nestedValue?.status === "string" ? nestedValue.status.trim() : "";
+
+  return nestedStatus.length > 0 ? nestedStatus : "completed";
+};
+
+const upsertToolLifecycleEntry = (
+  entries: AnyRecord[],
+  nextEntry: AnyRecord,
+): void => {
+  const entryKey = getToolLifecycleKey(nextEntry);
+  const existingIndex = entries.findIndex(
+    (entry) => getToolLifecycleKey(entry) === entryKey,
+  );
+
+  if (existingIndex >= 0) {
+    entries[existingIndex] = {
+      ...entries[existingIndex],
+      ...nextEntry,
+    };
+    return;
+  }
+
+  entries.push(nextEntry);
+};
+
+const removeToolLifecycleEntry = (entries: AnyRecord[], payload: AnyRecord): void => {
+  const matchKeys = new Set(getToolLifecycleMatchKeys(payload));
+  const existingIndex = entries.findIndex((entry) =>
+    getToolLifecycleMatchKeys(entry).some((key) => matchKeys.has(key)),
+  );
+
+  if (existingIndex >= 0) {
+    entries.splice(existingIndex, 1);
+  }
+};
+
 const readWithTimeout = async (
   reader: SseReader,
   timeoutMs: number,
@@ -113,6 +215,8 @@ export const consumeAgentChatSse = async (
   let buffer = "";
   let finalPayload: AnyRecord | null = null;
   const suspendedTools: AnyRecord[] = [];
+  const streamedToolCalls: AnyRecord[] = [];
+  const streamedExecutedToolResults: AnyRecord[] = [];
   let streamedThought = "";
   let streamedText = "";
 
@@ -158,6 +262,22 @@ export const consumeAgentChatSse = async (
     }
 
     if (event === "tool_call") {
+      upsertToolLifecycleEntry(streamedToolCalls, {
+        name:
+          typeof payload?.name === "string"
+            ? payload.name
+            : typeof payload?.toolName === "string"
+              ? payload.toolName
+              : "tool",
+        args: payload?.args && typeof payload.args === "object" ? payload.args : {},
+        status:
+          typeof payload?.status === "string" && payload.status.trim().length > 0
+            ? payload.status
+            : "pending",
+        toolCallId:
+          typeof payload?.toolCallId === "string" ? payload.toolCallId : undefined,
+      });
+
       if (handlers.onToolCall) {
         await handlers.onToolCall(payload || {});
       }
@@ -165,6 +285,26 @@ export const consumeAgentChatSse = async (
     }
 
     if (event === "tool_result") {
+      upsertToolLifecycleEntry(streamedExecutedToolResults, {
+        name:
+          typeof payload?.name === "string"
+            ? payload.name
+            : typeof payload?.toolName === "string"
+              ? payload.toolName
+              : "tool",
+        args: payload?.args && typeof payload.args === "object" ? payload.args : {},
+        status: resolveToolResultStatus(payload || {}),
+        result:
+          payload?.result && typeof payload.result === "object"
+            ? payload.result
+            : payload?.result !== undefined
+              ? { value: payload.result }
+              : {},
+        toolCallId:
+          typeof payload?.toolCallId === "string" ? payload.toolCallId : undefined,
+      });
+      removeToolLifecycleEntry(streamedToolCalls, payload || {});
+
       if (handlers.onToolResult) {
         return (await handlers.onToolResult(payload || {})) || undefined;
       }
@@ -244,6 +384,8 @@ export const consumeAgentChatSse = async (
     const hasPartialStreamData =
       streamedText.trim().length > 0 ||
       streamedThought.trim().length > 0 ||
+      streamedToolCalls.length > 0 ||
+      streamedExecutedToolResults.length > 0 ||
       suspendedTools.length > 0;
 
     // Terminator/fallback: if we already streamed content but didn't receive a
@@ -254,6 +396,8 @@ export const consumeAgentChatSse = async (
         success: true,
         response: streamedText,
         thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
+        toolCalls: streamedToolCalls,
+        executedToolResults: streamedExecutedToolResults,
         suspendedTools,
         streamTimeout: true,
       };
@@ -267,6 +411,8 @@ export const consumeAgentChatSse = async (
       success: streamedText.trim().length > 0 || streamedThought.trim().length > 0,
       response: streamedText,
       thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
+      toolCalls: streamedToolCalls,
+      executedToolResults: streamedExecutedToolResults,
       suspendedTools,
       streamEndedWithoutDone: true,
       ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
