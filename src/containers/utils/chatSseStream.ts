@@ -272,7 +272,7 @@ export const consumeAgentChatSse = async (
         args: payload?.args && typeof payload.args === "object" ? payload.args : {},
         status:
           typeof payload?.status === "string" && payload.status.trim().length > 0
-            ? payload.status
+            ? payload.status.trim()
             : "pending",
         toolCallId:
           typeof payload?.toolCallId === "string" && payload.toolCallId.trim().length > 0
