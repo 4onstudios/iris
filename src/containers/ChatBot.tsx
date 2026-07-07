@@ -103,6 +103,8 @@ type RenderedChatMessageCacheEntry = {
   element: React.ReactElement;
 };
 
+const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
+
 const mapStatusToTurnState = (
   isLoading?: boolean,
   isStreaming?: boolean,
@@ -1556,6 +1558,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       cached.payloadRef === messagePayload &&
       cached.isLastMessage === isLastMessage
     ) {
+      // LRU touch: keep recently viewed messages resident.
+      cache.delete(messageKey);
+      cache.set(messageKey, cached);
       return cached.element;
     }
 
@@ -1654,6 +1659,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       isLastMessage,
       element,
     });
+
+    while (cache.size > RENDERED_MESSAGE_CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      cache.delete(oldest.value);
+    }
 
     return element;
   }, [messages, onRegenerateResponse, handleFileClick]);

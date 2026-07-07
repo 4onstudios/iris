@@ -13,7 +13,7 @@ import {
 export type StreamReducerState = {
   answerText: string;
   thoughtText: string;
-  thoughtSteps: string[];
+  thoughtSteps?: string[];
   streamedToolResults: ChatToolResult[];
 };
 

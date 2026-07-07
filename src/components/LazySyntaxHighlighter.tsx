@@ -38,7 +38,12 @@ const HIGHLIGHT_CACHE_MAX_ENTRIES = 120;
 const SEMANTIC_TOKENS_MAX_CODE_LENGTH = 14000;
 const SMALL_BLOCK_MAX_LENGTH = 1200;
 const MEDIUM_BLOCK_MAX_LENGTH = 6000;
-const highlightHtmlCache = new Map<string, string>();
+type HighlightCacheEntry = {
+  html: string;
+  hasSemanticTokens: boolean;
+};
+
+const highlightHtmlCache = new Map<string, HighlightCacheEntry>();
 
 const getHydrationTuning = (codeLength: number): { rootMargin: string; idleTimeoutMs: number } => {
   if (codeLength <= SMALL_BLOCK_MAX_LENGTH) {
@@ -77,7 +82,7 @@ const hashText = (value: string): string => {
   return (hash >>> 0).toString(36);
 };
 
-const getCachedHighlightHtml = (key: string): string | null => {
+const getCachedHighlightHtml = (key: string): HighlightCacheEntry | null => {
   const cached = highlightHtmlCache.get(key);
   if (cached === undefined) {
     return null;
@@ -89,11 +94,18 @@ const getCachedHighlightHtml = (key: string): string | null => {
   return cached;
 };
 
-const setCachedHighlightHtml = (key: string, html: string): void => {
+const setCachedHighlightHtml = (
+  key: string,
+  html: string,
+  hasSemanticTokens = false,
+): void => {
   if (highlightHtmlCache.has(key)) {
     highlightHtmlCache.delete(key);
   }
-  highlightHtmlCache.set(key, html);
+  highlightHtmlCache.set(key, {
+    html,
+    hasSemanticTokens,
+  });
 
   while (highlightHtmlCache.size > HIGHLIGHT_CACHE_MAX_ENTRIES) {
     const oldest = highlightHtmlCache.keys().next();
@@ -109,6 +121,7 @@ const buildHighlightCacheKey = (params: {
   language: string;
   shikiTheme: string;
   monacoTheme: string;
+  canUseMonacoColorizer: boolean;
   showLineNumbers: boolean;
   startingLineNumber: number;
   sourceFilePath?: string;
@@ -118,6 +131,7 @@ const buildHighlightCacheKey = (params: {
     language,
     shikiTheme,
     monacoTheme,
+    canUseMonacoColorizer,
     showLineNumbers,
     startingLineNumber,
     sourceFilePath,
@@ -128,6 +142,7 @@ const buildHighlightCacheKey = (params: {
     language,
     shikiTheme,
     monacoTheme,
+    canUseMonacoColorizer ? "mc1" : "mc0",
     showLineNumbers ? "ln1" : "ln0",
     String(startingLineNumber),
     sourceFilePath || "",
@@ -595,34 +610,77 @@ const LazySyntaxHighlighter = ({
     const capturedLanguage = language;
     const normalizedLang = normalizeLanguageForShiki(capturedLanguage);
     const monacoLang = normalizeLanguageForMonaco(normalizedLang);
+    const useMonacoColorizer =
+      monaco != null && canUseMonacoColorizer(monaco, monacoLang);
+    const canUseSemanticTokens =
+      monacoLang === "typescript" ||
+      monacoLang === "javascript" ||
+      monacoLang === "python";
+    const shouldFetchSemanticTokens =
+      canUseSemanticTokens &&
+      capturedCode.length <= SEMANTIC_TOKENS_MAX_CODE_LENGTH;
     const cacheKey = buildHighlightCacheKey({
       code: capturedCode,
       language: monacoLang,
       shikiTheme,
       monacoTheme,
+      canUseMonacoColorizer: useMonacoColorizer,
       showLineNumbers,
       startingLineNumber: normalizedStartingLineNumber,
       sourceFilePath,
     });
 
-    const cachedHtml = getCachedHighlightHtml(cacheKey);
-    if (cachedHtml !== null) {
-      setHtml(cachedHtml);
+    const cachedEntry = getCachedHighlightHtml(cacheKey);
+
+    const fetchAndApplySemanticTokens = async () => {
+      if (cancelled || !shouldFetchSemanticTokens) {
+        return;
+      }
+
+      const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
+      const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
+      const semanticLegend = semantic?.legend;
+
+      if (
+        !cancelled &&
+        code === capturedCode &&
+        language === capturedLanguage &&
+        semantic?.success &&
+        semanticLegend?.tokenTypes?.length &&
+        semanticData.length >= 5
+      ) {
+        const semanticRanges = decodeSemanticRanges(capturedCode, semanticData, semanticLegend);
+
+        if (semanticRanges.length > 0) {
+          const semanticHtml = buildSemanticHtml(
+            capturedCode,
+            semanticRanges,
+            semanticColorMap,
+            showLineNumbers,
+            normalizedStartingLineNumber,
+          );
+          setHtml(semanticHtml);
+          setCachedHighlightHtml(cacheKey, semanticHtml, true);
+        }
+      }
+    };
+
+    if (cachedEntry !== null) {
+      setHtml(cachedEntry.html);
       setIsLoading(false);
-      return;
+
+      // A cached base highlight should not permanently block semantic hydration.
+      if (!cachedEntry.hasSemanticTokens && shouldFetchSemanticTokens) {
+        void fetchAndApplySemanticTokens();
+      }
+
+      return () => {
+        cancelled = true;
+      };
     }
 
     const highlightCode = async () => {
       try {
-        const canUseSemanticTokens =
-          monacoLang === "typescript" ||
-          monacoLang === "javascript" ||
-          monacoLang === "python";
-        const shouldFetchSemanticTokens =
-          canUseSemanticTokens &&
-          capturedCode.length <= SEMANTIC_TOKENS_MAX_CODE_LENGTH;
-        const useMonacoColorizer =
-          monaco != null && canUseMonacoColorizer(monaco, monacoLang);
         let highlighted = "";
         let usedMonacoColorizer = false;
 
@@ -662,42 +720,13 @@ const LazySyntaxHighlighter = ({
 
         if (!cancelled) {
           setHtml(renderedHtml);
-          setCachedHighlightHtml(cacheKey, renderedHtml);
+          setCachedHighlightHtml(cacheKey, renderedHtml, false);
           setIsLoading(false);
         }
 
         // Guard before starting the semantic fetch — if the effect was already
         // cancelled (unmount or deps change) there is no point making the request.
-        if (!cancelled && shouldFetchSemanticTokens) {
-          const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
-          const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
-          const semanticLegend = semantic?.legend;
-
-          // Re-check cancelled AND that inputs haven't changed since this effect
-          // was created to avoid overwriting a newer render with stale semantic colors.
-          if (
-            !cancelled &&
-            code === capturedCode &&
-            language === capturedLanguage &&
-            semantic?.success &&
-            semanticLegend?.tokenTypes?.length &&
-            semanticData.length >= 5
-          ) {
-            const semanticRanges = decodeSemanticRanges(capturedCode, semanticData, semanticLegend);
-
-            if (semanticRanges.length > 0) {
-              const semanticHtml = buildSemanticHtml(
-                capturedCode,
-                semanticRanges,
-                semanticColorMap,
-                showLineNumbers,
-                normalizedStartingLineNumber,
-              );
-              setHtml(semanticHtml);
-              setCachedHighlightHtml(cacheKey, semanticHtml);
-            }
-          }
-        }
+        await fetchAndApplySemanticTokens();
       } catch (error) {
         if (!cancelled) {
           // Fallback to plain HTML only if Shiki completely fails
@@ -707,7 +736,7 @@ const LazySyntaxHighlighter = ({
             normalizedStartingLineNumber,
           );
           setHtml(fallbackHtml);
-          setCachedHighlightHtml(cacheKey, fallbackHtml);
+          setCachedHighlightHtml(cacheKey, fallbackHtml, false);
           setIsLoading(false);
         }
       }
