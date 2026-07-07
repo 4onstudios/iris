@@ -726,9 +726,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           isComplete: true,
           status:
             typeof message.status === "string" && message.status.trim().length > 0
-              ? message.status
+              ? message.status.trim()
               : "aborted",
-        };
         return next;
       }
 
