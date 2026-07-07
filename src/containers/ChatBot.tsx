@@ -1672,7 +1672,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return {
       Scroller: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
         (props, ref) => {
-          const { onScroll, ...restProps } = props;
+          const { onScroll, children, ...restProps } = props;
           return (
             <div
               {...restProps}
@@ -1691,13 +1691,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 }
                 handleMessagesScroll(event as React.UIEvent<HTMLDivElement>);
               }}
-            />
+            >
+              {children}
+            </div>
           );
         },
       ),
       List: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
         (props, ref) => {
-          const { className, ...restProps } = props;
+          const { className, children, ...restProps } = props;
           return (
             <div
               {...restProps}
@@ -1708,13 +1710,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ]
                 .filter(Boolean)
                 .join(" ")}
-            />
+            >
+              {children}
+            </div>
           );
         },
       ),
       Item: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
         (props, ref) => {
-          const { className, ...restProps } = props;
+          const { className, children, ...restProps } = props;
           return (
             <div
               {...restProps}
@@ -1725,7 +1729,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ]
                 .filter(Boolean)
                 .join(" ")}
-            />
+            >
+              {children}
+            </div>
           );
         },
       ),
