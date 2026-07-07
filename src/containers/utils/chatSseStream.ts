@@ -29,9 +29,11 @@ type SseHandlerDirective = {
 
 type SseConsumeOptions = {
   readTimeoutMs?: number;
+  maxTotalDurationMs?: number;
 };
 
 const DEFAULT_SSE_READ_TIMEOUT_MS = 45_000;
+const DEFAULT_SSE_MAX_TOTAL_DURATION_MS = 120_000;
 
 const getToolLifecycleKey = (payload: AnyRecord): string => {
   const toolCallId =
@@ -109,18 +111,29 @@ const upsertToolLifecycleEntry = (
   nextEntry: AnyRecord,
 ): void => {
   const entryKey = getToolLifecycleKey(nextEntry);
-  const existingIndex = entries.findIndex(
-    (entry) => getToolLifecycleKey(entry) === entryKey,
-  );
 
-  if (existingIndex >= 0) {
-    entries[existingIndex] = {
-      ...entries[existingIndex],
-      ...nextEntry,
-    };
+  // When a toolCallId is present, reconcile by id (update-in-place) so
+  // re-emissions of the same pending call don't duplicate.
+  if (entryKey.startsWith("id:")) {
+    const existingIndex = entries.findIndex(
+      (entry) => getToolLifecycleKey(entry) === entryKey,
+    );
+
+    if (existingIndex >= 0) {
+      entries[existingIndex] = {
+        ...entries[existingIndex],
+        ...nextEntry,
+      };
+      return;
+    }
+
+    entries.push(nextEntry);
     return;
   }
 
+  // Without a toolCallId we cannot reliably tell two concurrent identical
+  // calls apart, so append to preserve distinct lifecycle entries rather
+  // than overwriting earlier ones.
   entries.push(nextEntry);
 };
 
@@ -208,6 +221,10 @@ export const consumeAgentChatSse = async (
     typeof options.readTimeoutMs === "number"
       ? options.readTimeoutMs
       : DEFAULT_SSE_READ_TIMEOUT_MS;
+  const maxTotalDurationMs =
+    typeof options.maxTotalDurationMs === "number"
+      ? options.maxTotalDurationMs
+      : DEFAULT_SSE_MAX_TOTAL_DURATION_MS;
   if (typeof TextDecoder === "undefined") {
     throw new Error("TextDecoder is not available in this environment");
   }
@@ -217,6 +234,7 @@ export const consumeAgentChatSse = async (
   const suspendedTools: AnyRecord[] = [];
   const streamedToolCalls: AnyRecord[] = [];
   const streamedExecutedToolResults: AnyRecord[] = [];
+  const streamStartedAt = Date.now();
   let streamedThought = "";
   let streamedText = "";
 
@@ -335,6 +353,14 @@ export const consumeAgentChatSse = async (
 
   try {
     while (true) {
+      if (
+        Number.isFinite(maxTotalDurationMs) &&
+        maxTotalDurationMs > 0 &&
+        Date.now() - streamStartedAt > maxTotalDurationMs
+      ) {
+        throw new Error(`Stream exceeded max total duration of ${maxTotalDurationMs}ms`);
+      }
+
       const { value, done } = await readWithTimeout(reader, readTimeoutMs);
 
       if (done) {
@@ -380,7 +406,7 @@ export const consumeAgentChatSse = async (
     }
 
     const message = error instanceof Error ? error.message : String(error);
-    const isTimeout = /timed out/i.test(message);
+    const isTimeout = /timed out|exceeded max total duration/i.test(message);
     const hasPartialStreamData =
       streamedText.trim().length > 0 ||
       streamedThought.trim().length > 0 ||

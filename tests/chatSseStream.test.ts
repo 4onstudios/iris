@@ -297,6 +297,27 @@ describe("consumeAgentChatSse", () => {
     expect(finalPayload.executedToolResults).toEqual([]);
   });
 
+  it("preserves distinct pending calls with identical name+args when toolCallId is missing", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toHaveLength(2);
+    expect(finalPayload.toolCalls[0]).toMatchObject({
+      name: "read_file",
+      args: { filePath: "src/a.ts" },
+      status: "pending",
+    });
+    expect(finalPayload.toolCalls[1]).toMatchObject({
+      name: "read_file",
+      args: { filePath: "src/a.ts" },
+      status: "pending",
+    });
+  });
+
   it("returns failure when stream closes without done and without deltas", async () => {
     const response = createMockSseResponse([]);
 
@@ -306,6 +327,43 @@ describe("consumeAgentChatSse", () => {
       success: false,
       error: "Stream ended before final payload",
       streamEndedWithoutDone: true,
+    });
+  });
+
+  it("stops infinite stream when max total duration is exceeded", async () => {
+    let readCount = 0;
+    const response: SseResponseLike = {
+      body: {
+        getReader: () => ({
+          read: async () => {
+            readCount += 1;
+
+            if (readCount === 1) {
+              return {
+                done: false,
+                value: encode('event: text_delta\ndata: {"text":"Working"}\n\n'),
+              };
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return {
+              done: false,
+              value: encode(': heartbeat\n\n'),
+            };
+          },
+        }),
+      },
+    };
+
+    const finalPayload = await consumeAgentChatSse(response, {}, {
+      readTimeoutMs: 1000,
+      maxTotalDurationMs: 30,
+    });
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Working",
+      streamTimeout: true,
     });
   });
 });
