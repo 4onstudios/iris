@@ -128,6 +128,25 @@ const upsertToolLifecycleEntry = (
       return;
     }
 
+    // If the same call was first observed without a toolCallId, upgrade that
+    // signature-only entry in place instead of creating a duplicate id entry.
+    const signatureKey = getToolLifecycleMatchKeys(nextEntry).find((key) =>
+      key.startsWith("sig:"),
+    );
+    if (signatureKey) {
+      const signatureIndex = entries.findIndex(
+        (entry) => getToolCallId(entry).length === 0 && getToolLifecycleKey(entry) === signatureKey,
+      );
+
+      if (signatureIndex >= 0) {
+        entries[signatureIndex] = {
+          ...entries[signatureIndex],
+          ...nextEntry,
+        };
+        return;
+      }
+    }
+
     entries.push(nextEntry);
     return;
   }
@@ -147,6 +166,22 @@ const removeToolLifecycleEntry = (entries: AnyRecord[], payload: AnyRecord): voi
 
     if (existingIndex >= 0) {
       entries.splice(existingIndex, 1);
+
+      // Also remove any legacy signature-only twin that may exist from older
+      // reconciliation behavior.
+      const signatureKey = getToolLifecycleMatchKeys(payload).find((key) =>
+        key.startsWith("sig:"),
+      );
+      if (signatureKey) {
+        const signatureIndex = entries.findIndex(
+          (entry) =>
+            getToolCallId(entry).length === 0 && getToolLifecycleKey(entry) === signatureKey,
+        );
+        if (signatureIndex >= 0) {
+          entries.splice(signatureIndex, 1);
+        }
+      }
+
       return;
     }
   }

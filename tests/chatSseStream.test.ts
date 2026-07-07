@@ -346,6 +346,27 @@ describe("consumeAgentChatSse", () => {
     ]);
   });
 
+  it("upgrades signature-only pending call when later tool_call includes toolCallId", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-9","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_result\ndata: {"name":"read_file","toolCallId":"call-9","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toEqual([]);
+    expect(finalPayload.executedToolResults).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "completed",
+        result: { success: true },
+        toolCallId: "call-9",
+      },
+    ]);
+  });
+
   it("returns failure when stream closes without done and without deltas", async () => {
     const response = createMockSseResponse([]);
 
