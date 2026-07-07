@@ -1558,9 +1558,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       cached.payloadRef === messagePayload &&
       cached.isLastMessage === isLastMessage
     ) {
-      // LRU touch: keep recently viewed messages resident.
-      cache.delete(messageKey);
-      cache.set(messageKey, cached);
       return cached.element;
     }
 

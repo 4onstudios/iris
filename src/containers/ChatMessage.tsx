@@ -694,7 +694,9 @@ const ChatMessageContent = ({
   const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
-  const [useRichMarkdownRender, setUseRichMarkdownRender] = useState(true);
+  const [useRichMarkdownRender, setUseRichMarkdownRender] = useState(
+    () => !isUserSubmitted && !isLoading && isStreaming !== false && !isComplete ? false : true,
+  );
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
   const workingPoolRef = useRef<WorkingMessagePool | null>(null);
   const workingLabelStateRef = useRef<{ label: string; pickedAt: number } | undefined>(undefined);
