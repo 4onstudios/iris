@@ -288,6 +288,28 @@ describe("agent chat streaming", () => {
 
       expect(response.body).toContain("read_file");
       expect(response.body).toContain("call_1");
+
+      const doneChunk = response.body
+        .split("\n\n")
+        .find((chunk) => chunk.includes("event: done"));
+      expect(doneChunk).toBeDefined();
+
+      const doneDataLine = (doneChunk || "")
+        .split("\n")
+        .find((line) => line.startsWith("data:"));
+      expect(doneDataLine).toBeDefined();
+
+      const donePayload = JSON.parse(String(doneDataLine).replace(/^data:\s*/, ""));
+      expect(donePayload.toolCalls).toEqual([]);
+      expect(donePayload.executedToolResults).toEqual([
+        {
+          name: "read_file",
+          args: { filePath: "src/containers/ChatBot.tsx" },
+          result: { success: true, linesAdded: 0, linesRemoved: 0 },
+          toolCallId: "call_1",
+          status: "completed",
+        },
+      ]);
     } finally {
       await stopServer(server);
     }

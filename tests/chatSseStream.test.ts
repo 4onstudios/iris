@@ -207,6 +207,58 @@ describe("consumeAgentChatSse", () => {
     expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
   });
 
+  it("preserves streamed tool lifecycle on timeout fallback", async () => {
+    let readCount = 0;
+    const response: SseResponseLike = {
+      body: {
+        getReader: () => ({
+          read: async () => {
+            readCount += 1;
+
+            if (readCount === 1) {
+              // Server emits tool_call WITHOUT a toolCallId (matches real SSE).
+              return {
+                done: false,
+                value: encode(
+                  'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+                ),
+              };
+            }
+
+            if (readCount === 2) {
+              return {
+                done: false,
+                value: encode(
+                  'event: tool_result\ndata: {"name":"read_file","toolCallId":"call-1","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+                ),
+              };
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            return { done: false, value: undefined };
+          },
+        }),
+      },
+    };
+
+    const finalPayload = await consumeAgentChatSse(response, {}, { readTimeoutMs: 20 });
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      streamTimeout: true,
+      toolCalls: [],
+    });
+    expect(finalPayload.executedToolResults).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "completed",
+        result: { success: true },
+        toolCallId: "call-1",
+      },
+    ]);
+  });
+
   it("returns streamed payload when stream closes without done event", async () => {
     const response = createMockSseResponse([
       'event: thought_delta\ndata: {"text":"Plan"}\n\n',
@@ -223,6 +275,98 @@ describe("consumeAgentChatSse", () => {
     expect(finalPayload.thoughtSteps).toEqual(["Plan"]);
   });
 
+  it("preserves streamed tool lifecycle when stream closes without done", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"grep_search","toolCallId":"call-2","args":{"query":"foo"},"status":"pending"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload).toMatchObject({
+      success: false,
+      streamEndedWithoutDone: true,
+    });
+    expect(finalPayload.toolCalls).toEqual([
+      {
+        name: "grep_search",
+        args: { query: "foo" },
+        status: "pending",
+        toolCallId: "call-2",
+      },
+    ]);
+    expect(finalPayload.executedToolResults).toEqual([]);
+  });
+
+  it("preserves distinct pending calls with identical name+args when toolCallId is missing", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toHaveLength(2);
+    expect(finalPayload.toolCalls[0]).toMatchObject({
+      name: "read_file",
+      args: { filePath: "src/a.ts" },
+      status: "pending",
+    });
+    expect(finalPayload.toolCalls[1]).toMatchObject({
+      name: "read_file",
+      args: { filePath: "src/a.ts" },
+      status: "pending",
+    });
+  });
+
+  it("removes the pending call with the exact toolCallId when signatures are identical", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-1","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-2","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_result\ndata: {"name":"read_file","toolCallId":"call-2","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "pending",
+        toolCallId: "call-1",
+      },
+    ]);
+    expect(finalPayload.executedToolResults).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "completed",
+        result: { success: true },
+        toolCallId: "call-2",
+      },
+    ]);
+  });
+
+  it("upgrades signature-only pending call when later tool_call includes toolCallId", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-9","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_result\ndata: {"name":"read_file","toolCallId":"call-9","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toEqual([]);
+    expect(finalPayload.executedToolResults).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "completed",
+        result: { success: true },
+        toolCallId: "call-9",
+      },
+    ]);
+  });
+
   it("returns failure when stream closes without done and without deltas", async () => {
     const response = createMockSseResponse([]);
 
@@ -232,6 +376,43 @@ describe("consumeAgentChatSse", () => {
       success: false,
       error: "Stream ended before final payload",
       streamEndedWithoutDone: true,
+    });
+  });
+
+  it("stops infinite stream when max total duration is exceeded", async () => {
+    let readCount = 0;
+    const response: SseResponseLike = {
+      body: {
+        getReader: () => ({
+          read: async () => {
+            readCount += 1;
+
+            if (readCount === 1) {
+              return {
+                done: false,
+                value: encode('event: text_delta\ndata: {"text":"Working"}\n\n'),
+              };
+            }
+
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return {
+              done: false,
+              value: encode(': heartbeat\n\n'),
+            };
+          },
+        }),
+      },
+    };
+
+    const finalPayload = await consumeAgentChatSse(response, {}, {
+      readTimeoutMs: 1000,
+      maxTotalDurationMs: 30,
+    });
+
+    expect(finalPayload).toMatchObject({
+      success: true,
+      response: "Working",
+      streamTimeout: true,
     });
   });
 });

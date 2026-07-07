@@ -683,6 +683,59 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   });
   const showContextSpinner = isGenerating && filesInContext.length > 0;
 
+  const hasActiveAssistantSession = useMemo(() => {
+    const lastMessage = messages[messages.length - 1];
+    if (!lastMessage || lastMessage.isUserSubmitted === true) {
+      return false;
+    }
+
+    return (
+      lastMessage.isStreaming === true ||
+      lastMessage.isLoading === true ||
+      lastMessage.isComplete !== true
+    );
+  }, [messages]);
+
+  const composerSessionActive = isGenerating || hasActiveAssistantSession;
+
+  const handleForceEndSession = useCallback(() => {
+    onStopGeneration();
+    setQueuedPrompts([]);
+    setActiveQueuedPromptIndex(0);
+
+    setMessages((prev) => {
+      const next = [...prev];
+      for (let i = next.length - 1; i >= 0; i -= 1) {
+        const message = next[i];
+        if (message.isUserSubmitted === true) {
+          continue;
+        }
+
+        if (
+          message.isComplete === true &&
+          message.isLoading !== true &&
+          message.isStreaming !== true
+        ) {
+          return prev;
+        }
+
+        next[i] = {
+          ...message,
+          isLoading: false,
+          isStreaming: false,
+          isComplete: true,
+          status:
+            typeof message.status === "string" && message.status.trim().length > 0
+              ? message.status.trim()
+              : "aborted",
+        };
+        return next;
+      }
+
+      return prev;
+    });
+  }, [onStopGeneration, setActiveQueuedPromptIndex, setMessages, setQueuedPrompts]);
+
   const applyComposerState = useCallback((state: ChatEditingComposerState) => {
     setCurrentFileChanges(state.changes);
     setFileEntryStates(state.fileEntryStates);
@@ -2716,9 +2769,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </button>
                 <div
                   className={`chatbot-toolbar-agent-icon ${
-                    isGenerating ? "generating" : ""
+                    composerSessionActive ? "generating" : ""
                   }`.trim()}
-                  title={isGenerating ? "Generating…" : "Agent mode"}
+                  title={composerSessionActive ? "Session active…" : "Agent mode"}
                 >
                   <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
                 </div>
@@ -2730,22 +2783,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               </div>
               <div className="chatbot-composer-toolbar-right">
                 {(() => {
-                  const canQueuePrompt = isGenerating && hasValue && !disabled;
-                  const sendAction = canQueuePrompt
-                    ? submit
-                    : isGenerating
-                      ? onStopGeneration
-                      : submit;
-                  const sendTitle = canQueuePrompt
-                    ? "Queue follow-up prompt"
-                    : isGenerating
-                      ? "Stop generating"
-                      : "Send message";
-                  const sendLabel = canQueuePrompt
-                    ? "Queue follow-up prompt"
-                    : isGenerating
-                      ? "Stop generating"
-                      : "Send message";
+                  const sendAction = composerSessionActive
+                    ? handleForceEndSession
+                    : submit;
+                  const sendTitle = composerSessionActive
+                    ? "End active session"
+                    : "Send message";
+                  const sendLabel = composerSessionActive
+                    ? "End active session"
+                    : "Send message";
 
                   return (
                     <>
@@ -2766,17 +2812,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </div>
                 ) : null}
                 <button
-                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(isGenerating, hasValue && !disabled)}`}
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled)}`}
                   onClick={sendAction}
                   type="button"
-                  disabled={!isGenerating && (!hasValue || disabled)}
+                  disabled={!composerSessionActive && (!hasValue || disabled)}
                   title={sendTitle}
                   aria-label={sendLabel}
-                  aria-pressed={isGenerating}
+                  aria-pressed={composerSessionActive}
                 >
-                  {canQueuePrompt ? (
-                    <Send />
-                  ) : isGenerating ? (
+                  {composerSessionActive ? (
                     <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
                   ) : (
                     <Send />
