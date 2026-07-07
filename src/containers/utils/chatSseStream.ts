@@ -35,9 +35,11 @@ type SseConsumeOptions = {
 const DEFAULT_SSE_READ_TIMEOUT_MS = 45_000;
 const DEFAULT_SSE_MAX_TOTAL_DURATION_MS = 120_000;
 
+const getToolCallId = (payload: AnyRecord): string =>
+  typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
+
 const getToolLifecycleKey = (payload: AnyRecord): string => {
-  const toolCallId =
-    typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
+  const toolCallId = getToolCallId(payload);
   if (toolCallId.length > 0) {
     return `id:${toolCallId}`;
   }
@@ -63,8 +65,7 @@ const getToolLifecycleKey = (payload: AnyRecord): string => {
 const getToolLifecycleMatchKeys = (payload: AnyRecord): string[] => {
   const keys: string[] = [];
 
-  const toolCallId =
-    typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
+  const toolCallId = getToolCallId(payload);
   if (toolCallId.length > 0) {
     keys.push(`id:${toolCallId}`);
   }
@@ -138,10 +139,26 @@ const upsertToolLifecycleEntry = (
 };
 
 const removeToolLifecycleEntry = (entries: AnyRecord[], payload: AnyRecord): void => {
+  const toolCallId = getToolCallId(payload);
+  if (toolCallId.length > 0) {
+    const existingIndex = entries.findIndex(
+      (entry) => getToolCallId(entry) === toolCallId,
+    );
+
+    if (existingIndex >= 0) {
+      entries.splice(existingIndex, 1);
+      return;
+    }
+  }
+
   const matchKeys = new Set(getToolLifecycleMatchKeys(payload));
-  const existingIndex = entries.findIndex((entry) =>
-    getToolLifecycleMatchKeys(entry).some((key) => matchKeys.has(key)),
-  );
+  const existingIndex = entries.findIndex((entry) => {
+    if (getToolCallId(entry).length > 0) {
+      return false;
+    }
+
+    return getToolLifecycleMatchKeys(entry).some((key) => matchKeys.has(key));
+  });
 
   if (existingIndex >= 0) {
     entries.splice(existingIndex, 1);

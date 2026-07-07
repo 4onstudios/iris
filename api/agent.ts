@@ -130,6 +130,7 @@ type AgentStepContentItem = {
 type AgentToolCall = {
   toolName?: string;
   args?: Record<string, unknown>;
+  toolCallId?: string;
   result?: unknown;
 };
 
@@ -1334,7 +1335,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           stream: (...args: [string, Record<string, unknown>]) => Promise<{
             fullStream: ReadableStream<any>;
             text: Promise<string>;
-            toolCalls: Promise<Array<{ toolName?: string; args?: Record<string, unknown> }>>;
+            toolCalls: Promise<Array<{ toolName?: string; args?: Record<string, unknown>; toolCallId?: string }>>;
           }>;
         }).stream(prompt, generateOptions);
 
@@ -1520,6 +1521,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           calls.push({
             name: toolName,
             args: call.args || {},
+            toolCallId:
+              typeof call.toolCallId === "string" ? call.toolCallId : undefined,
           });
 
           return calls;
@@ -1533,6 +1536,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           normalizedStreamLifecycle.pendingToolCalls.map((call) => ({
             name: call.name,
             args: call.args,
+            toolCallId: call.toolCallId,
             status: "pending" as ToolExecutionStatus,
           }));
         const normalizedStreamExecutedResults =
@@ -1540,6 +1544,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             name: toolResult.name,
             args: toolResult.args,
             result: toolResult.result,
+            toolCallId: toolResult.toolCallId,
             status: resolveToolExecutionStatus(toolResult.result),
           }));
 
@@ -2002,6 +2007,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             autoFixToolCalls.push({
               name: call.toolName,
               args,
+              toolCallId: call.toolCallId,
             });
           });
         }
@@ -2015,6 +2021,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           (call) => ({
             name: call.name,
             args: call.args,
+            toolCallId: call.toolCallId,
             status: "pending" as ToolExecutionStatus,
           }),
         );
@@ -2024,6 +2031,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             name: toolResult.name,
             args: toolResult.args,
             result: toolResult.result,
+            toolCallId: toolResult.toolCallId,
             status: resolveToolExecutionStatus(toolResult.result),
           }));
 

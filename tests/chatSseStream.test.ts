@@ -318,6 +318,34 @@ describe("consumeAgentChatSse", () => {
     });
   });
 
+  it("removes the pending call with the exact toolCallId when signatures are identical", async () => {
+    const response = createMockSseResponse([
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-1","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_call\ndata: {"name":"read_file","toolCallId":"call-2","args":{"filePath":"src/a.ts"},"status":"pending"}\n\n',
+      'event: tool_result\ndata: {"name":"read_file","toolCallId":"call-2","args":{"filePath":"src/a.ts"},"status":"completed","result":{"success":true}}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {});
+
+    expect(finalPayload.toolCalls).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "pending",
+        toolCallId: "call-1",
+      },
+    ]);
+    expect(finalPayload.executedToolResults).toEqual([
+      {
+        name: "read_file",
+        args: { filePath: "src/a.ts" },
+        status: "completed",
+        result: { success: true },
+        toolCallId: "call-2",
+      },
+    ]);
+  });
+
   it("returns failure when stream closes without done and without deltas", async () => {
     const response = createMockSseResponse([]);
 
