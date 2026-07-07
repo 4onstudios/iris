@@ -3,7 +3,6 @@ import type { Request, Response, NextFunction } from "express";
 import os from "os";
 import path from "path";
 import { fileURLToPath } from "url";
-import { createRequire } from "module";
 import fsNative from "fs";
 import { promises as fs } from "fs";
 import { exec, execFile } from "child_process";
@@ -59,13 +58,39 @@ type StructuredPatchLine = {
   lines?: string[];
 };
 
-// Load environment variables
-const require = createRequire(import.meta.url);
-const dotenv = require("dotenv") as {
-  config: (options?: { path?: string; encoding?: string }) => { parsed?: Record<string, string> };
-};
+// Load environment variables for local/dev runs only. In bundled desktop mode
+// the sidecar process receives needed env vars from Rust and dotenv may not
+// exist inside the packaged app resources.
+if (!process.env.TAURI_BUNDLED) {
+  try {
+    const envPath = path.resolve(process.cwd(), ".env");
+    if (fsNative.existsSync(envPath)) {
+      const content = fsNative.readFileSync(envPath, "utf8");
+      for (const rawLine of content.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line || line.startsWith("#")) continue;
 
-dotenv.config();
+        const separator = line.indexOf("=");
+        if (separator <= 0) continue;
+
+        const key = line.slice(0, separator).trim();
+        let value = line.slice(separator + 1).trim();
+        if (
+          (value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))
+        ) {
+          value = value.slice(1, -1);
+        }
+
+        if (key && process.env[key] === undefined) {
+          process.env[key] = value;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal in development; runtime env may be provided externally.
+  }
+}
 
 // IRIS_DESKTOP_TOKEN is now generated in Rust (src-tauri/src/main.rs) and
 // injected into this process via the environment before the sidecar starts.
@@ -577,6 +602,21 @@ const isKnownTauriOrigin = (origin: string | undefined): boolean => {
   }
 };
 
+const isLocalhostLikeOrigin = (origin: string | undefined): boolean => {
+  if (!origin) {
+    return false;
+  }
+
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === "localhost"
+      || parsed.hostname === "127.0.0.1"
+      || parsed.hostname === "::1";
+  } catch {
+    return false;
+  }
+};
+
 const hasDesktopAuthCorsHeaders = (req: Request): boolean => {
   const rawDesktopToken = req.headers["x-desktop-token"];
   const hasDesktopToken = Array.isArray(rawDesktopToken)
@@ -610,8 +650,19 @@ app.use((req: Request, res: Response, next: NextFunction) => {
         && TAURI_DEV_ORIGINS.has(origin)
         && hasDesktopAuthCorsHeaders(req),
     );
+    // In packaged desktop builds, the webview can be served from localhost-like
+    // origins depending on platform/runtime. Allow these origins so requests to
+    // the loopback backend do not fail at the browser CORS layer before desktop
+    // token bootstrap has completed.
+    const allowLocalhostOrigin = isLocalhostLikeOrigin(origin);
+    const allowNullOriginWithDesktopAuth = origin === "null" && hasDesktopAuthCorsHeaders(req);
 
-    if (allowKnownTauriOrigin || allowDevOriginWithDesktopAuth) {
+    if (
+      allowKnownTauriOrigin
+      || allowDevOriginWithDesktopAuth
+      || allowLocalhostOrigin
+      || allowNullOriginWithDesktopAuth
+    ) {
       res.header("Access-Control-Allow-Origin", origin);
       res.header("Vary", "Origin");
     }

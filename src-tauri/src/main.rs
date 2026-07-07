@@ -19,7 +19,6 @@ mod terminal;
 use terminal::TerminalManager;
 
 const TARGET_TRIPLE: &str = env!("TARGET_TRIPLE");
-const SERVER_PORT: u16 = 8080;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -165,21 +164,9 @@ fn check_server_running(port: u16) -> bool {
 }
 
 fn pick_server_port() -> std::io::Result<u16> {
-    // In dev, frequent rebuild/restart cycles can overlap briefly and trigger
-    // port collisions on a fixed backend port. Use an ephemeral loopback port
-    // to keep each app instance isolated.
-    if cfg!(debug_assertions) {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        drop(listener);
-        return Ok(port);
-    }
-
-    if let Ok(listener) = TcpListener::bind("127.0.0.1:8080") {
-        drop(listener);
-        return Ok(SERVER_PORT);
-    }
-
+    // Always use an ephemeral loopback port to avoid collisions with stale
+    // sidecars or other local services (which caused intermittent EADDRINUSE
+    // crashes in production app launches).
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     drop(listener);
