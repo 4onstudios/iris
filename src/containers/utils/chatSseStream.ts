@@ -321,8 +321,9 @@ export const consumeAgentChatSse = async (
               ? { value: payload.result }
               : {},
         toolCallId:
-          typeof payload?.toolCallId === "string" ? payload.toolCallId : undefined,
-      });
+          typeof payload?.toolCallId === "string" && payload.toolCallId.trim().length > 0
+            ? payload.toolCallId.trim()
+            : undefined,
       removeToolLifecycleEntry(streamedToolCalls, payload || {});
 
       if (handlers.onToolResult) {
