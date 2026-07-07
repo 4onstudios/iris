@@ -694,6 +694,7 @@ const ChatMessageContent = ({
   const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
+  const [useRichMarkdownRender, setUseRichMarkdownRender] = useState(true);
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
   const workingPoolRef = useRef<WorkingMessagePool | null>(null);
   const workingLabelStateRef = useRef<{ label: string; pickedAt: number } | undefined>(undefined);
@@ -739,6 +740,30 @@ const ChatMessageContent = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (isUserSubmitted) {
+      if (!useRichMarkdownRender) {
+        setUseRichMarkdownRender(true);
+      }
+      return;
+    }
+
+    if (isActivelyStreaming) {
+      if (useRichMarkdownRender) {
+        setUseRichMarkdownRender(false);
+      }
+      return;
+    }
+
+    if (!content.trim()) {
+      return;
+    }
+
+    if (!useRichMarkdownRender) {
+      setUseRichMarkdownRender(true);
+    }
+  }, [content, isActivelyStreaming, isUserSubmitted, useRichMarkdownRender]);
 
   useEffect(() => {
     const nextSignature = `${content}__${thoughts}`;
@@ -1051,6 +1076,10 @@ const ChatMessageContent = ({
     const renderedMessageContent = shouldShowWarningBanner
       ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
       : rawMessageContent;
+    const shouldUsePlainStreamingRender =
+      !useRichMarkdownRender &&
+      !isUserSubmitted &&
+      hasMessageContent;
     const linkifiedMessageContent = !isUserSubmitted
       ? linkifyAssistantMarkdown(renderedMessageContent)
       : renderedMessageContent;
@@ -1072,7 +1101,6 @@ const ChatMessageContent = ({
         }`
       : `Validation issues detected (${autoFixFailureCount})`;
     const funThinkingLabel = workingFunLabel;
-
     // Show the generic thinking state only when there is no streamed content yet.
     if (isActivelyStreaming && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
@@ -1134,9 +1162,12 @@ const ChatMessageContent = ({
           </div>
         )}
         <div className="markdown-body">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
-            components={{
+          {shouldUsePlainStreamingRender ? (
+            <pre className="chat-streaming-plain-text">{renderedMessageContent}</pre>
+          ) : (
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkBreaks]}
+              components={{
             // Enhanced code block with file path detection
             code({ inline, className, children, ...props }: any) {
               const declaredLanguage = getLanguageFromClassName(className);
@@ -1244,6 +1275,7 @@ const ChatMessageContent = ({
                       className="codeBlock"
                       showLineNumbers={startLine != null}
                       startingLineNumber={startLine || 1}
+                      wrapLongLines
                       {...props}
                     >
                       {cleanCode || codeString}
@@ -1313,10 +1345,11 @@ const ChatMessageContent = ({
                 </a>
               );
             },
-            }}
-          >
-            {linkifiedMessageContent}
-          </ReactMarkdown>
+              }}
+            >
+              {linkifiedMessageContent}
+            </ReactMarkdown>
+          )}
         </div>
       </div>
     );

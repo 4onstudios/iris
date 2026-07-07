@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useMonaco } from "@monaco-editor/react";
 import type { Monaco } from "@monaco-editor/react";
 import { useTheme } from "../contexts/ThemeContext";
@@ -32,6 +32,106 @@ type LazySyntaxHighlighterProps = {
   wrapLongLines?: boolean;
   customStyle?: React.CSSProperties;
   [key: string]: any;
+};
+
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 120;
+const SEMANTIC_TOKENS_MAX_CODE_LENGTH = 14000;
+const SMALL_BLOCK_MAX_LENGTH = 1200;
+const MEDIUM_BLOCK_MAX_LENGTH = 6000;
+const highlightHtmlCache = new Map<string, string>();
+
+const getHydrationTuning = (codeLength: number): { rootMargin: string; idleTimeoutMs: number } => {
+  if (codeLength <= SMALL_BLOCK_MAX_LENGTH) {
+    return {
+      // Small snippets should feel instant once they are near view.
+      rootMargin: "420px 0px",
+      idleTimeoutMs: 48,
+    };
+  }
+
+  if (codeLength <= MEDIUM_BLOCK_MAX_LENGTH) {
+    return {
+      rootMargin: "300px 0px",
+      idleTimeoutMs: 120,
+    };
+  }
+
+  return {
+    // Large blocks are expensive; wait until closer and allow longer idle budget.
+    rootMargin: "160px 0px",
+    idleTimeoutMs: 260,
+  };
+};
+
+const hashText = (value: string): string => {
+  let hash = 2166136261;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash +=
+      (hash << 1) +
+      (hash << 4) +
+      (hash << 7) +
+      (hash << 8) +
+      (hash << 24);
+  }
+  return (hash >>> 0).toString(36);
+};
+
+const getCachedHighlightHtml = (key: string): string | null => {
+  const cached = highlightHtmlCache.get(key);
+  if (cached === undefined) {
+    return null;
+  }
+
+  // LRU touch
+  highlightHtmlCache.delete(key);
+  highlightHtmlCache.set(key, cached);
+  return cached;
+};
+
+const setCachedHighlightHtml = (key: string, html: string): void => {
+  if (highlightHtmlCache.has(key)) {
+    highlightHtmlCache.delete(key);
+  }
+  highlightHtmlCache.set(key, html);
+
+  while (highlightHtmlCache.size > HIGHLIGHT_CACHE_MAX_ENTRIES) {
+    const oldest = highlightHtmlCache.keys().next();
+    if (oldest.done) {
+      break;
+    }
+    highlightHtmlCache.delete(oldest.value);
+  }
+};
+
+const buildHighlightCacheKey = (params: {
+  code: string;
+  language: string;
+  shikiTheme: string;
+  monacoTheme: string;
+  showLineNumbers: boolean;
+  startingLineNumber: number;
+  sourceFilePath?: string;
+}): string => {
+  const {
+    code,
+    language,
+    shikiTheme,
+    monacoTheme,
+    showLineNumbers,
+    startingLineNumber,
+    sourceFilePath,
+  } = params;
+
+  return [
+    hashText(code),
+    language,
+    shikiTheme,
+    monacoTheme,
+    showLineNumbers ? "ln1" : "ln0",
+    String(startingLineNumber),
+    sourceFilePath || "",
+  ].join("|");
 };
 
 // Map editor theme IDs to Shiki theme names (which use VS Code's TextMate grammars)
@@ -391,11 +491,13 @@ const LazySyntaxHighlighter = ({
 }: LazySyntaxHighlighterProps & { node?: unknown }) => {
   const monaco = useMonaco();
   const { mode } = useTheme();
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() =>
     getStoredEditorTheme(),
   );
   const [html, setHtml] = useState<string>("");
   const [isLoading, setIsLoading] = useState(true);
+  const [shouldHydrate, setShouldHydrate] = useState(false);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -445,22 +547,80 @@ const LazySyntaxHighlighter = ({
     string: codeTheme.syntax.string,
     number: codeTheme.syntax.number,
   };
+  const hydrationTuning = getHydrationTuning(code.length);
 
   useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") {
+      setShouldHydrate(true);
+      return;
+    }
+
+    const node = containerRef.current;
+    if (!node) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setShouldHydrate(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      {
+        root: null,
+        rootMargin: hydrationTuning.rootMargin,
+        threshold: 0.01,
+      },
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hydrationTuning.rootMargin]);
+
+  useEffect(() => {
+    if (!shouldHydrate) {
+      return;
+    }
+
     let cancelled = false;
+    let idleHandle: number | null = null;
+    let timeoutHandle: number | null = null;
     // Snapshot inputs so the semantic pass can verify nothing has changed
     // before applying its result, even if the outer closure re-captures new values.
     const capturedCode = code;
     const capturedLanguage = language;
+    const normalizedLang = normalizeLanguageForShiki(capturedLanguage);
+    const monacoLang = normalizeLanguageForMonaco(normalizedLang);
+    const cacheKey = buildHighlightCacheKey({
+      code: capturedCode,
+      language: monacoLang,
+      shikiTheme,
+      monacoTheme,
+      showLineNumbers,
+      startingLineNumber: normalizedStartingLineNumber,
+      sourceFilePath,
+    });
+
+    const cachedHtml = getCachedHighlightHtml(cacheKey);
+    if (cachedHtml !== null) {
+      setHtml(cachedHtml);
+      setIsLoading(false);
+      return;
+    }
 
     const highlightCode = async () => {
       try {
-        const normalizedLang = normalizeLanguageForShiki(capturedLanguage);
-        const monacoLang = normalizeLanguageForMonaco(normalizedLang);
         const canUseSemanticTokens =
           monacoLang === "typescript" ||
           monacoLang === "javascript" ||
           monacoLang === "python";
+        const shouldFetchSemanticTokens =
+          canUseSemanticTokens &&
+          capturedCode.length <= SEMANTIC_TOKENS_MAX_CODE_LENGTH;
         const useMonacoColorizer =
           monaco != null && canUseMonacoColorizer(monaco, monacoLang);
         let highlighted = "";
@@ -502,12 +662,13 @@ const LazySyntaxHighlighter = ({
 
         if (!cancelled) {
           setHtml(renderedHtml);
+          setCachedHighlightHtml(cacheKey, renderedHtml);
           setIsLoading(false);
         }
 
         // Guard before starting the semantic fetch — if the effect was already
         // cancelled (unmount or deps change) there is no point making the request.
-        if (!cancelled && canUseSemanticTokens) {
+        if (!cancelled && shouldFetchSemanticTokens) {
           const semantic = await fetchSemanticTokens(capturedCode, monacoLang, sourceFilePath);
           const semanticData = Array.isArray(semantic?.data) ? semantic.data : [];
           const semanticLegend = semantic?.legend;
@@ -525,34 +686,75 @@ const LazySyntaxHighlighter = ({
             const semanticRanges = decodeSemanticRanges(capturedCode, semanticData, semanticLegend);
 
             if (semanticRanges.length > 0) {
-              setHtml(
-                buildSemanticHtml(
-                  capturedCode,
-                  semanticRanges,
-                  semanticColorMap,
-                  showLineNumbers,
-                  normalizedStartingLineNumber,
-                ),
+              const semanticHtml = buildSemanticHtml(
+                capturedCode,
+                semanticRanges,
+                semanticColorMap,
+                showLineNumbers,
+                normalizedStartingLineNumber,
               );
+              setHtml(semanticHtml);
+              setCachedHighlightHtml(cacheKey, semanticHtml);
             }
           }
         }
       } catch (error) {
         if (!cancelled) {
           // Fallback to plain HTML only if Shiki completely fails
-          setHtml(
-            buildPlainTextHtml(capturedCode, showLineNumbers, normalizedStartingLineNumber),
+          const fallbackHtml = buildPlainTextHtml(
+            capturedCode,
+            showLineNumbers,
+            normalizedStartingLineNumber,
           );
+          setHtml(fallbackHtml);
+          setCachedHighlightHtml(cacheKey, fallbackHtml);
           setIsLoading(false);
         }
       }
     };
 
-    setIsLoading(true);
-    highlightCode();
+    const runHighlight = () => {
+      if (cancelled) {
+        return;
+      }
+      setIsLoading(true);
+      highlightCode();
+    };
+
+    const requestIdle = (window as Window & {
+      requestIdleCallback?: (
+        callback: IdleRequestCallback,
+        options?: IdleRequestOptions,
+      ) => number;
+    }).requestIdleCallback;
+
+    if (typeof requestIdle === "function") {
+      idleHandle = requestIdle(() => {
+        idleHandle = null;
+        runHighlight();
+      }, { timeout: hydrationTuning.idleTimeoutMs });
+    } else {
+      timeoutHandle = window.setTimeout(() => {
+        timeoutHandle = null;
+        runHighlight();
+      }, 0);
+    }
 
     return () => {
       cancelled = true;
+      const cancelIdle = (window as Window & {
+        cancelIdleCallback?: (id: number) => void;
+      }).cancelIdleCallback;
+
+      if (idleHandle !== null && typeof cancelIdle === "function") {
+        cancelIdle(idleHandle);
+        idleHandle = null;
+      }
+
+      if (timeoutHandle !== null) {
+        window.clearTimeout(timeoutHandle);
+        timeoutHandle = null;
+      }
     };
   }, [
     code,
@@ -563,6 +765,8 @@ const LazySyntaxHighlighter = ({
     shikiTheme,
     showLineNumbers,
     sourceFilePath,
+    shouldHydrate,
+    hydrationTuning.idleTimeoutMs,
   ]);
 
   const shikiContainerStyle: React.CSSProperties = {
@@ -580,6 +784,7 @@ const LazySyntaxHighlighter = ({
   if (isLoading) {
     return (
       <div
+        ref={containerRef}
         style={{
           ...shikiContainerStyle,
           minHeight: "1.5em",
@@ -591,6 +796,7 @@ const LazySyntaxHighlighter = ({
   return (
     <div
       {...restProps}
+      ref={containerRef}
       className={[
         className,
         showLineNumbers ? "shiki-show-line-numbers" : "",

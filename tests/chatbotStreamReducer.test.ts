@@ -5,6 +5,34 @@ import {
 } from "../src/containers/chat/streamReducer";
 
 describe("chatbot stream reducer", () => {
+  it("precomputes and reuses thought steps from streaming deltas", () => {
+    const initial = createInitialStreamReducerState();
+
+    const withThought = applyStreamEventToState(initial, {
+      type: "thought_delta",
+      text: "First sentence. Second sentence!",
+    });
+
+    expect(withThought.thoughtSteps).toEqual(["First sentence.", "Second sentence!"]);
+
+    const prev = [
+      {
+        isUserSubmitted: false,
+        isComplete: false,
+        isLoading: true,
+        isStreaming: true,
+        message: "",
+        thoughtSteps: [],
+        toolResults: [],
+      },
+    ];
+
+    const next = applyStreamStateToMessageList(prev, withThought);
+    expect(next).not.toBe(prev);
+    expect(next[0].thoughtSteps).toEqual(withThought.thoughtSteps);
+    expect(next[0].thoughtSteps).toBe(withThought.thoughtSteps);
+  });
+
   it("preserves pending_confirmation status from direct tool_result payload", () => {
     const initial = createInitialStreamReducerState();
 

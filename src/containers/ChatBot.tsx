@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -95,6 +96,12 @@ import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 type FileChange = ChatEditingModifiedDocumentEntry;
+
+type RenderedChatMessageCacheEntry = {
+  payloadRef: ChatMessagePayload;
+  isLastMessage: boolean;
+  element: React.ReactElement;
+};
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
@@ -584,7 +591,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [composerValue, setComposerValue] = useState("");
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
-  const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
+    new Map(),
+  );
+  const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1253,40 +1263,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
-      const container = messagesScrollContainerRef.current;
       const prefersReducedMotion =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const effectiveBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
-      if (container && scrollLockRef.current) {
-        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-        const targetTop = maxTop;
-        const distance = Math.abs(targetTop - container.scrollTop);
-        if (distance < 2) {
-          scrollRafRef.current = null;
-          return;
-        }
-
+      const virtuosoBehavior: "auto" | "smooth" =
+        effectiveBehavior === "smooth" ? "smooth" : "auto";
+      if (messagesVirtuosoRef.current && scrollLockRef.current && messages.length > 0) {
         beginProgrammaticScroll();
-        if (typeof container.scrollTo === "function") {
-          container.scrollTo({
-            top: targetTop,
-            behavior: effectiveBehavior,
-          });
-        } else {
-          container.scrollTop = targetTop;
-        }
-      } else if (messagesEnd.current && scrollLockRef.current) {
-        // Fallback for older layouts that still rely on the sentinel element.
-        beginProgrammaticScroll();
-        messagesEnd.current.scrollIntoView({
-          behavior: effectiveBehavior,
-          block: "end",
+        messagesVirtuosoRef.current.scrollToIndex({
+          index: messages.length - 1,
+          align: "end",
+          behavior: virtuosoBehavior,
         });
       }
       scrollRafRef.current = null;
     });
-  }, [beginProgrammaticScroll]);
+  }, [beginProgrammaticScroll, messages.length]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1508,16 +1501,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  // Memoized ELEMENT ARRAY (not a render function): keeps <ChatMessage>
-  // element identities stable across ChatBot re-renders. Per-message signatures
-  // ensure we only recreate ChatMessage elements when that specific message's
-  // content changes, not when siblings are streaming. This prevents cascading
-  // re-renders to CodeEditor/minimap during streaming.
+  useEffect(() => {
+    // Callback identity changes are rare, but when they happen we must rebuild
+    // cached elements so handlers stay fresh.
+    renderedMessageCacheRef.current.clear();
+  }, [handleFileClick, onRegenerateResponse]);
+
+  // Memoized ELEMENT ARRAY (not a render function): reuse previously-created
+  // elements for unchanged message objects so streaming only rebuilds the
+  // actively mutating turn (typically the last assistant message).
   const renderedChatMessages = useMemo(() => {
-    return messages.map((messagePayload, index) => {
+    const previousCache = renderedMessageCacheRef.current;
+    const nextCache = new Map<string, RenderedChatMessageCacheEntry>();
+
+    const rendered = messages.map((messagePayload, index) => {
+      const messageKey = messagePayload.id || `msg-${index}`;
+      const isLastMessage = index === messages.length - 1;
+      const cached = previousCache.get(messageKey);
+
+      if (
+        cached &&
+        cached.payloadRef === messagePayload &&
+        cached.isLastMessage === isLastMessage
+      ) {
+        nextCache.set(messageKey, cached);
+        return cached.element;
+      }
+
       const turn = buildTurnFromMessage(messagePayload);
       const {
-        id,
         isUserSubmitted,
         message,
         thoughtSteps,
@@ -1564,31 +1576,38 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           mode: confirmationMode,
         } as const;
 
-        return (
+        const element = (
           <ChatMessage
-            key={id || `msg-${index}`}
+            key={messageKey}
             turn={turn}
             modelId={messagePayload.modelId}
             usage={messagePayload.usage}
             isUserSubmitted={isUserSubmitted}
             isComplete={isComplete}
-            isLastMessage={index === messages.length - 1}
+            isLastMessage={isLastMessage}
             onFileClick={handleFileClick}
           >
             {confirmationData}
           </ChatMessage>
         );
+
+        nextCache.set(messageKey, {
+          payloadRef: messagePayload,
+          isLastMessage,
+          element,
+        });
+        return element;
       }
 
-      return (
+      const element = (
         <ChatMessage
-          key={id || `msg-${index}`}
+          key={messageKey}
           turn={turn}
           modelId={messagePayload.modelId}
           usage={messagePayload.usage}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
-          isLastMessage={index === messages.length - 1}
+          isLastMessage={isLastMessage}
           isLoading={isLoading}
           thoughtSteps={thoughtSteps}
           autoFixAttempted={autoFixAttempted}
@@ -1604,8 +1623,82 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           {message}
         </ChatMessage>
       );
+
+      nextCache.set(messageKey, {
+        payloadRef: messagePayload,
+        isLastMessage,
+        element,
+      });
+      return element;
     });
+
+    renderedMessageCacheRef.current = nextCache;
+    return rendered;
   }, [messages, onRegenerateResponse, handleFileClick]);
+
+  const virtuosoComponents = useMemo(() => {
+    return {
+      Scroller: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { onScroll, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              id="messages"
+              ref={(node) => {
+                messagesScrollContainerRef.current = node;
+                if (typeof ref === "function") {
+                  ref(node);
+                } else if (ref) {
+                  ref.current = node;
+                }
+              }}
+              onScroll={(event) => {
+                if (typeof onScroll === "function") {
+                  onScroll(event);
+                }
+                handleMessagesScroll(event as React.UIEvent<HTMLDivElement>);
+              }}
+            />
+          );
+        },
+      ),
+      List: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { className, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              ref={ref}
+              className={[
+                className,
+                "chatbot-virtuoso-list",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            />
+          );
+        },
+      ),
+      Item: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { className, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              ref={ref}
+              className={[
+                className,
+                "chatbot-virtuoso-item",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            />
+          );
+        },
+      ),
+    };
+  }, [handleMessagesScroll]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
@@ -1976,9 +2069,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    const followBehavior: ScrollBehavior = !hasNewMessage && isActiveAssistantTurn
-      ? "smooth"
-      : "auto";
+    // Using smooth scrolling for every streamed token causes repeated animation
+    // restarts and visible vibration near the bottom. Keep follow pinned with
+    // deterministic auto scrolling during active turns.
+    const followBehavior: ScrollBehavior = "auto";
 
     withPersistedAutoScroll(() => {
       // messages changed; preserve follow behavior only if we were already pinned.
@@ -2318,10 +2412,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <WelcomeBackdrop />
       ) : (
         <div className="chatbot-messages-shell">
-          <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
-            {renderedChatMessages}
-            <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
-          </div>
+          <Virtuoso
+            ref={messagesVirtuosoRef}
+            style={{ height: "100%", width: "100%" }}
+            totalCount={renderedChatMessages.length}
+            components={virtuosoComponents}
+            defaultItemHeight={220}
+            increaseViewportBy={{ top: 560, bottom: 860 }}
+            computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
+            itemContent={(index) => renderedChatMessages[index]}
+            atBottomStateChange={(atBottom) => {
+              scrollLockRef.current = atBottom;
+            }}
+          />
         </div>
       )}
 

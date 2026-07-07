@@ -13,6 +13,7 @@ import {
 export type StreamReducerState = {
   answerText: string;
   thoughtText: string;
+  thoughtSteps: string[];
   streamedToolResults: ChatToolResult[];
 };
 
@@ -32,6 +33,7 @@ export const splitStreamingThoughtText = (rawThoughtText: string): string[] => {
 export const createInitialStreamReducerState = (): StreamReducerState => ({
   answerText: "",
   thoughtText: "",
+  thoughtSteps: [],
   streamedToolResults: [],
 });
 
@@ -44,9 +46,13 @@ export const applyStreamEventToState = (
     | { type: "tool_result"; payload: AnyRecord },
 ): StreamReducerState => {
   if (event.type === "thought_delta") {
+    const thoughtText = `${state.thoughtText}${event.text}`;
     return {
       ...state,
-      thoughtText: `${state.thoughtText}${event.text}`,
+      thoughtText,
+      // Precompute split steps once per thought delta so render patches can
+      // reuse this array instead of re-splitting the full thought text.
+      thoughtSteps: splitStreamingThoughtText(thoughtText),
     };
   }
 
@@ -124,7 +130,10 @@ export const applyStreamStateToMessageList = (
     return prev;
   }
 
-  const nextThoughtSteps = splitStreamingThoughtText(state.thoughtText);
+  const nextThoughtSteps =
+    Array.isArray(state.thoughtSteps) && state.thoughtSteps.length > 0
+      ? state.thoughtSteps
+      : splitStreamingThoughtText(state.thoughtText);
   const previous = updated[lastIdx];
 
   const thoughtStepsUnchanged =

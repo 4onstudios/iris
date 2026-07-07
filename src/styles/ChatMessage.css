@@ -15,10 +15,21 @@
     max-width: min(78%, 720px);
     overflow-wrap: break-word;
     word-break: break-word;
+    box-sizing: border-box;
+    min-width: 0;
+}
+
+.messageContainer {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .chatMessage:not(.aiResponse) {
     margin-left: auto;
+    margin-right: 12px;
+    max-width: min(78%, 720px, calc(100% - 20px));
 }
 
 .chatMessage:not(.aiResponse) .messageContent {
@@ -30,7 +41,7 @@
 .chatMessage:not(.aiResponse)::after {
     content: "";
     position: absolute;
-    right: -1px;
+    right: 0;
     bottom: -1px;
     width: 16px;
     height: 16px;
@@ -57,9 +68,10 @@
     box-shadow: none !important;
     align-self: flex-start !important;
     color: var(--color-text-primary);
-    padding: 8px 0 !important;
+    padding: 8px 8px 8px 0 !important;
     max-width: 100% !important;
-    width: 100%;
+    width: calc(100% - 12px);
+    box-sizing: border-box;
 }
 
 .aiSenderId {
@@ -78,6 +90,11 @@
     color: var(--color-text-primary);
     transition: opacity 0.16s ease-out;
     will-change: auto;
+    width: 100%;
+    max-width: calc(100% - 2px);
+    min-width: 0;
+    box-sizing: border-box;
+    padding-right: 4px;
 }
 
 .messageContent--confirmation {
@@ -561,6 +578,10 @@
     word-wrap: break-word;
     overflow-wrap: anywhere;
     word-break: normal;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding-right: 2px;
 }
 
 .markdown-body p {
@@ -596,11 +617,16 @@
     overflow-x: auto;
     scrollbar-gutter: stable;
     white-space: pre;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 .markdown-body pre code {
     display: block;
     max-width: 100%;
+    min-width: 0;
     padding: 0;
     margin: 0;
     overflow-x: auto;
@@ -608,6 +634,18 @@
     word-wrap: normal;
     white-space: pre;
     background-color: transparent;
+    border: 0;
+}
+
+.chat-streaming-plain-text {
+    margin: 0;
+    padding: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    font: inherit;
+    color: inherit;
+    background: transparent;
     border: 0;
 }
 
@@ -779,6 +817,10 @@
     border-radius: 6px;
     background: var(--vscode-textCodeBlock-background, var(--color-bg-input));
     overflow: hidden;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 
 }
 
@@ -941,6 +983,10 @@
     border-radius: 0 !important;
     padding: 10px 12px 14px !important;
     background: transparent !important;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
 }
 
 /* File reference badge for inline file paths */
