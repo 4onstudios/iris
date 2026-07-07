@@ -118,20 +118,22 @@ const setCachedHighlightHtml = (
 
 const buildHighlightCacheKey = (params: {
   code: string;
-  language: string;
+  shikiLanguage: string;
+  monacoLanguage: string;
   shikiTheme: string;
   monacoTheme: string;
-  canUseMonacoColorizer: boolean;
+  renderer: "monaco" | "shiki";
   showLineNumbers: boolean;
   startingLineNumber: number;
   sourceFilePath?: string;
 }): string => {
   const {
     code,
-    language,
+    shikiLanguage,
+    monacoLanguage,
     shikiTheme,
     monacoTheme,
-    canUseMonacoColorizer,
+    renderer,
     showLineNumbers,
     startingLineNumber,
     sourceFilePath,
@@ -139,10 +141,11 @@ const buildHighlightCacheKey = (params: {
 
   return [
     hashText(code),
-    language,
+    shikiLanguage,
+    monacoLanguage,
     shikiTheme,
     monacoTheme,
-    canUseMonacoColorizer ? "mc1" : "mc0",
+    renderer,
     showLineNumbers ? "ln1" : "ln0",
     String(startingLineNumber),
     sourceFilePath || "",
@@ -621,10 +624,11 @@ const LazySyntaxHighlighter = ({
       capturedCode.length <= SEMANTIC_TOKENS_MAX_CODE_LENGTH;
     const cacheKey = buildHighlightCacheKey({
       code: capturedCode,
-      language: monacoLang,
+      shikiLanguage: normalizedLang,
+      monacoLanguage: monacoLang,
       shikiTheme,
       monacoTheme,
-      canUseMonacoColorizer: useMonacoColorizer,
+      renderer: useMonacoColorizer ? "monaco" : "shiki",
       showLineNumbers,
       startingLineNumber: normalizedStartingLineNumber,
       sourceFilePath,
@@ -766,7 +770,7 @@ const LazySyntaxHighlighter = ({
       timeoutHandle = window.setTimeout(() => {
         timeoutHandle = null;
         runHighlight();
-      }, 0);
+      }, hydrationTuning.idleTimeoutMs);
     }
 
     return () => {
