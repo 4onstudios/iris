@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+
+if [ -f scripts/precommit-check-temp-artifacts.mjs ]; then
+	node scripts/precommit-check-temp-artifacts.mjs
+fi

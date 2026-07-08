@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -95,6 +96,14 @@ import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 const isDevelopment = process.env.NODE_ENV !== "production";
 
 type FileChange = ChatEditingModifiedDocumentEntry;
+
+type RenderedChatMessageCacheEntry = {
+  payloadRef: ChatMessagePayload;
+  isLastMessage: boolean;
+  element: React.ReactElement;
+};
+
+const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
@@ -584,7 +593,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [composerValue, setComposerValue] = useState("");
   const [slashCommands, setSlashCommands] = useState<SlashCommandDescriptor[] | null>(null);
   const [activeSlashSuggestionIndex, setActiveSlashSuggestionIndex] = useState(0);
-  const messagesEnd = useRef<HTMLDivElement | null>(null);
+  const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
+    new Map(),
+  );
+  const previousMessageCountRef = useRef(0);
+  const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
+  const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
@@ -1253,40 +1267,38 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     scrollRafRef.current = requestAnimationFrame(() => {
-      const container = messagesScrollContainerRef.current;
       const prefersReducedMotion =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       const effectiveBehavior: ScrollBehavior = prefersReducedMotion ? "auto" : behavior;
-      if (container && scrollLockRef.current) {
-        const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-        const targetTop = maxTop;
-        const distance = Math.abs(targetTop - container.scrollTop);
-        if (distance < 2) {
-          scrollRafRef.current = null;
-          return;
-        }
+      const virtuosoBehavior: "auto" | "smooth" =
+        effectiveBehavior === "smooth" ? "smooth" : "auto";
 
+      if (messagesVirtuosoRef.current && scrollLockRef.current && messages.length > 0) {
         beginProgrammaticScroll();
-        if (typeof container.scrollTo === "function") {
-          container.scrollTo({
-            top: targetTop,
-            behavior: effectiveBehavior,
-          });
-        } else {
-          container.scrollTop = targetTop;
-        }
-      } else if (messagesEnd.current && scrollLockRef.current) {
-        // Fallback for older layouts that still rely on the sentinel element.
-        beginProgrammaticScroll();
-        messagesEnd.current.scrollIntoView({
-          behavior: effectiveBehavior,
-          block: "end",
+        messagesVirtuosoRef.current.scrollToIndex({
+          index: messages.length - 1,
+          align: "end",
+          behavior: virtuosoBehavior,
         });
+      } else {
+        const container = messagesScrollContainerRef.current;
+        if (container && scrollLockRef.current) {
+          beginProgrammaticScroll();
+          const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+          if (typeof container.scrollTo === "function") {
+            container.scrollTo({
+              top: maxTop,
+              behavior: effectiveBehavior,
+            });
+          } else {
+            container.scrollTop = maxTop;
+          }
+        }
       }
       scrollRafRef.current = null;
     });
-  }, [beginProgrammaticScroll]);
+  }, [beginProgrammaticScroll, messages.length]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1508,87 +1520,131 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, []);
 
-  // Memoized ELEMENT ARRAY (not a render function): keeps <ChatMessage>
-  // element identities stable across ChatBot re-renders. Per-message signatures
-  // ensure we only recreate ChatMessage elements when that specific message's
-  // content changes, not when siblings are streaming. This prevents cascading
-  // re-renders to CodeEditor/minimap during streaming.
-  const renderedChatMessages = useMemo(() => {
-    return messages.map((messagePayload, index) => {
-      const turn = buildTurnFromMessage(messagePayload);
-      const {
-        id,
-        isUserSubmitted,
-        message,
-        thoughtSteps,
-        autoFixAttempted,
-        autoFixFailureCount,
-        reflectionAttemptCount,
-        gitSafety,
-        isComplete,
-        isLoading,
-        isStreaming,
-        toolResults,
-        codeReferences,
-        type,
-        command,
-        onApprove,
-        onSkip,
-        confirmationMode,
-      } = messagePayload;
+  useEffect(() => {
+    // Callback identity changes are rare, but when they happen we must rebuild
+    // cached elements so handlers stay fresh.
+    renderedMessageCacheRef.current.clear();
+  }, [handleFileClick, onRegenerateResponse]);
 
-      // Handle command confirmation messages
-      if (type === "command_confirmation") {
-        const safeCommand = typeof command === "string" ? command : "";
-        const safeOnApprove =
-          typeof onApprove === "function" ? onApprove : async () => undefined;
-        const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
-        const safeOnAlwaysAllow =
-          typeof messagePayload.onAlwaysAllow === "function"
-            ? messagePayload.onAlwaysAllow
-            : undefined;
-        const confirmationData = {
-          type: "command_confirmation",
-          command: safeCommand,
-          onApprove: safeOnApprove,
-          onSkip: safeOnSkip,
-          onAlwaysAllow: safeOnAlwaysAllow,
-          description:
-            typeof messagePayload.description === "string"
-              ? messagePayload.description
-              : undefined,
-          pendingCount:
-            typeof messagePayload.pendingCount === "number"
-              ? messagePayload.pendingCount
-              : undefined,
-          mode: confirmationMode,
-        } as const;
+  useEffect(() => {
+    const previousCount = previousMessageCountRef.current;
+    previousMessageCountRef.current = messages.length;
 
-        return (
-          <ChatMessage
-            key={id || `msg-${index}`}
-            turn={turn}
-            modelId={messagePayload.modelId}
-            usage={messagePayload.usage}
-            isUserSubmitted={isUserSubmitted}
-            isComplete={isComplete}
-            isLastMessage={index === messages.length - 1}
-            onFileClick={handleFileClick}
-          >
-            {confirmationData}
-          </ChatMessage>
-        );
+    // Keys can only disappear when the message list shrinks. Skip the O(n)
+    // membership scan for streaming deltas and append-only updates.
+    if (messages.length >= previousCount) {
+      return;
+    }
+
+    const cache = renderedMessageCacheRef.current;
+    if (cache.size === 0) {
+      return;
+    }
+
+    const validKeys = new Set(
+      messages.map((messagePayload, index) => messagePayload.id || `msg-${index}`),
+    );
+
+    for (const key of cache.keys()) {
+      if (!validKeys.has(key)) {
+        cache.delete(key);
       }
+    }
+  }, [messages.length]);
 
-      return (
+  const renderChatMessageAtIndex = useCallback((index: number): React.ReactNode => {
+    const currentMessages = messagesRef.current;
+    const messagePayload = currentMessages[index];
+    if (!messagePayload) {
+      return null;
+    }
+
+    const messageKey = messagePayload.id || `msg-${index}`;
+    const isLastMessage = index === currentMessages.length - 1;
+    const cache = renderedMessageCacheRef.current;
+    const cached = cache.get(messageKey);
+
+    if (
+      cached &&
+      cached.payloadRef === messagePayload &&
+      cached.isLastMessage === isLastMessage
+    ) {
+      return cached.element;
+    }
+
+    const turn = buildTurnFromMessage(messagePayload);
+    const {
+      isUserSubmitted,
+      message,
+      thoughtSteps,
+      autoFixAttempted,
+      autoFixFailureCount,
+      reflectionAttemptCount,
+      gitSafety,
+      isComplete,
+      isLoading,
+      isStreaming,
+      toolResults,
+      codeReferences,
+      type,
+      command,
+      onApprove,
+      onSkip,
+      confirmationMode,
+    } = messagePayload;
+
+    let element: React.ReactElement;
+
+    if (type === "command_confirmation") {
+      const safeCommand = typeof command === "string" ? command : "";
+      const safeOnApprove =
+        typeof onApprove === "function" ? onApprove : async () => undefined;
+      const safeOnSkip = typeof onSkip === "function" ? onSkip : () => undefined;
+      const safeOnAlwaysAllow =
+        typeof messagePayload.onAlwaysAllow === "function"
+          ? messagePayload.onAlwaysAllow
+          : undefined;
+      const confirmationData = {
+        type: "command_confirmation",
+        command: safeCommand,
+        onApprove: safeOnApprove,
+        onSkip: safeOnSkip,
+        onAlwaysAllow: safeOnAlwaysAllow,
+        description:
+          typeof messagePayload.description === "string"
+            ? messagePayload.description
+            : undefined,
+        pendingCount:
+          typeof messagePayload.pendingCount === "number"
+            ? messagePayload.pendingCount
+            : undefined,
+        mode: confirmationMode,
+      } as const;
+
+      element = (
         <ChatMessage
-          key={id || `msg-${index}`}
+          key={messageKey}
           turn={turn}
           modelId={messagePayload.modelId}
           usage={messagePayload.usage}
           isUserSubmitted={isUserSubmitted}
           isComplete={isComplete}
-          isLastMessage={index === messages.length - 1}
+          isLastMessage={isLastMessage}
+          onFileClick={handleFileClick}
+        >
+          {confirmationData}
+        </ChatMessage>
+      );
+    } else {
+      element = (
+        <ChatMessage
+          key={messageKey}
+          turn={turn}
+          modelId={messagePayload.modelId}
+          usage={messagePayload.usage}
+          isUserSubmitted={isUserSubmitted}
+          isComplete={isComplete}
+          isLastMessage={isLastMessage}
           isLoading={isLoading}
           thoughtSteps={thoughtSteps}
           autoFixAttempted={autoFixAttempted}
@@ -1604,8 +1660,94 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           {message}
         </ChatMessage>
       );
+    }
+
+    cache.set(messageKey, {
+      payloadRef: messagePayload,
+      isLastMessage,
+      element,
     });
-  }, [messages, onRegenerateResponse, handleFileClick]);
+
+    while (cache.size > RENDERED_MESSAGE_CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next();
+      if (oldest.done) {
+        break;
+      }
+      cache.delete(oldest.value);
+    }
+
+    return element;
+  }, [onRegenerateResponse, handleFileClick]);
+
+  const virtuosoComponents = useMemo(() => {
+    return {
+      Scroller: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { onScroll, children, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              id="messages"
+              ref={(node) => {
+                messagesScrollContainerRef.current = node;
+                if (typeof ref === "function") {
+                  ref(node);
+                } else if (ref) {
+                  ref.current = node;
+                }
+              }}
+              onScroll={(event) => {
+                if (typeof onScroll === "function") {
+                  onScroll(event);
+                }
+                handleMessagesScroll(event as React.UIEvent<HTMLDivElement>);
+              }}
+            >
+              {children}
+            </div>
+          );
+        },
+      ),
+      List: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { className, children, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              ref={ref}
+              className={[
+                className,
+                "chatbot-virtuoso-list",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {children}
+            </div>
+          );
+        },
+      ),
+      Item: React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
+        (props, ref) => {
+          const { className, children, ...restProps } = props;
+          return (
+            <div
+              {...restProps}
+              ref={ref}
+              className={[
+                className,
+                "chatbot-virtuoso-item",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              {children}
+            </div>
+          );
+        },
+      ),
+    };
+  }, [handleMessagesScroll]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
@@ -1976,9 +2118,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    const followBehavior: ScrollBehavior = !hasNewMessage && isActiveAssistantTurn
-      ? "smooth"
-      : "auto";
+    // Using smooth scrolling for every streamed token causes repeated animation
+    // restarts and visible vibration near the bottom. Keep follow pinned with
+    // deterministic auto scrolling during active turns.
+    const followBehavior: ScrollBehavior = "auto";
 
     withPersistedAutoScroll(() => {
       // messages changed; preserve follow behavior only if we were already pinned.
@@ -2318,10 +2461,32 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         <WelcomeBackdrop />
       ) : (
         <div className="chatbot-messages-shell">
-          <div id="messages" ref={messagesScrollContainerRef} onScroll={handleMessagesScroll}>
-            {renderedChatMessages}
-            <div style={{ float: "left", clear: "both" }} ref={messagesEnd}></div>
-          </div>
+          {shouldUseVirtualizedMessages ? (
+            <Virtuoso
+              ref={messagesVirtuosoRef}
+              style={{ height: "100%", width: "100%" }}
+              totalCount={messages.length}
+              components={virtuosoComponents}
+              defaultItemHeight={220}
+              increaseViewportBy={{ top: 560, bottom: 860 }}
+              computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
+              itemContent={renderChatMessageAtIndex}
+              atBottomStateChange={(atBottom) => {
+                if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
+                  return;
+                }
+                scrollLockRef.current = atBottom;
+              }}
+            />
+          ) : (
+            <div
+              id="messages"
+              ref={messagesScrollContainerRef}
+              onScroll={handleMessagesScroll}
+            >
+              {messages.map((_, index) => renderChatMessageAtIndex(index))}
+            </div>
+          )}
         </div>
       )}
 
