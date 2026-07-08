@@ -5,7 +5,7 @@ import {
 } from "../src/containers/chat/streamReducer";
 
 describe("chatbot stream reducer", () => {
-  it("precomputes and reuses thought steps from streaming deltas", () => {
+  it("defers thought splitting to render time and reuses the split per state", () => {
     const initial = createInitialStreamReducerState();
 
     const withThought = applyStreamEventToState(initial, {
@@ -13,7 +13,8 @@ describe("chatbot stream reducer", () => {
       text: "First sentence. Second sentence!",
     });
 
-    expect(withThought.thoughtSteps).toEqual(["First sentence.", "Second sentence!"]);
+    // Deltas do not split eagerly; the split happens once per render tick.
+    expect(withThought.thoughtSteps).toBeUndefined();
 
     const prev = [
       {
@@ -29,8 +30,11 @@ describe("chatbot stream reducer", () => {
 
     const next = applyStreamStateToMessageList(prev, withThought);
     expect(next).not.toBe(prev);
-    expect(next[0].thoughtSteps).toEqual(withThought.thoughtSteps);
-    expect(next[0].thoughtSteps).toBe(withThought.thoughtSteps);
+    expect(next[0].thoughtSteps).toEqual(["First sentence.", "Second sentence!"]);
+
+    // Re-rendering the same state reuses the memoized split (no re-split, no patch).
+    const again = applyStreamStateToMessageList(next, withThought);
+    expect(again).toBe(next);
   });
 
   it("preserves pending_confirmation status from direct tool_result payload", () => {

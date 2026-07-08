@@ -37,6 +37,25 @@ export const createInitialStreamReducerState = (): StreamReducerState => ({
   streamedToolResults: [],
 });
 
+// Memoizes the thought split per reducer state object so repeated renders of
+// the same state (e.g. schedule + flush) never re-split the full text.
+const memoizedThoughtSteps = new WeakMap<StreamReducerState, string[]>();
+
+const getThoughtStepsForState = (state: StreamReducerState): string[] => {
+  if (Array.isArray(state.thoughtSteps)) {
+    return state.thoughtSteps;
+  }
+
+  const cached = memoizedThoughtSteps.get(state);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const steps = splitStreamingThoughtText(state.thoughtText);
+  memoizedThoughtSteps.set(state, steps);
+  return steps;
+};
+
 export const applyStreamEventToState = (
   state: StreamReducerState,
   event:
@@ -46,13 +65,13 @@ export const applyStreamEventToState = (
     | { type: "tool_result"; payload: AnyRecord },
 ): StreamReducerState => {
   if (event.type === "thought_delta") {
-    const thoughtText = `${state.thoughtText}${event.text}`;
     return {
       ...state,
-      thoughtText,
-      // Precompute split steps once per thought delta so render patches can
-      // reuse this array instead of re-splitting the full thought text.
-      thoughtSteps: splitStreamingThoughtText(thoughtText),
+      thoughtText: `${state.thoughtText}${event.text}`,
+      // Splitting the accumulated thought text on every delta is O(n²) across
+      // a stream. Defer the split to render time (applyStreamStateToMessageList),
+      // which runs at most once per scheduled render tick.
+      thoughtSteps: undefined,
     };
   }
 
@@ -130,9 +149,7 @@ export const applyStreamStateToMessageList = (
     return prev;
   }
 
-  const nextThoughtSteps = Array.isArray(state.thoughtSteps)
-    ? state.thoughtSteps
-    : splitStreamingThoughtText(state.thoughtText);
+  const nextThoughtSteps = getThoughtStepsForState(state);
   const previous = updated[lastIdx];
 
   const thoughtStepsUnchanged =
