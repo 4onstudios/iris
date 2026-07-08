@@ -695,7 +695,7 @@ const ChatMessageContent = ({
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
   const [useRichMarkdownRender, setUseRichMarkdownRender] = useState(
-    () => !isUserSubmitted && !isLoading && isStreaming !== false && !isComplete ? false : true,
+    () => !(!isUserSubmitted && isLoading && isStreaming !== false && !isComplete),
   );
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
   const workingPoolRef = useRef<WorkingMessagePool | null>(null);

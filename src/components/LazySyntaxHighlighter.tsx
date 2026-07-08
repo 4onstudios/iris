@@ -82,6 +82,19 @@ const hashText = (value: string): string => {
   return (hash >>> 0).toString(36);
 };
 
+const buildCodeFingerprint = (code: string): string => {
+  const EDGE_SAMPLE_LENGTH = 256;
+  const prefix = code.slice(0, EDGE_SAMPLE_LENGTH);
+  const suffix = code.slice(-EDGE_SAMPLE_LENGTH);
+
+  return [
+    String(code.length),
+    hashText(code),
+    hashText(prefix),
+    hashText(suffix),
+  ].join(":");
+};
+
 const getCachedHighlightHtml = (key: string): HighlightCacheEntry | null => {
   const cached = highlightHtmlCache.get(key);
   if (cached === undefined) {
@@ -139,8 +152,10 @@ const buildHighlightCacheKey = (params: {
     sourceFilePath,
   } = params;
 
+  const codeFingerprint = buildCodeFingerprint(code);
+
   return [
-    hashText(code),
+    codeFingerprint,
     shikiLanguage,
     monacoLanguage,
     shikiTheme,
