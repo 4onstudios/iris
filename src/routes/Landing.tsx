@@ -14,6 +14,7 @@ const PRIVACY = "/images/privacy.png";
 const DEBUG_IMAGE = "/images/debug.png";
 const OPENSOURCE = "/images/opensource.png";
 const WORKFLOWS = "/images/workflow.png";
+const THEMES = "/images/themes.png";
 
 type LandingAuthUser = {
   sub?: string;
@@ -309,6 +310,7 @@ class Landing extends Component<LandingProps, LandingState> {
               { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state.", image: CHAT_IMAGE },
               { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval.", image: DEBUG_IMAGE },
               { icon: "⊞", title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support.", image: DESKWEB_IMAGE },
+              { icon: "◈", title: "Beautiful theme change", desc: "Airis supports dynamic theme switching as one of its unique features.", image: THEMES },
             ].map(({ icon, title, desc, image }) => (
               <div key={title} className="feat-card">
                 <div className="feat-card-visual">
