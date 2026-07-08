@@ -70,6 +70,40 @@ describe("ChatMessage tool activity timeline", () => {
     jest.restoreAllMocks();
   });
 
+  it("wraps assistant turns in a structured response shell for polished agent-style rendering", async () => {
+    const turn: ChatTurn = {
+      id: "t-shell",
+      role: "assistant",
+      state: "complete",
+      timeline: {
+        events: [
+          {
+            id: "e-shell",
+            kind: "tool",
+            label: "Inspecting",
+            detail: "project files",
+            status: "done",
+          },
+        ],
+      },
+    };
+
+    await act(async () => {
+      ReactDOM.render(
+        React.createElement(ChatMessage, {
+          children: "I’ve finished the inspection and I’m ready to help.",
+          turn,
+        }),
+        container,
+      );
+
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".assistant-response-shell")).not.toBeNull();
+    expect(container.querySelector(".assistant-response-body")).not.toBeNull();
+  });
+
   it("injects a 'Read' activity row with file + line detail into the chat", async () => {
     const turn: ChatTurn = {
       id: "t-read",

@@ -57,9 +57,31 @@
     box-shadow: none !important;
     align-self: flex-start !important;
     color: var(--color-text-primary);
-    padding: 8px 0 !important;
+    padding: 10px 0 6px !important;
     max-width: 100% !important;
     width: 100%;
+}
+
+.assistant-response-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid color-mix(in srgb, var(--color-border) 78%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--color-bg-primary) 84%, var(--color-overlay-subtle) 16%);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--color-bg-secondary) 22%, transparent);
+}
+
+.assistant-response-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 2px 2px 0;
+}
+
+.assistant-response-body.is-streaming {
+    gap: 12px;
 }
 
 .aiSenderId {
