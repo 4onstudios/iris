@@ -596,6 +596,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
     new Map(),
   );
+  const previousMessageCountRef = useRef(0);
   const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
   const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
   const messagesScrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1526,6 +1527,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [handleFileClick, onRegenerateResponse]);
 
   useEffect(() => {
+    const previousCount = previousMessageCountRef.current;
+    previousMessageCountRef.current = messages.length;
+
+    // Keys can only disappear when the message list shrinks. Skip the O(n)
+    // membership scan for streaming deltas and append-only updates.
+    if (messages.length >= previousCount) {
+      return;
+    }
+
     const cache = renderedMessageCacheRef.current;
     if (cache.size === 0) {
       return;
@@ -1540,16 +1550,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         cache.delete(key);
       }
     }
-  }, [messages]);
+  }, [messages.length]);
 
   const renderChatMessageAtIndex = useCallback((index: number): React.ReactNode => {
-    const messagePayload = messages[index];
+    const currentMessages = messagesRef.current;
+    const messagePayload = currentMessages[index];
     if (!messagePayload) {
       return null;
     }
 
     const messageKey = messagePayload.id || `msg-${index}`;
-    const isLastMessage = index === messages.length - 1;
+    const isLastMessage = index === currentMessages.length - 1;
     const cache = renderedMessageCacheRef.current;
     const cached = cache.get(messageKey);
 
@@ -1666,7 +1677,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     return element;
-  }, [messages, onRegenerateResponse, handleFileClick]);
+  }, [onRegenerateResponse, handleFileClick]);
 
   const virtuosoComponents = useMemo(() => {
     return {
