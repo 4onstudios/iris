@@ -56,6 +56,7 @@
     "zod": "^3.25.76"
   },
   "scripts": {
+    "prepare": "node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
     "local": "cross-env NODE_OPTIONS=--import=tsx webpack serve --config ./webpack.config.ts --mode development --open",
     "lint": "eslint",
     "pretty": "prettier --write \"./**/*.{js,jsx,ts,tsx,json}\"",

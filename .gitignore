@@ -153,4 +153,3 @@ src-tauri/resources/server-bundle.cjs
 
 # Temporary test files
 *tests/__tmp__
-.tmp-iris-test-git-web-routes-*

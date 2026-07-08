@@ -520,6 +520,34 @@ Contributions are welcome! The event-based architecture makes it easy to extend:
 - Build new dashboard visualizations
 - Integrate additional metrics
 
+### Developer Setup (Git Hooks)
+
+This repository uses a local pre-commit hook to prevent committing generated test artifacts.
+
+1. Install dependencies (this automatically runs the hook installer via `prepare`):
+
+```bash
+npm install
+```
+
+2. If needed, manually re-install hooks:
+
+```bash
+npm run prepare
+```
+
+3. Verify hooks are active:
+
+```bash
+git config --local --get core.hooksPath
+```
+
+Expected output:
+
+```text
+.githooks
+```
+
 ## 📚 Learn More
 
 ### Architecture Patterns Used
@@ -545,5 +573,4 @@ ISC
 
 Built by Uka Osim. Thanks to:
 
-- Jonathan Shobrook, Malik Drabla the creators of Adrenaline
 - The open-source community for inspiration and tools
