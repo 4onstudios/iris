@@ -694,6 +694,9 @@ const ChatMessageContent = ({
   const streamedSignatureRef = useRef<string>("");
   const copyButtonTimeoutsRef = useRef<Map<string, number>>(new Map());
   const copyResponseTimeoutRef = useRef<number | null>(null);
+  const [useRichMarkdownRender, setUseRichMarkdownRender] = useState(
+    () => !(!isUserSubmitted && isLoading && isStreaming !== false && !isComplete),
+  );
   const [workingFunLabel, setWorkingFunLabel] = useState<string | undefined>(undefined);
   const workingPoolRef = useRef<WorkingMessagePool | null>(null);
   const workingLabelStateRef = useRef<{ label: string; pickedAt: number } | undefined>(undefined);
@@ -739,6 +742,30 @@ const ChatMessageContent = ({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (isUserSubmitted) {
+      if (!useRichMarkdownRender) {
+        setUseRichMarkdownRender(true);
+      }
+      return;
+    }
+
+    if (isActivelyStreaming) {
+      if (useRichMarkdownRender) {
+        setUseRichMarkdownRender(false);
+      }
+      return;
+    }
+
+    if (!content.trim()) {
+      return;
+    }
+
+    if (!useRichMarkdownRender) {
+      setUseRichMarkdownRender(true);
+    }
+  }, [content, isActivelyStreaming, isUserSubmitted, useRichMarkdownRender]);
 
   useEffect(() => {
     const nextSignature = `${content}__${thoughts}`;
@@ -1051,7 +1078,11 @@ const ChatMessageContent = ({
     const renderedMessageContent = shouldShowWarningBanner
       ? rawMessageContent.replace(/^\s*⚠️\s*/i, "")
       : rawMessageContent;
-    const linkifiedMessageContent = !isUserSubmitted
+    const shouldUsePlainStreamingRender =
+      !useRichMarkdownRender &&
+      !isUserSubmitted &&
+      hasMessageContent;
+    const linkifiedMessageContent = !isUserSubmitted && !shouldUsePlainStreamingRender
       ? linkifyAssistantMarkdown(renderedMessageContent)
       : renderedMessageContent;
     const shouldShowAutoFixMeta =
@@ -1071,7 +1102,6 @@ const ChatMessageContent = ({
       }`
       : `Validation issues detected (${autoFixFailureCount})`;
     const funThinkingLabel = workingFunLabel;
-
     // Show the generic thinking state only when there is no streamed content yet.
     if (isActivelyStreaming && !hasMessageContent && visibleThoughtSteps.length === 0) {
       return (
@@ -1132,187 +1162,192 @@ const ChatMessageContent = ({
           </div>
         )}
         <div className="markdown-body">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkBreaks]}
-            components={{
-              // Enhanced code block with file path detection
-              code({ inline, className, children, ...props }: any) {
-                const declaredLanguage = getLanguageFromClassName(className);
-                const codeString = String(children).replace(/\n$/, "");
+          {shouldUsePlainStreamingRender ? (
+            <pre className="chat-streaming-plain-text">{renderedMessageContent}</pre>
+          ) : (
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm, remarkBreaks]}
+              components={{
+                // Enhanced code block with file path detection
+                code({ inline, className, children, ...props }: any) {
+                  const declaredLanguage = getLanguageFromClassName(className);
+                  const codeString = String(children).replace(/\n$/, "");
 
-                if (!inline) {
-                  // Try to extract file path from code
-                  const fileInfo = extractFilePathFromCode(codeString);
-                  const filePath =
-                    typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
-                  const startLine =
-                    typeof fileInfo === "object" ? fileInfo?.startLine : null;
+                  if (!inline) {
+                    // Try to extract file path from code
+                    const fileInfo = extractFilePathFromCode(codeString);
+                    const filePath =
+                      typeof fileInfo === "string" ? fileInfo : fileInfo?.path;
+                    const startLine =
+                      typeof fileInfo === "object" ? fileInfo?.startLine : null;
 
-                  // Clean code (remove file path comment if present)
-                  const cleanCode = codeString.replace(
-                    /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
-                    "",
-                  );
+                    // Clean code (remove file path comment if present)
+                    const cleanCode = codeString.replace(
+                      /^(?:\/\/|#|--|\/\*)\s*(?:file|File|FILE):\s*[^\n]+\n?/m,
+                      "",
+                    );
 
-                  const inferredLanguage =
-                    declaredLanguage ||
-                    inferLanguageFromPath(filePath) ||
-                    inferLanguageFromCode(cleanCode, languageInferencePreference) ||
-                    "text";
+                    const inferredLanguage =
+                      declaredLanguage ||
+                      inferLanguageFromPath(filePath) ||
+                      inferLanguageFromCode(cleanCode, languageInferencePreference) ||
+                      "text";
 
-                  const blockId = [
-                    inferredLanguage,
-                    filePath || "inline",
-                    startLine || 0,
-                    hashString(codeString),
-                  ].join(":");
-                  const copyStatus = codeBlockCopyStatus[blockId];
-                  const copyLabel =
-                    copyStatus === "success"
-                      ? COPY_BUTTON_SUCCESS_LABEL
-                      : copyStatus === "error"
-                        ? COPY_BUTTON_ERROR_LABEL
-                        : COPY_BUTTON_LABEL;
-                  const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
+                    const blockId = [
+                      inferredLanguage,
+                      filePath || "inline",
+                      startLine || 0,
+                      hashString(codeString),
+                    ].join(":");
+                    const copyStatus = codeBlockCopyStatus[blockId];
+                    const copyLabel =
+                      copyStatus === "success"
+                        ? COPY_BUTTON_SUCCESS_LABEL
+                        : copyStatus === "error"
+                          ? COPY_BUTTON_ERROR_LABEL
+                          : COPY_BUTTON_LABEL;
+                    const copyButtonTooltip = !copyStatus ? "Copy code" : copyLabel;
 
-                  return (
-                    <div className="code-block-container">
-                      <header className="code-block-header" aria-label="Code block header">
-                        <div className="code-block-header-section">
-                          {filePath ? (
+                    return (
+                      <div className="code-block-container">
+                        <header className="code-block-header" aria-label="Code block header">
+                          <div className="code-block-header-section">
+                            {filePath ? (
+                              <button
+                                type="button"
+                                className="code-file-path"
+                                onClick={() =>
+                                  onFileClick && onFileClick(filePath, startLine)
+                                }
+                                title={`Open ${filePath}`}
+                                aria-label={`Open ${filePath}${startLine ? `:${startLine}` : ""}`}
+                              >
+                                <Files width={14} height={14} aria-hidden="true" />
+                                <span className="code-file-path-text">
+                                  {filePath}
+                                </span>
+                                {startLine ? (
+                                  <span className="code-file-line">:{startLine}</span>
+                                ) : null}
+                              </button>
+                            ) : (
+                              <span className="code-language">{inferredLanguage}</span>
+                            )}
+                            {filePath ? (
+                              <>
+                                <span className="code-block-header-separator" aria-hidden="true" />
+                                <span className="code-block-header-detail">
+                                  {inferredLanguage}
+                                </span>
+                              </>
+                            ) : null}
+                          </div>
+                          <div className="code-block-header-section code-block-header-actions">
                             <button
                               type="button"
-                              className="code-file-path"
-                              onClick={() =>
-                                onFileClick && onFileClick(filePath, startLine)
-                              }
-                              title={`Open ${filePath}`}
-                              aria-label={`Open ${filePath}${startLine ? `:${startLine}` : ""}`}
-                            >
-                              <Files width={14} height={14} aria-hidden="true" />
-                              <span className="code-file-path-text">
-                                {filePath}
-                              </span>
-                              {startLine ? (
-                                <span className="code-file-line">:{startLine}</span>
-                              ) : null}
-                            </button>
-                          ) : (
-                            <span className="code-language">{inferredLanguage}</span>
-                          )}
-                          {filePath ? (
-                            <>
-                              <span className="code-block-header-separator" aria-hidden="true" />
-                              <span className="code-block-header-detail">
-                                {inferredLanguage}
-                              </span>
-                            </>
-                          ) : null}
-                        </div>
-                        <div className="code-block-header-section code-block-header-actions">
-                          <button
-                            type="button"
-                            className={`copy-code-btn ${copyStatus === "success"
+                              className={`copy-code-btn ${copyStatus === "success"
                                 ? "active"
                                 : copyStatus === "error"
                                   ? "error"
                                   : ""
-                              }`.trim()}
-                            onClick={() =>
-                              handleCopyCodeBlock(blockId, cleanCode || codeString)
-                            }
-                            title={copyButtonTooltip}
-                            aria-label={copyButtonTooltip}
-                          >
-                            <span className="copy-code-icon" aria-hidden="true">
-                              {copyStatus === "success"
-                                ? <CheckMark width={12} height={12} />
-                                : copyStatus === "error"
-                                  ? <Close width={10} height={10} />
-                                  : <CopyIcon width={12} height={12} />}
-                            </span>
-                            <span className="copy-code-sr-only">{copyLabel}</span>
-                          </button>
-                        </div>
-                      </header>
-                      <LazySyntaxHighlighter
-                        language={inferredLanguage}
-                        sourceFilePath={filePath || undefined}
-                        className="codeBlock"
-                        showLineNumbers={startLine != null}
-                        startingLineNumber={startLine || 1}
-                        {...props}
+                                }`.trim()}
+                              onClick={() =>
+                                handleCopyCodeBlock(blockId, cleanCode || codeString)
+                              }
+                              title={copyButtonTooltip}
+                              aria-label={copyButtonTooltip}
+                            >
+                              <span className="copy-code-icon" aria-hidden="true">
+                                {copyStatus === "success"
+                                  ? <CheckMark width={12} height={12} />
+                                  : copyStatus === "error"
+                                    ? <Close width={10} height={10} />
+                                    : <CopyIcon width={12} height={12} />}
+                              </span>
+                              <span className="copy-code-sr-only">{copyLabel}</span>
+                            </button>
+                          </div>
+                        </header>
+                        <LazySyntaxHighlighter
+                          language={inferredLanguage}
+                          sourceFilePath={filePath || undefined}
+                          className="codeBlock"
+                          showLineNumbers={startLine != null}
+                          startingLineNumber={startLine || 1}
+                          wrapLongLines
+                          {...props}
+                        >
+                          {cleanCode || codeString}
+                        </LazySyntaxHighlighter>
+                      </div>
+                    );
+                  }
+
+                  // Inline code - check if it looks like a file path
+                  const inlineCode = String(children);
+                  const filePathPattern =
+                    /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
+
+                  if (inline && filePathPattern.test(inlineCode)) {
+                    const [path, lineRange] = inlineCode.split(":");
+                    return (
+                      <span
+                        className="file-reference-badge"
+                        onClick={() => onFileClick && onFileClick(path, lineRange)}
+                        title={`Open ${path}`}
                       >
-                        {cleanCode || codeString}
-                      </LazySyntaxHighlighter>
-                    </div>
-                  );
-                }
+                        <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                        {inlineCode}
+                      </span>
+                    );
+                  }
 
-                // Inline code - check if it looks like a file path
-                const inlineCode = String(children);
-                const filePathPattern =
-                  /^[\w\-./]+\.(js|jsx|ts|tsx|py|java|swift|kt|go|rs|c|cpp|cs|rb|php|html|css|scss|json|yaml|yml|md|sql|sh)(?::L?\d+(?:-L?\d+)?)?$/;
-
-                if (inline && filePathPattern.test(inlineCode)) {
-                  const [path, lineRange] = inlineCode.split(":");
                   return (
-                    <span
-                      className="file-reference-badge"
-                      onClick={() => onFileClick && onFileClick(path, lineRange)}
-                      title={`Open ${path}`}
-                    >
-                      <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                      {inlineCode}
-                    </span>
-                  );
-                }
-
-                return (
-                  <code className={className} {...props}>
-                    {children}
-                  </code>
-                );
-              },
-              // Enhanced paragraph to detect file references
-              p({ children, ...props }: any) {
-                return <p {...props}>{children}</p>;
-              },
-              a({ href, children, ...props }: any) {
-                const parsed = parseWorkspaceFileLinkHref(
-                  typeof href === "string" ? href : undefined,
-                );
-
-                if (parsed && onFileClick) {
-                  return (
-                    <button
-                      type="button"
-                      className="file-reference-badge markdown-file-link"
-                      onClick={() => onFileClick(parsed.path, parsed.line)}
-                      title={`Open ${parsed.path}${parsed.line ? `:${parsed.line}` : ""
-                        }`}
-                    >
-                      <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    <code className={className} {...props}>
                       {children}
-                    </button>
+                    </code>
                   );
-                }
+                },
+                // Enhanced paragraph to detect file references
+                p({ children, ...props }: any) {
+                  return <p {...props}>{children}</p>;
+                },
+                a({ href, children, ...props }: any) {
+                  const parsed = parseWorkspaceFileLinkHref(
+                    typeof href === "string" ? href : undefined,
+                  );
 
-                return (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noreferrer"
-                    {...props}
-                  >
-                    {children}
-                  </a>
-                );
-              },
-            }}
-          >
-            {linkifiedMessageContent}
-          </ReactMarkdown>
+                  if (parsed && onFileClick) {
+                    return (
+                      <button
+                        type="button"
+                        className="file-reference-badge markdown-file-link"
+                        onClick={() => onFileClick(parsed.path, parsed.line)}
+                        title={`Open ${parsed.path}${parsed.line ? `:${parsed.line}` : ""
+                          }`}
+                      >
+                        <Files className="file-icon" width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                        {children}
+                      </button>
+                    );
+                  }
+
+                  return (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      {...props}
+                    >
+                      {children}
+                    </a>
+                  );
+                },
+              }}
+            >
+              {linkifiedMessageContent}
+            </ReactMarkdown>
+          )}
         </div>
       </div>
     );
@@ -1384,10 +1419,10 @@ const ChatMessageContent = ({
           {canCopyResponse ? (
             <button
               className={`chat-message-action-button ${responseCopyStatus === "success"
-                  ? "active"
-                  : responseCopyStatus === "error"
-                    ? "error"
-                    : ""
+                ? "active"
+                : responseCopyStatus === "error"
+                  ? "error"
+                  : ""
                 }`.trim()}
               type="button"
               onClick={handleCopyResponse}
