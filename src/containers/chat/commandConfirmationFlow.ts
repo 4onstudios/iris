@@ -191,13 +191,14 @@ export function startSequentialCommandConfirmations({
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
 
-  const resumeAfterConfirmations = async (_continuationMessageId?: string) => {
+  const resumeAfterConfirmations = async (continuationMessageId?: string) => {
     if (resolvedConfirmationResults.length === 0) {
       return;
     }
 
     await onSendMessage("", true, {
       preserveLastMessage: true,
+      continuationMessageId,
       toolResults: resolvedConfirmationResults,
     });
   };
@@ -301,7 +302,7 @@ export function startSequentialCommandConfirmations({
         onAlwaysAllow: async () => {
           await runApprovedConfirmation(true);
         },
-        onSkip: () => {
+        onSkip: async () => {
           markResolvedFromKeys(sourceConfirmationKeys);
 
           resolvedConfirmationResults.push({
@@ -317,7 +318,7 @@ export function startSequentialCommandConfirmations({
           });
 
           setConfirmationSkippedMessage(setMessages, confirmationId);
-          void queueNext(confirmationId);
+          await queueNext(confirmationId);
         },
         isUserSubmitted: false,
         isComplete: true,

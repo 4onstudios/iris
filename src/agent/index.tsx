@@ -937,7 +937,8 @@ export const createCodingAgent = async (
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
     skills: async ({ requestContext }) => {
-      const enabledSkills = requestContext?.get("enabledSkills") as
+      const enabledSkills = (requestContext as { get?: (key: string) => unknown } | undefined)
+        ?.get?.("enabledSkills") as
         | string[]
         | undefined;
       return resolveAgentSkillPaths(enabledSkills);

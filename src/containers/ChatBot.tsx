@@ -23,6 +23,7 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
+  CheckMark,
 } from "../components/icons";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
@@ -101,6 +102,27 @@ type RenderedChatMessageCacheEntry = {
   payloadRef: ChatMessagePayload;
   isLastMessage: boolean;
   element: React.ReactElement;
+};
+
+type TodoPanelStatus = "pending" | "in-progress" | "completed" | "failed";
+
+type TodoPanelItem = {
+  id: string;
+  title: string;
+  description?: string;
+  priority?: string;
+  status: TodoPanelStatus;
+  updatedAt: number;
+};
+
+type TodoPanelState = {
+  sessionId: string;
+  items: TodoPanelItem[];
+  total: number;
+  pending: number;
+  inProgress: number;
+  completed: number;
+  failed: number;
 };
 
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
@@ -390,6 +412,222 @@ const getToolResultValue = (rawResult: any): AnyRecord => {
   }
 
   return rawResult;
+};
+
+const normalizeTodoStatus = (value: unknown): TodoPanelStatus => {
+  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
+  if (normalized === "completed") {
+    return "completed";
+  }
+  if (normalized === "in-progress" || normalized === "in_progress" || normalized === "running") {
+    return "in-progress";
+  }
+  if (normalized === "failed" || normalized === "error") {
+    return "failed";
+  }
+  return "pending";
+};
+
+const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState | null => {
+  type SessionAccumulator = {
+    sessionId: string;
+    items: Map<string, TodoPanelItem>;
+    lastTouched: number;
+  };
+
+  const sessions = new Map<string, SessionAccumulator>();
+  let currentSessionHint: string | null = null;
+
+  const getSession = (sessionId: string): SessionAccumulator => {
+    const existing = sessions.get(sessionId);
+    if (existing) {
+      return existing;
+    }
+    const created: SessionAccumulator = {
+      sessionId,
+      items: new Map<string, TodoPanelItem>(),
+      lastTouched: Date.now(),
+    };
+    sessions.set(sessionId, created);
+    return created;
+  };
+
+  const upsertTodo = (session: SessionAccumulator, todoValue: AnyRecord) => {
+    const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
+    if (!title) {
+      return;
+    }
+    const id =
+      typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
+        ? todoValue.id.trim()
+        : title;
+    const existing = session.items.get(id);
+
+    session.items.set(id, {
+      id,
+      title,
+      description:
+        typeof todoValue?.description === "string"
+          ? todoValue.description
+          : existing?.description,
+      priority:
+        typeof todoValue?.priority === "string"
+          ? todoValue.priority
+          : existing?.priority,
+      status: normalizeTodoStatus(todoValue?.status ?? existing?.status),
+      updatedAt:
+        typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
+          ? todoValue.updatedAt
+          : Date.now(),
+    });
+  };
+
+  messages.forEach((messagePayload, messageIndex) => {
+    const toolResults = Array.isArray(messagePayload.toolResults)
+      ? messagePayload.toolResults
+      : [];
+    toolResults.forEach((toolResult, toolIndex) => {
+      const toolName = normalizeToolName(toolResult?.name || toolResult?.tool);
+      if (toolName.toLowerCase() !== "todomanager") {
+        return;
+      }
+
+      const args =
+        toolResult?.args && typeof toolResult.args === "object" ? toolResult.args : {};
+      const result = getToolResultValue(toolResult?.result);
+
+      const resultSessionId =
+        typeof result?.sessionId === "string" && result.sessionId.trim().length > 0
+          ? result.sessionId.trim()
+          : "";
+      const argsSessionId =
+        typeof args?.sessionId === "string" && args.sessionId.trim().length > 0
+          ? args.sessionId.trim()
+          : "";
+      const sessionId = resultSessionId || argsSessionId || currentSessionHint || "todo_default";
+      if (resultSessionId) {
+        currentSessionHint = resultSessionId;
+      } else if (argsSessionId) {
+        currentSessionHint = argsSessionId;
+      }
+
+      const session = getSession(sessionId);
+      session.lastTouched = messageIndex * 1000 + toolIndex;
+
+      const action =
+        typeof args?.action === "string" && args.action.trim().length > 0
+          ? args.action.trim().toLowerCase()
+          : "";
+
+      if (Array.isArray(result?.todos)) {
+        const nextItems = new Map<string, TodoPanelItem>();
+        result.todos.forEach((todoValue: AnyRecord) => {
+          const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
+          if (!title) {
+            return;
+          }
+          const id =
+            typeof todoValue?.id === "string" && todoValue.id.trim().length > 0
+              ? todoValue.id.trim()
+              : title;
+          nextItems.set(id, {
+            id,
+            title,
+            description:
+              typeof todoValue?.description === "string"
+                ? todoValue.description
+                : undefined,
+            priority:
+              typeof todoValue?.priority === "string" ? todoValue.priority : undefined,
+            status: normalizeTodoStatus(todoValue?.status),
+            updatedAt:
+              typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
+                ? todoValue.updatedAt
+                : Date.now(),
+          });
+        });
+        session.items = nextItems;
+      }
+
+      if (result?.todo && typeof result.todo === "object") {
+        upsertTodo(session, result.todo);
+      }
+
+      if (action === "remove") {
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (title) {
+          for (const [id, item] of session.items.entries()) {
+            if (item.title === title || id === title) {
+              session.items.delete(id);
+            }
+          }
+        }
+      }
+
+      if (action === "complete") {
+        const title = typeof args?.title === "string" ? args.title.trim() : "";
+        if (title) {
+          for (const [id, item] of session.items.entries()) {
+            if (item.title === title || id === title) {
+              session.items.set(id, {
+                ...item,
+                status: "completed",
+                updatedAt: Date.now(),
+              });
+            }
+          }
+        }
+      }
+    });
+  });
+
+  if (sessions.size === 0) {
+    return null;
+  }
+
+  const sortedSessions = [...sessions.values()].sort((a, b) => b.lastTouched - a.lastTouched);
+  const active = sortedSessions[0];
+  if (!active || active.items.size === 0) {
+    return null;
+  }
+
+  const statusRank: Record<TodoPanelStatus, number> = {
+    "in-progress": 0,
+    pending: 1,
+    failed: 2,
+    completed: 3,
+  };
+
+  const items = [...active.items.values()].sort((a, b) => {
+    const rankDiff = statusRank[a.status] - statusRank[b.status];
+    if (rankDiff !== 0) {
+      return rankDiff;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+
+  const counts = items.reduce(
+    (acc, item) => {
+      if (item.status === "completed") {
+        acc.completed += 1;
+      } else if (item.status === "in-progress") {
+        acc.inProgress += 1;
+      } else if (item.status === "failed") {
+        acc.failed += 1;
+      } else {
+        acc.pending += 1;
+      }
+      return acc;
+    },
+    { pending: 0, inProgress: 0, completed: 0, failed: 0 },
+  );
+
+  return {
+    sessionId: active.sessionId,
+    items,
+    total: items.length,
+    ...counts,
+  };
 };
 
 const hashString = (str: string): string => {
@@ -2348,6 +2586,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     (session) => session.id === (selectedChatSessionId || activeChatSessionId),
   );
   const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
+  const todoPanelState = useMemo(() => extractTodoPanelState(messages), [messages]);
+  const visibleTodoItems = useMemo(
+    () => (todoPanelState ? todoPanelState.items.slice(0, 6) : []),
+    [todoPanelState],
+  );
+  const hiddenTodoCount =
+    todoPanelState && todoPanelState.total > visibleTodoItems.length
+      ? todoPanelState.total - visibleTodoItems.length
+      : 0;
+
+  const handleTodoPrefill = useCallback((todo: TodoPanelItem) => {
+    const title = todo.title.trim();
+    const description = typeof todo.description === "string" ? todo.description.trim() : "";
+    const promptParts = [
+      `Continue this task: ${title}`,
+      description ? `Context: ${description}` : "",
+      "Give me the next concrete implementation step and start applying it.",
+    ].filter(Boolean);
+    setComposerValue(promptParts.join("\n"));
+  }, []);
 
   return (
     <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
@@ -2494,6 +2752,59 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         className="chatbot-sticky-footer"
         ref={footerRef}
       >
+        {todoPanelState ? (
+          <section className="chatbot-todo-panel chatbot-todo-panel--composer" aria-live="polite" aria-label="Task todos">
+            <div className="chatbot-todo-panel-header">
+              <div className="chatbot-todo-panel-title">
+                Todos ({todoPanelState.completed}/{todoPanelState.total})
+              </div>
+              <div className="chatbot-todo-panel-meta">
+                {todoPanelState.inProgress > 0 ? `${todoPanelState.inProgress} in progress` : ""}
+                {todoPanelState.pending > 0
+                  ? `${todoPanelState.inProgress > 0 ? " · " : ""}${todoPanelState.pending} pending`
+                  : ""}
+                {todoPanelState.failed > 0
+                  ? `${todoPanelState.inProgress > 0 || todoPanelState.pending > 0 ? " · " : ""}${todoPanelState.failed} failed`
+                  : ""}
+              </div>
+            </div>
+            <ul className="chatbot-todo-list">
+              {visibleTodoItems.map((todo) => (
+                <li key={todo.id} className="chatbot-todo-item">
+                  <button
+                    type="button"
+                    className="chatbot-todo-button"
+                    onClick={() => handleTodoPrefill(todo)}
+                    title={`Use todo in composer: ${todo.title}`}
+                    aria-label={`Use todo in composer: ${todo.title}`}
+                  >
+                    <span
+                      className={`chatbot-todo-status ${todo.status}`}
+                      aria-label={`Todo status ${todo.status}`}
+                    >
+                      {todo.status === "completed" ? (
+                        <CheckMark width={10} height={10} />
+                      ) : (
+                        <span className="chatbot-todo-status-dot" aria-hidden="true" />
+                      )}
+                    </span>
+                    <span className="chatbot-todo-content">
+                      <span className={`chatbot-todo-title ${todo.status === "completed" ? "completed" : ""}`}>
+                        {todo.title}
+                      </span>
+                      {typeof todo.description === "string" && todo.description.trim().length > 0 ? (
+                        <span className="chatbot-todo-description">{todo.description}</span>
+                      ) : null}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {hiddenTodoCount > 0 ? (
+              <div className="chatbot-todo-more">+{hiddenTodoCount} more</div>
+            ) : null}
+          </section>
+        ) : null}
         <TextField
           onSubmit={onSendMessage}
           value={composerValue}

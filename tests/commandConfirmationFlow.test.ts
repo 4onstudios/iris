@@ -40,7 +40,7 @@ describe("startSequentialCommandConfirmations", () => {
     ) as Record<string, unknown>;
     expect(typeof confirmationMessage.onAlwaysAllow).toBe("function");
 
-    (confirmationMessage.onSkip as () => void)();
+    await (confirmationMessage.onSkip as () => Promise<void>)();
 
     const skippedMessage = messages.find(
       (msg) => msg.id === confirmationMessage.id,
@@ -51,5 +51,66 @@ describe("startSequentialCommandConfirmations", () => {
     expect(skippedMessage.onSkip).toBeUndefined();
     expect(skippedMessage.onAlwaysAllow).toBeUndefined();
     expect(skippedMessage.message).toBe("Command execution skipped");
+  });
+
+  it("continues through remaining confirmations when one is skipped", async () => {
+    let messages: Record<string, unknown>[] = [];
+    const onSendMessage = jest.fn(async () => undefined);
+
+    startSequentialCommandConfirmations({
+      confirmationsToHandle: [
+        {
+          confirmationId: "conf-1",
+          command: "echo first",
+          action: "run",
+          target: "terminal",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo first" },
+        },
+        {
+          confirmationId: "conf-2",
+          command: "echo second",
+          action: "run",
+          target: "terminal",
+          toolName: "runTerminalCommand",
+          toolArgs: { command: "echo second" },
+        },
+      ],
+      setMessages: (updater) => {
+        messages = typeof updater === "function" ? updater(messages) : updater;
+      },
+      onSendMessage,
+      markConfirmationPending: (confirmation) => [`id:${String(confirmation.confirmationId || "")}`],
+      markResolvedFromKeys: () => undefined,
+      saveTerminalAutoApproveRule: () => undefined,
+      executeCommandConfirmation: async () => ({ result: { success: true } }),
+    });
+
+    const firstConfirmation = messages[0] as Record<string, unknown>;
+    expect(String(firstConfirmation.command)).toBe("echo first");
+
+    await (firstConfirmation.onSkip as () => Promise<void>)();
+
+    const secondConfirmation = messages[messages.length - 1] as Record<string, unknown>;
+    expect(String(secondConfirmation.command)).toBe("echo second");
+
+    await (secondConfirmation.onSkip as () => Promise<void>)();
+
+    expect(onSendMessage).toHaveBeenCalledTimes(1);
+    expect(onSendMessage).toHaveBeenCalledWith(
+      "",
+      true,
+      expect.objectContaining({
+        preserveLastMessage: true,
+        continuationMessageId: expect.any(String),
+        toolResults: expect.arrayContaining([
+          expect.objectContaining({
+            result: expect.objectContaining({
+              skipped: true,
+            }),
+          }),
+        ]),
+      }),
+    );
   });
 });
