@@ -285,25 +285,45 @@ export const buildPendingMessages = ({
   const sanitizedBase = clampStalePendingMessages(baseMessages);
   return isRegeneration
     ? continuationMessageId
-      ? sanitizedBase.map((msg: ChatMessagePayload) =>
-          msg.id === continuationMessageId
-            ? {
-                ...msg,
-                type: undefined,
-                command: undefined,
-                confirmationMode: undefined,
-                onApprove: undefined,
-                onSkip: undefined,
-                isUserSubmitted: false,
-                isComplete: false,
-                isLoading: true,
-                isStreaming: true,
-                thoughtSteps: [],
-                toolResults: [],
-                timestamp: new Date().toISOString(),
-              }
-            : msg,
-        )
+      ? (() => {
+          const hasContinuationMessage = sanitizedBase.some(
+            (msg: ChatMessagePayload) => msg.id === continuationMessageId,
+          );
+
+          if (hasContinuationMessage) {
+            return sanitizedBase.map((msg: ChatMessagePayload) =>
+              msg.id === continuationMessageId
+                ? {
+                    ...msg,
+                    type: undefined,
+                    command: undefined,
+                    confirmationMode: undefined,
+                    onApprove: undefined,
+                    onSkip: undefined,
+                    isUserSubmitted: false,
+                    isComplete: false,
+                    isLoading: true,
+                    isStreaming: true,
+                    thoughtSteps: [],
+                    toolResults: [],
+                    timestamp: new Date().toISOString(),
+                  }
+                : msg,
+            );
+          }
+
+          return [
+            ...(preserveLastMessage ? sanitizedBase : sanitizedBase.slice(0, sanitizedBase.length - 1)),
+            {
+              id: continuationMessageId,
+              message: "",
+              modelId: selectedModel,
+              isUserSubmitted: false,
+              isComplete: false,
+              isLoading: true,
+            },
+          ];
+        })()
       : [
           ...(preserveLastMessage
             ? sanitizedBase
