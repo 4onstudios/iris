@@ -70,6 +70,7 @@ import {
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
 import { Workspace, LocalFilesystem } from "@mastra/core/workspace";
+import { RequestContext } from "@mastra/core/request-context";
 import type { McpServerConfig } from "../library/mcpSettings";
 import type { TerminalAutoApproveRules } from "../library/terminalAutoApproveSettings";
 import { buildMcpTools, generateMcpToolsDocs } from "./tools/mcpTools";
@@ -86,6 +87,10 @@ type AgentFactoryOptions = {
   defaultOptions?: Record<string, unknown>;
   mcpServers?: McpServerConfig[];
   terminalAutoApproveRules?: TerminalAutoApproveRules;
+};
+
+type AgentRequestContextValues = {
+  enabledSkills?: string[];
 };
 
 type ToolParams = Record<string, unknown>;
@@ -521,21 +526,43 @@ export function resetSkillsCache(): void {
   _allSkillsCache = null;
 }
 
-/** Escape characters that would break the XML-ish prompt block. */
-const escXml = (str: string): string =>
-  str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-
 async function loadAllSkills(): Promise<SkillEntry[]> {
   if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
   const skills = await loadSkillsFromDirectories([getSkillsDir()]);
   _allSkillsCache = skills;
   return skills;
 }
+
+const resolveAgentSkillPaths = async (
+  enabledSkills?: string[],
+): Promise<string[]> => {
+  if (enabledSkills === undefined) {
+    return [getSkillsDir()];
+  }
+
+  if (enabledSkills.length === 0) {
+    return [];
+  }
+
+  const all = await loadAllSkills();
+  const pathsByName = new Map(
+    all.map((skill) => [
+      skill.name,
+      path.join(getSkillsDir(), path.basename(path.dirname(skill.location))),
+    ]),
+  );
+
+  return enabledSkills
+    .map((name) => pathsByName.get(name))
+    .filter((skillPath): skillPath is string => Boolean(skillPath));
+};
+
+export const createAgentRequestContext = (
+  enabledSkills?: string[],
+): RequestContext<AgentRequestContextValues> =>
+  new RequestContext<AgentRequestContextValues>(
+    enabledSkills === undefined ? [] : [["enabledSkills", enabledSkills]],
+  );
 
 /**
  * Return the canonical list of available skills for use by the
@@ -548,42 +575,15 @@ export async function getSkillsList(): Promise<Array<{ id: string; description: 
   return all.map((s) => ({ id: s.name, description: s.description }));
 }
 
-/**
- * Build the `<available_skills>` XML block for the given subset of enabled
- * skills.
- * - `undefined` → no preference, include all skills.
- * - `[]`         → user explicitly disabled all skills; returns an empty string.
- * - `["a","b"]`  → include only the named skills.
- * Results are cheap to generate after the first call because the underlying
- * skill directory is read only once and cached for the process lifetime.
- */
-export async function buildSkillsBlock(enabledSkills?: string[]): Promise<string> {
-  const all = await loadAllSkills();
-  const filtered =
-    enabledSkills !== undefined
-      ? all.filter((s) => enabledSkills.includes(s.name))
-      : all;
-  if (filtered.length === 0) return "";
-  return [
-    "<available_skills>",
-    ...filtered.map(
-      (s) =>
-        `  <skill>\n    <name>${escXml(s.name)}</name>\n    <description>${escXml(
-          s.description,
-        )}</description>\n    <location>${escXml(s.location)}</location>\n  </skill>`,
-    ),
-    "</available_skills>",
-  ].join("\n");
-}
-
 export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath: string | null = null,
   options: AgentFactoryOptions = {},
 ) => {
   // Skip filesystem workspace init for virtual/web paths (e.g. /workspace/*)
-  // that don't exist on the server's filesystem. Skills indexing is a no-op for
-  // those sessions; the web client provides its own file context instead.
+  // that don't exist on the server's filesystem. The web client provides file
+  // context for those sessions, while agent-level skills still come from the
+  // app-owned skills directory.
   const isVirtualPath =
     workspacePath && workspacePath.startsWith("/workspace/");
   const basePath = workspacePath || process.cwd();
@@ -905,6 +905,12 @@ export const createCodingAgent = async (
   return new Agent({
     id: options.id || "custom-coding-agent",
     name: options.name || "Coding Agent",
+    skills: async ({ requestContext }) => {
+      const enabledSkills = requestContext?.get("enabledSkills") as
+        | string[]
+        | undefined;
+      return resolveAgentSkillPaths(enabledSkills);
+    },
     instructions: `
 ## Core Mandates
 

@@ -1,7 +1,7 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import os from "os";
-import { createCodingAgent, buildSkillsBlock, getSkillsList } from "./core/agent/index";
+import { createCodingAgent, createAgentRequestContext, getSkillsList } from "./core/agent/index";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "./helpers/agentUtils";
@@ -1142,14 +1142,6 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
 **WORKSPACE INFORMATION:**`;
 
-    // Inject per-request active-skills block (virtual workspaces have no skills).
-    if (!isWebWorkspace) {
-      const skillsBlock = await buildSkillsBlock(enabledSkills);
-      if (skillsBlock) {
-        contextInfo = `\n${skillsBlock}\n` + contextInfo;
-      }
-    }
-
     if (isWebWorkspace) {
       contextInfo += `
 - **Environment:** Web Browser (File System Access API)
@@ -1362,6 +1354,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      requestContext: createAgentRequestContext(
+        isWebWorkspace ? undefined : enabledSkills,
+      ),
     };
 
     // If we have tool results, we want final text response without more tool calls
