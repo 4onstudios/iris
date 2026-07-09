@@ -937,15 +937,22 @@ app.get("/api/git/status", requireDesktopAuthIfBundled, async (req: Request, res
 
   try {
     if (!process.env.TAURI_BUNDLED) {
-      const { repoRoot } = await resolveWebGitRepoRoot(targetPath);
+      const { repoRoot, targetPath: resolvedTargetPath } = await resolveWebGitRepoRoot(targetPath);
       if (!repoRoot) {
         return res.json({ files: [], repoRoot: "" });
       }
 
-      const matrix = await git.statusMatrix({
+      const relativeTargetPath = toGitPath(path.relative(repoRoot, resolvedTargetPath));
+      const statusMatrixOptions: { fs: typeof fsNative; dir: string; filepaths?: string[] } = {
         fs: fsNative,
         dir: repoRoot,
-      });
+      };
+
+      if (relativeTargetPath && relativeTargetPath !== "." && !relativeTargetPath.startsWith("..")) {
+        statusMatrixOptions.filepaths = [relativeTargetPath];
+      }
+
+      const matrix = await git.statusMatrix(statusMatrixOptions);
 
       const files = matrix
         .map((row) => toStatusEntryFromMatrix(repoRoot, row))
