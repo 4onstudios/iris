@@ -7,9 +7,20 @@ import { createRoot, Root } from "react-dom/client";
 import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
 
 const mockResolveApiUrl = jest.fn((path: string) => path);
-const mockAgentHeaders = jest.fn<Record<string, string>, []>(() => ({}));
+const mockAgentHeaders = jest.fn((): Record<string, string> => ({}));
 const mockInitDesktopConnection = jest.fn(async () => {});
 const mockRefreshDesktopConnection = jest.fn(async () => {});
+const mockSqlLoad = jest.fn(async () => ({
+  execute: jest.fn(async () => {}),
+  select: jest.fn(async () => []),
+}));
+const createMockResponse = (body: unknown, init: Partial<Response> = {}): Response =>
+  ({
+    ok: init.ok ?? true,
+    status: init.status ?? 200,
+    json: async () => body,
+    ...init,
+  }) as Response;
 
 jest.mock("../src/styles/Settings.css", () => ({}), { virtual: true });
 
@@ -72,11 +83,9 @@ jest.mock("../src/library/desktopWorkspace", () => ({
 }));
 
 jest.mock("@tauri-apps/plugin-sql", () => ({
+  __esModule: true,
   default: {
-    load: jest.fn(async () => ({
-      execute: jest.fn(async () => {}),
-      select: jest.fn(async () => []),
-    })),
+    load: (...args: Parameters<typeof mockSqlLoad>) => mockSqlLoad(...args),
   },
 }));
 
@@ -121,19 +130,22 @@ describe("Settings API key sync UX", () => {
   };
 
   beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     jest.useFakeTimers();
     mockResolveApiUrl.mockClear();
     mockAgentHeaders.mockReset();
     mockAgentHeaders.mockReturnValue({});
     mockInitDesktopConnection.mockClear();
     mockRefreshDesktopConnection.mockClear();
+    mockSqlLoad.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
 
     localStorage.clear();
     setupApiKeyState("sk-ant-test", false);
 
-    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method || "GET").toUpperCase();
 
       if (method === "POST") {
@@ -143,15 +155,10 @@ describe("Settings API key sync UX", () => {
             ? parsedBody.keys.ANTHROPIC_API_KEY.trim()
             : "";
         backendAnthropicConfigured = postedAnthropicKey.length > 0;
-        return {
-          ok: true,
-          json: async () => ({ success: true }),
-        } as Response;
+        return createMockResponse({ success: true });
       }
 
-      return {
-        ok: true,
-        json: async () => ({
+      return createMockResponse({
           success: true,
           keys: {
             OPENAI_API_KEY: false,
@@ -163,17 +170,24 @@ describe("Settings API key sync UX", () => {
             OLLAMA_API_KEY: false,
             HF_TOKEN: false,
           },
-        }),
-      } as Response;
-    }) as typeof fetch;
+        });
+    },
+    );
+
+    global.fetch = fetchMock;
   });
 
-  afterEach(() => {
-    jest.runOnlyPendingTimers();
+  afterEach(async () => {
+    await act(async () => {
+      jest.runOnlyPendingTimers();
+    });
     jest.useRealTimers();
     if (root) {
-      root.unmount();
+      act(() => {
+        root.unmount();
+      });
     }
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
     container.remove();
     jest.clearAllMocks();
   });
@@ -318,20 +332,14 @@ describe("Settings API key sync UX", () => {
       desktopHeaders = { "X-Desktop-Token": "desktop-token" };
     });
 
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 403,
-        json: async () => ({ error: "Forbidden" }),
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        status: 200,
-        json: async () => ({ success: true }),
-      } as Response);
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn();
+    fetchMock
+      .mockResolvedValueOnce(
+        createMockResponse({ error: "Forbidden" }, { ok: false, status: 403 }),
+      )
+      .mockResolvedValueOnce(createMockResponse({ success: true }));
 
-    global.fetch = fetchMock as typeof fetch;
+    global.fetch = fetchMock;
 
     await expect(syncApiKeysToBackend()).resolves.toBeUndefined();
 
@@ -364,11 +372,9 @@ describe("Settings API key sync UX", () => {
       JSON.stringify({ OPENROUTER_API_KEY: "  or-key-123\n" }),
     );
 
-    const fetchMock = jest.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ success: true }),
-    })) as typeof fetch;
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async () => createMockResponse({ success: true }),
+    );
 
     global.fetch = fetchMock;
 
@@ -396,20 +402,15 @@ describe("Settings API key sync UX", () => {
     localStorage.clear();
     setupApiKeyState("", false);
 
-    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method || "GET").toUpperCase();
 
       if (method === "POST") {
-        return {
-          ok: false,
-          status: 500,
-          json: async () => ({ error: "backend offline" }),
-        } as Response;
+        return createMockResponse({ error: "backend offline" }, { ok: false, status: 500 });
       }
 
-      return {
-        ok: true,
-        json: async () => ({
+      return createMockResponse({
           success: true,
           keys: {
             OPENAI_API_KEY: false,
@@ -421,9 +422,11 @@ describe("Settings API key sync UX", () => {
             OLLAMA_API_KEY: false,
             HF_TOKEN: false,
           },
-        }),
-      } as Response;
-    }) as typeof fetch;
+        });
+    },
+    );
+
+    global.fetch = fetchMock;
 
     await act(async () => {
       root = createRoot(container);

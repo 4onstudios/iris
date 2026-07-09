@@ -428,4 +428,38 @@ describe("agent chat streaming", () => {
       await stopServer(server);
     }
   });
+
+  it("emits actionable OpenRouter auth errors in stream mode", async () => {
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),
+      stream: jest.fn(async () => {
+        const error = new Error("User not found.");
+        (error as Error & { data?: unknown }).data = {
+          error: { code: "401", message: "User not found." },
+        };
+        throw error;
+      }),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postStreaming(baseUrl, "/api/agent/chat", {
+        message: "hello",
+        modelId: "openrouter/openai/gpt-5.3-codex",
+        workspaceRoot: "/tmp/openrouter-stream-auth",
+        isTauri: false,
+        stream: true,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.contentType).toContain("text/event-stream");
+      expect(response.body).toContain("event: error");
+      expect(response.body).toContain(
+        "OpenRouter rejected the configured API key. Replace OPENROUTER_API_KEY in Settings and click Save & Activate Keys.",
+      );
+    } finally {
+      await stopServer(server);
+    }
+  });
 });

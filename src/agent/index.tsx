@@ -8,26 +8,12 @@ import path from "path";
 import { exec } from "child_process";
 import { promisify } from "util";
 
-// Prefer module-relative paths when running in CJS (Jest transpilation),
-// otherwise fall back to workspace-root conventions.
-const sourceSkillsDir =
+// Skills are backend-owned assets. Resolve to the canonical backend skills
+// directory even when this source-side agent entrypoint is used directly.
+export const getSkillsDir = (): string =>
   typeof __dirname === "string"
-    ? path.resolve(__dirname, "..", "skills")
-    : path.join(process.cwd(), "src", "skills");
-
-const getCandidateSkillsDirs = (): string[] => {
-  const runtimeDir =
-    typeof __dirname === "string"
-      ? __dirname
-      : path.join(process.cwd(), "src", "agent");
-  return Array.from(
-    new Set([
-      sourceSkillsDir,
-      path.join(runtimeDir, "skills"),
-      path.join(process.cwd(), "src", "skills"),
-    ]),
-  );
-};
+    ? path.resolve(__dirname, "..", "..", "api", "core", "skills")
+    : path.join(process.cwd(), "api", "core", "skills");
 import { LibSQLStore, LibSQLVector } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
 import {
@@ -577,8 +563,7 @@ const escXml = (str: string): string =>
 
 async function loadAllSkills(): Promise<SkillEntry[]> {
   if (process.env.NODE_ENV === "production" && _allSkillsCache !== null) return _allSkillsCache;
-  const candidateDirs = getCandidateSkillsDirs();
-  const skills = await loadSkillsFromDirectories(candidateDirs);
+  const skills = await loadSkillsFromDirectories([getSkillsDir()]);
   _allSkillsCache = skills;
   return skills;
 }

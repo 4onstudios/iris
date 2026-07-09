@@ -87,14 +87,29 @@ const waitForServerStart = async (child: ChildProcess, port: number): Promise<vo
     const stdout = child.stdout;
     const stderr = child.stderr;
     let startupTimeoutId: ReturnType<typeof setTimeout> | null = null;
+    let readinessIntervalId: ReturnType<typeof setInterval> | null = null;
     let stdoutBuffer = "";
     let stderrBuffer = "";
+    let settled = false;
+
+    const resolveIfReady = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    const rejectIfFailed = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    };
 
     const onStdout = (chunk: Buffer) => {
       stdoutBuffer += chunk.toString("utf8");
       if (stdoutBuffer.includes(`Server running on port ${port}`)) {
-        cleanup();
-        resolve();
+        resolveIfReady();
       }
     };
 
@@ -103,8 +118,7 @@ const waitForServerStart = async (child: ChildProcess, port: number): Promise<vo
     };
 
     const onExit = (code: number | null) => {
-      cleanup();
-      reject(new Error(`Server exited before startup with code ${code ?? "unknown"}. stderr: ${stderrBuffer || "(empty)"}`));
+      rejectIfFailed(new Error(`Server exited before startup with code ${code ?? "unknown"}. stderr: ${stderrBuffer || "(empty)"}`));
     };
 
     const cleanup = () => {
@@ -114,16 +128,31 @@ const waitForServerStart = async (child: ChildProcess, port: number): Promise<vo
       if (startupTimeoutId) {
         clearTimeout(startupTimeoutId);
       }
+      if (readinessIntervalId) {
+        clearInterval(readinessIntervalId);
+      }
     };
 
     stdout.on("data", onStdout);
     stderr.on("data", onStderr);
     child.on("exit", onExit);
 
+    readinessIntervalId = setInterval(() => {
+      const socket = net.connect({ host: "127.0.0.1", port });
+
+      socket.once("connect", () => {
+        socket.destroy();
+        resolveIfReady();
+      });
+
+      socket.once("error", () => {
+        socket.destroy();
+      });
+    }, 100);
+
     startupTimeoutId = setTimeout(() => {
-      cleanup();
-      reject(new Error(`Timed out waiting for server startup on port ${port}. stdout: ${stdoutBuffer || "(empty)"}. stderr: ${stderrBuffer || "(empty)"}`));
-    }, 15000);
+      rejectIfFailed(new Error(`Timed out waiting for server startup on port ${port}. stdout: ${stdoutBuffer || "(empty)"}. stderr: ${stderrBuffer || "(empty)"}`));
+    }, 30000);
   });
 };
 

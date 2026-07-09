@@ -1,62 +1,20 @@
 ---
 name: dev-server
-description: Launch and manage development servers with automatic reloading, port management, and service orchestration.
+description: Start, stop, or troubleshoot local development servers — pick the right script, run as a background process, handle port conflicts, report the URL. Triggers - "start the dev server", "run the app locally", "start frontend and backend", "port already in use".
 ---
 
-# Dev Server Skill
-
-Start and manage development environments efficiently.
-
-## Capabilities
-
-- **Server Startup**: Launch dev servers with proper configuration
-- **Port Management**: Handle port conflicts and allocation
-- **Auto-reload**: Enable hot module replacement (HMR)
-- **Service Orchestration**: Manage multiple services
-- **Process Monitoring**: Track server status
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Start the development server"
-- "Run the dev environment"
-- "Start both frontend and backend"
-- "Set up a local dev server on port 8080"
-- "Start the app with hot reload"
-
-## Configuration
-
-Development servers typically need:
-
-- **Port**: Usually 3000, 5173, 8080, etc.
-- **Environment Variables**: .env configuration
-- **Build Tools**: Vite, Webpack, Create React App
-- **Hot Reload**: HMR/Fast Refresh enabled
-- **Source Maps**: For debugging
+# Dev Server
 
 ## Workflow
 
-1. Determine project type (React, Next.js, Vue, Node.js)
-2. Check for existing dev scripts in package.json
-3. Start dev server with appropriate command
-4. Wait for server to be ready
-5. Display server URL and port
-6. Monitor for errors
-7. Keep server running for development
+1. Find the dev command: check `package.json` scripts (or Makefile / framework config) — never guess.
+2. Check the target port is free; if occupied, identify the process and ask before killing it, or use an alternate port.
+3. Start the server as a long-running background process (never block on it).
+4. Wait for the ready signal in output; report the URL and port.
+5. On startup failure, read the error output and fix the cause — don't blindly restart.
 
-## Server Types
+## Rules
 
-- **Frontend**: React, Vue, Next.js, Angular dev servers
-- **Backend**: Node.js, Python, Java dev servers
-- **Full-stack**: Multiple services coordinated
-- **Static**: Simple HTTP servers
-
-## Best Practices
-
-- Use hot reload when available
-- Enable source maps for debugging
-- Display clear startup messages
-- Handle port conflicts gracefully
-- Clean up resources on shutdown
-- Show performance metrics
+- Multiple services (frontend + backend): start each separately and confirm each is ready.
+- Reuse an already-running healthy server instead of starting a duplicate.
+- Stop servers you started when the user is done with them.

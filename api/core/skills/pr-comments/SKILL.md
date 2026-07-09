@@ -1,52 +1,20 @@
 ---
 name: pr-comments
-description: Address and manage pull request review comments efficiently with automated responses and context awareness.
+description: Address review comments on an existing pull request — implement requested changes, reply to reviewers, resolve threads. Triggers - "address review comments", "apply reviewer suggestions", "respond to PR feedback", "resolve these threads". NOT for creating a new PR (use create-pr).
 ---
 
-# PR Comments Skill
-
-Manage pull request feedback and implement review suggestions.
-
-## Capabilities
-
-- **Comment Analysis**: Understand feedback context
-- **Suggestion Application**: Implement code review suggestions
-- **Automated Responses**: Generate thoughtful replies
-- **Comment Threading**: Track discussion threads
-- **Batch Operations**: Handle multiple comments efficiently
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Address the review comments on my PR"
-- "Apply all suggested changes"
-- "Reply to the reviewer's feedback"
-- "Resolve these conversation threads"
-- "Implement the code review suggestions"
+# PR Comments
 
 ## Workflow
 
-1. Fetch PR and review comments
-2. Parse comments for actionable items
-3. Group by file or topic
-4. Implement suggested changes
-5. Generate responses to reviewers
-6. Commit changes with proper messages
-7. Mark conversations as resolved
+1. Fetch all unresolved review comments on the PR.
+2. Classify each: actionable code change, question, or opinion.
+3. Implement actionable changes grouped by file; keep each change scoped to what the reviewer asked.
+4. Commit with messages referencing the feedback; push after user confirmation.
+5. Reply per thread: "Done in <commit>" for implemented items; a brief technical rationale when respectfully declining; ask for clarification when the request is ambiguous.
+6. Resolve threads only after the change is pushed or the discussion is settled.
 
-## Response Types
+## Rules
 
-- **Acknowledgment**: Thank reviewer and confirm understanding
-- **Implementation**: "Done - implemented your suggestion in commit XYZ"
-- **Discussion**: Explain design decision or ask clarification
-- **Question**: Ask for guidance on implementation
-- **Disagreement**: Respectfully explain alternative approach
-
-## Best Practices
-
-- Always acknowledge reviewer feedback
-- Implement suggestions quickly
-- Explain decisions on rejected suggestions
-- Keep comments professional and appreciative
-- Link implemented changes to comments
+- Never resolve a thread you haven't addressed.
+- If a suggestion would introduce a bug or conflict with another comment, say so in the reply instead of silently skipping it.
