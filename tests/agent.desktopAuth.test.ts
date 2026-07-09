@@ -104,6 +104,7 @@ describe("desktop auth for mutable agent endpoints", () => {
   const originalOpenrouterKey = process.env.OPENROUTER_API_KEY;
 
   beforeEach(() => {
+    createCodingAgent.mockReset();
     process.env.TAURI_BUNDLED = "1";
     process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
     delete process.env.OPENROUTER_API_KEY;
@@ -341,4 +342,5 @@ describe("desktop auth for mutable agent endpoints", () => {
       await stopServer(server);
     }
   });
+
 });

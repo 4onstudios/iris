@@ -1,2 +1,5 @@
 # Bundled server is a build artifact — do not commit
 server-bundle.cjs
+
+# Bundled skills are copied from api/core/skills during packaging — do not commit
+skills/
