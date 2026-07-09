@@ -446,13 +446,17 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
     const created: SessionAccumulator = {
       sessionId,
       items: new Map<string, TodoPanelItem>(),
-      lastTouched: Date.now(),
+      lastTouched: -1,
     };
     sessions.set(sessionId, created);
     return created;
   };
 
-  const upsertTodo = (session: SessionAccumulator, todoValue: AnyRecord) => {
+  const upsertTodo = (
+    session: SessionAccumulator,
+    todoValue: AnyRecord,
+    fallbackUpdatedAt: number,
+  ) => {
     const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
     if (!title) {
       return;
@@ -478,7 +482,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
       updatedAt:
         typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
           ? todoValue.updatedAt
-          : Date.now(),
+          : existing?.updatedAt ?? fallbackUpdatedAt,
     });
   };
 
@@ -521,7 +525,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
 
       if (Array.isArray(result?.todos)) {
         const nextItems = new Map<string, TodoPanelItem>();
-        result.todos.forEach((todoValue: AnyRecord) => {
+        result.todos.forEach((todoValue: AnyRecord, todoIndex: number) => {
           const title = typeof todoValue?.title === "string" ? todoValue.title.trim() : "";
           if (!title) {
             return;
@@ -543,14 +547,14 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
             updatedAt:
               typeof todoValue?.updatedAt === "number" && Number.isFinite(todoValue.updatedAt)
                 ? todoValue.updatedAt
-                : Date.now(),
+                : messageIndex * 1000 + toolIndex * 100 + todoIndex,
           });
         });
         session.items = nextItems;
       }
 
       if (result?.todo && typeof result.todo === "object") {
-        upsertTodo(session, result.todo);
+        upsertTodo(session, result.todo, messageIndex * 1000 + toolIndex);
       }
 
       if (action === "remove") {
@@ -572,7 +576,7 @@ const extractTodoPanelState = (messages: ChatMessagePayload[]): TodoPanelState |
               session.items.set(id, {
                 ...item,
                 status: "completed",
-                updatedAt: Date.now(),
+                updatedAt: messageIndex * 1000 + toolIndex,
               });
             }
           }
@@ -2783,7 +2787,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       aria-label={`Todo status ${todo.status}`}
                     >
                       {todo.status === "completed" ? (
-                        <CheckMark width={10} height={10} />
+                        <CheckMark width={10} height={10} aria-hidden="true" focusable="false" />
                       ) : (
                         <span className="chatbot-todo-status-dot" aria-hidden="true" />
                       )}
