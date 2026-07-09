@@ -9,7 +9,8 @@ import { exec, execFile } from "child_process";
 import { promisify } from "util";
 import { structuredPatch } from "diff";
 import git from "isomorphic-git";
-import agentRouter, { requireDesktopAuth } from "./api/agent";
+import { requireDesktopAuth } from "./api/agent";
+import { getBackendApiRouter } from "./api/backendService";
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
@@ -62,6 +63,15 @@ type StructuredPatchLine = {
 // the sidecar process receives needed env vars from Rust and dotenv may not
 // exist inside the packaged app resources.
 if (!process.env.TAURI_BUNDLED) {
+  const DISALLOWED_DOTENV_KEYS = new Set([
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "GOOGLE_GENERATIVE_AI_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OLLAMA_API_KEY",
+    "HF_TOKEN",
+  ]);
+
   try {
     const envPath = path.resolve(process.cwd(), ".env");
     if (fsNative.existsSync(envPath)) {
@@ -80,6 +90,11 @@ if (!process.env.TAURI_BUNDLED) {
           (value.startsWith("'") && value.endsWith("'"))
         ) {
           value = value.slice(1, -1);
+        }
+
+        // API keys must come from desktop Settings sync, not .env.
+        if (DISALLOWED_DOTENV_KEYS.has(key)) {
+          continue;
         }
 
         if (key && process.env[key] === undefined) {
@@ -689,7 +704,7 @@ app.use(express.json({ limit: REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: REQUEST_BODY_LIMIT }));
 
 // API routes
-app.use("/api/agent", agentRouter);
+app.use("/api/agent", getBackendApiRouter());
 
 app.post("/api/extensions/check-installed", requireDesktopAuth, async (req: Request, res: Response) => {
   const extensionId =
@@ -1141,7 +1156,7 @@ if (fsNative.existsSync(distDir)) {
   app.use(express.static(distDir));
 
   // SPA fallback – send index.html for any unmatched GET request
-  app.get("*", (_req: Request, res: Response) => {
+  app.get(/.*/, (_req: Request, res: Response) => {
     res.sendFile(path.join(distDir, "index.html"));
   });
 }

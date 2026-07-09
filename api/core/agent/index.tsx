@@ -431,11 +431,34 @@ const getModel = (modelId: string) => {
     return resolveOpenrouterModel(cleanId);
   }
 
+  // Explicit direct-provider namespace support.
+  // These slugs should route to the corresponding provider rather than the
+  // OpenRouter slash-model fallback below.
+  if (normalizedModelId.startsWith("openai/")) {
+    const cleanId = normalizedModelId.slice("openai/".length);
+    return openai(cleanId);
+  }
+
+  if (normalizedModelId.startsWith("anthropic/")) {
+    const cleanId = normalizeAnthropicModelId(
+      normalizedModelId.slice("anthropic/".length),
+    );
+    if (anthropicBetaHeader) {
+      console.warn(
+        `[agent] using anthropic-beta header: ${anthropicBetaHeader}`,
+      );
+      return anthropicProvider!(cleanId);
+    }
+    return anthropic(cleanId);
+  }
+
   // Some callers may already pass a raw OpenRouter slug (e.g. xiaomi/mimo-v2.5)
   // without the `openrouter/` namespace. Treat these as OpenRouter models.
   if (
     normalizedModelId.includes("/") &&
     !isHuggingFaceModelId(normalizedModelId) &&
+    !normalizedModelId.startsWith("openai/") &&
+    !normalizedModelId.startsWith("anthropic/") &&
     !normalizedModelId.startsWith("google/") &&
     !normalizedModelId.startsWith("ollama/") &&
     !normalizedModelId.startsWith("local/")

@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import useAuth from "../auth/useAuth";
 import Button from "../components/Button";
 import Spinner from "../components/Spinner";
-const API = process.env.APP_API || "";
+
+const API = process.env.APP_API;
 
 const MONTH = [
   "January",

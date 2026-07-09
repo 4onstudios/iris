@@ -289,6 +289,37 @@ const runPostEditValidation = async (basePath: string): Promise<PostEditValidati
   return Object.keys(result).length > 0 ? result : null;
 };
 
+const normalizeSecretValue = (value: unknown): string => {
+  if (typeof value !== "string") return "";
+
+  let normalized = value.trim();
+  if (!normalized) return "";
+
+  const exportAssignmentMatch = normalized.match(
+    /^export\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$/i,
+  );
+  if (exportAssignmentMatch) {
+    normalized = exportAssignmentMatch[1]?.trim() || "";
+  }
+
+  const separatorIndex = normalized.indexOf("=");
+  if (separatorIndex > 0) {
+    const maybeEnvVarName = normalized.slice(0, separatorIndex).trim();
+    if (/^[A-Z0-9_]+$/.test(maybeEnvVarName)) {
+      normalized = normalized.slice(separatorIndex + 1).trim();
+    }
+  }
+
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith("'") && normalized.endsWith("'"))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+
+  return normalized;
+};
+
 /**
  * Get the appropriate AI model provider based on model ID
  * @param {string} modelId - The model identifier (e.g., 'gpt-4o', 'claude-3-5-sonnet', 'gemini-pro')
@@ -368,7 +399,7 @@ const getModel = (modelId: string) => {
 
   // HuggingFace Inference Router (OpenAI-compatible)
   if (isHuggingFaceModelId(normalizedModelId)) {
-    const hfToken = process.env.HF_TOKEN;
+    const hfToken = normalizeSecretValue(process.env.HF_TOKEN);
     if (!hfToken) {
       throw new Error(
         "HuggingFace token is not configured. Set HF_TOKEN in Settings and click Save API Keys.",
@@ -385,7 +416,7 @@ const getModel = (modelId: string) => {
   }
 
   const resolveOpenrouterModel = (candidateModelId: string) => {
-    const openrouterApiKey = process.env.OPENROUTER_API_KEY;
+    const openrouterApiKey = normalizeSecretValue(process.env.OPENROUTER_API_KEY);
     if (!openrouterApiKey) {
       throw new Error(
         "OpenRouter API key is not configured. Set OPENROUTER_API_KEY in Settings and click Save API Keys.",
@@ -431,11 +462,34 @@ const getModel = (modelId: string) => {
     return resolveOpenrouterModel(cleanId);
   }
 
+  // Explicit direct-provider namespace support.
+  // These slugs should route to the corresponding provider rather than the
+  // OpenRouter slash-model fallback below.
+  if (normalizedModelId.startsWith("openai/")) {
+    const cleanId = normalizedModelId.slice("openai/".length);
+    return openai(cleanId);
+  }
+
+  if (normalizedModelId.startsWith("anthropic/")) {
+    const cleanId = normalizeAnthropicModelId(
+      normalizedModelId.slice("anthropic/".length),
+    );
+    if (anthropicBetaHeader) {
+      console.warn(
+        `[agent] using anthropic-beta header: ${anthropicBetaHeader}`,
+      );
+      return anthropicProvider!(cleanId);
+    }
+    return anthropic(cleanId);
+  }
+
   // Some callers may already pass a raw OpenRouter slug (e.g. xiaomi/mimo-v2.5)
   // without the `openrouter/` namespace. Treat these as OpenRouter models.
   if (
     normalizedModelId.includes("/") &&
     !isHuggingFaceModelId(normalizedModelId) &&
+    !normalizedModelId.startsWith("openai/") &&
+    !normalizedModelId.startsWith("anthropic/") &&
     !normalizedModelId.startsWith("google/") &&
     !normalizedModelId.startsWith("ollama/") &&
     !normalizedModelId.startsWith("local/")

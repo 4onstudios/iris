@@ -2,6 +2,26 @@
 // This file is referenced by jest.setupFiles in package.json.
 process.env.NODE_ENV = "test";
 
+// Express dependencies can require encoding globals even under jsdom.
+try {
+	const util = require("node:util") as {
+		TextEncoder?: typeof globalThis.TextEncoder;
+		TextDecoder?: typeof globalThis.TextDecoder;
+	};
+
+	if (typeof globalThis.TextEncoder === "undefined" && util.TextEncoder) {
+		(globalThis as typeof globalThis & { TextEncoder: typeof util.TextEncoder }).TextEncoder =
+			util.TextEncoder;
+	}
+
+	if (typeof globalThis.TextDecoder === "undefined" && util.TextDecoder) {
+		(globalThis as typeof globalThis & { TextDecoder: typeof util.TextDecoder }).TextDecoder =
+			util.TextDecoder;
+	}
+} catch {
+	// Ignore when the runtime does not expose node:util.
+}
+
 // Mastra transitively imports eventsource-parser stream helpers that expect
 // Web Streams globals in the test runtime.
 try {
