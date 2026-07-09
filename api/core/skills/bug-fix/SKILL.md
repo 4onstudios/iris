@@ -1,44 +1,21 @@
 ---
 name: bug-fix
-description: Diagnose and fix real bugs by reproducing issues, identifying root cause, applying targeted code changes, and validating with tests.
+description: Diagnose and FIX a bug end-to-end — reproduce, find root cause, apply the smallest safe code change, verify with tests. Triggers - "fix this bug", "this is broken", "resolve this error", failing test/build. NOT for advisory-only recommendations without editing code (use fix-suggestions).
 ---
 
-# Bug Fix Skill
-
-Resolve bugs end-to-end with minimal guesswork.
-
-## Capabilities
-
-- **Reproduction-first workflow**: verify the issue before changing code
-- **Root-cause analysis**: trace failures to specific code paths
-- **Targeted patches**: apply the smallest safe fix
-- **Validation**: run relevant tests/build checks after changes
-- **Regression prevention**: add/adjust tests when appropriate
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Fix this bug"
-- "This feature is broken"
-- "Why is this failing?"
-- "Resolve this runtime/compile/test error"
-- "Patch this issue and verify"
+# Bug Fix
 
 ## Workflow
 
-1. Gather evidence (error text, logs, stack traces, failing test)
-2. Reproduce issue locally (or isolate deterministic trigger)
-3. Identify root cause in code
-4. Implement minimal fix
-5. Validate with focused tests/lint/build
-6. Confirm no obvious regressions
-7. Summarize fix and verification
+1. Gather evidence: exact error text, logs, stack trace, failing test.
+2. Reproduce the failure (or isolate a deterministic trigger) BEFORE editing code.
+3. Trace to root cause. Never patch symptoms.
+4. Apply the minimal fix, preserving existing conventions. No refactors, no unrelated changes.
+5. Validate: run the failing test plus directly related tests/lint/build.
+6. Add a regression test when practical.
+7. Report: root cause, change made, verification evidence — briefly.
 
-## Best Practices
+## Rules
 
-- Prefer precise fixes over broad refactors
-- Avoid changing unrelated behavior
-- Preserve existing conventions and patterns
-- Keep user-facing communication short and concrete
-- If not reproducible, state assumptions and next checks clearly
+- If not reproducible, state assumptions and the next diagnostic steps explicitly; do not guess-fix.
+- One bug per fix. If you discover other issues, mention them; don't fix them unasked.

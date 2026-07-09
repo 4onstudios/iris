@@ -13,7 +13,7 @@ const OUTFILE = "src-tauri/resources/server-bundle.cjs";
 const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
-const SKILLS_SOURCE = "src/skills";
+const SKILLS_SOURCE = "api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
 mkdirSync("src-tauri/resources", { recursive: true });

@@ -1,45 +1,25 @@
 ---
 name: github-summary
-description: Automatically summarize GitHub issues and pull requests with key details and context extraction.
+description: Summarize a single GitHub issue, PR, or notification — key points, decisions, open questions, action items. Triggers - "summarize this issue/PR", "what's this discussion about", "what are the action items". NOT for searching (use github-search).
 ---
 
-# GitHub Summary Skill
-
-Extract and summarize GitHub discussions efficiently.
-
-## Capabilities
-
-- **Issue Summarization**: Extract key points from GitHub issues
-- **PR Summaries**: Provide overview of pull request changes
-- **Comment Aggregation**: Compile important feedback
-- **Context Extraction**: Identify relevant discussion threads
-- **Action Items**: Highlight TODOs and next steps
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Summarize this GitHub issue for me"
-- "Give me a brief overview of this PR"
-- "What's the main discussion in this issue?"
-- "Extract the key changes from this PR"
-- "What action items are in this discussion?"
+# GitHub Summary
 
 ## Workflow
 
-1. Fetch GitHub issue or PR details
-2. Parse title, description, and comments
-3. Identify key themes and discussions
-4. Extract important decisions and requirements
-5. Compile action items or next steps
-6. Format as concise summary
+1. Fetch the full item: title, description, all comments, and for PRs the changed-files overview.
+2. Extract decisions and requirements from the discussion — weight recent comments and maintainer responses higher.
+3. Output in this format, omitting empty sections:
 
-## Output Format
+```
+**Overview**: 1-2 sentences.
+**Key points**: bullets (max 5).
+**Decisions**: what was agreed.
+**Open questions**: unresolved items.
+**Action items**: who/what, if identifiable.
+```
 
-Summaries include:
+## Rules
 
-- **Overview**: Brief description (1-2 sentences)
-- **Key Points**: Main discussion items
-- **Decisions**: Any agreed-upon actions
-- **Open Questions**: Unresolved items
-- **Next Steps**: Action items or follow-ups
+- Report only what is in the thread; never infer decisions that weren't made.
+- Keep the whole summary under ~150 words unless the user asks for detail.

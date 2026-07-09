@@ -1,42 +1,20 @@
 ---
 name: project-setup
-description: Create complete project structures with scaffolding, configuration files, and proper setup for various frameworks and project types.
+description: Scaffold a complete NEW project from scratch — framework init, config files, dependencies, folder structure, verified build. Triggers - "create a new React/Next.js/Vite/Node project", "set up a workspace", "scaffold an app". NOT for adding files or features to an existing project.
 ---
 
-# Project Setup Skill
-
-Initialize new projects with full scaffolding and configuration. This skill handles:
-
-## Capabilities
-
-- **Framework Templates**: React, Vue, Next.js, Vite, TypeScript
-- **Dependency Management**: Package installation and configuration
-- **Build Configuration**: Webpack, Vite, ESBuild setup
-- **Project Structure**: Organized folder layouts and conventions
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Create a new React project"
-- "Set up a TypeScript Node.js project"
-- "Initialize a Next.js app"
-- "Create a new Vite project"
-- "Scaffold a full-stack application"
+# Project Setup
 
 ## Workflow
 
-1. Determine the project type and framework from user requirements
-2. Create directory structure
-3. Generate configuration files (tsconfig.json, package.json, etc.)
-4. Install dependencies
-5. Create initial source files and examples
-6. Verify setup with a test build
+1. Confirm framework, language, and package manager from the request; ask only if genuinely ambiguous.
+2. Prefer the official scaffolding CLI (`npm create vite@latest`, `npx create-next-app`, etc.) over hand-writing config.
+3. Install dependencies with the chosen package manager.
+4. Add essentials the scaffold omits: `.gitignore`, TypeScript strictness, lint/format config if requested.
+5. Verify: run the build (and dev server briefly) to prove the setup works before handing off.
+6. Summarize the structure and the commands to run.
 
-## Best Practices
+## Rules
 
-- Always use the latest stable versions of frameworks
-- Include proper TypeScript configuration
-- Set up ESLint and Prettier from the start
-- Create README with setup instructions
-- Include proper .gitignore configuration
+- Use current stable versions; never pin to outdated majors.
+- Don't add tooling the user didn't ask for beyond the essentials above.

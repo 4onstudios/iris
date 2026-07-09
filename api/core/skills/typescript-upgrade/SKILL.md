@@ -1,62 +1,21 @@
 ---
 name: typescript-upgrade
-description: Upgrade dependencies and resolve breaking changes automatically with version compatibility checks.
+description: Upgrade npm dependencies in a TypeScript project and resolve breaking changes — staged upgrades, type-check verification, migration of changed APIs. Triggers - "upgrade dependencies", "update TypeScript/React to latest", "resolve dependency conflict", "migrate to <major version>".
 ---
 
-# TypeScript Upgrade Skill
-
-Manage dependency updates and resolve version conflicts.
-
-## Capabilities
-
-- **Dependency Scanning**: Identify outdated packages
-- **Version Resolution**: Find compatible versions
-- **Breaking Change Detection**: Identify API changes
-- **Migration Assistance**: Guide through breaking changes
-- **Type Checking**: Verify TypeScript compatibility
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Upgrade all dependencies"
-- "Update TypeScript to the latest version"
-- "Resolve this dependency conflict"
-- "Migrate from React 17 to 18"
-- "Update packages while maintaining stability"
+# TypeScript Upgrade
 
 ## Workflow
 
-1. Scan package.json and lock files
-2. Identify available updates
-3. Check for breaking changes
-4. Plan upgrade path
-5. Update packages incrementally
-6. Run type checking
-7. Update imports/APIs as needed
-8. Test application
-9. Commit changes
+1. Baseline first: confirm build, type-check, and tests pass BEFORE upgrading. Fix or note pre-existing failures.
+2. Inventory: `npm outdated`; identify majors vs minors/patches.
+3. Upgrade in stages — minors/patches in one batch; each major separately.
+4. For each major: check the changelog/migration guide, upgrade, fix compile errors and changed APIs, run type-check + tests before moving to the next.
+5. Keep related packages in lockstep (e.g. `react`/`react-dom`/`@types/react`; a library and its plugins).
+6. Final gate: full build + test suite green; then commit with a summary of versions changed.
 
-## Breaking Changes to Check
+## Rules
 
-- **TypeScript**: Check for deprecated types and APIs
-- **React**: Version-specific changes
-- **Node.js**: Runtime API changes
-- **Build Tools**: Configuration changes
-- **Dependencies**: API removals or renames
-
-## Safety Measures
-
-- Always review breaking changes first
-- Upgrade in stages (minor → minor → major)
-- Run full test suite after each upgrade
-- Check changelogs and migration guides
-- Pin versions initially, then gradually relax
-
-## Output
-
-- List of updates with versions
-- Breaking changes identified
-- Migration steps required
-- Type errors (if any)
-- Test results
+- Never combine multiple major upgrades in one step — isolate failures.
+- If a major upgrade breaks and can't be fixed quickly, revert that package and report the blocker rather than leaving the repo broken.
+- Verify peer-dependency warnings; don't silence them with `--force`.

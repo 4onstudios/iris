@@ -1,75 +1,29 @@
 ---
 name: integration-tests
-description: Generate multi-layer integration tests with TestContainers, smoke tests, and behavioral validation.
+description: Generate integration tests in four layers — L1 TestContainers (DB/queue/cache in Docker), L2 smoke tests, L3 cloud/Azure integration, L4 end-to-end behavioral flows. Triggers - "add integration tests", "create TestContainers/smoke/e2e tests". NOT for unit tests.
 ---
 
-# Integration Tests Skill
+# Integration Tests
 
-Create comprehensive integration tests across multiple layers.
+## Layer selection
 
-## Capabilities
+Ask which layer(s) if the user didn't specify. Default to L1 + L2.
 
-- **Layer 1 (TestContainers)**: Docker-based service testing
-- **Layer 2 (Smoke Tests)**: Basic functionality verification
-- **Layer 3 (Azure Integration)**: Cloud service testing
-- **Layer 4 (Behavioral)**: End-to-end workflow validation
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Add integration tests to this project"
-- "Create Layer 1 tests with TestContainers"
-- "Generate smoke tests"
-- "Add Azure integration tests"
-- "Create behavioral tests for this workflow"
-
-## Test Layers
-
-### Layer 1: TestContainers
-
-- Database container tests
-- Message queue tests
-- Cache service tests
-- External API mocking
-
-### Layer 2: Smoke Tests
-
-- Happy path validation
-- Critical feature checks
-- Basic error handling
-- Performance baseline
-
-### Layer 3: Azure Integration
-
-- Azure resource deployment
-- Service connectivity
-- Authentication flows
-- Managed identity testing
-
-### Layer 4: Behavioral
-
-- End-to-end workflows
-- User scenarios
-- Integration between components
-- Data consistency checks
+- **L1 TestContainers**: real DB/queue/cache in Docker containers; test the data/messaging boundary.
+- **L2 Smoke**: app starts, critical endpoints/happy paths respond, basic error handling.
+- **L3 Cloud (Azure)**: real service connectivity, auth flows, managed identity — requires provisioned resources; confirm they exist first.
+- **L4 Behavioral**: full user workflows across components, data consistency end-to-end.
 
 ## Workflow
 
-1. Analyze code structure
-2. Identify integration points
-3. Generate test skeletons
-4. Implement assertions
-5. Set up test fixtures
-6. Configure containers/services
-7. Add CI/CD integration
-8. Verify all tests pass
+1. Identify integration points from the code (DB clients, HTTP clients, queues, external SDKs).
+2. Use the project's existing test framework and conventions — inspect current tests first.
+3. Write fixtures with realistic data; every test must clean up its resources (containers, rows, files).
+4. Name tests after the scenario they verify, not the method they call.
+5. Run the new tests and iterate until green; then run the existing suite to confirm no interference.
 
-## Best Practices
+## Rules
 
-- Use realistic test data
-- Clean up resources after tests
-- Parallel execution where possible
-- Clear test naming
-- Document test scenarios
-- Keep tests focused
+- Tests must be independent and order-agnostic; enable parallel execution where the framework supports it.
+- Never hardcode credentials — use env vars or the framework's secret mechanism.
+- If Docker isn't available, say so and offer L2 alternatives instead of writing untestable code.
