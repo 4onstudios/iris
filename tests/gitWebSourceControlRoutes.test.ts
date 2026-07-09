@@ -307,12 +307,13 @@ const waitForStatusEntry = async (
   attempts = 5,
   delayMs = 120,
 ) => {
+  const statusQueryPath = filePath;
   let lastFilesPreview: unknown[] = [];
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const response = await getJson(
       baseUrl,
-      `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+      `/api/git/status?path=${encodeURIComponent(statusQueryPath)}`,
     );
 
     if (response.status === 200 && Array.isArray(response.body.files)) {
@@ -332,7 +333,7 @@ const waitForStatusEntry = async (
 
   const lastResponse = await getJson(
     baseUrl,
-    `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+    `/api/git/status?path=${encodeURIComponent(statusQueryPath)}`,
   );
 
   if (lastResponse.status === 200 && Array.isArray(lastResponse.body.files)) {
@@ -346,6 +347,7 @@ const waitForStatusEntry = async (
   // Only logs on failure path to aid debugging intermittent CI flakes.
   console.warn("waitForStatusEntry: unable to find target file", {
     workspacePath,
+    statusQueryPath,
     targetPath: filePath,
     attempts,
     delayMs,

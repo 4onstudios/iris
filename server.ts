@@ -948,8 +948,14 @@ app.get("/api/git/status", requireDesktopAuthIfBundled, async (req: Request, res
         dir: repoRoot,
       };
 
+      // Only scope the status query when the target is a single file.
+      // Directory paths (e.g. Explorer workspace folders) must see the full
+      // repo status so changes outside the folder are not hidden.
       if (relativeTargetPath && relativeTargetPath !== "." && !relativeTargetPath.startsWith("..")) {
-        statusMatrixOptions.filepaths = [relativeTargetPath];
+        const targetStats = await fs.stat(resolvedTargetPath).catch(() => null);
+        if (targetStats?.isFile()) {
+          statusMatrixOptions.filepaths = [relativeTargetPath];
+        }
       }
 
       const matrix = await git.statusMatrix(statusMatrixOptions);

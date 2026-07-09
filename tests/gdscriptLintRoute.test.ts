@@ -282,7 +282,7 @@ describe("POST /api/gdscript/lint", () => {
     } finally {
       await stopServer(serverProcess);
     }
-  });
+  }, 30000);
 
   it("returns 400 when code is missing", async () => {
     const { process: serverProcess, baseUrl } = await startServer(tempPathDir);

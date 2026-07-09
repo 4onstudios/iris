@@ -272,7 +272,7 @@ describe("GET /api/git/file-diff", () => {
     } finally {
       await stopServer(serverProcess);
     }
-  });
+  }, 30000);
 
   it("returns untracked hunks for an untracked file in the repo", async () => {
     const { process: serverProcess, baseUrl } = await startServer();

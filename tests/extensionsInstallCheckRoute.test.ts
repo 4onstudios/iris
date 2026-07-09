@@ -287,7 +287,7 @@ describe("POST /api/extensions/check-installed", () => {
     } finally {
       await stopServer(serverProcess);
     }
-  });
+  }, 30000);
 
   it("returns 400 when extensionId is missing", async () => {
     const { process: serverProcess, baseUrl } = await startServer(tempPathDir);

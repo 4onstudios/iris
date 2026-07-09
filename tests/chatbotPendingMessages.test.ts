@@ -120,4 +120,37 @@ describe("buildPendingMessages — stale-loading guard", () => {
     expect(existing?.isComplete).toBe(true);
     expect(existing?.isLoading).toBe(false);
   });
+
+  it("appends a continuation placeholder when continuationMessageId is missing and preserves the last message", () => {
+    const baseMessages: ChatMessagePayload[] = [
+      { id: "u1", message: "first prompt", isUserSubmitted: true, isComplete: true },
+      { id: "a1", message: "first answer", isUserSubmitted: false, isComplete: true, isLoading: false },
+      { id: "u2", message: "second prompt", isUserSubmitted: true, isComplete: true },
+      { id: "a2", message: "second answer", isUserSubmitted: false, isComplete: true, isLoading: false },
+    ];
+
+    const result = buildPendingMessages({
+      baseMessages,
+      isRegeneration: true,
+      continuationMessageId: "missing-continuation-id",
+      preserveLastMessage: true,
+      hasIncomingToolResults: false,
+      normalizedMessage: "ignored",
+      selectedModel: "gpt-4o",
+    });
+
+    // Existing messages stay intact, including the previous last assistant turn.
+    expect(result).toHaveLength(baseMessages.length + 1);
+    expect(result.find((message) => message.id === "a2")?.message).toBe("second answer");
+
+    const appended = result[result.length - 1];
+    expect(appended).toMatchObject({
+      id: "missing-continuation-id",
+      message: "",
+      modelId: "gpt-4o",
+      isUserSubmitted: false,
+      isComplete: false,
+      isLoading: true,
+    });
+  });
 });
