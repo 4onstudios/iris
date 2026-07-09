@@ -1,3 +1,11 @@
+import "dotenv/config";
+// Load .env.local for development overrides (if it exists)
+import * as dotenv from "dotenv";
+import * as fs from "fs";
+const envLocalPath = ".env.local";
+if (fs.existsSync(envLocalPath)) {
+  dotenv.config({ path: envLocalPath, override: true });
+}
 import path from "path";
 import { fileURLToPath } from "url";
 import MiniCssExtractPlugin from "mini-css-extract-plugin";
@@ -6,7 +14,6 @@ import CopyWebpackPlugin from "copy-webpack-plugin";
 import webpack from "webpack";
 import MonacoWebpackPlugin from "monaco-editor-webpack-plugin";
 import type { Configuration as DevServerConfiguration } from "webpack-dev-server";
-import "dotenv/config";
 import { createAppZoomBootstrapScript } from "./src/library/appZoom";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -49,16 +56,11 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
       ],
     }),
     new webpack.DefinePlugin({
-      "process.env.MIXPANEL_TOKENT": JSON.stringify(process.env.MIXPANEL_TOKEN),
+      "process.env.MIXPANEL_TOKEN": JSON.stringify(process.env.MIXPANEL_TOKEN),
       "process.env.APP_API": JSON.stringify(process.env.APP_API),
-      "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK),
-      "process.env.OPENAI_API_KEY": JSON.stringify(process.env.OPENAI_API_KEY),
-      "process.env.ANTHROPIC_API_KEY": JSON.stringify(
-        process.env.ANTHROPIC_API_KEY,
-      ),
-      "process.env.HUGGING_API_KEY": JSON.stringify(
-        process.env.HUGGING_API_KEY,
-      ),
+      "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK || ""),
+      "process.env.OPENAI_API_KEY": JSON.stringify(process.env.OPENAI_API_KEY || ""),
+      "process.env.ANTHROPIC_API_KEY": JSON.stringify(process.env.ANTHROPIC_API_KEY || ""),
     }),
     new MonacoWebpackPlugin({
       languages: [

@@ -8,6 +8,25 @@ export const tauriImport = (moduleName: string): Promise<any> => {
   const CHUNK_RETRY_KEY = "iris:chunk-retry";
   const importCache = ((tauriImport as any).__cache ||= new Map<string, Promise<any>>()) as Map<string, Promise<any>>;
 
+  const isDesktopRuntime = (): boolean => {
+    if (typeof window === "undefined") {
+      return false;
+    }
+
+    const hostname = window.location?.hostname || "";
+    const protocol = window.location?.protocol || "";
+    const userAgent = window.navigator?.userAgent || "";
+
+    return (
+      (window as any).__TAURI__ !== undefined ||
+      (window as any).__TAURI_IPC__ !== undefined ||
+      hostname === "tauri.localhost" ||
+      hostname.endsWith(".tauri.localhost") ||
+      protocol === "tauri:" ||
+      /\bTauri\b/i.test(userAgent)
+    );
+  };
+
   const createClipboardFallbackModule = () => ({
     writeText: async (value: string) => {
       const text = typeof value === "string" ? value : String(value ?? "");
@@ -180,7 +199,7 @@ export const tauriImport = (moduleName: string): Promise<any> => {
   };
 
   // Check if we're in a Tauri environment
-  if (typeof window !== "undefined" && window.__TAURI__) {
+  if (isDesktopRuntime()) {
     const globalModule = getGlobalTauriModule(moduleName);
     if (globalModule) {
       return Promise.resolve(globalModule);
@@ -247,7 +266,22 @@ export const tauriImport = (moduleName: string): Promise<any> => {
 };
 
 export const preloadTauriImports = async (): Promise<void> => {
-  if (typeof window === "undefined" || !window.__TAURI__) {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  const hostname = window.location?.hostname || "";
+  const protocol = window.location?.protocol || "";
+  const userAgent = window.navigator?.userAgent || "";
+
+  if (
+    (window as any).__TAURI__ === undefined &&
+    (window as any).__TAURI_IPC__ === undefined &&
+    hostname !== "tauri.localhost" &&
+    !hostname.endsWith(".tauri.localhost") &&
+    protocol !== "tauri:" &&
+    !/\bTauri\b/i.test(userAgent)
+  ) {
     return;
   }
 

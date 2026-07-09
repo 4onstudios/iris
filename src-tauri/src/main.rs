@@ -146,6 +146,12 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
             .hidden_title(true);
     }
 
+    // Enable DevTools only in debug builds for development
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.devtools(true);
+    }
+
     builder
         .build()
         .map_err(|error| format!("Failed to create workspace window: {}", error))?;

@@ -705,6 +705,54 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
   return baseProfile;
 };
 
+const isHuggingFaceModelId = (candidateModelId: string): boolean => {
+  const normalized = (candidateModelId || "").toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith("huggingface/")) return true;
+  return normalized.endsWith(":fireworks-ai");
+};
+
+const isOpenRouterModelId = (candidateModelId: string): boolean => {
+  const normalized = (candidateModelId || "").toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith("openrouter/")) return true;
+  if (!normalized.includes("/")) return false;
+  if (isHuggingFaceModelId(normalized)) return false;
+  if (normalized.startsWith("google/")) return false;
+  if (normalized.startsWith("ollama/")) return false;
+  if (normalized.startsWith("local/")) return false;
+  return true;
+};
+
+const normalizeProviderRequestError = (
+  modelId: string,
+  message: string,
+  code?: string,
+): string => {
+  const normalizedMessage = (message || "").trim();
+  const lowerMessage = normalizedMessage.toLowerCase();
+  const lowerCode = (code || "").toLowerCase();
+  const looksLikeProviderAuthFailure =
+    lowerMessage.includes("user not found") ||
+    lowerMessage.includes("invalid api key") ||
+    lowerMessage.includes("unauthorized") ||
+    lowerCode.includes("401");
+
+  if (!looksLikeProviderAuthFailure) {
+    return normalizedMessage || "Failed to generate response";
+  }
+
+  if (isOpenRouterModelId(modelId)) {
+    return "OpenRouter rejected the configured API key. Replace OPENROUTER_API_KEY in Settings and click Save & Activate Keys.";
+  }
+
+  if (isHuggingFaceModelId(modelId)) {
+    return "HuggingFace rejected the configured token. Replace HF_TOKEN in Settings and click Save & Activate Keys.";
+  }
+
+  return normalizedMessage || "Failed to generate response";
+};
+
 const extractToolExecutionFailures = (
   executedToolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown; status: ToolExecutionStatus }>,
 ): ToolExecutionFailure[] => {
@@ -795,6 +843,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   console.log("Message:", req.body.message?.substring(0, 100));
   console.log("FilesInContext:", req.body.filesInContext);
 
+  let requestedModelId = "gpt-4o";
+
   // Set longer timeout for this specific route (5 minutes)
   req.setTimeout(5 * 60 * 1000);
   res.setTimeout(5 * 60 * 1000);
@@ -817,6 +867,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       mcpServers: rawMcpServers,
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
     } = req.body;
+
+    requestedModelId = modelId;
 
     if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
       return res.status(400).json({
@@ -2213,7 +2265,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       | { code?: string; type?: string; message?: string }
       | undefined;
     const code = providerError?.code || providerError?.type;
-    const message = (providerError?.message || err.message || "").toLowerCase();
+    const providerMessage = providerError?.message || err.message || "";
+    const message = providerMessage.toLowerCase();
     const isInsufficientQuota =
       code === "insufficient_quota" || message.includes("insufficient_quota");
 
@@ -2227,7 +2280,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     res.status(500).json({
       success: false,
-      error: err.message || "Failed to generate response",
+      error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
       errorDetails:
         process.env.NODE_ENV === "development" ? err.stack : undefined,
     });
@@ -2365,6 +2418,37 @@ const ALLOWED_KEY_NAMES = new Set([
   "HF_TOKEN",
 ]);
 
+const normalizeSecretValue = (value: unknown): string => {
+  if (typeof value !== "string") return "";
+
+  let normalized = value.trim();
+  if (!normalized) return "";
+
+  const exportAssignmentMatch = normalized.match(
+    /^export\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*(.+)$/i,
+  );
+  if (exportAssignmentMatch) {
+    normalized = exportAssignmentMatch[1]?.trim() || "";
+  }
+
+  const separatorIndex = normalized.indexOf("=");
+  if (separatorIndex > 0) {
+    const maybeEnvVarName = normalized.slice(0, separatorIndex).trim();
+    if (/^[A-Z0-9_]+$/.test(maybeEnvVarName)) {
+      normalized = normalized.slice(separatorIndex + 1).trim();
+    }
+  }
+
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith("'") && normalized.endsWith("'"))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+
+  return normalized;
+};
+
 // POST /api/agent/keys - Set API keys at runtime (desktop app only)
 router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
   const keys = req.body?.keys;
@@ -2377,10 +2461,14 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
   for (const [name, value] of Object.entries(keys)) {
     if (!ALLOWED_KEY_NAMES.has(name)) continue;
 
-    if (typeof value === "string" && value.length > 0) {
-      process.env[name] = value;
+    const normalizedValue = normalizeSecretValue(value);
+    if (normalizedValue.length > 0) {
+      process.env[name] = normalizedValue;
       applied.push(name);
-    } else if (value === "" || value === null) {
+      continue;
+    }
+
+    if (value === "" || value === null || (typeof value === "string" && value.trim().length === 0)) {
       delete process.env[name];
       applied.push(name);
     }
@@ -2398,9 +2486,20 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
 router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   const status: Record<string, boolean> = {};
   for (const name of ALLOWED_KEY_NAMES) {
-    status[name] = !!process.env[name];
+    status[name] = Boolean(normalizeSecretValue(process.env[name]));
   }
+
   res.json({ success: true, keys: status });
+});
+
+// GET /api/agent/keys/values - Return runtime key values (desktop app only)
+router.get("/keys/values", requireDesktopAuth, (_req: Request, res: Response) => {
+  const keys: Record<string, string> = {};
+  for (const name of ALLOWED_KEY_NAMES) {
+    keys[name] = normalizeSecretValue(process.env[name]);
+  }
+
+  res.json({ success: true, keys });
 });
 
 router.get(
