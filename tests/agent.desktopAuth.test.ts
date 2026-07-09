@@ -3,7 +3,7 @@ import http from "http";
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: jest.fn(),
-  buildSkillsBlock: jest.fn(() => ""),
+  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
   getSkillsList: jest.fn(() => []),
 }));
 
