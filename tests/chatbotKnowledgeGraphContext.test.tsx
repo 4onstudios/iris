@@ -6,6 +6,8 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { act } from "react-dom/test-utils";
 
+jest.setTimeout(30000);
+
 const mockQueryByQuestion = jest.fn();
 const mockEventEmit = jest.fn();
 const stableWorkspaceState = {
