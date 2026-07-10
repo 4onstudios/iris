@@ -1,5 +1,6 @@
 import React, { Component } from "react";
 import "../../src/styles/Section.css";
+import { AnthropicIcon, OllamaIcon, OpenRouterIcon, GitHubIcon, GoogleIcon, OpenAIIcon } from "../components/icons/ProviderIcon";
 
 export class MetricsBar extends Component {
   render() {
@@ -99,7 +100,7 @@ export class Testimonials extends Component {
 }
 
 type Integration = {
-  icon: string;
+  icon: React.FC<React.SVGProps<SVGSVGElement>>;
   name: string;
   badge: string;
   featured?: boolean;
@@ -108,12 +109,12 @@ type Integration = {
 export class Integrations extends Component {
   render() {
     const items: Integration[] = [
-      { icon: "🧭", name: "OpenRouter", badge: "UNIFIED", featured: true },
-      { icon: "🤖", name: "OpenAI", badge: "CONNECTED", featured: true },
-      { icon: "⚡", name: "Anthropic", badge: "CONNECTED" },
-      { icon: "☁", name: "Google", badge: "CONNECTED" },
-      { icon: "🦙", name: "Ollama", badge: "LOCAL" },
-      { icon: "◈", name: "GitHub", badge: "INTEGRATED" },
+      { icon: OpenRouterIcon, name: "OpenRouter", badge: "UNIFIED", featured: true },
+      { icon: OpenAIIcon, name: "OpenAI", badge: "CONNECTED", featured: true },
+      { icon: AnthropicIcon, name: "Anthropic", badge: "CONNECTED" },
+      { icon: GoogleIcon, name: "Google", badge: "CONNECTED" },
+      { icon: OllamaIcon, name: "Ollama", badge: "LOCAL" },
+      { icon: GitHubIcon, name: "GitHub", badge: "INTEGRATED" },
     ];
 
     const bullets = [
@@ -140,7 +141,9 @@ export class Integrations extends Component {
           <div className="int-grid">
             {items.map(({ icon, name, badge, featured }) => (
               <div key={name} className={`int-card${featured ? " featured" : ""}`}>
-                <div className={`int-icon bg-${featured ? "accent" : "default"}`}>{icon}</div>
+                <div>
+                  {icon({ width: 30, height: 30, color: "#fff" })}
+                </div>
                 <div className="int-name">{name}</div>
                 <span className={`int-badge${featured ? " active" : ""}`}>{badge}</span>
               </div>
