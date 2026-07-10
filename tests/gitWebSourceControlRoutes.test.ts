@@ -306,8 +306,9 @@ const waitForStatusEntry = async (
   filePath: string,
   attempts = 5,
   delayMs = 120,
+  options?: { statusQueryPath?: string },
 ) => {
-  const statusQueryPath = filePath;
+  const statusQueryPath = options?.statusQueryPath ?? filePath;
   let lastFilesPreview: unknown[] = [];
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -428,10 +429,14 @@ describe("Web source control routes", () => {
     await fs.writeFile(filePath, "hello\nrepo", "utf8");
 
     try {
-      const response = await waitForStatusResponse(baseUrl, nestedDir);
-      const entry = Array.isArray(response.body.files)
-        ? findStatusEntry(response.body.files, filePath)
-        : undefined;
+      const { entry, response } = await waitForStatusEntry(
+        baseUrl,
+        nestedDir,
+        filePath,
+        8,
+        150,
+        { statusQueryPath: nestedDir },
+      );
 
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body.files)).toBe(true);
