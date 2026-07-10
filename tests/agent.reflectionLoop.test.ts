@@ -6,7 +6,7 @@ const mockGenerate = jest.fn();
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: (...args: unknown[]) => mockCreateCodingAgent(...args),
-  buildSkillsBlock: jest.fn(async () => ""),
+  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
   getSkillsList: jest.fn(async () => []),
 }));
 

@@ -71,7 +71,7 @@ const mockCoreLsp = {
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: jest.fn(),
-  buildSkillsBlock: jest.fn(async () => ""),
+  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
   getSkillsList: jest.fn(async () => []),
 }));
 

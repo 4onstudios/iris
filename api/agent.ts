@@ -1,7 +1,7 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import os from "os";
-import { createCodingAgent, buildSkillsBlock, getSkillsList } from "./core/agent/index";
+import { createCodingAgent, createAgentRequestContext, getSkillsList } from "./core/agent/index";
 import fs from "fs/promises";
 import path from "path";
 import { truncateEnvironmentResponse } from "./helpers/agentUtils";
@@ -705,6 +705,54 @@ const getModelExecutionProfile = (modelId: string): ModelExecutionProfile => {
   return baseProfile;
 };
 
+const isHuggingFaceModelId = (candidateModelId: string): boolean => {
+  const normalized = (candidateModelId || "").toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith("huggingface/")) return true;
+  return normalized.endsWith(":fireworks-ai");
+};
+
+const isOpenRouterModelId = (candidateModelId: string): boolean => {
+  const normalized = (candidateModelId || "").toLowerCase();
+  if (!normalized) return false;
+  if (normalized.startsWith("openrouter/")) return true;
+  if (!normalized.includes("/")) return false;
+  if (isHuggingFaceModelId(normalized)) return false;
+  if (normalized.startsWith("google/")) return false;
+  if (normalized.startsWith("ollama/")) return false;
+  if (normalized.startsWith("local/")) return false;
+  return true;
+};
+
+const normalizeProviderRequestError = (
+  modelId: string,
+  message: string,
+  code?: string,
+): string => {
+  const normalizedMessage = (message || "").trim();
+  const lowerMessage = normalizedMessage.toLowerCase();
+  const lowerCode = (code || "").toLowerCase();
+  const looksLikeProviderAuthFailure =
+    lowerMessage.includes("user not found") ||
+    lowerMessage.includes("invalid api key") ||
+    lowerMessage.includes("unauthorized") ||
+    lowerCode.includes("401");
+
+  if (!looksLikeProviderAuthFailure) {
+    return normalizedMessage || "Failed to generate response";
+  }
+
+  if (isOpenRouterModelId(modelId)) {
+    return "OpenRouter rejected the configured API key. Replace OPENROUTER_API_KEY in Settings and click Save & Activate Keys.";
+  }
+
+  if (isHuggingFaceModelId(modelId)) {
+    return "HuggingFace rejected the configured token. Replace HF_TOKEN in Settings and click Save & Activate Keys.";
+  }
+
+  return normalizedMessage || "Failed to generate response";
+};
+
 const extractToolExecutionFailures = (
   executedToolResults: Array<{ name: string; args: Record<string, unknown>; result: unknown; status: ToolExecutionStatus }>,
 ): ToolExecutionFailure[] => {
@@ -795,6 +843,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   console.log("Message:", req.body.message?.substring(0, 100));
   console.log("FilesInContext:", req.body.filesInContext);
 
+  let requestedModelId = "gpt-4o";
+
   // Set longer timeout for this specific route (5 minutes)
   req.setTimeout(5 * 60 * 1000);
   res.setTimeout(5 * 60 * 1000);
@@ -817,6 +867,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       mcpServers: rawMcpServers,
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
     } = req.body;
+
+    requestedModelId = modelId;
 
     if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
       return res.status(400).json({
@@ -1090,14 +1142,6 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
 **WORKSPACE INFORMATION:**`;
 
-    // Inject per-request active-skills block (virtual workspaces have no skills).
-    if (!isWebWorkspace) {
-      const skillsBlock = await buildSkillsBlock(enabledSkills);
-      if (skillsBlock) {
-        contextInfo = `\n${skillsBlock}\n` + contextInfo;
-      }
-    }
-
     if (isWebWorkspace) {
       contextInfo += `
 - **Environment:** Web Browser (File System Access API)
@@ -1310,6 +1354,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const generateOptions = {
       maxSteps: maxSteps,
       maxOutputTokens,
+      requestContext: createAgentRequestContext(
+        isWebWorkspace ? undefined : enabledSkills,
+      ),
     };
 
     // If we have tool results, we want final text response without more tool calls
@@ -1575,9 +1622,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         return;
       } catch (streamError) {
         const err = streamError as Error;
+        const errorRecord = streamError as Record<string, unknown>;
+        const providerError = (errorRecord?.data as Record<string, unknown>)
+          ?.error as
+          | { code?: string; type?: string; message?: string }
+          | undefined;
+        const code = providerError?.code || providerError?.type;
+        const providerMessage = providerError?.message || err.message || "";
         writeEvent("error", {
           success: false,
-          error: err.message || "Streaming failed",
+          error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
         });
         res.end();
         return;
@@ -2213,7 +2267,8 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       | { code?: string; type?: string; message?: string }
       | undefined;
     const code = providerError?.code || providerError?.type;
-    const message = (providerError?.message || err.message || "").toLowerCase();
+    const providerMessage = providerError?.message || err.message || "";
+    const message = providerMessage.toLowerCase();
     const isInsufficientQuota =
       code === "insufficient_quota" || message.includes("insufficient_quota");
 
@@ -2227,7 +2282,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     res.status(500).json({
       success: false,
-      error: err.message || "Failed to generate response",
+      error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
       errorDetails:
         process.env.NODE_ENV === "development" ? err.stack : undefined,
     });
@@ -2377,10 +2432,16 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
   for (const [name, value] of Object.entries(keys)) {
     if (!ALLOWED_KEY_NAMES.has(name)) continue;
 
-    if (typeof value === "string" && value.length > 0) {
-      process.env[name] = value;
-      applied.push(name);
-    } else if (value === "" || value === null) {
+    if (typeof value === "string") {
+      const trimmedValue = value.trim();
+      if (trimmedValue.length > 0) {
+        process.env[name] = trimmedValue;
+        applied.push(name);
+        continue;
+      }
+    }
+
+    if (value === "" || value === null || (typeof value === "string" && value.trim().length === 0)) {
       delete process.env[name];
       applied.push(name);
     }
@@ -2398,9 +2459,20 @@ router.post("/keys", requireDesktopAuth, (req: Request, res: Response) => {
 router.get("/keys", requireDesktopAuth, (_req: Request, res: Response) => {
   const status: Record<string, boolean> = {};
   for (const name of ALLOWED_KEY_NAMES) {
-    status[name] = !!process.env[name];
+    status[name] = Boolean(process.env[name]?.trim());
   }
+
   res.json({ success: true, keys: status });
+});
+
+// GET /api/agent/keys/values - Return runtime key values (desktop app only)
+router.get("/keys/values", requireDesktopAuth, (_req: Request, res: Response) => {
+  const keys: Record<string, string> = {};
+  for (const name of ALLOWED_KEY_NAMES) {
+    keys[name] = process.env[name]?.trim() || "";
+  }
+
+  res.json({ success: true, keys });
 });
 
 router.get(

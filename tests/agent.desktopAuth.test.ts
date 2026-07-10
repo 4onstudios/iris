@@ -3,7 +3,13 @@ import http from "http";
 
 jest.mock("../api/core/agent/index", () => ({
   createCodingAgent: jest.fn(),
+  createAgentRequestContext: jest.fn((enabledSkills?: string[]) => ({ enabledSkills })),
+  getSkillsList: jest.fn(() => []),
 }));
+
+const { createCodingAgent } = require("../api/core/agent/index") as {
+  createCodingAgent: jest.Mock;
+};
 
 // Load router after mocks are registered.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -19,7 +25,7 @@ const postJson = async (
   apiPath: string,
   payload: Record<string, unknown>,
   headers: Record<string, string>,
-): Promise<{ status: number }> => {
+): Promise<{ status: number; body: unknown }> => {
   const url = new URL(`${baseUrl}${apiPath}`);
   const body = JSON.stringify(payload);
 
@@ -37,9 +43,20 @@ const postJson = async (
         },
       },
       (res) => {
-        // Consume response stream before resolving to avoid socket reuse issues.
-        res.resume();
-        res.on("end", () => resolve({ status: res.statusCode || 0 }));
+        let responseText = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => {
+          responseText += chunk;
+        });
+        res.on("end", () => {
+          let parsed: unknown = responseText;
+          try {
+            parsed = responseText ? JSON.parse(responseText) : {};
+          } catch {
+            // Leave raw text when response is not JSON.
+          }
+          resolve({ status: res.statusCode || 0, body: parsed });
+        });
       },
     );
 
@@ -87,6 +104,7 @@ describe("desktop auth for mutable agent endpoints", () => {
   const originalOpenrouterKey = process.env.OPENROUTER_API_KEY;
 
   beforeEach(() => {
+    createCodingAgent.mockReset();
     process.env.TAURI_BUNDLED = "1";
     process.env.IRIS_DESKTOP_TOKEN = "desktop-secret";
     delete process.env.OPENROUTER_API_KEY;
@@ -192,6 +210,32 @@ describe("desktop auth for mutable agent endpoints", () => {
     }
   });
 
+  it("trims OpenRouter key values before storing them in process.env", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const headers = {
+        "X-Desktop-Token": "desktop-secret",
+      };
+
+      const res = await postJson(
+        baseUrl,
+        "/api/agent/keys",
+        {
+          keys: {
+            OPENROUTER_API_KEY: "  or-key-123\n",
+          },
+        },
+        headers,
+      );
+
+      expect(res.status).toBe(200);
+      expect(process.env.OPENROUTER_API_KEY).toBe("or-key-123");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("syncs HuggingFace token via /api/agent/keys", async () => {
     const { server, baseUrl } = await startServer();
 
@@ -251,4 +295,52 @@ describe("desktop auth for mutable agent endpoints", () => {
       await stopServer(server);
     }
   });
+
+  it("surfaces OpenRouter provider auth failures as actionable key errors", async () => {
+    const { server, baseUrl } = await startServer();
+
+    createCodingAgent.mockResolvedValueOnce({
+      generate: jest.fn(async () => {
+        const error = new Error("User not found.");
+        (error as Error & { data?: unknown }).data = {
+          error: { code: "401", message: "User not found." },
+        };
+        throw error;
+      }),
+    });
+
+    try {
+      const response = await postJson(
+        baseUrl,
+        "/api/agent/chat",
+        {
+          message: "Reply with exactly: ok",
+          conversationHistory: [],
+          modelId: "openrouter/openai/gpt-5.3-codex",
+          filesInContext: [],
+          workspaceRoot: process.cwd(),
+          workspaceStructure: null,
+          isTauri: true,
+          stream: false,
+          enableSlashCommands: true,
+          preferredAgentId: "iris",
+          mcpServers: [],
+        },
+        {},
+      );
+
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual(
+        expect.objectContaining({
+          success: false,
+          error:
+            "OpenRouter rejected the configured API key. Replace OPENROUTER_API_KEY in Settings and click Save & Activate Keys.",
+        }),
+      );
+    } finally {
+      createCodingAgent.mockReset();
+      await stopServer(server);
+    }
+  });
+
 });

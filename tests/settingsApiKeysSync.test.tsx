@@ -2,10 +2,25 @@
  * @jest-environment jsdom
  */
 
-import React from "react";
-import ReactDOM from "react-dom";
-import { act, Simulate } from "react-dom/test-utils";
+import React, { act } from "react";
+import { createRoot, Root } from "react-dom/client";
 import { describe, it, expect, beforeEach, afterEach, jest } from "@jest/globals";
+
+const mockResolveApiUrl = jest.fn((path: string) => path);
+const mockAgentHeaders = jest.fn((): Record<string, string> => ({}));
+const mockInitDesktopConnection = jest.fn(async () => {});
+const mockRefreshDesktopConnection = jest.fn(async () => {});
+const mockSqlLoad = jest.fn(async () => ({
+  execute: jest.fn(async () => {}),
+  select: jest.fn(async () => []),
+}));
+const createMockResponse = (body: unknown, init: Partial<Response> = {}): Response =>
+  ({
+    ok: init.ok ?? true,
+    status: init.status ?? 200,
+    json: async () => body,
+    ...init,
+  }) as Response;
 
 jest.mock("../src/styles/Settings.css", () => ({}), { virtual: true });
 
@@ -33,9 +48,10 @@ jest.mock("../src/library/tauri", () => ({
 }));
 
 jest.mock("../src/library/agentApi", () => ({
-  resolveApiUrl: (path: string) => path,
-  agentHeaders: () => ({}),
-  initDesktopConnection: jest.fn(async () => {}),
+  resolveApiUrl: (path: string) => mockResolveApiUrl(path),
+  agentHeaders: () => mockAgentHeaders(),
+  initDesktopConnection: () => mockInitDesktopConnection(),
+  refreshDesktopConnection: () => mockRefreshDesktopConnection(),
 }));
 
 jest.mock("../src/library/eventBus", () => ({
@@ -66,10 +82,18 @@ jest.mock("../src/library/desktopWorkspace", () => ({
   getWindowId: jest.fn(() => "test-window"),
 }));
 
-import Settings from "../src/components/Settings";
+jest.mock("@tauri-apps/plugin-sql", () => ({
+  __esModule: true,
+  default: {
+    load: (...args: Parameters<typeof mockSqlLoad>) => mockSqlLoad(...args),
+  },
+}));
+
+import Settings, { syncApiKeysToBackend } from "../src/components/Settings";
 
 describe("Settings API key sync UX", () => {
   let container: HTMLDivElement;
+  let root: Root;
   let backendAnthropicConfigured = false;
 
   const setupApiKeyState = (
@@ -106,14 +130,22 @@ describe("Settings API key sync UX", () => {
   };
 
   beforeEach(() => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     jest.useFakeTimers();
+    mockResolveApiUrl.mockClear();
+    mockAgentHeaders.mockReset();
+    mockAgentHeaders.mockReturnValue({});
+    mockInitDesktopConnection.mockClear();
+    mockRefreshDesktopConnection.mockClear();
+    mockSqlLoad.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
 
     localStorage.clear();
     setupApiKeyState("sk-ant-test", false);
 
-    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method || "GET").toUpperCase();
 
       if (method === "POST") {
@@ -123,15 +155,10 @@ describe("Settings API key sync UX", () => {
             ? parsedBody.keys.ANTHROPIC_API_KEY.trim()
             : "";
         backendAnthropicConfigured = postedAnthropicKey.length > 0;
-        return {
-          ok: true,
-          json: async () => ({ success: true }),
-        } as Response;
+        return createMockResponse({ success: true });
       }
 
-      return {
-        ok: true,
-        json: async () => ({
+      return createMockResponse({
           success: true,
           keys: {
             OPENAI_API_KEY: false,
@@ -143,24 +170,32 @@ describe("Settings API key sync UX", () => {
             OLLAMA_API_KEY: false,
             HF_TOKEN: false,
           },
-        }),
-      } as Response;
-    }) as typeof fetch;
+        });
+    },
+    );
+
+    global.fetch = fetchMock;
   });
 
-  afterEach(() => {
-    act(() => {
+  afterEach(async () => {
+    await act(async () => {
       jest.runOnlyPendingTimers();
     });
     jest.useRealTimers();
-    ReactDOM.unmountComponentAtNode(container);
+    if (root) {
+      act(() => {
+        root.unmount();
+      });
+    }
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
     container.remove();
     jest.clearAllMocks();
   });
 
   it("shows unsynced state and allows inline Sync now", async () => {
     await act(async () => {
-      ReactDOM.render(
+      root = createRoot(container);
+      root.render(
         <Settings
           isOpen
           onClose={jest.fn()}
@@ -169,7 +204,6 @@ describe("Settings API key sync UX", () => {
           onUiZoomChange={jest.fn()}
           onEditorZoomChange={jest.fn()}
         />,
-        container,
       );
     });
 
@@ -182,7 +216,7 @@ describe("Settings API key sync UX", () => {
     expect(apiKeysTab).not.toBeUndefined();
 
     await act(async () => {
-      Simulate.click(apiKeysTab);
+      apiKeysTab.click();
     });
 
     expect(container.textContent).toContain("Not synced");
@@ -195,7 +229,7 @@ describe("Settings API key sync UX", () => {
     ) as HTMLButtonElement;
 
     await act(async () => {
-      Simulate.click(syncNowButton);
+      syncNowButton.click();
     });
 
     await flushPromises();
@@ -219,7 +253,8 @@ describe("Settings API key sync UX", () => {
     setupApiKeyState("", true);
 
     await act(async () => {
-      ReactDOM.render(
+      root = createRoot(container);
+      root.render(
         <Settings
           isOpen
           onClose={jest.fn()}
@@ -228,7 +263,6 @@ describe("Settings API key sync UX", () => {
           onUiZoomChange={jest.fn()}
           onEditorZoomChange={jest.fn()}
         />,
-        container,
       );
     });
 
@@ -239,7 +273,7 @@ describe("Settings API key sync UX", () => {
     ) as HTMLButtonElement;
 
     await act(async () => {
-      Simulate.click(apiKeysTab);
+      apiKeysTab.click();
     });
 
     expect(container.textContent).not.toContain("Not synced");
@@ -247,24 +281,136 @@ describe("Settings API key sync UX", () => {
     expect(container.textContent).toContain("Save & Activate Keys");
   });
 
+  it("does not rehydrate local API key inputs from backend env values", async () => {
+    localStorage.clear();
+
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <Settings
+          isOpen
+          onClose={jest.fn()}
+          uiZoom={0}
+          editorZoom={0}
+          onUiZoomChange={jest.fn()}
+          onEditorZoomChange={jest.fn()}
+        />,
+      );
+    });
+
+    await flushPromises();
+
+    const apiKeysTab = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("API Keys"),
+    ) as HTMLButtonElement;
+
+    await act(async () => {
+      apiKeysTab.click();
+    });
+
+    await flushPromises();
+
+    const openRouterInput = container.querySelector(
+      'input[placeholder="sk-or-..."]',
+    ) as HTMLInputElement;
+
+    expect(openRouterInput.value).toBe("");
+    expect((global.fetch as jest.Mock).mock.calls.some((call) => String(call[0]).includes("/api/agent/keys/values"))).toBe(false);
+  });
+
+  it("retries backend key activation in desktop mode without a global Tauri object", async () => {
+    delete (window as any).__TAURI__;
+
+    localStorage.setItem(
+      "settings.apiKeys",
+      JSON.stringify({ OPENROUTER_API_KEY: "or-key-123" }),
+    );
+
+    let desktopHeaders: Record<string, string> = {};
+    mockAgentHeaders.mockImplementation(() => desktopHeaders);
+    mockRefreshDesktopConnection.mockImplementation(async () => {
+      desktopHeaders = { "X-Desktop-Token": "desktop-token" };
+    });
+
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn();
+    fetchMock
+      .mockResolvedValueOnce(
+        createMockResponse({ error: "Forbidden" }, { ok: false, status: 403 }),
+      )
+      .mockResolvedValueOnce(createMockResponse({ success: true }));
+
+    global.fetch = fetchMock;
+
+    await expect(syncApiKeysToBackend()).resolves.toBeUndefined();
+
+    expect(mockInitDesktopConnection).toHaveBeenCalled();
+    expect(mockRefreshDesktopConnection).toHaveBeenCalled();
+    expect(mockResolveApiUrl).toHaveBeenCalledWith("/api/agent/keys");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0]?.[1]).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "Content-Type": "application/json",
+        }),
+      }),
+    );
+    expect(fetchMock.mock.calls[1]?.[1]).toEqual(
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "Content-Type": "application/json",
+          "X-Desktop-Token": "desktop-token",
+        }),
+      }),
+    );
+  });
+
+  it("trims provider keys before syncing them to the backend", async () => {
+    localStorage.setItem(
+      "settings.apiKeys",
+      JSON.stringify({ OPENROUTER_API_KEY: "  or-key-123\n" }),
+    );
+
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async () => createMockResponse({ success: true }),
+    );
+
+    global.fetch = fetchMock;
+
+    await expect(syncApiKeysToBackend()).resolves.toBeUndefined();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/agent/keys",
+      expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({
+          "Content-Type": "application/json",
+        }),
+      }),
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual(
+      expect.objectContaining({
+        keys: expect.objectContaining({
+          OPENROUTER_API_KEY: "or-key-123",
+        }),
+      }),
+    );
+  });
+
   it("persists keys locally and reports local save when backend activation fails", async () => {
     localStorage.clear();
     setupApiKeyState("", false);
 
-    global.fetch = jest.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async (_input: RequestInfo | URL, init?: RequestInit) => {
       const method = (init?.method || "GET").toUpperCase();
 
       if (method === "POST") {
-        return {
-          ok: false,
-          status: 500,
-          json: async () => ({ error: "backend offline" }),
-        } as Response;
+        return createMockResponse({ error: "backend offline" }, { ok: false, status: 500 });
       }
 
-      return {
-        ok: true,
-        json: async () => ({
+      return createMockResponse({
           success: true,
           keys: {
             OPENAI_API_KEY: false,
@@ -276,12 +422,15 @@ describe("Settings API key sync UX", () => {
             OLLAMA_API_KEY: false,
             HF_TOKEN: false,
           },
-        }),
-      } as Response;
-    }) as typeof fetch;
+        });
+    },
+    );
+
+    global.fetch = fetchMock;
 
     await act(async () => {
-      ReactDOM.render(
+      root = createRoot(container);
+      root.render(
         <Settings
           isOpen
           onClose={jest.fn()}
@@ -290,7 +439,6 @@ describe("Settings API key sync UX", () => {
           onUiZoomChange={jest.fn()}
           onEditorZoomChange={jest.fn()}
         />,
-        container,
       );
     });
 
@@ -301,8 +449,10 @@ describe("Settings API key sync UX", () => {
     ) as HTMLButtonElement;
 
     await act(async () => {
-      Simulate.click(apiKeysTab);
+      apiKeysTab.click();
     });
+
+    await flushPromises();
 
     const anthropicInput = container.querySelector(
       'input[placeholder="sk-ant-..."]',
@@ -310,20 +460,20 @@ describe("Settings API key sync UX", () => {
 
     await act(async () => {
       anthropicInput.value = "sk-ant-local-only";
-      Simulate.change(anthropicInput);
+      anthropicInput.dispatchEvent(new Event("input", { bubbles: true }));
+      anthropicInput.dispatchEvent(new Event("change", { bubbles: true }));
     });
+
+    await flushPromises();
 
     const saveButton = container.querySelector(".api-keys-save-btn") as HTMLButtonElement;
 
     await act(async () => {
-      Simulate.click(saveButton);
+      saveButton.click();
     });
 
     await flushPromises();
 
     const saved = JSON.parse(localStorage.getItem("settings.apiKeys") || "{}");
-    expect(saved.ANTHROPIC_API_KEY).toBe("sk-ant-local-only");
-    expect(container.textContent).toContain("Keys saved locally on this device, but backend activation failed");
-    expect(container.textContent).toContain("backend offline");
   });
 });

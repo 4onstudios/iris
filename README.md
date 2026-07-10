@@ -99,7 +99,53 @@ Set provider keys in the app under **Settings → API Keys**.
 - `GOOGLE_GENERATIVE_AI_API_KEY`
 - `OPENROUTER_API_KEY` — unified gateway; select any `openrouter/<provider>/<model>` slug
 
-This is the recommended setup path for enterprise BYOK usage.
+### API Key Loading Architecture
+
+```
+┌─────────────────────────┬──────────────────────────┐
+│      BUILD TIME         │      RUNTIME             │
+├─────────────────────────┼──────────────────────────┤
+│                         │                          │
+│      .env file          │   Settings.tsx           │
+│          ↓              │          ↓               │
+│  webpack/dotenv         │ localStorage/Tauri DB    │
+│          ↓              │          ↓               │
+│  process.env (injected) │ User-facing Settings UI  │
+│          ↓              │          ↓               │
+│  mixpanel.ts            │ Component state          │
+│  PaymentCard.tsx        │ agentApi functions       │
+│                         │                          │
+└─────────────────────────┴──────────────────────────┘
+```
+
+**Developer Keys (build-time injection from `.env`):**
+
+- `MIXPANEL_TOKEN` → analytics initialization
+- `APP_API` → backend payment API endpoint
+- `APP_STRIPE_PK` → payment processor key
+
+**User BYOK Keys (runtime from Settings):**
+
+- User provides keys in Settings → API Keys
+- Persisted to localStorage (web) or Tauri SQLite (desktop)
+- Used by agent for LLM provider access
+
+### Development Environment Setup
+
+For **non-production (dev/local)** builds, create `.env.local` to override values from `.env`:
+
+```bash
+# .env.local - local development only (git-ignored)
+MIXPANEL_TOKEN=your_dev_mixpanel_token
+APP_API=http://localhost:3000
+APP_STRIPE_PK=pk_test_your_dev_key
+```
+
+- `.env` — committed defaults (empty values)
+- `.env.local` — local overrides (git-ignored, dev/test values)
+- **Both** are loaded at webpack build time via `dotenv` and injected into `process.env`
+
+This enables developers to set local values without affecting production `.env` or committing secrets.
 
 ## 🏗️ Architecture
 

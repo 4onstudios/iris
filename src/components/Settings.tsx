@@ -181,14 +181,28 @@ const DESKTOP_KEYS_DB_URL = "sqlite:iris_settings.db";
 const DESKTOP_KEYS_ROW_KEY = "api_keys";
 
 const hasDesktopInvokeBridge = (): boolean => {
-  if (typeof window === "undefined") return false;
-  const tauriGlobal = (window as any).__TAURI__;
-  const invoke =
-    tauriGlobal?.core?.invoke ||
-    tauriGlobal?.tauri?.invoke ||
-    tauriGlobal?.invoke;
-  return typeof invoke === "function";
+  return isTauri();
 };
+
+const normalizeApiKeysRecord = (keys: Record<string, string>): Record<string, string> => {
+  return Object.fromEntries(
+    Object.entries(keys || {}).map(([key, value]) => [
+      key,
+      typeof value === "string" ? value.trim() : "",
+    ]),
+  );
+};
+
+const hasAnyProviderKey = (keys: Record<string, string>): boolean =>
+  API_KEY_PROVIDERS.some(({ id }) => (keys[id] || "").trim().length > 0);
+
+const buildApiKeysPayload = (keys: Record<string, string>): Record<string, string> => {
+  const normalized = normalizeApiKeysRecord(keys);
+  return Object.fromEntries(
+    API_KEY_PROVIDERS.map(({ id }) => [id, normalized[id] || ""]),
+  );
+};
+
 const COLOR_THEME_OPTIONS = [
   {
     group: "Dark Themes",
@@ -431,21 +445,22 @@ export const updateSetting = (key: keyof AppSettings, value: AppSettings[keyof A
 const loadApiKeys = (): Record<string, string> => {
   try {
     const raw = localStorage.getItem(API_KEYS_STORAGE_KEY);
-    return raw ? JSON.parse(raw) : {};
+    return raw ? normalizeApiKeysRecord(JSON.parse(raw)) : {};
   } catch {
     return {};
   }
 };
 
 const persistApiKeys = (keys: Record<string, string>) => {
+  const normalized = normalizeApiKeysRecord(keys);
   try {
-    localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(keys));
+    localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(normalized));
   } catch (err) {
     console.warn("Failed to persist API keys to local storage:", err);
     throw err;
   }
   if (isTauri()) {
-    void persistApiKeysToDesktopDb(keys);
+    void persistApiKeysToDesktopDb(normalized);
   }
 };
 
@@ -477,7 +492,7 @@ const loadApiKeysFromDesktopDb = async (): Promise<Record<string, string> | null
 
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === "object"
-      ? (parsed as Record<string, string>)
+      ? normalizeApiKeysRecord(parsed as Record<string, string>)
       : {};
   } catch (err) {
     console.warn("Failed to load API keys from desktop database:", err);
@@ -647,11 +662,7 @@ export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
 
   const keys = loadApiKeys();
-  // Send all known provider keys. Empty values tell the backend to unset
-  // the corresponding env var, ensuring a cleared key is actually removed.
-  const payload = Object.fromEntries(
-    API_KEY_PROVIDERS.map(({ id }) => [id, keys[id] || ""]),
-  );
+  const payload = buildApiKeysPayload(keys);
   const response = await fetchDesktopAgent("/api/agent/keys", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -764,25 +775,21 @@ const Settings = ({
       if (isTauri()) {
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
-        void loadApiKeysFromDesktopDb().then((dbKeys) => {
-          if (!dbKeys) return;
+        void (async () => {
+          let resolvedKeys = localKeys;
 
-          const hasLocalKeyValue = API_KEY_PROVIDERS.some(
-            ({ id }) => (localKeys[id] || "").trim().length > 0,
-          );
-          const hasDbKeyValue = API_KEY_PROVIDERS.some(
-            ({ id }) => (dbKeys[id] || "").trim().length > 0,
-          );
-
-          // Keep local values authoritative when present. Use desktop DB only
-          // as a fallback source when local storage has no configured keys.
-          if (hasLocalKeyValue || !hasDbKeyValue) {
-            return;
+          if (!hasAnyProviderKey(resolvedKeys)) {
+            const dbKeys = await loadApiKeysFromDesktopDb();
+            if (dbKeys && hasAnyProviderKey(dbKeys)) {
+              resolvedKeys = dbKeys;
+            }
           }
 
-          setApiKeys(dbKeys);
-          localStorage.setItem(API_KEYS_STORAGE_KEY, JSON.stringify(dbKeys));
-        });
+          if (resolvedKeys !== localKeys) {
+            setApiKeys(resolvedKeys);
+            persistApiKeys(resolvedKeys);
+          }
+        })();
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
         // On initial open, only fetch the backend status — don't sync first.
@@ -1547,9 +1554,7 @@ const Settings = ({
 
       // Send all known provider keys. Empty values tell the backend to unset
       // the corresponding env var so a cleared key is actually removed.
-      const payload = Object.fromEntries(
-        API_KEY_PROVIDERS.map(({ id }) => [id, apiKeys[id] || ""]),
-      );
+      const payload = buildApiKeysPayload(apiKeys);
       await syncApiKeysToBackendWithRetry(payload, 3);
 
       setKeySyncStatus("saved");

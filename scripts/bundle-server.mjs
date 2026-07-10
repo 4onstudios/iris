@@ -7,45 +7,98 @@
  */
 import { build } from "esbuild";
 import { cpSync, existsSync, mkdirSync, rmSync } from "fs";
+import { spawnSync } from "child_process";
 
 const OUTFILE = "src-tauri/resources/server-bundle.cjs";
 const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
-const SKILLS_SOURCE = "src/skills";
+const SKILLS_SOURCE = "api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
 mkdirSync("src-tauri/resources", { recursive: true });
 
-try {
-  await build({
-    entryPoints: ["server.ts"],
-    bundle: true,
-    platform: "node",
-    target: "node18",
-    outfile: OUTFILE,
-    format: "cjs",
-    minify: true,
-    sourcemap: false,
-    // Native addons / large CLI tools that can't be inlined
-    external: [
-      "sqlite3",
-      "better-sqlite3",
-      "puppeteer",
-      // Spawned as child processes, not require()'d at bundle time
-      "pyright",
-      "typescript-language-server",
-    ],
-    // Polyfill import.meta.url for CJS output
-    banner: {
-      js: 'var import_meta_url = typeof __filename !== "undefined" ? require("url").pathToFileURL(__filename).href : undefined;',
-    },
-    define: {
-      "import.meta.url": "import_meta_url",
-      "process.env.TAURI_BUNDLED": '"true"',
-    },
-    logLevel: "info",
+const buildConfig = {
+  entryPoints: ["server.ts"],
+  bundle: true,
+  platform: "node",
+  target: "node18",
+  outfile: OUTFILE,
+  format: "cjs",
+  minify: true,
+  sourcemap: false,
+  // Native addons / large CLI tools that can't be inlined
+  external: [
+    "sqlite3",
+    "better-sqlite3",
+    "puppeteer",
+    // Spawned as child processes, not require()'d at bundle time
+    "pyright",
+    "typescript-language-server",
+  ],
+  // Polyfill import.meta.url for CJS output
+  banner: {
+    js: 'var import_meta_url = typeof __filename !== "undefined" ? require("url").pathToFileURL(__filename).href : undefined;',
+  },
+  define: {
+    "import.meta.url": "import_meta_url",
+    "process.env.TAURI_BUNDLED": '"true"',
+  },
+  logLevel: "info",
+};
+
+function isEsbuildPlatformMismatchError(err) {
+  const message = err instanceof Error ? err.message : String(err ?? "");
+  return (
+    message.includes("You installed esbuild for another platform") &&
+    message.includes("@esbuild/")
+  );
+}
+
+function rebuildEsbuildForCurrentRuntime() {
+  // npm_execpath is provided when this script runs via npm/yarn/pnpm scripts.
+  const npmExecPath = process.env.npm_execpath;
+  if (npmExecPath) {
+    const result = spawnSync(
+      process.execPath,
+      [npmExecPath, "rebuild", "esbuild"],
+      {
+        stdio: "inherit",
+      },
+    );
+    return result.status === 0;
+  }
+
+  const result = spawnSync("npm", ["rebuild", "esbuild"], {
+    stdio: "inherit",
+    shell: process.platform === "win32",
   });
+  return result.status === 0;
+}
+
+async function runBuildWithRecovery() {
+  try {
+    await build(buildConfig);
+    return;
+  } catch (err) {
+    if (!isEsbuildPlatformMismatchError(err)) {
+      throw err;
+    }
+
+    console.warn(
+      "\n⚠️  Detected esbuild platform mismatch. Rebuilding esbuild for this Node runtime...\n",
+    );
+    const rebuildOk = rebuildEsbuildForCurrentRuntime();
+    if (!rebuildOk) {
+      throw err;
+    }
+
+    await build(buildConfig);
+  }
+}
+
+try {
+  await runBuildWithRecovery();
 
   // Ship the libsql runtime packages alongside the bundled server. The
   // generated bundle still contains a dynamic require('@libsql/<target>')

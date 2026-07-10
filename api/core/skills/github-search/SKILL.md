@@ -1,53 +1,21 @@
 ---
 name: github-search
-description: Form and execute advanced GitHub search queries with support for complex filters and operators.
+description: Build and run GitHub search queries for issues, PRs, code, and repos using qualifier syntax (state, label, author, repo, language, dates). Triggers - "search GitHub for", "find issues/PRs about X", "find code using this pattern". NOT for formatting existing results (use search-results) or summarizing one item (use github-summary).
 ---
 
-# GitHub Search Skill
-
-Perform powerful GitHub searches to find issues, PRs, code, and discussions.
-
-## Capabilities
-
-- **Advanced Query Syntax**: Complex filters and operators
-- **Multi-filter Search**: Organization, user, label, state
-- **Code Search**: Find specific code patterns
-- **Repository Search**: Search across organizations
-- **Topic Search**: Find discussions and conversations
-
-## When to Use
-
-Use this skill when the user asks to:
-
-- "Search for issues about authentication"
-- "Find all closed PRs from last month"
-- "Search for code using this pattern"
-- "Look for issues with the 'bug' label"
-- "Find discussions about performance"
-
-## Query Operators
-
-- **state:open/closed**: Filter by issue/PR state
-- **label:bugfix**: Filter by labels
-- **author:username**: Filter by author
-- **repo:owner/name**: Search specific repository
-- **type:issue/pr**: Filter by type
-- **language:typescript**: Filter by language (code search)
-- **created:>2024-01-01**: Time-based filtering
+# GitHub Search
 
 ## Workflow
 
-1. Parse user's search intent
-2. Build GitHub search query with proper syntax
-3. Execute search
-4. Format results for readability
-5. Provide direct links to results
-6. Show relevant snippets
+1. Translate the request into qualifier syntax; combine filters for precision.
+2. Execute the search.
+3. Return results with direct GitHub URLs and one-line context each; hand off to search-results for table formatting.
+4. If results are too broad/narrow, refine qualifiers once before asking the user.
 
-## Best Practices
+## Qualifier reference
 
-- Use specific filters to narrow results
-- Combine multiple filters for precision
-- Provide full GitHub URLs
-- Show snippet context when possible
-- Offer sorting options (newest, most commented)
+- `type:issue|pr` · `state:open|closed` · `is:merged|draft`
+- `repo:owner/name` · `org:name` · `author:user` · `assignee:user`
+- `label:"bug"` · `in:title,body` · `language:typescript`
+- `created:>2026-01-01` · `updated:<2026-06-01` · `comments:>10`
+- `sort:updated-desc` · negate with `-` (e.g. `-label:wontfix`)

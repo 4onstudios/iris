@@ -1,42 +1,27 @@
 ---
 name: agent-customization
-description: Create, update, review, fix, or debug VS Code agent customization files and workflows.
+description: Create, fix, or debug agent customization files — SKILL.md, .instructions.md, .prompt.md, .agent.md, copilot-instructions.md — including frontmatter and trigger issues. Triggers - "create a custom agent/skill", "add agent instructions", "why isn't this skill triggering".
 ---
 
-# Agent Customization Skill
+# Agent Customization
 
-Manage and extend AIRIS agent capabilities with custom configurations and workflows.
+## File types
 
-## Capabilities
+- `SKILL.md` — one skill per directory (`skills/<name>/SKILL.md`); YAML frontmatter requires `name` and `description`.
+- `.instructions.md` — global/always-on instructions.
+- `.prompt.md` — system prompt customizations.
+- `.agent.md` — agent definitions and modes.
+- `copilot-instructions.md` — VS Code Copilot repo config.
 
-- **Custom Instructions**: Create `.instructions.md` files
-- **Prompt Customization**: Build `.prompt.md` files
-- **Agent Definitions**: Define new agents with `.agent.md`
-- **Skill Creation**: Write custom `SKILL.md` files
-- **Workflow Automation**: Set up multi-step agent workflows
+## Writing effective skills
 
-## When to Use
+- Only the frontmatter `description` is loaded into the agent prompt; the body is read on demand. Spend effort on the description.
+- Description formula: what it does + trigger phrases + "NOT for X (use Y)" disambiguation from overlapping skills. Keep it to 1-3 sentences on ONE line (multi-line YAML breaks discovery).
+- Body: imperative workflow steps and hard rules only — no capability marketing, no generic best practices.
 
-Use this skill when the user asks to:
+## Debugging "skill not triggering"
 
-- "Create a custom agent for code review"
-- "Add custom instructions to the agent"
-- "Build a specialized agent for my domain"
-- "Fix my agent configuration"
-- "Debug why this skill isn't triggering"
-
-## Configuration Files
-
-- `.instructions.md`: Global agent instructions
-- `.prompt.md`: System prompt customizations
-- `.agent.md`: Agent definitions and modes
-- `SKILL.md`: Individual skill definitions
-- `copilot-instructions.md`: VS Code Copilot config
-
-## Best Practices
-
-- Keep instructions clear and concise
-- Test new configurations incrementally
-- Document custom agents well
-- Use proper YAML frontmatter in SKILL.md files
-- Version control all customization files
+1. Check frontmatter parses: `name:` and `description:` each on a single line at the top of the file.
+2. Check the directory layout (`skills/<dir>/SKILL.md`) and that the skill isn't disabled in user preferences.
+3. Check the description actually contains the phrases users say — vague descriptions don't match intent.
+4. Check for a duplicate `name` in another skills directory — higher-precedence dirs override.
