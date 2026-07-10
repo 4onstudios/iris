@@ -359,6 +359,35 @@ const waitForStatusEntry = async (
   return { entry: undefined, response: lastResponse };
 };
 
+const waitForStatusResponse = async (
+  baseUrl: string,
+  workspacePath: string,
+  attempts = 5,
+  delayMs = 120,
+) => {
+  let lastResponse = await getJson(
+    baseUrl,
+    `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+  );
+
+  for (let attempt = 0; attempt < attempts - 1; attempt += 1) {
+    if (lastResponse.status === 200 && Array.isArray(lastResponse.body.files)) {
+      return lastResponse;
+    }
+
+    await new Promise((resolve) => {
+      setTimeout(resolve, delayMs);
+    });
+
+    lastResponse = await getJson(
+      baseUrl,
+      `/api/git/status?path=${encodeURIComponent(workspacePath)}`,
+    );
+  }
+
+  return lastResponse;
+};
+
 describe("Web source control routes", () => {
   const repoRoot = process.cwd();
   let tempDir = "";
@@ -382,6 +411,28 @@ describe("Web source control routes", () => {
 
     try {
       const { entry, response } = await waitForStatusEntry(baseUrl, tempDir, filePath);
+      expect(response.status).toBe(200);
+      expect(Array.isArray(response.body.files)).toBe(true);
+      expect(entry).toBeDefined();
+      expect(entry.isNew).toBe(true);
+    } finally {
+      await stopServer(serverProcess);
+    }
+  });
+
+  it("returns full repo status for directory paths in web mode", async () => {
+    const { process: serverProcess, baseUrl } = await startServer();
+    const nestedDir = path.join(tempDir, "nested");
+    const filePath = path.join(tempDir, `root-${Date.now()}.txt`);
+    await fs.mkdir(nestedDir, { recursive: true });
+    await fs.writeFile(filePath, "hello\nrepo", "utf8");
+
+    try {
+      const response = await waitForStatusResponse(baseUrl, nestedDir);
+      const entry = Array.isArray(response.body.files)
+        ? findStatusEntry(response.body.files, filePath)
+        : undefined;
+
       expect(response.status).toBe(200);
       expect(Array.isArray(response.body.files)).toBe(true);
       expect(entry).toBeDefined();

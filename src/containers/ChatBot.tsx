@@ -2757,12 +2757,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ref={footerRef}
       >
         {todoPanelState ? (
-          <section className="chatbot-todo-panel chatbot-todo-panel--composer" aria-live="polite" aria-label="Task todos">
+          <section className="chatbot-todo-panel chatbot-todo-panel--composer" aria-label="Task todos">
             <div className="chatbot-todo-panel-header">
               <div className="chatbot-todo-panel-title">
                 Todos ({todoPanelState.completed}/{todoPanelState.total})
               </div>
-              <div className="chatbot-todo-panel-meta">
+              <span className="chatbot-todo-panel-meta" aria-live="polite" aria-atomic="true">
                 {todoPanelState.inProgress > 0 ? `${todoPanelState.inProgress} in progress` : ""}
                 {todoPanelState.pending > 0
                   ? `${todoPanelState.inProgress > 0 ? " · " : ""}${todoPanelState.pending} pending`
@@ -2770,7 +2770,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 {todoPanelState.failed > 0
                   ? `${todoPanelState.inProgress > 0 || todoPanelState.pending > 0 ? " · " : ""}${todoPanelState.failed} failed`
                   : ""}
-              </div>
+              </span>
             </div>
             <ul className="chatbot-todo-list">
               {visibleTodoItems.map((todo) => (
