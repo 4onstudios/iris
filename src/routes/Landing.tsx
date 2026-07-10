@@ -5,6 +5,18 @@ import FaqSection from "../components/FaqSection";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
 import { isTauri } from "../library/tauri";
 import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
+import {
+  WorkflowIcon,
+  ShieldCheckIcon,
+  KeyRoundIcon,
+  Code2Icon,
+  RouteIcon,
+  MessageSquareIcon,
+  BugIcon,
+  MonitorSmartphoneIcon,
+  PaletteIcon,
+} from "../components/icons/FeatureIcons";
+
 
 const APIKEYS = "/images/apikeys.png";
 const CHAT_IMAGE = "/images/chat.png";
@@ -14,7 +26,50 @@ const PRIVACY = "/images/privacy.png";
 const DEBUG_IMAGE = "/images/debug.png";
 const OPENSOURCE = "/images/opensource.png";
 const WORKFLOWS = "/images/workflow.png";
-const THEMES = "/images/themes.png";
+const T1 = "/images/d1.png";
+const T2 = "/images/d2.png";
+const T3 = "/images/d3.png";
+
+type ThemeSlide = { image: string; name: string };
+
+const THEME_SLIDES: ThemeSlide[] = [
+  { image: T1, name: "Hopscotch" },
+  { image: T2, name: "Pojoaque" },
+  { image: T3, name: "Solarized Light" },
+];
+
+function ThemeCarousel({ slides, interval = 1500 }: { slides: ThemeSlide[]; interval?: number }) {
+  const [index, setIndex] = React.useState(0);
+
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      setIndex((prev) => (prev + 1) % slides.length);
+    }, interval);
+    return () => clearInterval(timer);
+  }, [slides.length, interval]);
+
+  return (
+    <div className="theme-carousel">
+      <img
+        key={index}
+        src={slides[index].image}
+        alt={slides[index].name}
+        loading="lazy"
+        className="theme-carousel-image"
+      />
+      <div className="theme-carousel-name">{slides[index].name}</div>
+      <div className="theme-carousel-dots">
+        {slides.map((_, i) => (
+          <span
+            key={i}
+            className={`theme-dot${i === index ? " active" : ""}`}
+            onClick={() => setIndex(i)}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 type LandingAuthUser = {
   sub?: string;
@@ -302,22 +357,28 @@ class Landing extends Component<LandingProps, LandingState> {
           </p>
           <div className="features-grid">
             {[
-              { icon: "✦", title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents.", image: WORKFLOWS },
-              { icon: "⊕", title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control.", image: PRIVACY },
-              { icon: "◈", title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control.", image: APIKEYS },
-              { icon: "⌘", title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency.", image: OPENSOURCE },
-              { icon: "◎", title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing.", image: MODELS },
-              { icon: "⌥", title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state.", image: CHAT_IMAGE },
-              { icon: "⊘", title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval.", image: DEBUG_IMAGE },
-              { icon: "⊞", title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support.", image: DESKWEB_IMAGE },
-              { icon: "◈", title: "Beautiful theme change", desc: "Airis supports dynamic theme switching as one of its unique features.", image: THEMES },
-            ].map(({ icon, title, desc, image }) => (
+              { icon: WorkflowIcon, title: "Agent workflows", desc: "Orchestrate multi-step coding tasks across your entire codebase with context-aware AI agents.", image: WORKFLOWS },
+              { icon: ShieldCheckIcon, title: "Local-first privacy", desc: "Your code stays on your machine. Credentials under your policy, telemetry you control.", image: PRIVACY },
+              { icon: KeyRoundIcon, title: "Bring your own keys", desc: "Connect your own provider keys and keep billing, access, and rotation in your control.", image: APIKEYS },
+              { icon: Code2Icon, title: "Open source core", desc: "Iris core code is open source so teams can inspect behavior and validate BYOK transparency.", image: OPENSOURCE },
+              { icon: RouteIcon, title: "OpenRouter gateway", desc: "Use one OpenRouter key to access multiple providers through openrouter/<provider>/<model> routing.", image: MODELS },
+              { icon: MessageSquareIcon, title: "AIRIS Chat", desc: "A deeply integrated chat panel that understands your codebase, imports, and runtime state.", image: CHAT_IMAGE },
+              { icon: BugIcon, title: "Intelligent debug", desc: "One-click debugging sessions that trace errors, suggest fixes, and apply them with your approval.", image: DEBUG_IMAGE },
+              { icon: MonitorSmartphoneIcon, title: "Desktop + web", desc: "Run in browser or as a lightweight Tauri desktop app with local file system support.", image: DESKWEB_IMAGE },
+              { icon: PaletteIcon, title: "Beautiful theme change", desc: "Airis supports dynamic theme switching as one of its unique features.", image: T1 },
+            ].map(({ icon: Icon, title, desc, image }) => (
               <div key={title} className="feat-card">
                 <div className="feat-card-visual">
-                  <img src={image} alt={title} loading="lazy" />
+                  {title === "Beautiful theme change" ? (
+                    <ThemeCarousel slides={THEME_SLIDES} interval={1500} />
+                  ) : (
+                    <img src={image} alt={title} loading="lazy" />
+                  )}
                 </div>
                 <div className="feat-card-body">
-                  <div className="feat-icon">{icon}</div>
+                  <div className="feat-icon">
+                    <Icon scale={20} strokeWidth={1.75} />
+                  </div>
                   <div className="feat-title">{title}</div>
                   <div className="feat-desc">{desc}</div>
                 </div>

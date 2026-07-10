@@ -60,6 +60,7 @@ try {
   // Ship bundled skill definitions so desktop sidecar can populate
   // /api/agent/skills and inject enabled skill prompts.
   rmSync(SKILLS_DEST, { recursive: true, force: true });
+  mkdirSync(SKILLS_DEST, { recursive: true });
   if (existsSync(SKILLS_SOURCE)) {
     cpSync(SKILLS_SOURCE, SKILLS_DEST, { recursive: true });
   }
