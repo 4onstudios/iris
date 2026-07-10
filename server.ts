@@ -937,15 +937,28 @@ app.get("/api/git/status", requireDesktopAuthIfBundled, async (req: Request, res
 
   try {
     if (!process.env.TAURI_BUNDLED) {
-      const { repoRoot } = await resolveWebGitRepoRoot(targetPath);
+      const { repoRoot, targetPath: resolvedTargetPath } = await resolveWebGitRepoRoot(targetPath);
       if (!repoRoot) {
         return res.json({ files: [], repoRoot: "" });
       }
 
-      const matrix = await git.statusMatrix({
+      const relativeTargetPath = toGitPath(path.relative(repoRoot, resolvedTargetPath));
+      const statusMatrixOptions: { fs: typeof fsNative; dir: string; filepaths?: string[] } = {
         fs: fsNative,
         dir: repoRoot,
-      });
+      };
+
+      // Only scope the status query when the target is a single file.
+      // Directory paths (e.g. Explorer workspace folders) must see the full
+      // repo status so changes outside the folder are not hidden.
+      if (relativeTargetPath && relativeTargetPath !== "." && !relativeTargetPath.startsWith("..")) {
+        const targetStats = await fs.stat(resolvedTargetPath).catch(() => null);
+        if (targetStats?.isFile()) {
+          statusMatrixOptions.filepaths = [relativeTargetPath];
+        }
+      }
+
+      const matrix = await git.statusMatrix(statusMatrixOptions);
 
       const files = matrix
         .map((row) => toStatusEntryFromMatrix(repoRoot, row))

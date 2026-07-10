@@ -191,13 +191,21 @@ export function startSequentialCommandConfirmations({
 }: StartSequentialCommandConfirmationsArgs): { success: true; requiresConfirmation: true } {
   const resolvedConfirmationResults: ChatToolResult[] = [];
 
-  const resumeAfterConfirmations = async (_continuationMessageId?: string) => {
+  const resumeAfterConfirmations = async () => {
     if (resolvedConfirmationResults.length === 0) {
       return;
     }
 
+    // Fresh id so the continuation response renders in a new assistant
+    // message instead of overwriting the resolved confirmation card.
+    const continuationMessageId =
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? `confirm-resume-${crypto.randomUUID()}`
+        : `confirm-resume-${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
+
     await onSendMessage("", true, {
       preserveLastMessage: true,
+      continuationMessageId,
       toolResults: resolvedConfirmationResults,
     });
   };
@@ -215,14 +223,14 @@ export function startSequentialCommandConfirmations({
         ? `confirm-${crypto.randomUUID()}`
         : `confirm-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 11)}`;
 
-    const queueNext = async (continuationMessageId?: string) => {
+    const queueNext = async () => {
       const nextIndex = index + 1;
       if (nextIndex < confirmationsToHandle.length) {
         showConfirmationAtIndex(nextIndex);
         return;
       }
 
-      await resumeAfterConfirmations(continuationMessageId);
+      await resumeAfterConfirmations();
     };
 
     const runApprovedConfirmation = async (saveRuleFirst: boolean) => {
@@ -276,7 +284,7 @@ export function startSequentialCommandConfirmations({
         );
       } finally {
         markResolvedFromKeys(sourceConfirmationKeys);
-        await queueNext(confirmationId);
+        await queueNext();
       }
     };
 
@@ -301,7 +309,7 @@ export function startSequentialCommandConfirmations({
         onAlwaysAllow: async () => {
           await runApprovedConfirmation(true);
         },
-        onSkip: () => {
+        onSkip: async () => {
           markResolvedFromKeys(sourceConfirmationKeys);
 
           resolvedConfirmationResults.push({
@@ -317,7 +325,7 @@ export function startSequentialCommandConfirmations({
           });
 
           setConfirmationSkippedMessage(setMessages, confirmationId);
-          void queueNext(confirmationId);
+          await queueNext();
         },
         isUserSubmitted: false,
         isComplete: true,

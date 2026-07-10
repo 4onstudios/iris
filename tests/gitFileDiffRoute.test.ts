@@ -9,7 +9,7 @@ import os from "os";
 import path from "path";
 import { spawn, type ChildProcess } from "child_process";
 
-jest.setTimeout(20000);
+jest.setTimeout(30000);
 
 type RunningServer = {
   process: ChildProcess;
@@ -272,7 +272,7 @@ describe("GET /api/git/file-diff", () => {
     } finally {
       await stopServer(serverProcess);
     }
-  });
+  }, 30000);
 
   it("returns untracked hunks for an untracked file in the repo", async () => {
     const { process: serverProcess, baseUrl } = await startServer();

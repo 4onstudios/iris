@@ -805,8 +805,8 @@
   max-height: 160px;
   overflow: hidden;
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
-  background: color-mix(in srgb, var(--color-bg-secondary, #111824) 70%, transparent);
+  border: none;
+  background: color-mix(in srgb, var(--color-bg-primary) 84%, var(--color-overlay-subtle) 16%);
 }
 
 .atl-row--task {
@@ -865,14 +865,14 @@
 .atl-task-items::before {
   top: 0;
   background: linear-gradient(to bottom,
-      color-mix(in srgb, var(--color-bg-secondary, #111824) 94%, transparent) 0%,
+  color-mix(in srgb, var(--color-bg-primary) 94%, var(--color-overlay-subtle) 6%) 0%,
       transparent 100%);
 }
 
 .atl-task-items::after {
   bottom: 0;
   background: linear-gradient(to top,
-      color-mix(in srgb, var(--color-bg-secondary, #111824) 94%, transparent) 0%,
+  color-mix(in srgb, var(--color-bg-primary) 94%, var(--color-overlay-subtle) 6%) 0%,
       transparent 100%);
 }
 
@@ -882,6 +882,10 @@
 
 .atl-task-items--fade-bottom::after {
   opacity: 1;
+}
+
+.atl-task-group .atl-row:hover {
+  background: transparent;
 }
 
 .atl-think-toggle {

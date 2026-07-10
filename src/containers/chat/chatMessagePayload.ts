@@ -34,7 +34,7 @@ export type ChatMessagePayload = {
   type?: string;
   command?: string;
   onApprove?: () => Promise<void> | void;
-  onSkip?: () => void;
+  onSkip?: () => Promise<void> | void;
   onAlwaysAllow?: () => Promise<void> | void;
   confirmationMode?: "command" | "question";
   waitingForUserInput?: boolean;
