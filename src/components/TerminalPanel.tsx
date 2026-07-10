@@ -154,8 +154,98 @@ const isWindowsRuntime = (): boolean => {
 // Bounded rolling buffer size for completion marker scanning. Keeping only the
 // tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
 const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
+// Unique sentinel shared by every internal completion marker. It is random and
+// long enough that it never appears in ordinary terminal output or user input.
+const INTERNAL_COMPLETION_MARKER_SENTINEL = "__IRIS_CMD_DONE_";
+const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /^.*__IRIS_CMD_DONE_[A-Za-z0-9_]+__.*(?:\r?\n|$)/gm;
+// Shortest trailing partial-sentinel match that will hold a line back. Long
+// enough to avoid coinciding with ordinary text (a lone "_" or dunder "__"),
+// short enough to still catch a marker split across PTY chunks.
+const MIN_PARTIAL_SENTINEL_MATCH = 3;
+// Safety bound so a pathological never-terminating line can't pin real output
+// in the carryover buffer indefinitely.
+const MAX_DISPLAY_CARRYOVER_CHARS = 4096;
 
-const buildCompletionMarkerCommand = (completionToken: string): string => {
+export const stripCompletionMarkerLinesForDisplay = (value: string): string => {
+  if (!value.includes(INTERNAL_COMPLETION_MARKER_SENTINEL)) {
+    return value;
+  }
+
+  return value.replace(INTERNAL_COMPLETION_MARKER_LINE_REGEX, "");
+};
+
+// Whether an incomplete trailing line could still become an internal completion
+// marker line once its terminating newline arrives. Detection keys off the
+// unique sentinel only, so ordinary user input (e.g. typing `printf`) is never
+// held back.
+const trailingFragmentLooksLikeMarker = (trailingFragment: string): boolean => {
+  if (!trailingFragment) {
+    return false;
+  }
+
+  if (trailingFragment.includes(INTERNAL_COMPLETION_MARKER_SENTINEL)) {
+    return true;
+  }
+
+  const maxMatch = Math.min(
+    INTERNAL_COMPLETION_MARKER_SENTINEL.length - 1,
+    trailingFragment.length,
+  );
+  for (let length = maxMatch; length >= MIN_PARTIAL_SENTINEL_MATCH; length -= 1) {
+    if (
+      trailingFragment.endsWith(
+        INTERNAL_COMPLETION_MARKER_SENTINEL.slice(0, length),
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const filterTerminalDisplayChunk = (
+  value: string,
+  carryover: string,
+): { display: string; carryover: string } => {
+  const combined = `${carryover}${value}`;
+
+  if (!combined) {
+    return { display: "", carryover: "" };
+  }
+
+  const lastLineBreakIndex = Math.max(
+    combined.lastIndexOf("\n"),
+    combined.lastIndexOf("\r"),
+  );
+  const completePortion =
+    lastLineBreakIndex >= 0 ? combined.slice(0, lastLineBreakIndex + 1) : "";
+  const trailingFragment =
+    lastLineBreakIndex >= 0 ? combined.slice(lastLineBreakIndex + 1) : combined;
+  const strippedCompletePortion = stripCompletionMarkerLinesForDisplay(
+    completePortion,
+  );
+
+  // Hold the incomplete trailing line back only when it could be part of an
+  // internal completion marker that spans multiple PTY chunks. The whole line
+  // is held (matching the full-line strip behavior) so the marker and its
+  // command echo never flicker into view before the terminating newline.
+  if (
+    trailingFragment.length <= MAX_DISPLAY_CARRYOVER_CHARS &&
+    trailingFragmentLooksLikeMarker(trailingFragment)
+  ) {
+    return { display: strippedCompletePortion, carryover: trailingFragment };
+  }
+
+  return {
+    display:
+      strippedCompletePortion +
+      stripCompletionMarkerLinesForDisplay(trailingFragment),
+    carryover: "",
+  };
+};
+
+export const buildCompletionMarkerCommand = (completionToken: string): string => {
   if (isWindowsRuntime()) {
     // Check $? first: $LASTEXITCODE is only set by native/external programs and
     // persists across later cmdlet calls, so a successful cmdlet would otherwise
@@ -164,7 +254,7 @@ const buildCompletionMarkerCommand = (completionToken: string): string => {
     return (
       "$__irisExit = if ($?) { 0 } " +
       "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
-      `Write-Output "${completionToken}:$__irisExit"\n`
+      `Write-Output "\`n${completionToken}:$__irisExit"\n`
     );
   }
 
@@ -327,6 +417,7 @@ const TerminalPanel = forwardRef(
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandRef = useRef<string | null>(null);
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+  const terminalDisplayMarkerCarryoverRef = useRef("");
 
   const cleanupTrackedTasks = useCallback(() => {
     const tasks = terminalCommandTasksRef.current;
@@ -985,11 +1076,20 @@ const TerminalPanel = forwardRef(
         }
 
         setConnected(true);
+        terminalDisplayMarkerCarryoverRef.current = "";
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
-          term.write(event.payload);
+          const { display, carryover } = filterTerminalDisplayChunk(
+            event.payload,
+            terminalDisplayMarkerCarryoverRef.current,
+          );
+          terminalDisplayMarkerCarryoverRef.current = carryover;
+          const displayPayload = display;
+          if (displayPayload) {
+            term.write(displayPayload);
+          }
         });
 
         // Create onData handler for user input

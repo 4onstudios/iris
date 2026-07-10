@@ -59,7 +59,12 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import { getTerminalFontSize } from "../src/components/TerminalPanel";
+import {
+  buildCompletionMarkerCommand,
+  filterTerminalDisplayChunk,
+  getTerminalFontSize,
+  stripCompletionMarkerLinesForDisplay,
+} from "../src/components/TerminalPanel";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {
@@ -79,5 +84,76 @@ describe("getTerminalFontSize", () => {
     cssVars["--app-chat-terminal-font-size-base"] = "0";
 
     expect(getTerminalFontSize(0)).toBe(10);
+  });
+});
+
+describe("stripCompletionMarkerLinesForDisplay", () => {
+  it("removes internal completion marker command and result lines", () => {
+    const output = [
+      "normal output\r\n",
+      "% printf \\\"\\\\n__IRIS_CMD_DONE_123_abc__:%s\\\\n\\\" \\\"$?\\\"\r\n",
+      "__IRIS_CMD_DONE_123_abc__:0\r\n",
+      "% ",
+    ].join("");
+
+    expect(stripCompletionMarkerLinesForDisplay(output)).toBe(
+      "normal output\r\n% ",
+    );
+  });
+
+  it("leaves ordinary terminal output unchanged", () => {
+    const output = "npm test\r\nPASS tests/example.test.ts\r\n";
+
+    expect(stripCompletionMarkerLinesForDisplay(output)).toBe(output);
+  });
+});
+
+describe("buildCompletionMarkerCommand", () => {
+  it("starts the Windows completion marker on its own line", () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
+
+    Object.defineProperty(window.navigator, "platform", {
+      configurable: true,
+      value: "Win32",
+    });
+
+    try {
+      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_123_abc__")).toContain(
+        'Write-Output "`n__IRIS_CMD_DONE_123_abc__:$__irisExit"',
+      );
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(window.navigator, "platform", originalPlatform);
+      } else {
+        Reflect.deleteProperty(window.navigator, "platform");
+      }
+    }
+  });
+});
+
+describe("filterTerminalDisplayChunk", () => {
+  it("removes completion marker lines when the token is split across emitted chunks", () => {
+    const first = filterTerminalDisplayChunk(
+      'normal output\r\n% printf "\\n__IRIS',
+      "",
+    );
+
+    expect(first.display).toBe("normal output\r\n");
+    expect(first.carryover).toBe('% printf "\\n__IRIS');
+
+    const second = filterTerminalDisplayChunk(
+      '_CMD_DONE_123_abc__:%s\\n" "$?"\r\n__IRIS_CMD_DONE_123_abc__:0\r\n% ',
+      first.carryover,
+    );
+
+    expect(second.display).toBe("% ");
+    expect(second.carryover).toBe("");
+  });
+
+  it("does not hold back ordinary input that is not part of a marker", () => {
+    const result = filterTerminalDisplayChunk("% printf hello", "");
+
+    expect(result.display).toBe("% printf hello");
+    expect(result.carryover).toBe("");
   });
 });
