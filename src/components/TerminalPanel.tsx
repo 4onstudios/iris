@@ -2050,4 +2050,4 @@ const TerminalPanel = forwardRef(
 );
 
 export default TerminalPanel;
-export { getTerminalFontSize };
+export { buildCompletionMarkerCommand, getTerminalFontSize };

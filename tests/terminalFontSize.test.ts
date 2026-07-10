@@ -59,7 +59,10 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import { getTerminalFontSize } from "../src/components/TerminalPanel";
+import {
+  buildCompletionMarkerCommand,
+  getTerminalFontSize,
+} from "../src/components/TerminalPanel";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {
@@ -79,5 +82,34 @@ describe("getTerminalFontSize", () => {
     cssVars["--app-chat-terminal-font-size-base"] = "0";
 
     expect(getTerminalFontSize(0)).toBe(10);
+  });
+});
+
+describe("buildCompletionMarkerCommand", () => {
+  it("does not prepend an extra newline before Windows completion marker output", () => {
+    const originalPlatform = Object.getOwnPropertyDescriptor(
+      window.navigator,
+      "platform",
+    );
+
+    Object.defineProperty(window.navigator, "platform", {
+      configurable: true,
+      value: "Win32",
+    });
+
+    try {
+      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_TEST__")).toContain(
+        'Write-Output "__IRIS_CMD_DONE_TEST__:$__irisExit"',
+      );
+      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_TEST__")).not.toContain(
+        'Write-Output "`n__IRIS_CMD_DONE_TEST__:$__irisExit"',
+      );
+    } finally {
+      if (originalPlatform) {
+        Object.defineProperty(window.navigator, "platform", originalPlatform);
+      } else {
+        Reflect.deleteProperty(window.navigator, "platform");
+      }
+    }
   });
 });
