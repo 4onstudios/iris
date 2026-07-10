@@ -59,7 +59,10 @@ Object.defineProperty(window, "getComputedStyle", {
   }),
 });
 
-import { getTerminalFontSize } from "../src/components/TerminalPanel";
+import {
+  getTerminalFontSize,
+  stripCompletionMarkerLinesForDisplay,
+} from "../src/components/TerminalPanel";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {
@@ -79,5 +82,26 @@ describe("getTerminalFontSize", () => {
     cssVars["--app-chat-terminal-font-size-base"] = "0";
 
     expect(getTerminalFontSize(0)).toBe(10);
+  });
+});
+
+describe("stripCompletionMarkerLinesForDisplay", () => {
+  it("removes internal completion marker command and result lines", () => {
+    const output = [
+      "normal output\r\n",
+      "% printf \\\"\\\\n__IRIS_CMD_DONE_123_abc__:%s\\\\n\\\" \\\"$?\\\"\r\n",
+      "__IRIS_CMD_DONE_123_abc__:0\r\n",
+      "% ",
+    ].join("");
+
+    expect(stripCompletionMarkerLinesForDisplay(output)).toBe(
+      "normal output\r\n% ",
+    );
+  });
+
+  it("leaves ordinary terminal output unchanged", () => {
+    const output = "npm test\r\nPASS tests/example.test.ts\r\n";
+
+    expect(stripCompletionMarkerLinesForDisplay(output)).toBe(output);
   });
 });

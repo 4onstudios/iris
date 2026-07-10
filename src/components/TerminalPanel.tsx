@@ -154,6 +154,15 @@ const isWindowsRuntime = (): boolean => {
 // Bounded rolling buffer size for completion marker scanning. Keeping only the
 // tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
 const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
+const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /^.*__IRIS_CMD_DONE_[A-Za-z0-9_]+__.*(?:\r?\n|$)/gm;
+
+export const stripCompletionMarkerLinesForDisplay = (value: string): string => {
+  if (!value.includes("__IRIS_CMD_DONE_")) {
+    return value;
+  }
+
+  return value.replace(INTERNAL_COMPLETION_MARKER_LINE_REGEX, "");
+};
 
 const buildCompletionMarkerCommand = (completionToken: string): string => {
   if (isWindowsRuntime()) {
@@ -989,7 +998,10 @@ const TerminalPanel = forwardRef(
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
-          term.write(event.payload);
+          const displayPayload = stripCompletionMarkerLinesForDisplay(event.payload);
+          if (displayPayload) {
+            term.write(displayPayload);
+          }
         });
 
         // Create onData handler for user input
