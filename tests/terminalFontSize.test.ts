@@ -164,6 +164,28 @@ describe("filterTerminalDisplayChunk", () => {
     expect(result.carryover).toBe("");
   });
 
+  it("does not hold back ordinary output ending with __IR", () => {
+    const result = filterTerminalDisplayChunk("ordinary text __IR", "");
+
+    expect(result.display).toBe("ordinary text __IR");
+    expect(result.carryover).toBe("");
+  });
+
+  it("holds back a marker line split at the sentinel start", () => {
+    const first = filterTerminalDisplayChunk("normal output\r\n__IR", "");
+
+    expect(first.display).toBe("normal output\r\n");
+    expect(first.carryover).toBe("__IR");
+
+    const second = filterTerminalDisplayChunk(
+      "IS_CMD_DONE_123_abc__:0\r\n% ",
+      first.carryover,
+    );
+
+    expect(second.display).toBe("% ");
+    expect(second.carryover).toBe("");
+  });
+
   it("does not treat bare carriage returns as terminated lines", () => {
     const result = filterTerminalDisplayChunk("progress 10%\rprogress 20%", "");
 

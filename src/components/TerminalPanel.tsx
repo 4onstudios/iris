@@ -159,13 +159,13 @@ const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
 // that it never appears in ordinary terminal output or user input.
 const INTERNAL_COMPLETION_MARKER_SENTINEL = "__IRIS_CMD_DONE_";
 const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /^.*__IRIS_CMD_DONE_[A-Za-z0-9_]+__.*(?:\r?\n|$)/gm;
-// Shortest trailing partial-sentinel match that will hold a line back. Keep it
-// above tiny ordinary suffixes like "__I", but still short enough to catch a
-// marker split across PTY chunks.
+// Shortest trailing partial-sentinel match that will hold a line back once the
+// surrounding text looks like a real marker context.
 const MIN_PARTIAL_SENTINEL_MATCH = 4;
 // Safety bound so a pathological never-terminating line can't pin real output
 // in the carryover buffer indefinitely.
 const MAX_DISPLAY_CARRYOVER_CHARS = 4096;
+const COMPLETION_MARKER_ECHO_PREFIXES = ["\\n", "`n"];
 
 export const stripCompletionMarkerLinesForDisplay = (value: string): string => {
   if (!value.includes(INTERNAL_COMPLETION_MARKER_SENTINEL)) {
@@ -193,9 +193,20 @@ const trailingFragmentLooksLikeMarker = (trailingFragment: string): boolean => {
     trailingFragment.length,
   );
   for (let length = maxMatch; length >= MIN_PARTIAL_SENTINEL_MATCH; length -= 1) {
+    const partialSentinel = INTERNAL_COMPLETION_MARKER_SENTINEL.slice(0, length);
+    if (!trailingFragment.endsWith(partialSentinel)) {
+      continue;
+    }
+
+    const partialStartIndex = trailingFragment.length - length;
+    if (partialStartIndex === 0) {
+      return true;
+    }
+
+    const prefixBeforeMatch = trailingFragment.slice(0, partialStartIndex);
     if (
-      trailingFragment.endsWith(
-        INTERNAL_COMPLETION_MARKER_SENTINEL.slice(0, length),
+      COMPLETION_MARKER_ECHO_PREFIXES.some((prefix) =>
+        prefixBeforeMatch.endsWith(prefix),
       )
     ) {
       return true;
