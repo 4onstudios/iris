@@ -215,10 +215,7 @@ export const filterTerminalDisplayChunk = (
     return { display: "", carryover: "" };
   }
 
-  const lastLineBreakIndex = Math.max(
-    combined.lastIndexOf("\n"),
-    combined.lastIndexOf("\r"),
-  );
+  const lastLineBreakIndex = combined.lastIndexOf("\n");
   const completePortion =
     lastLineBreakIndex >= 0 ? combined.slice(0, lastLineBreakIndex + 1) : "";
   const trailingFragment =

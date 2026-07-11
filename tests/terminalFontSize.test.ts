@@ -163,4 +163,11 @@ describe("filterTerminalDisplayChunk", () => {
     expect(result.display).toBe("ordinary text __I");
     expect(result.carryover).toBe("");
   });
+
+  it("does not treat bare carriage returns as terminated lines", () => {
+    const result = filterTerminalDisplayChunk("progress 10%\rprogress 20%", "");
+
+    expect(result.display).toBe("progress 10%\rprogress 20%");
+    expect(result.carryover).toBe("");
+  });
 });
