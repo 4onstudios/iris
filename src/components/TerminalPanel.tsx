@@ -154,14 +154,15 @@ const isWindowsRuntime = (): boolean => {
 // Bounded rolling buffer size for completion marker scanning. Keeping only the
 // tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
 const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
-// Unique sentinel shared by every internal completion marker. It is random and
-// long enough that it never appears in ordinary terminal output or user input.
+// Unique sentinel prefix shared by every internal completion marker. The
+// per-command suffix is random/time-based, so the full token is long enough
+// that it never appears in ordinary terminal output or user input.
 const INTERNAL_COMPLETION_MARKER_SENTINEL = "__IRIS_CMD_DONE_";
 const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /^.*__IRIS_CMD_DONE_[A-Za-z0-9_]+__.*(?:\r?\n|$)/gm;
-// Shortest trailing partial-sentinel match that will hold a line back. Long
-// enough to avoid coinciding with ordinary text (a lone "_" or dunder "__"),
-// short enough to still catch a marker split across PTY chunks.
-const MIN_PARTIAL_SENTINEL_MATCH = 3;
+// Shortest trailing partial-sentinel match that will hold a line back. Keep it
+// above tiny ordinary suffixes like "__I", but still short enough to catch a
+// marker split across PTY chunks.
+const MIN_PARTIAL_SENTINEL_MATCH = 4;
 // Safety bound so a pathological never-terminating line can't pin real output
 // in the carryover buffer indefinitely.
 const MAX_DISPLAY_CARRYOVER_CHARS = 4096;
@@ -2150,4 +2151,4 @@ const TerminalPanel = forwardRef(
 );
 
 export default TerminalPanel;
-export { buildCompletionMarkerCommand, getTerminalFontSize };
+export { getTerminalFontSize };

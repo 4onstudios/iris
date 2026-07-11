@@ -156,4 +156,11 @@ describe("filterTerminalDisplayChunk", () => {
     expect(result.display).toBe("% printf hello");
     expect(result.carryover).toBe("");
   });
+
+  it("does not hold back short ordinary suffixes like __I", () => {
+    const result = filterTerminalDisplayChunk("ordinary text __I", "");
+
+    expect(result.display).toBe("ordinary text __I");
+    expect(result.carryover).toBe("");
+  });
 });
