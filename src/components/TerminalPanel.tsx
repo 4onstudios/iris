@@ -158,10 +158,22 @@ const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
 // per-command suffix is random/time-based, so the full token is long enough
 // that it never appears in ordinary terminal output or user input.
 const INTERNAL_COMPLETION_MARKER_SENTINEL = "__IRIS_CMD_DONE_";
-const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /^.*__IRIS_CMD_DONE_[A-Za-z0-9_]+__.*(?:\r?\n|$)/gm;
+const INTERNAL_COMPLETION_MARKER_CORE = "IRIS_CMD_DONE_";
+const UNIX_COMPLETION_MARKER_COMMAND_PREFIX = `printf "\\n${INTERNAL_COMPLETION_MARKER_SENTINEL}`;
+// Match the marker segment bounded by line breaks. Uses `[^\r\n]` rather than
+// `.` so a bare carriage return (emitted by shell prompt redraws before the
+// echoed marker command, e.g. `<stuff>\r(prompt) % printf "…__IRIS_CMD_DONE_…"`)
+// cannot orphan the sentinel from its line start and defeat the strip. A bare
+// `\r` is treated as a valid line terminator alongside `\r\n` and `\n`.
+const INTERNAL_COMPLETION_MARKER_LINE_REGEX = /[^\r\n]*__IRIS_CMD_DONE_[A-Za-z0-9_]+__[^\r\n]*(?:\r\n|\r|\n|$)/g;
 // Shortest trailing partial-sentinel match that will hold a line back once the
 // surrounding text looks like a real marker context.
 const MIN_PARTIAL_SENTINEL_MATCH = 4;
+// When the partial sentinel is immediately after the injected marker command's
+// newline escape (`\\n` / `` `n``), allow shorter matches so chunk splits at
+// `...\\n__` don't leak the marker echo before completion.
+const MIN_CONTEXTUAL_PARTIAL_SENTINEL_MATCH = 1;
+const MIN_PARTIAL_MARKER_COMMAND_PREFIX_MATCH = 7;
 // Safety bound so a pathological never-terminating line can't pin real output
 // in the carryover buffer indefinitely.
 const MAX_DISPLAY_CARRYOVER_CHARS = 4096;
@@ -184,6 +196,28 @@ const trailingFragmentLooksLikeMarker = (trailingFragment: string): boolean => {
     return false;
   }
 
+  if (trailingFragment.includes(INTERNAL_COMPLETION_MARKER_CORE)) {
+    return true;
+  }
+
+  const maxPrefixMatch = Math.min(
+    UNIX_COMPLETION_MARKER_COMMAND_PREFIX.length,
+    trailingFragment.length,
+  );
+  for (
+    let length = maxPrefixMatch;
+    length >= MIN_PARTIAL_MARKER_COMMAND_PREFIX_MATCH;
+    length -= 1
+  ) {
+    if (
+      trailingFragment.endsWith(
+        UNIX_COMPLETION_MARKER_COMMAND_PREFIX.slice(0, length),
+      )
+    ) {
+      return true;
+    }
+  }
+
   if (trailingFragment.includes(INTERNAL_COMPLETION_MARKER_SENTINEL)) {
     return true;
   }
@@ -192,19 +226,20 @@ const trailingFragmentLooksLikeMarker = (trailingFragment: string): boolean => {
     INTERNAL_COMPLETION_MARKER_SENTINEL.length - 1,
     trailingFragment.length,
   );
-  for (let length = maxMatch; length >= MIN_PARTIAL_SENTINEL_MATCH; length -= 1) {
+  for (let length = maxMatch; length >= MIN_CONTEXTUAL_PARTIAL_SENTINEL_MATCH; length -= 1) {
     const partialSentinel = INTERNAL_COMPLETION_MARKER_SENTINEL.slice(0, length);
     if (!trailingFragment.endsWith(partialSentinel)) {
       continue;
     }
 
     const partialStartIndex = trailingFragment.length - length;
-    if (partialStartIndex === 0) {
+    if (partialStartIndex === 0 && length >= MIN_PARTIAL_SENTINEL_MATCH) {
       return true;
     }
 
     const prefixBeforeMatch = trailingFragment.slice(0, partialStartIndex);
     if (
+      length >= MIN_CONTEXTUAL_PARTIAL_SENTINEL_MATCH &&
       COMPLETION_MARKER_ECHO_PREFIXES.some((prefix) =>
         prefixBeforeMatch.endsWith(prefix),
       )
@@ -350,6 +385,12 @@ const sanitizeTerminalOutput = (value: string): string => {
     .replace(/\r/g, "\n")
     .replace(/\u0000/g, "")
     .replace(/[\u0008\u000B\u000C]/g, "");
+};
+
+export const sanitizeTerminalOutputForDisplay = (value: string): string => {
+  const sanitized = sanitizeTerminalOutput(value);
+  const { display } = filterTerminalDisplayChunk(sanitized, "");
+  return display;
 };
 
 // Helper to convert relative paths to absolute
@@ -831,7 +872,7 @@ const TerminalPanel = forwardRef(
             chunk.id >= sinceChunkId &&
             matchesTaskTerminal(chunk),
         );
-        let combined = sanitizeTerminalOutput(
+        let combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
 
@@ -899,7 +940,7 @@ const TerminalPanel = forwardRef(
                 (chunk) => chunk.id >= sinceChunkId,
               )
             : terminalOutputChunksRef.current.slice();
-        const combined = sanitizeTerminalOutput(
+        const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
         const trimmed = combined.trim();
@@ -924,7 +965,7 @@ const TerminalPanel = forwardRef(
         const lastCommand = lastExecutedCommandRef.current || undefined;
         const lastCommandOutput = lastCommand
           ? (() => {
-              const combined = sanitizeTerminalOutput(
+              const combined = sanitizeTerminalOutputForDisplay(
                 terminalOutputChunksRef.current.map((chunk) => chunk.text).join(""),
               );
               const trimmed = combined.trim();

@@ -63,6 +63,7 @@ import {
   buildCompletionMarkerCommand,
   filterTerminalDisplayChunk,
   getTerminalFontSize,
+  sanitizeTerminalOutputForDisplay,
   stripCompletionMarkerLinesForDisplay,
 } from "../src/components/TerminalPanel";
 
@@ -105,6 +106,33 @@ describe("stripCompletionMarkerLinesForDisplay", () => {
     const output = "npm test\r\nPASS tests/example.test.ts\r\n";
 
     expect(stripCompletionMarkerLinesForDisplay(output)).toBe(output);
+  });
+
+  it("strips the echoed marker command when a bare carriage return precedes the prompt", () => {
+    const output =
+      "74 files changed\r\n" +
+      '\r(base) user@host customer-client % printf "\\n__IRIS_CMD_DONE_123_abc__:%s\\n" "$?"\r\n' +
+      "__IRIS_CMD_DONE_123_abc__:0\r\n" +
+      "(base) user@host customer-client % ";
+
+    const stripped = stripCompletionMarkerLinesForDisplay(output);
+
+    expect(stripped).not.toContain("__IRIS_CMD_DONE_");
+    expect(stripped).toContain("74 files changed");
+    expect(stripped).toContain("(base) user@host customer-client % ");
+  });
+});
+
+describe("sanitizeTerminalOutputForDisplay", () => {
+  it("removes internal completion marker command and result lines from snapshots", () => {
+    const output = [
+      "normal output\r\n",
+      '% printf "\\n__IRIS_CMD_DONE_123_abc__:%s\\n" "$?"\r\n',
+      "__IRIS_CMD_DONE_123_abc__:0\r\n",
+      "% ",
+    ].join("");
+
+    expect(sanitizeTerminalOutputForDisplay(output)).toBe("normal output\n% ");
   });
 });
 
@@ -179,6 +207,60 @@ describe("filterTerminalDisplayChunk", () => {
 
     const second = filterTerminalDisplayChunk(
       "IS_CMD_DONE_123_abc__:0\r\n% ",
+      first.carryover,
+    );
+
+    expect(second.display).toBe("% ");
+    expect(second.carryover).toBe("");
+  });
+
+  it("holds back marker command chunks split at the short contextual prefix", () => {
+    const first = filterTerminalDisplayChunk(
+      'normal output\r\n% printf "\\n__',
+      "",
+    );
+
+    expect(first.display).toBe("normal output\r\n");
+    expect(first.carryover).toBe('% printf "\\n__');
+
+    const second = filterTerminalDisplayChunk(
+      'IRIS_CMD_DONE_123_abc__:%s\\n" "$?"\r\n__IRIS_CMD_DONE_123_abc__:0\r\n% ',
+      first.carryover,
+    );
+
+    expect(second.display).toBe("% ");
+    expect(second.carryover).toBe("");
+  });
+
+  it("holds back marker command chunks split at a single underscore", () => {
+    const first = filterTerminalDisplayChunk(
+      'normal output\r\n% printf "\\n_',
+      "",
+    );
+
+    expect(first.display).toBe("normal output\r\n");
+    expect(first.carryover).toBe('% printf "\\n_');
+
+    const second = filterTerminalDisplayChunk(
+      '_IRIS_CMD_DONE_123_abc__:%s\\n" "$?"\r\n__IRIS_CMD_DONE_123_abc__:0\r\n% ',
+      first.carryover,
+    );
+
+    expect(second.display).toBe("% ");
+    expect(second.carryover).toBe("");
+  });
+
+  it("holds back marker command chunks split before sentinel starts", () => {
+    const first = filterTerminalDisplayChunk(
+      "normal output\r\n% printf ",
+      "",
+    );
+
+    expect(first.display).toBe("normal output\r\n");
+    expect(first.carryover).toBe("% printf ");
+
+    const second = filterTerminalDisplayChunk(
+      '"\\n__IRIS_CMD_DONE_123_abc__:%s\\n" "$?"\r\n__IRIS_CMD_DONE_123_abc__:0\r\n% ',
       first.carryover,
     );
 
