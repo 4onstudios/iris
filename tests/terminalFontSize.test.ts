@@ -60,10 +60,10 @@ Object.defineProperty(window, "getComputedStyle", {
 });
 
 import {
-  buildCompletionMarkerCommand,
   filterTerminalDisplayChunk,
   getTerminalFontSize,
   sanitizeTerminalOutputForDisplay,
+  resetTerminalDisplayMarkerCarryover,
   stripCompletionMarkerLinesForDisplay,
 } from "../src/components/TerminalPanel";
 
@@ -136,29 +136,6 @@ describe("sanitizeTerminalOutputForDisplay", () => {
   });
 });
 
-describe("buildCompletionMarkerCommand", () => {
-  it("starts the Windows completion marker on its own line", () => {
-    const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
-
-    Object.defineProperty(window.navigator, "platform", {
-      configurable: true,
-      value: "Win32",
-    });
-
-    try {
-      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_123_abc__")).toContain(
-        'Write-Output "`n__IRIS_CMD_DONE_123_abc__:$__irisExit"',
-      );
-    } finally {
-      if (originalPlatform) {
-        Object.defineProperty(window.navigator, "platform", originalPlatform);
-      } else {
-        Reflect.deleteProperty(window.navigator, "platform");
-      }
-    }
-  });
-});
-
 describe("filterTerminalDisplayChunk", () => {
   it("removes completion marker lines when the token is split across emitted chunks", () => {
     const first = filterTerminalDisplayChunk(
@@ -197,6 +174,14 @@ describe("filterTerminalDisplayChunk", () => {
 
     expect(result.display).toBe("ordinary text __IR");
     expect(result.carryover).toBe("");
+  });
+
+  it("resets stale carryover before a new command run", () => {
+    const carryoverRef = { current: '% printf "\\n__IRIS' };
+
+    resetTerminalDisplayMarkerCarryover(carryoverRef);
+
+    expect(carryoverRef.current).toBe("");
   });
 
   it("holds back a marker line split at the sentinel start", () => {

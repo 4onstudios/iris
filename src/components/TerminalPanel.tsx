@@ -17,7 +17,6 @@ import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { uiZoomLevelToScale } from "../library/appZoom";
-import { escapeRegExp } from "../library/regexEscape";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
 import { Folder, Warning, Zap, Edit, Refresh, Close, Minimize } from "./icons";
@@ -153,7 +152,6 @@ const isWindowsRuntime = (): boolean => {
 
 // Bounded rolling buffer size for completion marker scanning. Keeping only the
 // tail avoids O(n^2) re-joins as output grows while preserving boundary safety.
-const COMPLETION_SCAN_BUFFER_MAX_CHARS = 4096;
 // Unique sentinel prefix shared by every internal completion marker. The
 // per-command suffix is random/time-based, so the full token is long enough
 // that it never appears in ordinary terminal output or user input.
@@ -289,20 +287,10 @@ export const filterTerminalDisplayChunk = (
   };
 };
 
-export const buildCompletionMarkerCommand = (completionToken: string): string => {
-  if (isWindowsRuntime()) {
-    // Check $? first: $LASTEXITCODE is only set by native/external programs and
-    // persists across later cmdlet calls, so a successful cmdlet would otherwise
-    // report a stale exit code from an earlier native command. Fall back to
-    // $LASTEXITCODE only when the command actually failed.
-    return (
-      "$__irisExit = if ($?) { 0 } " +
-      "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
-      `Write-Output "\`n${completionToken}:$__irisExit"\n`
-    );
-  }
-
-  return `printf "\\n${completionToken}:%s\\n" "$?"\n`;
+export const resetTerminalDisplayMarkerCarryover = (
+  carryoverRef: React.MutableRefObject<string>,
+): void => {
+  carryoverRef.current = "";
 };
 
 const normalizeWorkspacePath = (path: string): string => {
@@ -501,7 +489,6 @@ const TerminalPanel = forwardRef(
         command: current?.command ?? base?.command ?? "",
         commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
         terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
-        completionToken: patch.completionToken ?? current?.completionToken ?? base?.completionToken,
         status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
         startedAt: current?.startedAt ?? base?.startedAt ?? now,
         updatedAt: now,
@@ -700,11 +687,16 @@ const TerminalPanel = forwardRef(
 
         let taskId: string | undefined;
         let commandMarkerId: number | undefined;
-        let completionToken: string | undefined;
         let terminalId: string | undefined;
         let taskStartedAt: number | undefined;
         try {
           terminalId = session.terminalId as string;
+
+          // Start each command with a fresh marker window so chunk-boundary
+          // detection does not inherit stale carryover from the previous run.
+          resetTerminalDisplayMarkerCarryover(
+            terminalDisplayMarkerCarryoverRef,
+          );
 
           // Capture the marker *before* appending the command line so the
           // output returned to the agent includes the command itself, matching
@@ -715,35 +707,30 @@ const TerminalPanel = forwardRef(
           commandMarkerId = nextTerminalOutputChunkIdRef.current;
           appendTerminalOutputChunk(`${command}\n`, "synthetic", terminalId);
           lastExecutedCommandRef.current = command;
-          completionToken = `__IRIS_CMD_DONE_${Date.now()}_${Math.random().toString(36).slice(2, 8)}__`;
           taskId = `cmd-task-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
           taskStartedAt = Date.now();
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId,
-            data:
-              `${command}\n` +
-              buildCompletionMarkerCommand(completionToken),
+            data: `${command}\n`,
           });
           upsertCommandTask(taskId, {}, {
             command,
             commandMarkerId,
             terminalId,
-            completionToken,
             status: "running",
             startedAt: taskStartedAt,
           });
           console.log("✅ Command successfully sent to terminal");
-          return { success: true, commandMarkerId, completionToken, taskId };
+          return { success: true, commandMarkerId, taskId };
         } catch (error) {
           console.error("❌ Failed to execute command in terminal:", error);
           if (taskId) {
-            if (terminalId && completionToken !== undefined && commandMarkerId !== undefined) {
+            if (terminalId && commandMarkerId !== undefined) {
               upsertCommandTask(taskId, {}, {
                 command,
                 commandMarkerId,
                 terminalId,
-                completionToken,
                 status: "failed",
                 startedAt: taskStartedAt ?? Date.now(),
                 finishedAt: Date.now(),
@@ -765,7 +752,6 @@ const TerminalPanel = forwardRef(
       waitForCommandOutput: async ({
         sinceChunkId,
         taskId,
-        completionToken,
         timeoutMs = 25000,
         pollIntervalMs = 180,
         idleThresholdMs = 900,
@@ -777,18 +763,10 @@ const TerminalPanel = forwardRef(
           : undefined;
         const hasTrackedTask = Boolean(taskId && trackedTask);
         const resolvedTerminalId = trackedTask?.terminalId;
-        const resolvedCompletionToken = completionToken ?? trackedTask?.completionToken;
 
         let lastObservedTerminalChunkId = 0;
-        let lastBufferedTerminalChunkId = 0;
         let lastOutputAt = 0;
-        let completionExitCode: number | undefined;
         let completed = false;
-        let completionScanBuffer = "";
-
-        const completionRegex = resolvedCompletionToken
-          ? new RegExp(`${escapeRegExp(resolvedCompletionToken)}:(-?\\d+)`)
-          : null;
 
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
@@ -819,31 +797,6 @@ const TerminalPanel = forwardRef(
           const hasTerminalOutput = terminalChunks.length > 0;
           const hasAnyOutput = chunks.length > 0;
 
-          if (completionRegex && latestTerminalChunkId > lastBufferedTerminalChunkId) {
-            const newOutput = terminalChunks
-              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
-              .map((chunk) => chunk.text)
-              .join("");
-            lastBufferedTerminalChunkId = latestTerminalChunkId;
-
-            if (newOutput) {
-              completionScanBuffer += newOutput;
-              if (completionScanBuffer.length > COMPLETION_SCAN_BUFFER_MAX_CHARS) {
-                completionScanBuffer = completionScanBuffer.slice(-COMPLETION_SCAN_BUFFER_MAX_CHARS);
-              }
-            }
-
-            const completionMatch = completionScanBuffer.match(completionRegex);
-            if (completionMatch) {
-              const parsedExitCode = Number.parseInt(completionMatch[1], 10);
-              completionExitCode = Number.isFinite(parsedExitCode)
-                ? parsedExitCode
-                : undefined;
-              completed = true;
-              break;
-            }
-          }
-
           if (latestTerminalChunkId !== lastObservedTerminalChunkId) {
             lastObservedTerminalChunkId = latestTerminalChunkId;
             lastOutputAt = Date.now();
@@ -855,12 +808,12 @@ const TerminalPanel = forwardRef(
           // Only real terminal chunks should be considered for command
           // completion; synthetic chunks (the injected command line) would
           // otherwise cause early completion for long-running silent commands.
-          if (!resolvedCompletionToken && hasTerminalOutput && idleFor >= idleThresholdMs) {
+          if (hasTerminalOutput && idleFor >= idleThresholdMs) {
             break;
           }
 
           // Fallback: if no output at all ever arrives, settle early.
-          if (!resolvedCompletionToken && !hasAnyOutput && elapsed >= noOutputSettleMs) {
+          if (!hasAnyOutput && elapsed >= noOutputSettleMs) {
             break;
           }
 
@@ -872,21 +825,9 @@ const TerminalPanel = forwardRef(
             chunk.id >= sinceChunkId &&
             matchesTaskTerminal(chunk),
         );
-        let combined = sanitizeTerminalOutputForDisplay(
+        const combined = sanitizeTerminalOutputForDisplay(
           matchedChunks.map((chunk) => chunk.text).join(""),
         );
-
-        if (resolvedCompletionToken) {
-          // Remove every line that mentions the completion token: both the
-          // injected `printf` marker command echoed back by the PTY and its
-          // result line. The token is randomly generated per command, so this
-          // never strips genuine command output.
-          const markerLineRegex = new RegExp(
-            `^.*${escapeRegExp(resolvedCompletionToken)}.*$\\n?`,
-            "gm",
-          );
-          combined = combined.replace(markerLineRegex, "").replace(/\n{3,}/g, "\n\n");
-        }
 
         const trimmed = combined.trim();
         const output =
@@ -897,9 +838,8 @@ const TerminalPanel = forwardRef(
         if (hasTrackedTask && taskId) {
           if (completed) {
             upsertCommandTask(taskId, {
-              status: completionExitCode === 0 || completionExitCode === undefined ? "completed" : "failed",
+              status: "completed",
               finishedAt: Date.now(),
-              exitCode: completionExitCode,
             });
           } else if (Date.now() - startTime >= timeoutMs) {
             upsertCommandTask(taskId, {
@@ -914,7 +854,6 @@ const TerminalPanel = forwardRef(
           output,
           chunkCount: matchedChunks.length,
           completed,
-          exitCode: completionExitCode,
           timedOut: !completed && Date.now() - startTime >= timeoutMs,
         };
       },
