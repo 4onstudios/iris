@@ -14,7 +14,6 @@ export type CommandTaskInfo = {
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
-  exitCode?: number;
 };
 
 export type ExecuteInTerminalResult = {
@@ -38,7 +37,6 @@ export type WaitForCommandOutputResult = {
   output: string;
   chunkCount: number;
   completed?: boolean;
-  exitCode?: number;
   timedOut: boolean;
 };
 

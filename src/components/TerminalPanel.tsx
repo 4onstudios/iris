@@ -493,7 +493,6 @@ const TerminalPanel = forwardRef(
         startedAt: current?.startedAt ?? base?.startedAt ?? now,
         updatedAt: now,
         finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
-        exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
       };
 
       terminalCommandTasksRef.current.set(taskId, next);
