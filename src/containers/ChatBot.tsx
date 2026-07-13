@@ -1,5 +1,13 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import {
+  AuiProvider,
+  ExternalThread,
+  MessageByIndexProvider,
+  ThreadPrimitive,
+  type ExternalThreadMessage,
+  useAui,
+} from "@assistant-ui/react";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -364,6 +372,66 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
             ),
           }
         : undefined,
+  };
+};
+
+const getAssistantUiMessageId = (messagePayload: ChatMessagePayload, index: number): string =>
+  messagePayload.id || `msg-${index}`;
+
+const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): string => {
+  const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+  return [
+    messagePayload.isUserSubmitted ? "user" : "assistant",
+    contentText,
+    messagePayload.isLoading ? "1" : "0",
+    messagePayload.isStreaming === false ? "0" : "1",
+    messagePayload.isComplete ? "1" : "0",
+    typeof messagePayload.status === "string" ? messagePayload.status : "",
+  ].join("|");
+};
+
+const toAssistantUiThreadMessage = ({
+  messagePayload,
+  id,
+  createdAt,
+}: {
+  messagePayload: ChatMessagePayload;
+  id: string;
+  createdAt: Date;
+}): ExternalThreadMessage => {
+  const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+
+  if (messagePayload.isUserSubmitted) {
+    return {
+      id,
+      role: "user" as const,
+      content: [{ type: "text" as const, text: contentText }],
+      attachments: [],
+      createdAt,
+      metadata: {
+        custom: {},
+      },
+    };
+  }
+
+  const assistantStatus =
+    messagePayload.isLoading && messagePayload.isStreaming !== false && !messagePayload.isComplete
+      ? ({ type: "running" } as const)
+      : ({ type: "complete", reason: "stop" } as const);
+
+  return {
+    id,
+    role: "assistant" as const,
+    content: [{ type: "text" as const, text: contentText }],
+    status: assistantStatus,
+    createdAt,
+    metadata: {
+      unstable_state: null,
+      unstable_annotations: [],
+      unstable_data: [],
+      steps: [],
+      custom: {},
+    },
   };
 };
 
@@ -783,6 +851,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const pendingKeepUndoResumeRef = useRef<PendingKeepUndoResumeState | null>(null);
 
   const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const assistantThreadCacheRef = useRef<
+    Map<string, { signature: string; message: ExternalThreadMessage }>
+  >(new Map());
+  const assistantThreadCreatedAtRef = useRef<Map<string, Date>>(new Map());
   const messagesRef = useRef<ChatMessagePayload[]>([]);
   messagesRef.current = messages;
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
@@ -930,6 +1002,52 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setComposerValue,
   });
   const showContextSpinner = isGenerating && filesInContext.length > 0;
+  const assistantThreadMessages = useMemo(() => {
+    const previousCache = assistantThreadCacheRef.current;
+    const createdAtCache = assistantThreadCreatedAtRef.current;
+    const nextCache = new Map<string, { signature: string; message: ExternalThreadMessage }>();
+    const activeIds = new Set<string>();
+
+    const mapped = messages.map((messagePayload, index) => {
+      const id = getAssistantUiMessageId(messagePayload, index);
+      const signature = getAssistantUiMessageSignature(messagePayload);
+      activeIds.add(id);
+
+      const cached = previousCache.get(id);
+      if (cached && cached.signature === signature) {
+        nextCache.set(id, cached);
+        return cached.message;
+      }
+
+      const createdAt = createdAtCache.get(id) || new Date();
+      createdAtCache.set(id, createdAt);
+
+      const message = toAssistantUiThreadMessage({
+        messagePayload,
+        id,
+        createdAt,
+      });
+
+      nextCache.set(id, { signature, message });
+      return message;
+    });
+
+    for (const id of createdAtCache.keys()) {
+      if (!activeIds.has(id)) {
+        createdAtCache.delete(id);
+      }
+    }
+
+    assistantThreadCacheRef.current = nextCache;
+    return mapped;
+  }, [messages]);
+  const assistantUiAui = useAui({
+    thread: ExternalThread({
+      messages: assistantThreadMessages,
+      isRunning: isGenerating,
+      isSendDisabled: false,
+    }),
+  });
 
   const hasActiveAssistantSession = useMemo(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1856,43 +1974,47 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       } as const;
 
       element = (
-        <ChatMessage
-          key={messageKey}
-          turn={turn}
-          modelId={messagePayload.modelId}
-          usage={messagePayload.usage}
-          isUserSubmitted={isUserSubmitted}
-          isComplete={isComplete}
-          isLastMessage={isLastMessage}
-          onFileClick={handleFileClick}
-        >
-          {confirmationData}
-        </ChatMessage>
+        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
+          <ChatMessage
+            key={messageKey}
+            turn={turn}
+            modelId={messagePayload.modelId}
+            usage={messagePayload.usage}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={isLastMessage}
+            onFileClick={handleFileClick}
+          >
+            {confirmationData}
+          </ChatMessage>
+        </MessageByIndexProvider>
       );
     } else {
       element = (
-        <ChatMessage
-          key={messageKey}
-          turn={turn}
-          modelId={messagePayload.modelId}
-          usage={messagePayload.usage}
-          isUserSubmitted={isUserSubmitted}
-          isComplete={isComplete}
-          isLastMessage={isLastMessage}
-          isLoading={isLoading}
-          thoughtSteps={thoughtSteps}
-          autoFixAttempted={autoFixAttempted}
-          autoFixFailureCount={autoFixFailureCount}
-          reflectionAttemptCount={reflectionAttemptCount}
-          gitSafety={gitSafety}
-          onRegenerateResponse={onRegenerateResponse}
-          toolResults={toolResults}
-          codeReferences={codeReferences}
-          onFileClick={handleFileClick}
-          isStreaming={isStreaming}
-        >
-          {message}
-        </ChatMessage>
+        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
+          <ChatMessage
+            key={messageKey}
+            turn={turn}
+            modelId={messagePayload.modelId}
+            usage={messagePayload.usage}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={isLastMessage}
+            isLoading={isLoading}
+            thoughtSteps={thoughtSteps}
+            autoFixAttempted={autoFixAttempted}
+            autoFixFailureCount={autoFixFailureCount}
+            reflectionAttemptCount={reflectionAttemptCount}
+            gitSafety={gitSafety}
+            onRegenerateResponse={onRegenerateResponse}
+            toolResults={toolResults}
+            codeReferences={codeReferences}
+            onFileClick={handleFileClick}
+            isStreaming={isStreaming}
+          >
+            {message}
+          </ChatMessage>
+        </MessageByIndexProvider>
       );
     }
 
@@ -2649,7 +2771,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   return (
-    <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
+    <AuiProvider value={assistantUiAui}>
+      <ThreadPrimitive.ViewportProvider>
+        <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
         <div className="chatbot-header-top">
           <span className="chatbot-header-channel">CHAT</span>
@@ -3428,8 +3552,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             />
           </div>
         </div>
-      </div>
-    </div>
+        </div>
+        </div>
+      </ThreadPrimitive.ViewportProvider>
+    </AuiProvider>
   );
 };
 

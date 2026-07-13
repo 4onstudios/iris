@@ -6,11 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import {
-  AuiProvider,
-  ExternalThread,
   MessagePrimitive,
-  ThreadPrimitive,
-  useAui,
 } from "@assistant-ui/react";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -642,52 +638,6 @@ const formatUsageLabel = (
   };
 };
 
-const toAssistantUiThreadMessage = ({
-  messageId,
-  isUserSubmitted,
-  content,
-  isActivelyStreaming,
-  isComplete,
-}: {
-  messageId: string;
-  isUserSubmitted: boolean;
-  content: string;
-  isActivelyStreaming: boolean;
-  isComplete: boolean;
-}) => {
-  const createdAt = new Date();
-
-  if (isUserSubmitted) {
-    return {
-      id: messageId,
-      role: "user" as const,
-      content: [{ type: "text" as const, text: content }],
-      attachments: [],
-      createdAt,
-      metadata: {
-        custom: {},
-      },
-    };
-  }
-
-  return {
-    id: messageId,
-    role: "assistant" as const,
-    content: [{ type: "text" as const, text: content }],
-    status: isActivelyStreaming && !isComplete
-      ? ({ type: "running" } as const)
-      : ({ type: "complete", reason: "stop" } as const),
-    createdAt,
-    metadata: {
-      unstable_state: null,
-      unstable_annotations: [],
-      unstable_data: [],
-      steps: [],
-      custom: {},
-    },
-  };
-};
-
 // Custom comparison for React.memo to skip re-renders when content hasn't
 // meaningfully changed. Streaming updates to individual messages shouldn't
 // cascade re-renders to sibling messages or parent components.
@@ -779,32 +729,6 @@ const ChatMessageContent = ({
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
   const isActivelyStreaming = isLoading && isStreaming !== false && !isComplete;
-  const assistantUiMessageId = useMemo(() => {
-    const turnId = turn?.id;
-    if (typeof turnId === "string" && turnId.length > 0) {
-      return turnId;
-    }
-    return `chat-${isUserSubmitted ? "user" : "assistant"}-${hashString(content || "")}`;
-  }, [content, isUserSubmitted, turn?.id]);
-  const assistantUiMessages = useMemo(
-    () => [
-      toAssistantUiThreadMessage({
-        messageId: assistantUiMessageId,
-        isUserSubmitted,
-        content,
-        isActivelyStreaming,
-        isComplete,
-      }),
-    ],
-    [assistantUiMessageId, content, isActivelyStreaming, isComplete, isUserSubmitted],
-  );
-  const aui = useAui({
-    thread: ExternalThread({
-      messages: assistantUiMessages,
-      isRunning: isActivelyStreaming,
-      isSendDisabled: true,
-    }),
-  });
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -1583,32 +1507,22 @@ const ChatMessageContent = ({
   /* Lifecycle Methods */
 
   return (
-    <AuiProvider value={aui}>
-      <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
-        <div className={`messageContainer${!isUserSubmitted ? " assistant-response-shell" : ""}`}>
-          {!isUserSubmitted && isActivelyStreaming ? (
-            <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
-              {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
-            </span>
-          ) : null}
-          {renderTimeline()}
-          <ThreadPrimitive.Root>
-            <ThreadPrimitive.ViewportProvider>
-              <ThreadPrimitive.Messages>
-                {() => (
-                  <MessagePrimitive.Root className="assistant-ui-message-root">
-                    <div className={`assistant-response-body${isActivelyStreaming ? " is-streaming" : ""}`}>
-                      {renderMessage()}
-                      {renderMessageActions()}
-                    </div>
-                  </MessagePrimitive.Root>
-                )}
-              </ThreadPrimitive.Messages>
-            </ThreadPrimitive.ViewportProvider>
-          </ThreadPrimitive.Root>
-        </div>
+    <div className={`chatMessage ${!isUserSubmitted ? "aiResponse" : ""}`}>
+      <div className={`messageContainer${!isUserSubmitted ? " assistant-response-shell" : ""}`}>
+        {!isUserSubmitted && isActivelyStreaming ? (
+          <span className="chat-streaming-a11y" role="status" aria-live="polite" aria-atomic="true">
+            {streamingA11yText ? `Assistant is responding: ${streamingA11yText}` : "Assistant is responding"}
+          </span>
+        ) : null}
+        {renderTimeline()}
+        <MessagePrimitive.Root className="assistant-ui-message-root">
+          <div className={`assistant-response-body${isActivelyStreaming ? " is-streaming" : ""}`}>
+            {renderMessage()}
+            {renderMessageActions()}
+          </div>
+        </MessagePrimitive.Root>
       </div>
-    </AuiProvider>
+    </div>
   );
 };
 

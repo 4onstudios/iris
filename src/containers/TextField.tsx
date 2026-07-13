@@ -1,8 +1,6 @@
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import {
-  AuiProvider,
   ComposerPrimitive,
-  ExternalThread,
   ThreadPrimitive,
   useAui,
 } from "@assistant-ui/react";
@@ -59,27 +57,17 @@ const AssistantComposerInputBridge = ({
   onValueChange,
   onKeyDown,
 }: AssistantComposerInputBridgeProps) => {
-  const aui = useAui({
-    thread: ExternalThread({
-      messages: [],
-      isRunning: false,
-      isSendDisabled: false,
-    }),
-  });
-
   return (
-    <AuiProvider value={aui}>
-      <AssistantComposerInputBridgeInner
-        value={value}
-        placeholder={placeholder}
-        disabled={disabled}
-        rows={rows}
-        textareaClassName={textareaClassName}
-        textareaRef={textareaRef}
-        onValueChange={onValueChange}
-        onKeyDown={onKeyDown}
-      />
-    </AuiProvider>
+    <AssistantComposerInputBridgeInner
+      value={value}
+      placeholder={placeholder}
+      disabled={disabled}
+      rows={rows}
+      textareaClassName={textareaClassName}
+      textareaRef={textareaRef}
+      onValueChange={onValueChange}
+      onKeyDown={onKeyDown}
+    />
   );
 };
 
