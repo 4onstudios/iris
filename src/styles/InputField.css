@@ -48,6 +48,137 @@
     opacity: 0.92;
 }
 
+.composer-context-area {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 10px;
+}
+
+.composer-context-area + #inputFieldValue {
+    margin-top: 2px;
+}
+
+.composer-context-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--color-border-light);
+    background: var(--color-bg-secondary);
+    color: var(--color-text-secondary);
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: nowrap;
+    cursor: default;
+}
+
+.composer-context-chip--compact {
+    min-height: 22px;
+    gap: 5px;
+    padding: 1px 8px 1px 7px;
+    font-size: 11px;
+    letter-spacing: 0.01em;
+    border-color: color-mix(in srgb, var(--color-border-light) 88%, transparent);
+    background: color-mix(in srgb, var(--color-bg-secondary) 92%, transparent);
+}
+
+.composer-context-chip.empty {
+    opacity: 0.88;
+}
+
+.composer-context-chip:disabled {
+    opacity: 0.8;
+}
+
+.composer-context-chip.is-interactive {
+    cursor: pointer;
+}
+
+.composer-context-chip.is-interactive:hover,
+.composer-context-chip.is-interactive:focus-visible {
+    border-color: var(--color-primary);
+    color: var(--color-text-primary);
+    outline: none;
+}
+
+.composer-context-chip-key {
+    font-weight: 600;
+    color: color-mix(in srgb, var(--color-text-primary) 88%, var(--color-text-secondary) 12%);
+}
+
+.composer-context-chip-hint {
+    font-size: 10px;
+    letter-spacing: 0.01em;
+    color: color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
+    white-space: nowrap;
+}
+
+.composer-context-badge-icon {
+    width: 14px;
+    height: 14px;
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    color: color-mix(in srgb, var(--color-text-primary) 92%, #ffffff 8%);
+}
+
+.composer-context-badge-icon-svg {
+    width: 14px;
+    height: 14px;
+    display: block;
+    opacity: 0.98;
+}
+
+.composer-context-badge-icon-svg path {
+    stroke: currentColor;
+}
+
+.composer-context-badge-count {
+    position: absolute;
+    right: -7px;
+    top: -6px;
+    min-width: 14px;
+    height: 14px;
+    border-radius: 999px;
+    padding: 0 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    line-height: 1;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.composer-context-chip-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+}
+
+.composer-context-chip.is-interactive:hover .composer-context-badge-icon,
+.composer-context-chip.is-interactive:focus-visible .composer-context-badge-icon {
+    color: color-mix(in srgb, var(--color-text-primary) 96%, #ffffff 4%);
+}
+
+.composer-context-badge-count-active {
+    background: color-mix(in srgb, var(--color-primary) 76%, var(--color-bg-secondary) 24%);
+    color: color-mix(in srgb, var(--color-text-primary) 8%, #ffffff 92%);
+    border: 1px solid color-mix(in srgb, var(--color-primary) 56%, var(--color-border-light) 44%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-bg-input) 74%, transparent);
+}
+
+.composer-context-badge-count-zero {
+    background: color-mix(in srgb, var(--color-bg-hover) 88%, transparent);
+    color: var(--color-text-secondary);
+    border: 1px solid color-mix(in srgb, var(--color-border-light) 84%, transparent);
+}
+
 #sendInputButton {
     color: #FFFFFF;
     background: none;

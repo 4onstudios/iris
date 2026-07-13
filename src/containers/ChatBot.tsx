@@ -2552,8 +2552,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const editLifecycleState: EditLifecycleState = editLifecycleModel.summary;
   const hasPendingComposerEdits = editLifecycleState === "pending-acceptance";
+  const [isComposerDragOver, setIsComposerDragOver] = useState(false);
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
+    isComposerDragOver ? "chatbot-composer-area--drag-over" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -2580,6 +2582,130 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           })
           .slice(0, 6);
   const showSlashSuggestions = slashSuggestions.length > 0;
+  const composerContextData = useMemo(
+    () => ({
+      contextFiles: filesInContext.length,
+    }),
+    [
+      filesInContext.length,
+    ],
+  );
+  const composerContextActions = useMemo(
+    () => ({
+      contextFiles: () => {
+        void handlePickFiles();
+      },
+    }),
+    [handlePickFiles],
+  );
+
+  const normalizeDroppedPath = useCallback((value: string): string | null => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const withoutLineSuffix = trimmed.replace(/:(?:L)?\d+(?:-(?:L)?\d+)?$/, "");
+
+    if (/^file:\/\//i.test(withoutLineSuffix)) {
+      try {
+        return decodeURIComponent(new URL(withoutLineSuffix).pathname) || null;
+      } catch {
+        return null;
+      }
+    }
+
+    if (/^[a-z]+:\/\//i.test(withoutLineSuffix)) {
+      return null;
+    }
+
+    return withoutLineSuffix;
+  }, []);
+
+  const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsComposerDragOver(true);
+  }, []);
+
+  const handleComposerDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    if (!isComposerDragOver) {
+      setIsComposerDragOver(true);
+    }
+  }, [isComposerDragOver]);
+
+  const handleComposerDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const related = event.relatedTarget as Node | null;
+    if (related && event.currentTarget.contains(related)) {
+      return;
+    }
+    setIsComposerDragOver(false);
+  }, []);
+
+  const handleComposerDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsComposerDragOver(false);
+
+    const transfer = event.dataTransfer;
+    if (!transfer) {
+      return;
+    }
+
+    const droppedFiles = Array.from(transfer.files || []);
+    for (const file of droppedFiles) {
+      if (isTauri()) {
+        const pathFromFile = ((file as unknown as { path?: string }).path || file.name || "").trim();
+        if (!pathFromFile) {
+          continue;
+        }
+        const fileName = pathFromFile.split(/[\\/]/).pop() || pathFromFile;
+        handleAddFile({
+          id: pathFromFile,
+          name: fileName,
+          path: pathFromFile,
+        });
+        continue;
+      }
+
+      const entry: AnyRecord = {
+        id: null,
+        name: file.name,
+        path: file.webkitRelativePath || file.name,
+        fileObject: file,
+        size: file.size,
+        lastModified: file.lastModified,
+        type: file.type,
+      };
+      entry.id = getContextFileId(entry);
+      handleAddFile(entry);
+    }
+
+    const uriList = transfer.getData("text/uri-list") || "";
+    const textPlain = transfer.getData("text/plain") || "";
+    const textCandidates = `${uriList}\n${textPlain}`
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"));
+
+    for (const candidate of textCandidates) {
+      const path = normalizeDroppedPath(candidate);
+      if (!path) {
+        continue;
+      }
+      const name = path.split(/[\\/]/).pop() || path;
+      handleAddFile({
+        id: path,
+        name,
+        path,
+      });
+    }
+  }, [handleAddFile, normalizeDroppedPath]);
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
     setComposerValue(`/${commandName} `);
@@ -2939,6 +3065,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           value={composerValue}
           onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}
+          onDragEnter={handleComposerDragEnter}
+          onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
+          onDrop={handleComposerDrop}
+          composerContextData={composerContextData}
+          composerContextActions={composerContextActions}
           placeholder={
             isGenerating
               ? "Add follow-up while generating"
