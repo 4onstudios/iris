@@ -1,8 +1,28 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const syncVersion = () => {
+  const result = spawnSync(
+    process.execPath,
+    [path.join(__dirname, "sync-version.mjs")],
+    {
+      stdio: "inherit",
+    },
+  );
+
+  if (result.status !== 0) {
+    process.exit(result.status ?? 1);
+  }
+};
+
+syncVersion();
 
 function runPackageManager(args) {
   const npmExecPath = process.env.npm_execpath;

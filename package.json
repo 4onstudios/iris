@@ -1,6 +1,6 @@
 {
   "name": "iris",
-  "version": "0.7.4",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -56,7 +56,8 @@
     "zod": "^3.25.76"
   },
   "scripts": {
-    "prepare": "node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
+    "version:sync": "node scripts/sync-version.mjs",
+    "prepare": "npm run version:sync && node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
     "local": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack serve --config ./webpack.config.ts --mode development --open",
     "lint": "eslint",
     "pretty": "prettier --write \"./**/*.{js,jsx,ts,tsx,json}\"",

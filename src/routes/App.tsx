@@ -134,6 +134,8 @@ import Sidebar from "../containers/SideBar";
 import { FolderOpen } from "../components/icons";
 import StatusFooter from "../components/StatusFooter";
 
+const APP_VERSION = process.env.APP_VERSION || "0.18.0";
+
 // Create context for file operations
 export const FileContext = createContext<any>(null);
 
@@ -4544,7 +4546,7 @@ const App = (props: any) => {
       "/src/components/Button.js":
         "import React from 'react';\n\nconst Button = ({ children }) => {\n  return <button>{children}</button>;\n};\n\nexport default Button;",
       "/package.json":
-        "{\n  \"name\": \"iris\",\n  \"version\": \"1.0.0\",\n  \"description\": \"AI Code Assistant\"\n}",
+        `{\n  \"name\": \"iris\",\n  \"version\": \"${APP_VERSION}\",\n  \"description\": \"AI Code Assistant\"\n}`,
     };
 
     return (
