@@ -119,47 +119,6 @@ const MAX_TRACKED_COMMAND_TASKS = 200;
 
 type TerminalCommandTask = CommandTaskInfo;
 
-const isWindowsRuntime = (): boolean => {
-  if (typeof navigator === "undefined") {
-    return false;
-  }
-
-  const platform =
-    (navigator as Navigator & {
-      userAgentData?: {
-        platform?: string;
-      };
-    }).userAgentData?.platform ||
-    navigator.platform ||
-    navigator.userAgent;
-
-  const normalized = String(platform || "").trim().toLowerCase();
-
-  if (!normalized) {
-    return false;
-  }
-
-  if (normalized.includes("darwin")) {
-    return false;
-  }
-
-  return /^(win32|win64|windows|wince)$/i.test(normalized) ||
-    /\bwindows(?:\s+nt)?\b/i.test(normalized) ||
-    /\bwin(?:32|64)\b/i.test(normalized);
-};
-
-export const buildCompletionSignalCommand = (): string => {
-  if (isWindowsRuntime()) {
-    return (
-      "$__irisExit = if ($?) { 0 } " +
-      "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
-      "[Console]::Write(\"`e]633;D;$__irisExit`a\")\n"
-    );
-  }
-
-  return `printf "\\033]633;D;%s\\007" "$?"\n`;
-};
-
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
 
@@ -569,7 +528,7 @@ const TerminalPanel = forwardRef(
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId,
-            data: `${command}\n${buildCompletionSignalCommand()}`,
+            data: `${command}\n`,
           });
           upsertCommandTask(taskId, {}, {
             command,

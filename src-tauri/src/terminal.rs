@@ -1,7 +1,9 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use std::env;
+use std::fs;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -109,6 +111,74 @@ pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
 }
 
+fn create_shell_integration_dir(terminal_id: &str) -> Result<PathBuf, String> {
+        let dir = env::temp_dir()
+                .join("iris-terminal-integration")
+                .join(terminal_id);
+        fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create terminal integration dir: {}", e))?;
+        Ok(dir)
+}
+
+fn write_shell_integration_file(path: &Path, content: &str) -> Result<(), String> {
+        fs::write(path, content).map_err(|e| format!("Failed to write terminal integration file: {}", e))
+}
+
+fn build_posix_integration_script() -> String {
+        r#"
+if [ -f "$HOME/.bashrc" ]; then
+    . "$HOME/.bashrc"
+fi
+
+__iris_emit_completion_signal() {
+    local exit_code=$?
+    printf '\033]633;D;%d\007' "$exit_code"
+}
+
+if [ -n "${PROMPT_COMMAND:-}" ]; then
+    PROMPT_COMMAND="__iris_emit_completion_signal; ${PROMPT_COMMAND}"
+else
+    PROMPT_COMMAND="__iris_emit_completion_signal"
+fi
+"#
+                .trim_start()
+                .to_string()
+}
+
+fn build_zsh_integration_script() -> String {
+        r#"
+if [ -f "$HOME/.zshrc" ]; then
+    . "$HOME/.zshrc"
+fi
+
+__iris_emit_completion_signal() {
+    local exit_code=$?
+    printf '\033]633;D;%d\007' "$exit_code"
+}
+
+typeset -ga precmd_functions
+precmd_functions+=(__iris_emit_completion_signal)
+"#
+                .trim_start()
+                .to_string()
+}
+
+fn build_powershell_integration_script() -> String {
+        r#"
+if (Test-Path $PROFILE) {
+    . $PROFILE
+}
+
+function global:prompt {
+    $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+    [Console]::Write("`e]633;D;$exitCode`a")
+    return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+}
+"#
+                .trim_start()
+                .to_string()
+}
+
 impl TerminalManager {
     /// Creates a new `TerminalManager` with no active sessions.
     pub fn new() -> Self {
@@ -148,6 +218,7 @@ impl TerminalManager {
         working_dir: Option<String>,
     ) -> Result<String, String> {
         let pty_system = native_pty_system();
+        let terminal_id = Uuid::new_v4().to_string();
 
         // Create PTY
         let pty_pair = pty_system
@@ -159,13 +230,42 @@ impl TerminalManager {
             })
             .map_err(|e| e.to_string())?;
 
-        // Determine shell command
+        // Determine shell command and wire up hidden completion-signal hooks.
         let mut cmd = if cfg!(target_os = "windows") {
-            CommandBuilder::new("powershell.exe")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let integration_file = integration_dir.join("iris-terminal.ps1");
+            write_shell_integration_file(
+                &integration_file,
+                &build_powershell_integration_script(),
+            )?;
+
+            let mut builder = CommandBuilder::new("powershell.exe");
+            builder.arg("-NoLogo");
+            builder.arg("-NoExit");
+            builder.arg("-File");
+            builder.arg(&integration_file);
+            builder
         } else if cfg!(target_os = "macos") {
-            CommandBuilder::new("zsh")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let zsh_dir = integration_dir.join("zsh");
+            fs::create_dir_all(&zsh_dir)
+                .map_err(|e| format!("Failed to create zsh integration dir: {}", e))?;
+            let zsh_rc = zsh_dir.join(".zshrc");
+            write_shell_integration_file(&zsh_rc, &build_zsh_integration_script())?;
+
+            let mut builder = CommandBuilder::new("zsh");
+            builder.env("ZDOTDIR", &zsh_dir);
+            builder
         } else {
-            CommandBuilder::new("bash")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let bash_rc = integration_dir.join(".bashrc");
+            write_shell_integration_file(&bash_rc, &build_posix_integration_script())?;
+
+            let mut builder = CommandBuilder::new("bash");
+            builder.arg("--rcfile");
+            builder.arg(&bash_rc);
+            builder.arg("-i");
+            builder
         };
 
         // Ensure interactive tools (git pager/less/ncurses) get a fully capable terminal.
@@ -257,8 +357,6 @@ impl TerminalManager {
             .slave
             .spawn_command(cmd)
             .map_err(|e| e.to_string())?;
-
-        let terminal_id = Uuid::new_v4().to_string();
 
         // Clone for thread
         let terminal_id_clone = terminal_id.clone();

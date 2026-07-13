@@ -60,7 +60,6 @@ Object.defineProperty(window, "getComputedStyle", {
 });
 
 import {
-  buildCompletionSignalCommand,
   getTerminalFontSize,
   sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
@@ -103,33 +102,5 @@ describe("sanitizeTerminalOutputForDisplay", () => {
     const output = "build output\n\u001b]633;D;0\u0007\nnext line";
 
     expect(sanitizeTerminalOutputForDisplay(output)).toBe("build output\n\nnext line");
-  });
-});
-
-describe("buildCompletionSignalCommand", () => {
-  it("emits a hidden OSC completion signal on POSIX shells", () => {
-    expect(buildCompletionSignalCommand()).toContain("printf");
-    expect(buildCompletionSignalCommand()).toContain("633;D;");
-  });
-
-  it("emits a Windows completion signal on PowerShell", () => {
-    const originalPlatform = Object.getOwnPropertyDescriptor(window.navigator, "platform");
-
-    Object.defineProperty(window.navigator, "platform", {
-      configurable: true,
-      value: "Win32",
-    });
-
-    try {
-      const command = buildCompletionSignalCommand();
-      expect(command).toContain("[Console]::Write");
-      expect(command).toContain("633;D;");
-    } finally {
-      if (originalPlatform) {
-        Object.defineProperty(window.navigator, "platform", originalPlatform);
-      } else {
-        Reflect.deleteProperty(window.navigator, "platform");
-      }
-    }
   });
 });
