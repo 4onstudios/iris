@@ -201,6 +201,31 @@ const sanitizeTerminalOutput = (value: string): string => {
     .replace(/[\u0008\u000B\u000C]/g, "");
 };
 
+const SHELL_PROMPT_REGEXES = [
+  // POSIX shells (zsh/bash/sh) commonly end with `% `, `$ `, or `# `.
+  /[%#$] $/,
+  // PowerShell prompt, e.g. `PS C:\repo>`.
+  /^PS .*> ?$/,
+  // cmd.exe prompt, e.g. `C:\repo>`.
+  /^[A-Za-z]:\\.*> ?$/,
+];
+
+const endsWithLikelyShellPrompt = (value: string): boolean => {
+  const normalized = sanitizeTerminalOutput(value);
+  const lines = normalized.split("\n");
+
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trimEnd() ?? "";
+    if (!line) {
+      continue;
+    }
+
+    return SHELL_PROMPT_REGEXES.some((pattern) => pattern.test(line));
+  }
+
+  return false;
+};
+
 export const sanitizeTerminalOutputForDisplay = (value: string): string => {
   return sanitizeTerminalOutput(value);
 };
@@ -571,7 +596,6 @@ const TerminalPanel = forwardRef(
         timeoutMs = 25000,
         pollIntervalMs = 180,
         idleThresholdMs = 900,
-        noOutputSettleMs = 1200,
       }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
         const startTime = Date.now();
         const trackedTask = taskId
@@ -581,8 +605,11 @@ const TerminalPanel = forwardRef(
         const resolvedTerminalId = trackedTask?.terminalId;
 
         let lastObservedTerminalChunkId = 0;
+        let lastPromptScanChunkId = 0;
         let lastOutputAt = 0;
         let completed = false;
+        let promptScanBuffer = "";
+        let promptDetected = false;
 
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
@@ -611,7 +638,23 @@ const TerminalPanel = forwardRef(
               ? terminalChunks[terminalChunks.length - 1].id
               : 0;
           const hasTerminalOutput = terminalChunks.length > 0;
-          const hasAnyOutput = chunks.length > 0;
+
+          if (latestTerminalChunkId > lastPromptScanChunkId) {
+            const newTerminalOutput = terminalChunks
+              .filter((chunk) => chunk.id > lastPromptScanChunkId)
+              .map((chunk) => chunk.text)
+              .join("");
+
+            lastPromptScanChunkId = latestTerminalChunkId;
+
+            if (newTerminalOutput) {
+              promptScanBuffer += sanitizeTerminalOutput(newTerminalOutput);
+              if (promptScanBuffer.length > 4096) {
+                promptScanBuffer = promptScanBuffer.slice(-4096);
+              }
+              promptDetected = endsWithLikelyShellPrompt(promptScanBuffer);
+            }
+          }
 
           if (latestTerminalChunkId !== lastObservedTerminalChunkId) {
             lastObservedTerminalChunkId = latestTerminalChunkId;
@@ -624,12 +667,10 @@ const TerminalPanel = forwardRef(
           // Only real terminal chunks should be considered for command
           // completion; synthetic chunks (the injected command line) would
           // otherwise cause early completion for long-running silent commands.
-          if (hasTerminalOutput && idleFor >= idleThresholdMs) {
-            break;
-          }
-
-          // Fallback: if no output at all ever arrives, settle early.
-          if (!hasAnyOutput && elapsed >= noOutputSettleMs) {
+          // Additionally require a likely shell prompt so quiet periods during
+          // long-running jobs (tests, watchers, REPL apps) do not look done.
+          if (hasTerminalOutput && promptDetected && idleFor >= idleThresholdMs) {
+            completed = true;
             break;
           }
 

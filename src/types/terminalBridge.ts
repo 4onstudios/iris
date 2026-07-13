@@ -29,7 +29,6 @@ export type WaitForCommandOutputParams = {
   timeoutMs?: number;
   pollIntervalMs?: number;
   idleThresholdMs?: number;
-  noOutputSettleMs?: number;
 };
 
 export type WaitForCommandOutputResult = {
