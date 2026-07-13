@@ -4,9 +4,15 @@ declare module "*.css" {
   export default value;
 }
 
-declare module "xterm/css/xterm.css" {}
-declare module "../styles/Xterm.css" {}
+declare module "xterm/css/xterm.css" { }
+declare module "../styles/Xterm.css" { }
 declare module "diff";
+declare module "*.mdx" {
+  import React from "react";
+  const MDXComponent: React.ComponentType<any>;
+  export default MDXComponent;
+}
+
 declare module "*.png" {
   const value: string;
   export default value;
@@ -111,4 +117,4 @@ declare global {
   }
 }
 
-export {};
+export { };

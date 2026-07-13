@@ -165,6 +165,24 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
         },
       },
       {
+        test: /\.mdx$/,
+        use: [
+          {
+            loader: "babel-loader",
+            options: {
+              presets: [
+                "@babel/preset-env",
+                "@babel/preset-react",
+                "@babel/preset-typescript",
+              ],
+            },
+          },
+          {
+            loader: "@mdx-js/loader",
+          },
+        ],
+      },
+      {
         test: /\.css$/i,
         use: ["style-loader", "css-loader"],
       },
