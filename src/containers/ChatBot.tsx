@@ -23,8 +23,11 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
-  CheckMark,
 } from "../components/icons";
+import TodoPanel, {
+  type TodoPanelItem,
+  type TodoPanelStatus,
+} from "../components/chat/TodoPanel";
 import WelcomeBackdrop from "../components/WelcomeBackdrop";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -102,17 +105,6 @@ type RenderedChatMessageCacheEntry = {
   payloadRef: ChatMessagePayload;
   isLastMessage: boolean;
   element: React.ReactElement;
-};
-
-type TodoPanelStatus = "pending" | "in-progress" | "completed" | "failed";
-
-type TodoPanelItem = {
-  id: string;
-  title: string;
-  description?: string;
-  priority?: string;
-  status: TodoPanelStatus;
-  updatedAt: number;
 };
 
 type TodoPanelState = {
@@ -2800,87 +2792,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         ref={footerRef}
       >
         {isTodoPanelVisible && todoPanelState ? (
-          <section className="chatbot-todo-panel chatbot-todo-panel--composer" aria-label="Task todos">
-            <div className="chatbot-todo-panel-header">
-              <div className="chatbot-todo-panel-title">
-                Todos ({todoPanelState.completed}/{todoPanelState.total})
-              </div>
-              <div className="chatbot-todo-panel-header-actions">
-                <span className="chatbot-todo-panel-meta" aria-live="polite" aria-atomic="true">
-                  {todoPanelState.inProgress > 0 ? `${todoPanelState.inProgress} in progress` : ""}
-                  {todoPanelState.pending > 0
-                    ? `${todoPanelState.inProgress > 0 ? " · " : ""}${todoPanelState.pending} pending`
-                    : ""}
-                  {todoPanelState.failed > 0
-                    ? `${todoPanelState.inProgress > 0 || todoPanelState.pending > 0 ? " · " : ""}${todoPanelState.failed} failed`
-                    : ""}
-                </span>
-                <button
-                  type="button"
-                  className={`chatbot-todo-minimize-button ${isTodoPanelMinimized ? "minimized" : ""}`}
-                  onClick={handleToggleTodoPanelMinimized}
-                  title={isTodoPanelMinimized ? "Expand todo list" : "Minimize todo list"}
-                  aria-label={isTodoPanelMinimized ? "Expand todo list" : "Minimize todo list"}
-                  aria-expanded={!isTodoPanelMinimized}
-                  aria-controls="chatbot-todo-list-panel"
-                >
-                  <ChevronRight
-                    width={ICON_SIZE.compact}
-                    height={ICON_SIZE.compact}
-                    className="chatbot-todo-minimize-icon"
-                  />
-                </button>
-                <button
-                  type="button"
-                  className="chatbot-todo-close-button"
-                  onClick={handleCloseTodoPanel}
-                  title="Close todo list"
-                  aria-label="Close todo list"
-                >
-                  <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                </button>
-              </div>
-            </div>
-            {!isTodoPanelMinimized ? (
-              <>
-                <ul className="chatbot-todo-list" id="chatbot-todo-list-panel">
-                  {visibleTodoItems.map((todo) => (
-                    <li key={todo.id} className="chatbot-todo-item">
-                      <button
-                        type="button"
-                        className="chatbot-todo-button"
-                        onClick={() => handleTodoPrefill(todo)}
-                        title={`Use todo in composer: ${todo.title}`}
-                        aria-label={`Use todo in composer: ${todo.title}`}
-                      >
-                        <span
-                          className={`chatbot-todo-status ${todo.status}`}
-                          aria-label={`Todo status ${todo.status}`}
-                        >
-                          {todo.status === "completed" ? (
-                            <CheckMark width={10} height={10} aria-hidden="true" focusable="false" />
-                          ) : (
-                            <span className="chatbot-todo-status-dot" aria-hidden="true" />
-                          )}
-                        </span>
-                        <span className="chatbot-todo-content">
-                          <span className={`chatbot-todo-title ${todo.status === "completed" ? "completed" : ""}`}>
-                            {todo.title}
-                          </span>
-                          {typeof todo.description === "string" && todo.description.trim().length > 0 ? (
-                            <span className="chatbot-todo-description">{todo.description}</span>
-                          ) : null}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {hiddenTodoCount > 0 ? (
-                  <div className="chatbot-todo-more">+{hiddenTodoCount} more</div>
-                ) : null}
-              </>
-            ) : null}
-          </section>
+          <TodoPanel
+            stats={{
+              completed: todoPanelState.completed,
+              total: todoPanelState.total,
+              inProgress: todoPanelState.inProgress,
+              pending: todoPanelState.pending,
+              failed: todoPanelState.failed,
+            }}
+            items={visibleTodoItems}
+            hiddenCount={hiddenTodoCount}
+            isMinimized={isTodoPanelMinimized}
+            onToggleMinimize={handleToggleTodoPanelMinimized}
+            onClose={handleCloseTodoPanel}
+            onPrefill={handleTodoPrefill}
+          />
         ) : null}
         <TextField
           onSubmit={onSendMessage}
