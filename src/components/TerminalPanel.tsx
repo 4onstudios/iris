@@ -211,8 +211,7 @@ const SHELL_PROMPT_REGEXES = [
 ];
 
 const endsWithLikelyShellPrompt = (value: string): boolean => {
-  const normalized = sanitizeTerminalOutput(value);
-  const lines = normalized.split("\n");
+  const lines = value.split("\n");
 
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const line = lines[i] ?? "";
@@ -661,7 +660,6 @@ const TerminalPanel = forwardRef(
             lastOutputAt = Date.now();
           }
 
-          const elapsed = Date.now() - startTime;
           const idleFor = lastOutputAt > 0 ? Date.now() - lastOutputAt : 0;
 
           // Only real terminal chunks should be considered for command
