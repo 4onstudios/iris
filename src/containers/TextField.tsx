@@ -1,4 +1,11 @@
-import React, { useState, useCallback, useRef } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
+import {
+  AuiProvider,
+  ComposerPrimitive,
+  ExternalThread,
+  ThreadPrimitive,
+  useAui,
+} from "@assistant-ui/react";
 
 import Button from "../components/Button";
 
@@ -29,6 +36,103 @@ type TextFieldProps = {
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
+};
+
+type AssistantComposerInputBridgeProps = {
+  value: string;
+  placeholder?: string;
+  disabled: boolean;
+  rows: number;
+  textareaClassName?: string;
+  textareaRef: React.MutableRefObject<HTMLTextAreaElement | null>;
+  onValueChange?: (value: string) => void;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+};
+
+const AssistantComposerInputBridge = ({
+  value,
+  placeholder,
+  disabled,
+  rows,
+  textareaClassName,
+  textareaRef,
+  onValueChange,
+  onKeyDown,
+}: AssistantComposerInputBridgeProps) => {
+  const aui = useAui({
+    thread: ExternalThread({
+      messages: [],
+      isRunning: false,
+      isSendDisabled: false,
+    }),
+  });
+
+  return (
+    <AuiProvider value={aui}>
+      <AssistantComposerInputBridgeInner
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        rows={rows}
+        textareaClassName={textareaClassName}
+        textareaRef={textareaRef}
+        onValueChange={onValueChange}
+        onKeyDown={onKeyDown}
+      />
+    </AuiProvider>
+  );
+};
+
+const AssistantComposerInputBridgeInner = ({
+  value,
+  placeholder,
+  disabled,
+  rows,
+  textareaClassName,
+  textareaRef,
+  onValueChange,
+  onKeyDown,
+}: AssistantComposerInputBridgeProps) => {
+  const aui = useAui();
+  const lastBridgeValueRef = useRef(value);
+
+  useEffect(() => {
+    // Hydrate assistant-ui composer when parent-driven value changes (e.g. queued prompt load).
+    if (lastBridgeValueRef.current !== value) {
+      lastBridgeValueRef.current = value;
+      aui.thread().composer().setText(value);
+    }
+  }, [aui, value]);
+
+  const handleChange = useCallback(
+    (event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const nextValue = event.target.value;
+      lastBridgeValueRef.current = nextValue;
+      onValueChange?.(nextValue);
+    },
+    [onValueChange],
+  );
+
+  return (
+    <ThreadPrimitive.ViewportProvider>
+      <ComposerPrimitive.Root onSubmit={(event) => event.preventDefault()}>
+        <ComposerPrimitive.Input
+          id="inputFieldValue"
+          className={textareaClassName}
+          ref={(node) => {
+            textareaRef.current = node;
+          }}
+          minRows={rows}
+          maxRows={12}
+          placeholder={placeholder}
+          disabled={disabled}
+          submitMode="none"
+          onChange={handleChange}
+          onKeyDown={onKeyDown}
+        />
+      </ComposerPrimitive.Root>
+    </ThreadPrimitive.ViewportProvider>
+  );
 };
 
 const TextField = ({
@@ -64,10 +168,6 @@ const TextField = ({
     },
     [isControlled, onValueChange],
   );
-
-  const onChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setCurrentValue(event.target.value);
-  }, [setCurrentValue]);
 
   const getIndentationConfig = useCallback(() => {
     // Optional composer indentation preferences.
@@ -230,17 +330,15 @@ const TextField = ({
           <div className="inputFieldTopContent">{resolvedTopContent}</div>
         ) : null}
 
-        <textarea
-          id="inputFieldValue"
-          className={textareaClassName}
-          tabIndex={0}
-          ref={textareaRef}
-          rows={rows}
-          placeholder={placeholder}
-          onChange={onChange}
+        <AssistantComposerInputBridge
           value={value}
-          onKeyDown={onKeyDown}
+          placeholder={placeholder}
           disabled={disabled}
+          rows={rows}
+          textareaClassName={textareaClassName}
+          textareaRef={textareaRef}
+          onValueChange={setCurrentValue}
+          onKeyDown={onKeyDown}
         />
 
         {resolvedFooterContent ? (
