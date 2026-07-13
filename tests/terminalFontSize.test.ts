@@ -60,8 +60,11 @@ Object.defineProperty(window, "getComputedStyle", {
 });
 
 import {
-  buildCompletionMarkerCommand,
   getTerminalFontSize,
+  getCommandTaskStatusForCompletion,
+  mergeCommandTask,
+  parseCompletionSignalFromTerminalOutput,
+  sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
 
 describe("getTerminalFontSize", () => {
@@ -85,31 +88,119 @@ describe("getTerminalFontSize", () => {
   });
 });
 
-describe("buildCompletionMarkerCommand", () => {
-  it("does not prepend an extra newline before Windows completion marker output", () => {
-    const originalPlatform = Object.getOwnPropertyDescriptor(
-      window.navigator,
-      "platform",
-    );
+describe("sanitizeTerminalOutputForDisplay", () => {
+  it("normalizes line endings and strips control characters", () => {
+    const output = "line1\r\nline2\rline3\u0000\u0008\u000B\u000C";
 
-    Object.defineProperty(window.navigator, "platform", {
-      configurable: true,
-      value: "Win32",
+    expect(sanitizeTerminalOutputForDisplay(output)).toBe("line1\nline2\nline3");
+  });
+
+  it("strips ANSI escape sequences", () => {
+    const output = "\u001b[31merror\u001b[0m\n\u001b[32mok\u001b[0m";
+
+    expect(sanitizeTerminalOutputForDisplay(output)).toBe("error\nok");
+  });
+
+  it("strips hidden OSC 633 completion signals from terminal output", () => {
+    const output = "build output\n\u001b]633;D;0\u0007\nnext line";
+
+    expect(sanitizeTerminalOutputForDisplay(output)).toBe("build output\n\nnext line");
+  });
+});
+
+describe("parseCompletionSignalFromTerminalOutput", () => {
+  it("detects completion and parses numeric exit code", () => {
+    const result = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "build output\n",
+      terminalOutputChunk: "\u001b]633;D;17\u0007",
     });
 
-    try {
-      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_TEST__")).toContain(
-        'Write-Output "__IRIS_CMD_DONE_TEST__:$__irisExit"',
-      );
-      expect(buildCompletionMarkerCommand("__IRIS_CMD_DONE_TEST__")).not.toContain(
-        'Write-Output "`n__IRIS_CMD_DONE_TEST__:$__irisExit"',
-      );
-    } finally {
-      if (originalPlatform) {
-        Object.defineProperty(window.navigator, "platform", originalPlatform);
-      } else {
-        Reflect.deleteProperty(window.navigator, "platform");
-      }
-    }
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(17);
+  });
+
+  it("detects completion when OSC 633 signal arrives across multiple chunks", () => {
+    const partial = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "",
+      terminalOutputChunk: "some output\n\u001b]633;D;",
+    });
+    expect(partial.completed).toBe(false);
+    expect(partial.exitCode).toBeUndefined();
+
+    const completed = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: partial.completionSignalBuffer,
+      terminalOutputChunk: "-3\u0007\nnext",
+    });
+    expect(completed.completed).toBe(true);
+    expect(completed.exitCode).toBe(-3);
+  });
+});
+
+describe("getCommandTaskStatusForCompletion", () => {
+  it("returns completed for zero exit code", () => {
+    expect(getCommandTaskStatusForCompletion(0)).toBe("completed");
+  });
+
+  it("returns failed for non-zero exit code", () => {
+    expect(getCommandTaskStatusForCompletion(2)).toBe("failed");
+    expect(getCommandTaskStatusForCompletion(-1)).toBe("failed");
+  });
+
+  it("returns completed when exit code is missing", () => {
+    expect(getCommandTaskStatusForCompletion(undefined)).toBe("completed");
+  });
+});
+
+describe("mergeCommandTask", () => {
+  const baseTaskFields = {
+    command: "npm test",
+    commandMarkerId: 12,
+    status: "running" as const,
+    startedAt: 100,
+    finishedAt: undefined,
+  };
+
+  it("persists exitCode from patch", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-1",
+      patch: { exitCode: 7 },
+      base: baseTaskFields,
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(7);
+  });
+
+  it("keeps existing exitCode when patch does not provide one", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-2",
+      patch: { status: "completed" },
+      current: {
+        taskId: "task-2",
+        command: "npm test",
+        commandMarkerId: 12,
+        status: "running",
+        startedAt: 100,
+        updatedAt: 150,
+        exitCode: 9,
+      },
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(9);
+  });
+
+  it("falls back to base exitCode when current and patch omit it", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-3",
+      patch: {},
+      base: {
+        ...baseTaskFields,
+        exitCode: 5,
+      },
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(5);
   });
 });

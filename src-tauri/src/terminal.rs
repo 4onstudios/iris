@@ -1,7 +1,9 @@
 use portable_pty::{native_pty_system, CommandBuilder, PtyPair, PtySize};
+use std::env;
+use std::fs;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -109,6 +111,185 @@ pub struct TerminalManager {
     sessions: Arc<Mutex<HashMap<String, TerminalSession>>>,
 }
 
+fn shell_integration_parent_dir(base_tmp_dir: &Path) -> PathBuf {
+    base_tmp_dir.join("iris-terminal-integration")
+}
+
+fn shell_integration_dir_for_terminal(base_tmp_dir: &Path, terminal_id: &str) -> PathBuf {
+    shell_integration_parent_dir(base_tmp_dir).join(terminal_id)
+}
+
+fn create_shell_integration_dir(terminal_id: &str) -> Result<PathBuf, String> {
+    let dir = shell_integration_dir_for_terminal(&env::temp_dir(), terminal_id);
+        fs::create_dir_all(&dir)
+                .map_err(|e| format!("Failed to create terminal integration dir: {}", e))?;
+        Ok(dir)
+}
+
+fn cleanup_shell_integration_dir_at(base_tmp_dir: &Path, terminal_id: &str) -> Result<(), String> {
+    let dir = shell_integration_dir_for_terminal(base_tmp_dir, terminal_id);
+    if dir.exists() {
+        fs::remove_dir_all(&dir)
+            .map_err(|e| format!("Failed to remove terminal integration dir: {}", e))?;
+    }
+
+    // Best-effort cleanup for the predictable parent path.
+    let parent = shell_integration_parent_dir(base_tmp_dir);
+    if parent.exists() {
+        match fs::remove_dir(&parent) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+            Err(err) => {
+                return Err(format!(
+                    "Failed to remove terminal integration parent dir: {}",
+                    err
+                ));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+fn cleanup_shell_integration_dir(terminal_id: &str) -> Result<(), String> {
+    cleanup_shell_integration_dir_at(&env::temp_dir(), terminal_id)
+}
+
+fn write_shell_integration_file(path: &Path, content: &str) -> Result<(), String> {
+        fs::write(path, content).map_err(|e| format!("Failed to write terminal integration file: {}", e))
+}
+
+fn build_posix_integration_script() -> String {
+        r#"
+if [ -f "$HOME/.bashrc" ]; then
+    . "$HOME/.bashrc"
+fi
+
+__iris_emit_completion_signal() {
+    local exit_code=$?
+    printf '\033]633;D;%d\007' "$exit_code"
+}
+
+if [ -n "${PROMPT_COMMAND:-}" ]; then
+    PROMPT_COMMAND="__iris_emit_completion_signal; ${PROMPT_COMMAND}"
+else
+    PROMPT_COMMAND="__iris_emit_completion_signal"
+fi
+"#
+                .trim_start()
+                .to_string()
+}
+
+fn build_zsh_integration_script() -> String {
+        r#"
+if [ -f "$HOME/.zshrc" ]; then
+    . "$HOME/.zshrc"
+fi
+
+__iris_emit_completion_signal() {
+    local exit_code=$?
+    printf '\033]633;D;%d\007' "$exit_code"
+}
+
+typeset -ga precmd_functions
+precmd_functions+=(__iris_emit_completion_signal)
+"#
+                .trim_start()
+                .to_string()
+}
+
+fn build_powershell_integration_script() -> String {
+        r#"
+function global:prompt {
+    $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
+    [Console]::Write("`e]633;D;$exitCode`a")
+    return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
+}
+"#
+                .trim_start()
+                .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        build_powershell_integration_script, cleanup_shell_integration_dir_at,
+        shell_integration_dir_for_terminal, shell_integration_parent_dir,
+    };
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn powershell_integration_script_does_not_dot_source_profile() {
+        let script = build_powershell_integration_script();
+
+        assert!(
+            !script.contains(". $PROFILE"),
+            "PowerShell script must not dot-source $PROFILE; powershell.exe already loads profiles by default"
+        );
+    }
+
+    #[test]
+    fn powershell_integration_script_emits_completion_signal_in_prompt() {
+        let script = build_powershell_integration_script();
+
+        assert!(script.contains("function global:prompt"));
+        assert!(script.contains("[Console]::Write(\"`e]633;D;$exitCode`a\")"));
+    }
+
+    #[test]
+    fn cleanup_shell_integration_dir_removes_session_dir_and_empty_parent() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before UNIX_EPOCH")
+            .as_nanos();
+        let test_root = std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
+        let terminal_id = "terminal-cleanup-1";
+
+        let session_dir = shell_integration_dir_for_terminal(&test_root, terminal_id);
+        fs::create_dir_all(&session_dir).expect("create session integration dir");
+        fs::write(session_dir.join("hook.ps1"), "content").expect("write integration file");
+
+        cleanup_shell_integration_dir_at(&test_root, terminal_id).expect("cleanup should succeed");
+
+        assert!(!session_dir.exists(), "session integration directory should be removed");
+        assert!(
+            !shell_integration_parent_dir(&test_root).exists(),
+            "parent integration directory should be pruned when empty"
+        );
+
+        let _ = fs::remove_dir_all(&test_root);
+    }
+
+    #[test]
+    fn cleanup_shell_integration_dir_keeps_parent_when_other_sessions_exist() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock before UNIX_EPOCH")
+            .as_nanos();
+        let test_root = std::env::temp_dir().join(format!("iris-terminal-integration-test-{}", unique));
+        let terminal_a = "terminal-cleanup-a";
+        let terminal_b = "terminal-cleanup-b";
+
+        let dir_a = shell_integration_dir_for_terminal(&test_root, terminal_a);
+        let dir_b = shell_integration_dir_for_terminal(&test_root, terminal_b);
+        fs::create_dir_all(&dir_a).expect("create integration dir A");
+        fs::create_dir_all(&dir_b).expect("create integration dir B");
+
+        cleanup_shell_integration_dir_at(&test_root, terminal_a).expect("cleanup should succeed");
+
+        assert!(!dir_a.exists(), "cleaned session dir should be removed");
+        assert!(dir_b.exists(), "other session directory should remain");
+        assert!(
+            shell_integration_parent_dir(&test_root).exists(),
+            "parent integration directory should remain while other sessions exist"
+        );
+
+        let _ = fs::remove_dir_all(&test_root);
+    }
+}
+
 impl TerminalManager {
     /// Creates a new `TerminalManager` with no active sessions.
     pub fn new() -> Self {
@@ -148,6 +329,7 @@ impl TerminalManager {
         working_dir: Option<String>,
     ) -> Result<String, String> {
         let pty_system = native_pty_system();
+        let terminal_id = Uuid::new_v4().to_string();
 
         // Create PTY
         let pty_pair = pty_system
@@ -159,13 +341,42 @@ impl TerminalManager {
             })
             .map_err(|e| e.to_string())?;
 
-        // Determine shell command
+        // Determine shell command and wire up hidden completion-signal hooks.
         let mut cmd = if cfg!(target_os = "windows") {
-            CommandBuilder::new("powershell.exe")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let integration_file = integration_dir.join("iris-terminal.ps1");
+            write_shell_integration_file(
+                &integration_file,
+                &build_powershell_integration_script(),
+            )?;
+
+            let mut builder = CommandBuilder::new("powershell.exe");
+            builder.arg("-NoLogo");
+            builder.arg("-NoExit");
+            builder.arg("-File");
+            builder.arg(&integration_file);
+            builder
         } else if cfg!(target_os = "macos") {
-            CommandBuilder::new("zsh")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let zsh_dir = integration_dir.join("zsh");
+            fs::create_dir_all(&zsh_dir)
+                .map_err(|e| format!("Failed to create zsh integration dir: {}", e))?;
+            let zsh_rc = zsh_dir.join(".zshrc");
+            write_shell_integration_file(&zsh_rc, &build_zsh_integration_script())?;
+
+            let mut builder = CommandBuilder::new("zsh");
+            builder.env("ZDOTDIR", &zsh_dir);
+            builder
         } else {
-            CommandBuilder::new("bash")
+            let integration_dir = create_shell_integration_dir(&terminal_id)?;
+            let bash_rc = integration_dir.join(".bashrc");
+            write_shell_integration_file(&bash_rc, &build_posix_integration_script())?;
+
+            let mut builder = CommandBuilder::new("bash");
+            builder.arg("--rcfile");
+            builder.arg(&bash_rc);
+            builder.arg("-i");
+            builder
         };
 
         // Ensure interactive tools (git pager/less/ncurses) get a fully capable terminal.
@@ -257,8 +468,6 @@ impl TerminalManager {
             .slave
             .spawn_command(cmd)
             .map_err(|e| e.to_string())?;
-
-        let terminal_id = Uuid::new_v4().to_string();
 
         // Clone for thread
         let terminal_id_clone = terminal_id.clone();
@@ -539,6 +748,13 @@ impl TerminalManager {
                 } else {
                     // thread handle already consumed
                 }
+            }
+
+            if let Err(e) = cleanup_shell_integration_dir(terminal_id) {
+                println!(
+                    "[terminal] {} failed to clean integration dir: {}",
+                    terminal_id, e
+                );
             }
 
             // session removed
