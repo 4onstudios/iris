@@ -2590,9 +2590,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return null;
     }
 
-    const itemSignature = todoPanelState.items
+    const itemSignature = hashString(
+      todoPanelState.items
       .map((item) => `${item.id}:${item.status}:${item.updatedAt}`)
-      .join("|");
+      .join("|"),
+    );
 
     return `${todoPanelState.sessionId}:${todoPanelState.total}:${itemSignature}`;
   }, [todoPanelState]);

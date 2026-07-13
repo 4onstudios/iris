@@ -69,6 +69,8 @@ const TodoPanel = ({
               width={ICON_SIZE.compact}
               height={ICON_SIZE.compact}
               className="chatbot-todo-minimize-icon"
+              aria-hidden="true"
+              focusable="false"
             />
           </button>
           <button
@@ -78,7 +80,12 @@ const TodoPanel = ({
             title="Close todo list"
             aria-label="Close todo list"
           >
-            <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+            <Close
+              width={ICON_SIZE.compact}
+              height={ICON_SIZE.compact}
+              aria-hidden="true"
+              focusable="false"
+            />
           </button>
         </div>
       </div>
