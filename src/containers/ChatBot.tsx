@@ -74,7 +74,11 @@ import {
 } from "../library/chatEditLifecycle";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { normalizeToolName } from "./chat/toolProgress";
+import {
+  normalizeToolName,
+  toToolStatus,
+  toToolTimelinePresentation,
+} from "./chat/toolProgress";
 import type { AnyRecord } from "./chat/core";
 import {
   getContextFileId,
@@ -156,7 +160,7 @@ const toTimelineEventStatus = (
   hasResult: boolean,
   isTurnStreaming: boolean,
 ): "pending" | "running" | "done" | "failed" => {
-  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  const normalized = toToolStatus(status);
   if (normalized === "failed" || normalized === "error") {
     return "failed";
   }
@@ -179,68 +183,6 @@ const toTimelineEventStatus = (
     return "done";
   }
   return "pending";
-};
-
-const toolNameToKind = (name: string): ChatTimelineEvent["kind"] => {
-  switch (name) {
-    case "readFile":
-    case "read_file":
-      return "read";
-    case "writeFile":
-    case "create_file":
-      return "create";
-    case "editFile":
-    case "replace_string_in_file":
-      return "edit";
-    case "deleteFile":
-      return "delete";
-    case "searchFiles":
-    case "grep_search":
-    case "semantic_search":
-    case "grepSearch":
-    case "regexSearch":
-      return "search";
-    case "runTerminalCommand":
-    case "run_in_terminal":
-    case "executeCommand":
-    case "execute_command":
-      return "command";
-    case "applyDiff":
-      return "diff";
-    default:
-      return "tool";
-  }
-};
-
-const toolNameToLabel = (name: string): string => {
-  switch (name) {
-    case "readFile":
-    case "read_file":
-      return "Read";
-    case "writeFile":
-    case "create_file":
-      return "Created";
-    case "editFile":
-    case "replace_string_in_file":
-      return "Edited";
-    case "deleteFile":
-      return "Deleted";
-    case "searchFiles":
-    case "grep_search":
-    case "semantic_search":
-    case "grepSearch":
-    case "regexSearch":
-      return "Searched";
-    case "runTerminalCommand":
-    case "run_in_terminal":
-    case "executeCommand":
-    case "execute_command":
-      return "Ran";
-    case "applyDiff":
-      return "Applied diff";
-    default:
-      return "Executed";
-  }
 };
 
 const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
@@ -325,11 +267,12 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
     (toolResult, index) => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
-      const kind = toolNameToKind(toolName);
+      const timelineMeta = toToolTimelinePresentation(toolName);
+      const kind = timelineMeta.kind;
       return {
         id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
         kind,
-        label: toolNameToLabel(toolName),
+        label: timelineMeta.label,
         detail: toolDetailFromArgs(toolName, toolResult.args),
         ...toolDiffStat(kind, toolResult.result),
         status: toTimelineEventStatus(
