@@ -215,8 +215,8 @@ const endsWithLikelyShellPrompt = (value: string): boolean => {
   const lines = normalized.split("\n");
 
   for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i]?.trimEnd() ?? "";
-    if (!line) {
+    const line = lines[i] ?? "";
+    if (!line.trim()) {
       continue;
     }
 
