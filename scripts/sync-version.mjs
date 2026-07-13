@@ -36,12 +36,13 @@ const main = async () => {
   try {
     const packageLock = await readJson(packageLockPath);
     let packageLockChanged = false;
+    const rootPackageEntry = packageLock.packages?.[""];
     if (packageLock.version !== version) {
       packageLock.version = version;
       packageLockChanged = true;
     }
-    if (packageLock.packages?.[""]?.version !== version) {
-      packageLock.packages[""].version = version;
+    if (rootPackageEntry && rootPackageEntry.version !== version) {
+      rootPackageEntry.version = version;
       packageLockChanged = true;
     }
     if (packageLockChanged) {
