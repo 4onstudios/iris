@@ -91,7 +91,13 @@ type AgentFactoryOptions = {
 
 type AgentRequestContextValues = {
   enabledSkills?: string[];
+  workspaceRoot?: string;
+  isWebWorkspace?: boolean;
+  gitDetected?: boolean;
+  modelId?: string;
 };
+
+export type AgentRequestValues = Omit<AgentRequestContextValues, "enabledSkills">;
 
 type ToolParams = Record<string, unknown>;
 
@@ -559,10 +565,25 @@ const resolveAgentSkillPaths = async (
 
 export const createAgentRequestContext = (
   enabledSkills?: string[],
-): RequestContext<AgentRequestContextValues> =>
-  new RequestContext<AgentRequestContextValues>(
+  requestValues?: AgentRequestValues,
+): RequestContext<AgentRequestContextValues> => {
+  const context = new RequestContext<AgentRequestContextValues>(
     enabledSkills === undefined ? [] : [["enabledSkills", enabledSkills]],
   );
+
+  // Request-scoped values (workspace, model, git state) belong here rather
+  // than in the prompt: they influence behavior without polluting memory.
+  for (const [key, value] of Object.entries(requestValues || {})) {
+    if (value !== undefined) {
+      context.set(
+        key as keyof AgentRequestContextValues,
+        value as never,
+      );
+    }
+  }
+
+  return context;
+};
 
 /**
  * Return the canonical list of available skills for use by the
@@ -1819,8 +1840,19 @@ User: "Fix the error in server.js"
         }),
         options: {
           threads: { generateTitle: true },
-          semanticRecall: true,
+          // Keep threads small: recent turns come from history, older
+          // context is served by semantic recall / observational memory.
+          lastMessages: 20,
+          // Bounded retrieval instead of unbounded recall.
+          semanticRecall: { topK: 4, messageRange: 2 },
           workingMemory: { enabled: true },
+          // Compress long-running conversations into observations instead
+          // of replaying full history. Opt-in until embedder/model costs
+          // are validated for local setups.
+          observationalMemory: isEnabledByEnv(
+            process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY,
+            false,
+          ),
         },
         // embedder: fastembed,
         vector: new LibSQLVector({
