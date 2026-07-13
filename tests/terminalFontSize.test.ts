@@ -61,6 +61,9 @@ Object.defineProperty(window, "getComputedStyle", {
 
 import {
   getTerminalFontSize,
+  getCommandTaskStatusForCompletion,
+  mergeCommandTask,
+  parseCompletionSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
 
@@ -102,5 +105,102 @@ describe("sanitizeTerminalOutputForDisplay", () => {
     const output = "build output\n\u001b]633;D;0\u0007\nnext line";
 
     expect(sanitizeTerminalOutputForDisplay(output)).toBe("build output\n\nnext line");
+  });
+});
+
+describe("parseCompletionSignalFromTerminalOutput", () => {
+  it("detects completion and parses numeric exit code", () => {
+    const result = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "build output\n",
+      terminalOutputChunk: "\u001b]633;D;17\u0007",
+    });
+
+    expect(result.completed).toBe(true);
+    expect(result.exitCode).toBe(17);
+  });
+
+  it("detects completion when OSC 633 signal arrives across multiple chunks", () => {
+    const partial = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: "",
+      terminalOutputChunk: "some output\n\u001b]633;D;",
+    });
+    expect(partial.completed).toBe(false);
+    expect(partial.exitCode).toBeUndefined();
+
+    const completed = parseCompletionSignalFromTerminalOutput({
+      completionSignalBuffer: partial.completionSignalBuffer,
+      terminalOutputChunk: "-3\u0007\nnext",
+    });
+    expect(completed.completed).toBe(true);
+    expect(completed.exitCode).toBe(-3);
+  });
+});
+
+describe("getCommandTaskStatusForCompletion", () => {
+  it("returns completed for zero exit code", () => {
+    expect(getCommandTaskStatusForCompletion(0)).toBe("completed");
+  });
+
+  it("returns failed for non-zero exit code", () => {
+    expect(getCommandTaskStatusForCompletion(2)).toBe("failed");
+    expect(getCommandTaskStatusForCompletion(-1)).toBe("failed");
+  });
+
+  it("returns completed when exit code is missing", () => {
+    expect(getCommandTaskStatusForCompletion(undefined)).toBe("completed");
+  });
+});
+
+describe("mergeCommandTask", () => {
+  const baseTaskFields = {
+    command: "npm test",
+    commandMarkerId: 12,
+    status: "running" as const,
+    startedAt: 100,
+    finishedAt: undefined,
+  };
+
+  it("persists exitCode from patch", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-1",
+      patch: { exitCode: 7 },
+      base: baseTaskFields,
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(7);
+  });
+
+  it("keeps existing exitCode when patch does not provide one", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-2",
+      patch: { status: "completed" },
+      current: {
+        taskId: "task-2",
+        command: "npm test",
+        commandMarkerId: 12,
+        status: "running",
+        startedAt: 100,
+        updatedAt: 150,
+        exitCode: 9,
+      },
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(9);
+  });
+
+  it("falls back to base exitCode when current and patch omit it", () => {
+    const merged = mergeCommandTask({
+      taskId: "task-3",
+      patch: {},
+      base: {
+        ...baseTaskFields,
+        exitCode: 5,
+      },
+      now: 200,
+    });
+
+    expect(merged.exitCode).toBe(5);
   });
 });

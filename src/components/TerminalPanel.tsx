@@ -116,6 +116,8 @@ const TERMINAL_INIT_TIMEOUT_MS = 90000;
 const MAX_TERMINAL_OUTPUT_CHUNKS = 1200;
 const MAX_TERMINAL_CAPTURE_CHARS = 12000;
 const MAX_TRACKED_COMMAND_TASKS = 200;
+const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
+const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
 
 type TerminalCommandTask = CommandTaskInfo;
 
@@ -203,6 +205,85 @@ const sanitizeTerminalOutput = (value: string): string => {
 
 export const sanitizeTerminalOutputForDisplay = (value: string): string => {
   return sanitizeTerminalOutput(value);
+};
+
+type CompletionSignalParseResult = {
+  completionSignalBuffer: string;
+  completed: boolean;
+  exitCode?: number;
+};
+
+export const parseCompletionSignalFromTerminalOutput = ({
+  completionSignalBuffer,
+  terminalOutputChunk,
+}: {
+  completionSignalBuffer: string;
+  terminalOutputChunk: string;
+}): CompletionSignalParseResult => {
+  if (!terminalOutputChunk) {
+    return {
+      completionSignalBuffer,
+      completed: false,
+      exitCode: undefined,
+    };
+  }
+
+  let nextBuffer = completionSignalBuffer + terminalOutputChunk;
+  if (nextBuffer.length > COMPLETION_SIGNAL_BUFFER_MAX_CHARS) {
+    nextBuffer = nextBuffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS);
+  }
+
+  const completionMatch = nextBuffer.match(COMPLETION_SIGNAL_REGEX);
+  if (!completionMatch) {
+    return {
+      completionSignalBuffer: nextBuffer,
+      completed: false,
+      exitCode: undefined,
+    };
+  }
+
+  const parsedExitCode = Number.parseInt(completionMatch[1], 10);
+  return {
+    completionSignalBuffer: nextBuffer,
+    completed: true,
+    exitCode: Number.isFinite(parsedExitCode) ? parsedExitCode : undefined,
+  };
+};
+
+export const getCommandTaskStatusForCompletion = (
+  exitCode: number | undefined,
+): CommandTaskStatus => {
+  if (typeof exitCode === "number" && exitCode !== 0) {
+    return "failed";
+  }
+
+  return "completed";
+};
+
+export const mergeCommandTask = ({
+  taskId,
+  patch,
+  base,
+  current,
+  now,
+}: {
+  taskId: string;
+  patch: Partial<TerminalCommandTask>;
+  base?: Omit<TerminalCommandTask, "taskId" | "updatedAt">;
+  current?: TerminalCommandTask;
+  now: number;
+}): TerminalCommandTask => {
+  return {
+    taskId,
+    command: current?.command ?? base?.command ?? "",
+    commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
+    terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
+    status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
+    startedAt: current?.startedAt ?? base?.startedAt ?? now,
+    updatedAt: now,
+    finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
+    exitCode: patch.exitCode ?? current?.exitCode ?? base?.exitCode,
+  };
 };
 
 // Helper to convert relative paths to absolute
@@ -307,16 +388,13 @@ const TerminalPanel = forwardRef(
       const now = Date.now();
       const current = terminalCommandTasksRef.current.get(taskId);
 
-      const next: TerminalCommandTask = {
+      const next = mergeCommandTask({
         taskId,
-        command: current?.command ?? base?.command ?? "",
-        commandMarkerId: current?.commandMarkerId ?? base?.commandMarkerId ?? 0,
-        terminalId: patch.terminalId ?? current?.terminalId ?? base?.terminalId,
-        status: (patch.status as CommandTaskStatus) ?? current?.status ?? base?.status ?? "started",
-        startedAt: current?.startedAt ?? base?.startedAt ?? now,
-        updatedAt: now,
-        finishedAt: patch.finishedAt ?? current?.finishedAt ?? base?.finishedAt,
-      };
+        patch,
+        base,
+        current,
+        now,
+      });
 
       terminalCommandTasksRef.current.set(taskId, next);
       cleanupTrackedTasks();
@@ -583,8 +661,6 @@ const TerminalPanel = forwardRef(
         let completionSignalBuffer = "";
         let lastBufferedTerminalChunkId = 0;
 
-        const completionSignalRegex = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
-
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
         }
@@ -620,17 +696,14 @@ const TerminalPanel = forwardRef(
             lastBufferedTerminalChunkId = latestTerminalChunkId;
 
             if (newTerminalOutput) {
-              completionSignalBuffer += newTerminalOutput;
-              if (completionSignalBuffer.length > 4096) {
-                completionSignalBuffer = completionSignalBuffer.slice(-4096);
-              }
+              const completionResult = parseCompletionSignalFromTerminalOutput({
+                completionSignalBuffer,
+                terminalOutputChunk: newTerminalOutput,
+              });
+              completionSignalBuffer = completionResult.completionSignalBuffer;
 
-              const completionMatch = completionSignalBuffer.match(completionSignalRegex);
-              if (completionMatch) {
-                const parsedExitCode = Number.parseInt(completionMatch[1], 10);
-                completionExitCode = Number.isFinite(parsedExitCode)
-                  ? parsedExitCode
-                  : undefined;
+              if (completionResult.completed) {
+                completionExitCode = completionResult.exitCode;
                 completed = true;
                 break;
               }
@@ -658,7 +731,7 @@ const TerminalPanel = forwardRef(
         if (hasTrackedTask && taskId) {
           if (completed) {
             upsertCommandTask(taskId, {
-              status: "completed",
+              status: getCommandTaskStatusForCompletion(completionExitCode),
               finishedAt: Date.now(),
               exitCode: completionExitCode,
             });
