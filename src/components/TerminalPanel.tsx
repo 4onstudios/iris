@@ -119,6 +119,47 @@ const MAX_TRACKED_COMMAND_TASKS = 200;
 
 type TerminalCommandTask = CommandTaskInfo;
 
+const isWindowsRuntime = (): boolean => {
+  if (typeof navigator === "undefined") {
+    return false;
+  }
+
+  const platform =
+    (navigator as Navigator & {
+      userAgentData?: {
+        platform?: string;
+      };
+    }).userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent;
+
+  const normalized = String(platform || "").trim().toLowerCase();
+
+  if (!normalized) {
+    return false;
+  }
+
+  if (normalized.includes("darwin")) {
+    return false;
+  }
+
+  return /^(win32|win64|windows|wince)$/i.test(normalized) ||
+    /\bwindows(?:\s+nt)?\b/i.test(normalized) ||
+    /\bwin(?:32|64)\b/i.test(normalized);
+};
+
+export const buildCompletionSignalCommand = (): string => {
+  if (isWindowsRuntime()) {
+    return (
+      "$__irisExit = if ($?) { 0 } " +
+      "elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }; " +
+      "[Console]::Write(\"`e]633;D;$__irisExit`a\")\n"
+    );
+  }
+
+  return `printf "\\033]633;D;%s\\007" "$?"\n`;
+};
+
 const normalizeWorkspacePath = (path: string): string => {
   let normalized = path.trim();
 
@@ -199,30 +240,6 @@ const sanitizeTerminalOutput = (value: string): string => {
     .replace(/\r/g, "\n")
     .replace(/\u0000/g, "")
     .replace(/[\u0008\u000B\u000C]/g, "");
-};
-
-const SHELL_PROMPT_REGEXES = [
-  // POSIX shells (zsh/bash/sh) commonly end with `% `, `$ `, or `# `.
-  /[%#$] $/,
-  // PowerShell prompt, e.g. `PS C:\repo>`.
-  /^PS .*> ?$/,
-  // cmd.exe prompt, e.g. `C:\repo>`.
-  /^[A-Za-z]:\\.*> ?$/,
-];
-
-const endsWithLikelyShellPrompt = (value: string): boolean => {
-  const lines = value.split("\n");
-
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const line = lines[i] ?? "";
-    if (!line.trim()) {
-      continue;
-    }
-
-    return SHELL_PROMPT_REGEXES.some((pattern) => pattern.test(line));
-  }
-
-  return false;
 };
 
 export const sanitizeTerminalOutputForDisplay = (value: string): string => {
@@ -552,7 +569,7 @@ const TerminalPanel = forwardRef(
           // Write the command to the terminal with newline to execute it
           await invoke("write_to_terminal", {
             terminalId,
-            data: `${command}\n`,
+            data: `${command}\n${buildCompletionSignalCommand()}`,
           });
           upsertCommandTask(taskId, {}, {
             command,
@@ -594,7 +611,6 @@ const TerminalPanel = forwardRef(
         taskId,
         timeoutMs = 25000,
         pollIntervalMs = 180,
-        idleThresholdMs = 900,
       }: WaitForCommandOutputParams): Promise<WaitForCommandOutputResult> => {
         const startTime = Date.now();
         const trackedTask = taskId
@@ -603,12 +619,12 @@ const TerminalPanel = forwardRef(
         const hasTrackedTask = Boolean(taskId && trackedTask);
         const resolvedTerminalId = trackedTask?.terminalId;
 
-        let lastObservedTerminalChunkId = 0;
-        let lastPromptScanChunkId = 0;
-        let lastOutputAt = 0;
         let completed = false;
-        let promptScanBuffer = "";
-        let promptDetected = false;
+        let completionExitCode: number | undefined;
+        let completionSignalBuffer = "";
+        let lastBufferedTerminalChunkId = 0;
+
+        const completionSignalRegex = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
 
         if (hasTrackedTask && taskId) {
           upsertCommandTask(taskId, { status: "running" });
@@ -636,40 +652,30 @@ const TerminalPanel = forwardRef(
             terminalChunks.length > 0
               ? terminalChunks[terminalChunks.length - 1].id
               : 0;
-          const hasTerminalOutput = terminalChunks.length > 0;
-
-          if (latestTerminalChunkId > lastPromptScanChunkId) {
+          if (latestTerminalChunkId > lastBufferedTerminalChunkId) {
             const newTerminalOutput = terminalChunks
-              .filter((chunk) => chunk.id > lastPromptScanChunkId)
+              .filter((chunk) => chunk.id > lastBufferedTerminalChunkId)
               .map((chunk) => chunk.text)
               .join("");
 
-            lastPromptScanChunkId = latestTerminalChunkId;
+            lastBufferedTerminalChunkId = latestTerminalChunkId;
 
             if (newTerminalOutput) {
-              promptScanBuffer += sanitizeTerminalOutput(newTerminalOutput);
-              if (promptScanBuffer.length > 4096) {
-                promptScanBuffer = promptScanBuffer.slice(-4096);
+              completionSignalBuffer += newTerminalOutput;
+              if (completionSignalBuffer.length > 4096) {
+                completionSignalBuffer = completionSignalBuffer.slice(-4096);
               }
-              promptDetected = endsWithLikelyShellPrompt(promptScanBuffer);
+
+              const completionMatch = completionSignalBuffer.match(completionSignalRegex);
+              if (completionMatch) {
+                const parsedExitCode = Number.parseInt(completionMatch[1], 10);
+                completionExitCode = Number.isFinite(parsedExitCode)
+                  ? parsedExitCode
+                  : undefined;
+                completed = true;
+                break;
+              }
             }
-          }
-
-          if (latestTerminalChunkId !== lastObservedTerminalChunkId) {
-            lastObservedTerminalChunkId = latestTerminalChunkId;
-            lastOutputAt = Date.now();
-          }
-
-          const idleFor = lastOutputAt > 0 ? Date.now() - lastOutputAt : 0;
-
-          // Only real terminal chunks should be considered for command
-          // completion; synthetic chunks (the injected command line) would
-          // otherwise cause early completion for long-running silent commands.
-          // Additionally require a likely shell prompt so quiet periods during
-          // long-running jobs (tests, watchers, REPL apps) do not look done.
-          if (hasTerminalOutput && promptDetected && idleFor >= idleThresholdMs) {
-            completed = true;
-            break;
           }
 
           await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
@@ -695,6 +701,7 @@ const TerminalPanel = forwardRef(
             upsertCommandTask(taskId, {
               status: "completed",
               finishedAt: Date.now(),
+              exitCode: completionExitCode,
             });
           } else if (Date.now() - startTime >= timeoutMs) {
             upsertCommandTask(taskId, {
@@ -709,6 +716,7 @@ const TerminalPanel = forwardRef(
           output,
           chunkCount: matchedChunks.length,
           completed,
+          exitCode: completionExitCode,
           timedOut: !completed && Date.now() - startTime >= timeoutMs,
         };
       },

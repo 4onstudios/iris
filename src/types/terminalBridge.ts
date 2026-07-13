@@ -14,6 +14,7 @@ export type CommandTaskInfo = {
   startedAt: number;
   updatedAt: number;
   finishedAt?: number;
+  exitCode?: number;
 };
 
 export type ExecuteInTerminalResult = {
@@ -28,7 +29,6 @@ export type WaitForCommandOutputParams = {
   taskId?: string;
   timeoutMs?: number;
   pollIntervalMs?: number;
-  idleThresholdMs?: number;
 };
 
 export type WaitForCommandOutputResult = {
@@ -36,6 +36,7 @@ export type WaitForCommandOutputResult = {
   output: string;
   chunkCount: number;
   completed?: boolean;
+  exitCode?: number;
   timedOut: boolean;
 };
 
