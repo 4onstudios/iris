@@ -1356,6 +1356,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       maxOutputTokens,
       requestContext: createAgentRequestContext(
         isWebWorkspace ? undefined : enabledSkills,
+        {
+          workspaceRoot: workspacePath,
+          isWebWorkspace,
+          gitDetected,
+          modelId,
+        },
       ),
     };
 
