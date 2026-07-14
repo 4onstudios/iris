@@ -1,5 +1,13 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
+import {
+  AuiProvider,
+  ExternalThread,
+  MessageByIndexProvider,
+  ThreadPrimitive,
+  type ExternalThreadMessage,
+  useAui,
+} from "@assistant-ui/react";
 
 import withAuth from "../auth/withAuth";
 import TextField from "./TextField";
@@ -66,7 +74,11 @@ import {
 } from "../library/chatEditLifecycle";
 import { useSkillsPreferences } from "../hooks/useSkillsPreferences";
 import { knowledgeGraph } from "../library/knowledgeGraph";
-import { normalizeToolName } from "./chat/toolProgress";
+import {
+  normalizeToolName,
+  toToolStatus,
+  toToolTimelinePresentation,
+} from "./chat/toolProgress";
 import type { AnyRecord } from "./chat/core";
 import {
   getContextFileId,
@@ -117,6 +129,42 @@ type TodoPanelState = {
   failed: number;
 };
 
+type AssistantThreadVirtualizedMessagesProps = {
+  messagesVirtuosoRef: React.MutableRefObject<VirtuosoHandle | null>;
+  virtuosoComponents: React.ComponentProps<typeof Virtuoso>["components"];
+  assistantUiMessageIds: readonly string[];
+  renderChatMessageByAssistantUiId: (assistantMessageId: string) => React.ReactNode;
+  onAtBottomStateChange: (atBottom: boolean) => void;
+};
+
+const AssistantThreadVirtualizedMessages = ({
+  messagesVirtuosoRef,
+  virtuosoComponents,
+  assistantUiMessageIds,
+  renderChatMessageByAssistantUiId,
+  onAtBottomStateChange,
+}: AssistantThreadVirtualizedMessagesProps) => {
+  return (
+    <Virtuoso
+      ref={messagesVirtuosoRef}
+      style={{ height: "100%", width: "100%" }}
+      totalCount={assistantUiMessageIds.length}
+      components={virtuosoComponents}
+      defaultItemHeight={220}
+      increaseViewportBy={{ top: 560, bottom: 860 }}
+      computeItemKey={(index) => assistantUiMessageIds[index] || `msg-${index}`}
+      itemContent={(index) => {
+        const assistantMessageId = assistantUiMessageIds[index];
+        if (!assistantMessageId) {
+          return null;
+        }
+        return renderChatMessageByAssistantUiId(assistantMessageId);
+      }}
+      atBottomStateChange={onAtBottomStateChange}
+    />
+  );
+};
+
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
 
 const mapStatusToTurnState = (
@@ -148,7 +196,7 @@ const toTimelineEventStatus = (
   hasResult: boolean,
   isTurnStreaming: boolean,
 ): "pending" | "running" | "done" | "failed" => {
-  const normalized = typeof status === "string" ? status.toLowerCase() : "";
+  const normalized = toToolStatus(status);
   if (normalized === "failed" || normalized === "error") {
     return "failed";
   }
@@ -171,68 +219,6 @@ const toTimelineEventStatus = (
     return "done";
   }
   return "pending";
-};
-
-const toolNameToKind = (name: string): ChatTimelineEvent["kind"] => {
-  switch (name) {
-    case "readFile":
-    case "read_file":
-      return "read";
-    case "writeFile":
-    case "create_file":
-      return "create";
-    case "editFile":
-    case "replace_string_in_file":
-      return "edit";
-    case "deleteFile":
-      return "delete";
-    case "searchFiles":
-    case "grep_search":
-    case "semantic_search":
-    case "grepSearch":
-    case "regexSearch":
-      return "search";
-    case "runTerminalCommand":
-    case "run_in_terminal":
-    case "executeCommand":
-    case "execute_command":
-      return "command";
-    case "applyDiff":
-      return "diff";
-    default:
-      return "tool";
-  }
-};
-
-const toolNameToLabel = (name: string): string => {
-  switch (name) {
-    case "readFile":
-    case "read_file":
-      return "Read";
-    case "writeFile":
-    case "create_file":
-      return "Created";
-    case "editFile":
-    case "replace_string_in_file":
-      return "Edited";
-    case "deleteFile":
-      return "Deleted";
-    case "searchFiles":
-    case "grep_search":
-    case "semantic_search":
-    case "grepSearch":
-    case "regexSearch":
-      return "Searched";
-    case "runTerminalCommand":
-    case "run_in_terminal":
-    case "executeCommand":
-    case "execute_command":
-      return "Ran";
-    case "applyDiff":
-      return "Applied diff";
-    default:
-      return "Executed";
-  }
 };
 
 const toolDetailFromArgs = (name: string, args: AnyRecord | undefined): string | undefined => {
@@ -317,11 +303,12 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
     (toolResult, index) => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
-      const kind = toolNameToKind(toolName);
+      const timelineMeta = toToolTimelinePresentation(toolName);
+      const kind = timelineMeta.kind;
       return {
         id: `${messagePayload.id || "turn"}-tool-${index}-${toolName}`,
         kind,
-        label: toolNameToLabel(toolName),
+        label: timelineMeta.label,
         detail: toolDetailFromArgs(toolName, toolResult.args),
         ...toolDiffStat(kind, toolResult.result),
         status: toTimelineEventStatus(
@@ -356,14 +343,87 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           }
         : undefined,
     timeline:
-      timelineEvents.length > 0 || (messagePayload.thoughtSteps || []).length > 0
+      timelineEvents.length > 0
         ? {
             events: timelineEvents,
-            thinking: (messagePayload.thoughtSteps || []).filter(
-              (step): step is string => typeof step === "string" && step.trim().length > 0,
-            ),
           }
         : undefined,
+  };
+};
+
+const getAssistantUiMessageId = (messagePayload: ChatMessagePayload, index: number): string =>
+  messagePayload.id || `msg-${index}`;
+
+const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): string => {
+  const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+  const thoughtText = Array.isArray(messagePayload.thoughtSteps)
+    ? messagePayload.thoughtSteps.join("\n")
+    : "";
+  return [
+    messagePayload.isUserSubmitted ? "user" : "assistant",
+    contentText,
+    thoughtText,
+    messagePayload.isLoading ? "1" : "0",
+    messagePayload.isStreaming === false ? "0" : "1",
+    messagePayload.isComplete ? "1" : "0",
+    typeof messagePayload.status === "string" ? messagePayload.status : "",
+  ].join("|");
+};
+
+const toAssistantUiThreadMessage = ({
+  messagePayload,
+  id,
+  createdAt,
+}: {
+  messagePayload: ChatMessagePayload;
+  id: string;
+  createdAt: Date;
+}): ExternalThreadMessage => {
+  const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+  const reasoningParts = Array.isArray(messagePayload.thoughtSteps)
+    ? messagePayload.thoughtSteps
+        .filter((step): step is string => typeof step === "string" && step.trim().length > 0)
+        .map((step) => ({
+          type: "reasoning" as const,
+          text: step.trim(),
+          parentId: `${id}-reasoning`,
+        }))
+    : [];
+
+  if (messagePayload.isUserSubmitted) {
+    return {
+      id,
+      role: "user" as const,
+      content: [{ type: "text" as const, text: contentText }],
+      attachments: [],
+      createdAt,
+      metadata: {
+        custom: {},
+      },
+    };
+  }
+
+  const assistantStatus =
+    messagePayload.isLoading && messagePayload.isStreaming !== false && !messagePayload.isComplete
+      ? ({ type: "running" } as const)
+      : ({ type: "complete", reason: "stop" } as const);
+
+  return {
+    id,
+    role: "assistant" as const,
+    content: [
+      ...reasoningParts,
+      ...(contentText ? [{ type: "text" as const, text: contentText }] : []),
+    ],
+    status: assistantStatus,
+    createdAt,
+    metadata: {
+      unstable_state: null,
+      unstable_annotations: [],
+      unstable_data: [],
+      steps: [],
+      custom: {},
+    },
   };
 };
 
@@ -783,6 +843,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const pendingKeepUndoResumeRef = useRef<PendingKeepUndoResumeState | null>(null);
 
   const [messages, setMessages] = useState<ChatMessagePayload[]>([]);
+  const assistantThreadCacheRef = useRef<
+    Map<string, { signature: string; message: ExternalThreadMessage }>
+  >(new Map());
+  const assistantThreadCreatedAtRef = useRef<Map<string, Date>>(new Map());
   const messagesRef = useRef<ChatMessagePayload[]>([]);
   messagesRef.current = messages;
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(
@@ -930,6 +994,52 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setComposerValue,
   });
   const showContextSpinner = isGenerating && filesInContext.length > 0;
+  const assistantThreadMessages = useMemo(() => {
+    const previousCache = assistantThreadCacheRef.current;
+    const createdAtCache = assistantThreadCreatedAtRef.current;
+    const nextCache = new Map<string, { signature: string; message: ExternalThreadMessage }>();
+    const activeIds = new Set<string>();
+
+    const mapped = messages.map((messagePayload, index) => {
+      const id = getAssistantUiMessageId(messagePayload, index);
+      const signature = getAssistantUiMessageSignature(messagePayload);
+      activeIds.add(id);
+
+      const cached = previousCache.get(id);
+      if (cached && cached.signature === signature) {
+        nextCache.set(id, cached);
+        return cached.message;
+      }
+
+      const createdAt = createdAtCache.get(id) || new Date();
+      createdAtCache.set(id, createdAt);
+
+      const message = toAssistantUiThreadMessage({
+        messagePayload,
+        id,
+        createdAt,
+      });
+
+      nextCache.set(id, { signature, message });
+      return message;
+    });
+
+    for (const id of createdAtCache.keys()) {
+      if (!activeIds.has(id)) {
+        createdAtCache.delete(id);
+      }
+    }
+
+    assistantThreadCacheRef.current = nextCache;
+    return mapped;
+  }, [messages]);
+  const assistantUiAui = useAui({
+    thread: ExternalThread({
+      messages: assistantThreadMessages,
+      isRunning: isGenerating,
+      isSendDisabled: false,
+    }),
+  });
 
   const hasActiveAssistantSession = useMemo(() => {
     const lastMessage = messages[messages.length - 1];
@@ -1508,10 +1618,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      if (messagesVirtuosoRef.current && scrollLockRef.current && messages.length > 0) {
+      if (messagesVirtuosoRef.current && scrollLockRef.current && assistantThreadMessages.length > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: messages.length - 1,
+          index: assistantThreadMessages.length - 1,
           align: "end",
           behavior: virtuosoBehavior,
         });
@@ -1532,7 +1642,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       }
       scrollRafRef.current = null;
     });
-  }, [beginProgrammaticScroll, messages.length]);
+  }, [beginProgrammaticScroll, assistantThreadMessages.length]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1775,16 +1885,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    const validKeys = new Set(
-      messages.map((messagePayload, index) => messagePayload.id || `msg-${index}`),
-    );
+    const validKeys = new Set(assistantThreadMessages.map((message) => message.id));
 
     for (const key of cache.keys()) {
       if (!validKeys.has(key)) {
         cache.delete(key);
       }
     }
-  }, [messages.length]);
+  }, [messages.length, assistantThreadMessages]);
 
   const renderChatMessageAtIndex = useCallback((index: number): React.ReactNode => {
     const currentMessages = messagesRef.current;
@@ -1856,43 +1964,47 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       } as const;
 
       element = (
-        <ChatMessage
-          key={messageKey}
-          turn={turn}
-          modelId={messagePayload.modelId}
-          usage={messagePayload.usage}
-          isUserSubmitted={isUserSubmitted}
-          isComplete={isComplete}
-          isLastMessage={isLastMessage}
-          onFileClick={handleFileClick}
-        >
-          {confirmationData}
-        </ChatMessage>
+        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
+          <ChatMessage
+            key={messageKey}
+            turn={turn}
+            modelId={messagePayload.modelId}
+            usage={messagePayload.usage}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={isLastMessage}
+            onFileClick={handleFileClick}
+          >
+            {confirmationData}
+          </ChatMessage>
+        </MessageByIndexProvider>
       );
     } else {
       element = (
-        <ChatMessage
-          key={messageKey}
-          turn={turn}
-          modelId={messagePayload.modelId}
-          usage={messagePayload.usage}
-          isUserSubmitted={isUserSubmitted}
-          isComplete={isComplete}
-          isLastMessage={isLastMessage}
-          isLoading={isLoading}
-          thoughtSteps={thoughtSteps}
-          autoFixAttempted={autoFixAttempted}
-          autoFixFailureCount={autoFixFailureCount}
-          reflectionAttemptCount={reflectionAttemptCount}
-          gitSafety={gitSafety}
-          onRegenerateResponse={onRegenerateResponse}
-          toolResults={toolResults}
-          codeReferences={codeReferences}
-          onFileClick={handleFileClick}
-          isStreaming={isStreaming}
-        >
-          {message}
-        </ChatMessage>
+        <MessageByIndexProvider key={`scope-${messageKey}`} index={index}>
+          <ChatMessage
+            key={messageKey}
+            turn={turn}
+            modelId={messagePayload.modelId}
+            usage={messagePayload.usage}
+            isUserSubmitted={isUserSubmitted}
+            isComplete={isComplete}
+            isLastMessage={isLastMessage}
+            isLoading={isLoading}
+            thoughtSteps={thoughtSteps}
+            autoFixAttempted={autoFixAttempted}
+            autoFixFailureCount={autoFixFailureCount}
+            reflectionAttemptCount={reflectionAttemptCount}
+            gitSafety={gitSafety}
+            onRegenerateResponse={onRegenerateResponse}
+            toolResults={toolResults}
+            codeReferences={codeReferences}
+            onFileClick={handleFileClick}
+            isStreaming={isStreaming}
+          >
+            {message}
+          </ChatMessage>
+        </MessageByIndexProvider>
       );
     }
 
@@ -1912,6 +2024,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     return element;
   }, [onRegenerateResponse, handleFileClick]);
+
+  const assistantUiMessageIndexById = useMemo(() => {
+    const next = new Map<string, number>();
+    assistantThreadMessages.forEach((assistantMessage, index) => {
+      next.set(assistantMessage.id, index);
+    });
+    return next;
+  }, [assistantThreadMessages]);
+
+  const assistantUiMessageIds = useMemo(
+    () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
+    [assistantThreadMessages],
+  );
+
+  const renderChatMessageByAssistantUiId = useCallback((assistantMessageId: string): React.ReactNode => {
+    const index = assistantUiMessageIndexById.get(assistantMessageId);
+    if (typeof index !== "number") {
+      return null;
+    }
+
+    return renderChatMessageAtIndex(index);
+  }, [assistantUiMessageIndexById, renderChatMessageAtIndex]);
+
+  const handleVirtuosoAtBottomStateChange = useCallback((atBottom: boolean) => {
+    if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
+      return;
+    }
+    scrollLockRef.current = atBottom;
+  }, []);
 
   const virtuosoComponents = useMemo(() => {
     return {
@@ -2430,8 +2571,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const editLifecycleState: EditLifecycleState = editLifecycleModel.summary;
   const hasPendingComposerEdits = editLifecycleState === "pending-acceptance";
+  const [isComposerDragOver, setIsComposerDragOver] = useState(false);
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
+    isComposerDragOver ? "chatbot-composer-area--drag-over" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -2458,6 +2601,130 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           })
           .slice(0, 6);
   const showSlashSuggestions = slashSuggestions.length > 0;
+  const composerContextData = useMemo(
+    () => ({
+      contextFiles: filesInContext.length,
+    }),
+    [
+      filesInContext.length,
+    ],
+  );
+  const composerContextActions = useMemo(
+    () => ({
+      contextFiles: () => {
+        void handlePickFiles();
+      },
+    }),
+    [handlePickFiles],
+  );
+
+  const normalizeDroppedPath = useCallback((value: string): string | null => {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    const withoutLineSuffix = trimmed.replace(/:(?:L)?\d+(?:-(?:L)?\d+)?$/, "");
+
+    if (/^file:\/\//i.test(withoutLineSuffix)) {
+      try {
+        return decodeURIComponent(new URL(withoutLineSuffix).pathname) || null;
+      } catch {
+        return null;
+      }
+    }
+
+    if (/^[a-z]+:\/\//i.test(withoutLineSuffix)) {
+      return null;
+    }
+
+    return withoutLineSuffix;
+  }, []);
+
+  const handleComposerDragEnter = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsComposerDragOver(true);
+  }, []);
+
+  const handleComposerDragOver = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    if (!isComposerDragOver) {
+      setIsComposerDragOver(true);
+    }
+  }, [isComposerDragOver]);
+
+  const handleComposerDragLeave = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const related = event.relatedTarget as Node | null;
+    if (related && event.currentTarget.contains(related)) {
+      return;
+    }
+    setIsComposerDragOver(false);
+  }, []);
+
+  const handleComposerDrop = useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsComposerDragOver(false);
+
+    const transfer = event.dataTransfer;
+    if (!transfer) {
+      return;
+    }
+
+    const droppedFiles = Array.from(transfer.files || []);
+    for (const file of droppedFiles) {
+      if (isTauri()) {
+        const pathFromFile = ((file as unknown as { path?: string }).path || file.name || "").trim();
+        if (!pathFromFile) {
+          continue;
+        }
+        const fileName = pathFromFile.split(/[\\/]/).pop() || pathFromFile;
+        handleAddFile({
+          id: pathFromFile,
+          name: fileName,
+          path: pathFromFile,
+        });
+        continue;
+      }
+
+      const entry: AnyRecord = {
+        id: null,
+        name: file.name,
+        path: file.webkitRelativePath || file.name,
+        fileObject: file,
+        size: file.size,
+        lastModified: file.lastModified,
+        type: file.type,
+      };
+      entry.id = getContextFileId(entry);
+      handleAddFile(entry);
+    }
+
+    const uriList = transfer.getData("text/uri-list") || "";
+    const textPlain = transfer.getData("text/plain") || "";
+    const textCandidates = `${uriList}\n${textPlain}`
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("#"));
+
+    for (const candidate of textCandidates) {
+      const path = normalizeDroppedPath(candidate);
+      if (!path) {
+        continue;
+      }
+      const name = path.split(/[\\/]/).pop() || path;
+      handleAddFile({
+        id: path,
+        name,
+        path,
+      });
+    }
+  }, [handleAddFile, normalizeDroppedPath]);
 
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
     setComposerValue(`/${commandName} `);
@@ -2649,7 +2916,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   return (
-    <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
+    <AuiProvider value={assistantUiAui}>
+      <ThreadPrimitive.ViewportProvider>
+        <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
       <div className="chatbot-header">
         <div className="chatbot-header-top">
           <span className="chatbot-header-channel">CHAT</span>
@@ -2761,21 +3030,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ) : (
         <div className="chatbot-messages-shell">
           {shouldUseVirtualizedMessages ? (
-            <Virtuoso
-              ref={messagesVirtuosoRef}
-              style={{ height: "100%", width: "100%" }}
-              totalCount={messages.length}
-              components={virtuosoComponents}
-              defaultItemHeight={220}
-              increaseViewportBy={{ top: 560, bottom: 860 }}
-              computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
-              itemContent={renderChatMessageAtIndex}
-              atBottomStateChange={(atBottom) => {
-                if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
-                  return;
-                }
-                scrollLockRef.current = atBottom;
-              }}
+            <AssistantThreadVirtualizedMessages
+              messagesVirtuosoRef={messagesVirtuosoRef}
+              virtuosoComponents={virtuosoComponents}
+              assistantUiMessageIds={assistantUiMessageIds}
+              renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
+              onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
             />
           ) : (
             <div
@@ -2783,7 +3043,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ref={messagesScrollContainerRef}
               onScroll={handleMessagesScroll}
             >
-              {messages.map((_, index) => renderChatMessageAtIndex(index))}
+              <ThreadPrimitive.Messages>
+                {({ message }) => renderChatMessageByAssistantUiId(message.id)}
+              </ThreadPrimitive.Messages>
             </div>
           )}
         </div>
@@ -2815,6 +3077,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           value={composerValue}
           onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}
+          onDragEnter={handleComposerDragEnter}
+          onDragOver={handleComposerDragOver}
+          onDragLeave={handleComposerDragLeave}
+          onDrop={handleComposerDrop}
+          composerContextData={composerContextData}
+          composerContextActions={composerContextActions}
           placeholder={
             isGenerating
               ? "Add follow-up while generating"
@@ -3428,8 +3696,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             />
           </div>
         </div>
-      </div>
-    </div>
+        </div>
+        </div>
+      </ThreadPrimitive.ViewportProvider>
+    </AuiProvider>
   );
 };
 

@@ -5,6 +5,10 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import {
+  MessagePrimitive,
+} from "@assistant-ui/react";
+import { useAui, useAuiState } from "@assistant-ui/store";
 import ReactMarkdown from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
@@ -527,6 +531,129 @@ export const globalOpenedDiffs = getGlobalOpenedDiffs();
 const COPY_BUTTON_LABEL = "Copy";
 const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
 const COPY_BUTTON_ERROR_LABEL = "Copy failed";
+const CHAIN_OF_THOUGHT_STORAGE_KEY = "chat.reasoning.collapsed";
+
+const formatThoughtToolLabel = (toolName?: string): string => {
+  if (!toolName) {
+    return "Tool step";
+  }
+
+  return toolName
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^./, (char) => char.toUpperCase());
+};
+
+const HiddenMessagePart = () => null;
+
+const AssistantChainOfThought = () => {
+  const aui = useAui();
+  const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
+  const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
+  const reasoningCount = thoughtParts.length;
+  const didInitializeCollapsedRef = useRef(false);
+  const hasRestoredPreferenceRef = useRef(false);
+
+  useEffect(() => {
+    if (didInitializeCollapsedRef.current) {
+      return;
+    }
+
+    didInitializeCollapsedRef.current = true;
+
+    let preferredCollapsed = true;
+
+    try {
+      const storedPreference = window.localStorage.getItem(CHAIN_OF_THOUGHT_STORAGE_KEY);
+      if (storedPreference === "false") {
+        preferredCollapsed = false;
+      }
+    } catch {
+      // Ignore storage access failures and fall back to collapsed by default.
+    }
+
+    hasRestoredPreferenceRef.current = true;
+
+    if (isCollapsed !== preferredCollapsed) {
+      aui.chainOfThought().setCollapsed(preferredCollapsed);
+    }
+  }, [aui, isCollapsed]);
+
+  useEffect(() => {
+    if (!hasRestoredPreferenceRef.current) {
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(CHAIN_OF_THOUGHT_STORAGE_KEY, String(isCollapsed));
+    } catch {
+      // Ignore storage access failures and keep the current in-memory preference.
+    }
+  }, [isCollapsed]);
+
+  const handleToggle = useCallback(() => {
+    aui.chainOfThought().setCollapsed(!isCollapsed);
+  }, [aui, isCollapsed]);
+
+  return (
+    <div className="assistant-thoughts">
+      <button
+        type="button"
+        className="assistant-thoughts-summary"
+        data-collapsed={isCollapsed ? "true" : "false"}
+        aria-expanded={!isCollapsed}
+        onClick={handleToggle}
+      >
+        <span>Reasoning</span>
+        {reasoningCount > 1 ? (
+          <span className="assistant-thoughts-count" aria-label={`${reasoningCount} steps`}>
+            {reasoningCount}
+          </span>
+        ) : null}
+      </button>
+      <div className="assistant-thoughts-list" hidden={isCollapsed}>
+        {thoughtParts.map((part, index) => {
+            if (part.type === "reasoning") {
+              return <div key={`thought-${index}`} className="assistant-thoughts-item">{part.text}</div>;
+            }
+
+            if (part.type === "tool-call") {
+              const toolStatus = part.status?.type === "running" ? "Running" : "Done";
+
+              return (
+                <div key={`thought-${index}`} className="assistant-thoughts-item assistant-thoughts-item--tool">
+                  <span className="assistant-thoughts-tool-name">
+                    {formatThoughtToolLabel(part.toolName)}
+                  </span>
+                  <span className="assistant-thoughts-tool-status">{toolStatus}</span>
+                </div>
+              );
+            }
+
+            return <div key={`thought-${index}`} className="assistant-thoughts-item">Step</div>;
+          })}
+      </div>
+    </div>
+  );
+};
+
+const AssistantNativeReasoning = () => {
+  return (
+    <MessagePrimitive.Parts
+      components={{
+        ChainOfThought: AssistantChainOfThought,
+        Text: HiddenMessagePart,
+        Source: HiddenMessagePart,
+        File: HiddenMessagePart,
+        Image: HiddenMessagePart,
+        Unstable_Audio: HiddenMessagePart,
+        Empty: HiddenMessagePart,
+      }}
+    />
+  );
+};
 
 const formatModelIdLabel = (
   modelId?: string,
@@ -726,6 +853,9 @@ const ChatMessageContent = ({
   const content = typeof children === "string" ? children : "";
   const thoughts = !isUserSubmitted ? thoughtSteps.join("\n") : "";
   const isActivelyStreaming = isLoading && isStreaming !== false && !isComplete;
+  const hasNativeReasoning = !isUserSubmitted && thoughtSteps.some(
+    (step) => typeof step === "string" && step.trim().length > 0,
+  );
 
   useEffect(() => {
     const copyButtonTimeouts = copyButtonTimeoutsRef.current;
@@ -1162,7 +1292,9 @@ const ChatMessageContent = ({
           </div>
         )}
         <div className="markdown-body">
-          {shouldUsePlainStreamingRender ? (
+          {isUserSubmitted ? (
+            <p className="chat-user-message-text">{renderedMessageContent}</p>
+          ) : shouldUsePlainStreamingRender ? (
             <pre className="chat-streaming-plain-text">{renderedMessageContent}</pre>
           ) : (
             <ReactMarkdown
@@ -1471,8 +1603,7 @@ const ChatMessageContent = ({
   const renderTimeline = () => {
     if (memoizedTurn?.timeline) {
       const events = memoizedTurn.timeline.events;
-      const hasThinking = (memoizedTurn.timeline.thinking || []).length > 0;
-      if (events.length === 0 && !hasThinking) {
+      if (events.length === 0) {
         return null;
       }
 
@@ -1480,25 +1611,12 @@ const ChatMessageContent = ({
         events,
         isStreaming: memoizedTurn.state === "streaming",
         isComplete: memoizedTurn.state === "complete" || memoizedTurn.state === "failed" || memoizedTurn.state === "aborted",
-        thinking: memoizedTurn.timeline.thinking,
       };
 
       return <AgentTimeline {...timelineProps} />;
     }
 
-    const visibleThoughtSteps = getVisibleThoughtSteps();
-    if (visibleThoughtSteps.length === 0) {
-      return null;
-    }
-
-    return (
-      <AgentTimeline
-        events={[]}
-        isStreaming={isActivelyStreaming}
-        isComplete={isComplete}
-        thinking={visibleThoughtSteps}
-      />
-    );
+    return null;
   };
 
   /* Lifecycle Methods */
@@ -1512,10 +1630,13 @@ const ChatMessageContent = ({
           </span>
         ) : null}
         {renderTimeline()}
-        <div className={`assistant-response-body${isActivelyStreaming ? " is-streaming" : ""}`}>
-          {renderMessage()}
-          {renderMessageActions()}
-        </div>
+        <MessagePrimitive.Root className="assistant-ui-message-root">
+          <div className={`assistant-response-body${isActivelyStreaming ? " is-streaming" : ""}`}>
+            {hasNativeReasoning ? <AssistantNativeReasoning /> : null}
+            {renderMessage()}
+            {renderMessageActions()}
+          </div>
+        </MessagePrimitive.Root>
       </div>
     </div>
   );

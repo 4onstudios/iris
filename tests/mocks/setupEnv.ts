@@ -48,3 +48,70 @@ try {
 } catch {
 	// Ignore when the runtime does not expose node:stream/web.
 }
+
+// assistant-ui transitively touches Fetch API globals at module-evaluation time.
+// Provide minimal runtime shims so tests can import chat components safely.
+if (typeof globalThis.Headers === "undefined") {
+	class HeadersShim {
+		private readonly map = new Map<string, string>();
+
+		constructor(init?: Record<string, string>) {
+			if (init && typeof init === "object") {
+				for (const [key, value] of Object.entries(init)) {
+					this.map.set(String(key).toLowerCase(), String(value));
+				}
+			}
+		}
+
+		get(name: string): string | null {
+			return this.map.get(String(name).toLowerCase()) ?? null;
+		}
+
+		set(name: string, value: string): void {
+			this.map.set(String(name).toLowerCase(), String(value));
+		}
+	}
+
+	(globalThis as any).Headers = HeadersShim;
+}
+
+if (typeof globalThis.Response === "undefined") {
+	class ResponseShim {
+		readonly ok: boolean;
+		readonly status: number;
+		readonly headers: Headers;
+		private readonly bodyValue: unknown;
+
+		constructor(body?: unknown, init?: { status?: number; headers?: Record<string, string> }) {
+			this.status = init?.status ?? 200;
+			this.ok = this.status >= 200 && this.status < 300;
+			this.headers = new Headers(init?.headers);
+			this.bodyValue = body;
+		}
+
+		async json(): Promise<unknown> {
+			return this.bodyValue;
+		}
+
+		async text(): Promise<string> {
+			if (typeof this.bodyValue === "string") {
+				return this.bodyValue;
+			}
+			return JSON.stringify(this.bodyValue ?? "");
+		}
+	}
+
+	(globalThis as any).Response = ResponseShim;
+}
+
+if (typeof globalThis.Request === "undefined") {
+	class RequestShim {
+		readonly url: string;
+
+		constructor(input: string) {
+			this.url = input;
+		}
+	}
+
+	(globalThis as any).Request = RequestShim;
+}
