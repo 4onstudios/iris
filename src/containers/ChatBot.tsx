@@ -129,6 +129,42 @@ type TodoPanelState = {
   failed: number;
 };
 
+type AssistantThreadVirtualizedMessagesProps = {
+  messagesVirtuosoRef: React.MutableRefObject<VirtuosoHandle | null>;
+  virtuosoComponents: React.ComponentProps<typeof Virtuoso>["components"];
+  assistantUiMessageIds: readonly string[];
+  renderChatMessageByAssistantUiId: (assistantMessageId: string) => React.ReactNode;
+  onAtBottomStateChange: (atBottom: boolean) => void;
+};
+
+const AssistantThreadVirtualizedMessages = ({
+  messagesVirtuosoRef,
+  virtuosoComponents,
+  assistantUiMessageIds,
+  renderChatMessageByAssistantUiId,
+  onAtBottomStateChange,
+}: AssistantThreadVirtualizedMessagesProps) => {
+  return (
+    <Virtuoso
+      ref={messagesVirtuosoRef}
+      style={{ height: "100%", width: "100%" }}
+      totalCount={assistantUiMessageIds.length}
+      components={virtuosoComponents}
+      defaultItemHeight={220}
+      increaseViewportBy={{ top: 560, bottom: 860 }}
+      computeItemKey={(index) => assistantUiMessageIds[index] || `msg-${index}`}
+      itemContent={(index) => {
+        const assistantMessageId = assistantUiMessageIds[index];
+        if (!assistantMessageId) {
+          return null;
+        }
+        return renderChatMessageByAssistantUiId(assistantMessageId);
+      }}
+      atBottomStateChange={onAtBottomStateChange}
+    />
+  );
+};
+
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
 
 const mapStatusToTurnState = (
@@ -1582,10 +1618,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      if (messagesVirtuosoRef.current && scrollLockRef.current && messages.length > 0) {
+      if (messagesVirtuosoRef.current && scrollLockRef.current && assistantThreadMessages.length > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: messages.length - 1,
+          index: assistantThreadMessages.length - 1,
           align: "end",
           behavior: virtuosoBehavior,
         });
@@ -1606,7 +1642,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       }
       scrollRafRef.current = null;
     });
-  }, [beginProgrammaticScroll, messages.length]);
+  }, [beginProgrammaticScroll, assistantThreadMessages.length]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1849,16 +1885,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    const validKeys = new Set(
-      messages.map((messagePayload, index) => messagePayload.id || `msg-${index}`),
-    );
+    const validKeys = new Set(assistantThreadMessages.map((message) => message.id));
 
     for (const key of cache.keys()) {
       if (!validKeys.has(key)) {
         cache.delete(key);
       }
     }
-  }, [messages.length]);
+  }, [messages.length, assistantThreadMessages]);
 
   const renderChatMessageAtIndex = useCallback((index: number): React.ReactNode => {
     const currentMessages = messagesRef.current;
@@ -1990,6 +2024,35 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
     return element;
   }, [onRegenerateResponse, handleFileClick]);
+
+  const assistantUiMessageIndexById = useMemo(() => {
+    const next = new Map<string, number>();
+    assistantThreadMessages.forEach((assistantMessage, index) => {
+      next.set(assistantMessage.id, index);
+    });
+    return next;
+  }, [assistantThreadMessages]);
+
+  const assistantUiMessageIds = useMemo(
+    () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
+    [assistantThreadMessages],
+  );
+
+  const renderChatMessageByAssistantUiId = useCallback((assistantMessageId: string): React.ReactNode => {
+    const index = assistantUiMessageIndexById.get(assistantMessageId);
+    if (typeof index !== "number") {
+      return null;
+    }
+
+    return renderChatMessageAtIndex(index);
+  }, [assistantUiMessageIndexById, renderChatMessageAtIndex]);
+
+  const handleVirtuosoAtBottomStateChange = useCallback((atBottom: boolean) => {
+    if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
+      return;
+    }
+    scrollLockRef.current = atBottom;
+  }, []);
 
   const virtuosoComponents = useMemo(() => {
     return {
@@ -2967,21 +3030,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       ) : (
         <div className="chatbot-messages-shell">
           {shouldUseVirtualizedMessages ? (
-            <Virtuoso
-              ref={messagesVirtuosoRef}
-              style={{ height: "100%", width: "100%" }}
-              totalCount={messages.length}
-              components={virtuosoComponents}
-              defaultItemHeight={220}
-              increaseViewportBy={{ top: 560, bottom: 860 }}
-              computeItemKey={(index) => messages[index]?.id || `msg-${index}`}
-              itemContent={renderChatMessageAtIndex}
-              atBottomStateChange={(atBottom) => {
-                if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
-                  return;
-                }
-                scrollLockRef.current = atBottom;
-              }}
+            <AssistantThreadVirtualizedMessages
+              messagesVirtuosoRef={messagesVirtuosoRef}
+              virtuosoComponents={virtuosoComponents}
+              assistantUiMessageIds={assistantUiMessageIds}
+              renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
+              onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
             />
           ) : (
             <div
@@ -2989,7 +3043,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               ref={messagesScrollContainerRef}
               onScroll={handleMessagesScroll}
             >
-              {messages.map((_, index) => renderChatMessageAtIndex(index))}
+              <ThreadPrimitive.Messages>
+                {({ message }) => renderChatMessageByAssistantUiId(message.id)}
+              </ThreadPrimitive.Messages>
             </div>
           )}
         </div>
