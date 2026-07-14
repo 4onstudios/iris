@@ -638,7 +638,7 @@ const ThinkingRow = memo(({
               {displaySteps.map((s, i) => (
                 <div
                   key={`think-${i}`}
-                  className={`atl-think-line atl-think-step-card ${active && i === displaySteps.length - 1 ? "atl-think-line--latest" : ""}`.trim()}
+                  className={`atl-think-line ${active && i === displaySteps.length - 1 ? "atl-think-line--latest" : ""}`.trim()}
                 >
                   <span className="atl-think-step-text">{s}</span>
                 </div>
