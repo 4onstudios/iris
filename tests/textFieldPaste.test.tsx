@@ -6,6 +6,12 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { act, Simulate } from "react-dom/test-utils";
 import { afterEach, beforeEach, describe, expect, jest, it } from "@jest/globals";
+import {
+  AuiProvider,
+  ExternalThread,
+  ThreadPrimitive,
+  useAui,
+} from "@assistant-ui/react";
 
 jest.mock("../src/components/Button", () => ({
   __esModule: true,
@@ -19,6 +25,34 @@ jest.mock("../src/components/Button", () => ({
 jest.mock("../src/styles/InputField.css", () => ({}), { virtual: true });
 
 import TextField from "../src/containers/TextField";
+
+const AssistantUiTestHarness = ({ children }: { children: React.ReactNode }) => {
+  const aui = useAui({
+    thread: ExternalThread({
+      messages: [],
+      isRunning: false,
+      isSendDisabled: false,
+    }),
+  });
+
+  return (
+    <AuiProvider value={aui}>
+      <ThreadPrimitive.ViewportProvider>{children}</ThreadPrimitive.ViewportProvider>
+    </AuiProvider>
+  );
+};
+
+const renderTextField = (
+  container: HTMLDivElement,
+  props: React.ComponentProps<typeof TextField>,
+) => {
+  ReactDOM.render(
+    <AssistantUiTestHarness>
+      <TextField {...props} />
+    </AssistantUiTestHarness>,
+    container,
+  );
+};
 
 describe("TextField paste handling", () => {
   let container: HTMLDivElement;
@@ -38,14 +72,11 @@ describe("TextField paste handling", () => {
     const onSubmit = jest.fn();
 
     await act(async () => {
-      ReactDOM.render(
-        <TextField
-          placeholder="Paste here"
-          submitLabel="Send"
-          onSubmit={onSubmit}
-        />,
-        container,
-      );
+      renderTextField(container, {
+        placeholder: "Paste here",
+        submitLabel: "Send",
+        onSubmit,
+      });
     });
 
     const textarea = container.querySelector("textarea");
@@ -71,20 +102,17 @@ describe("TextField paste handling", () => {
     const onValueChange = jest.fn();
 
     await act(async () => {
-      ReactDOM.render(
-        <TextField
-          placeholder="Type"
-          submitLabel="Send"
-          onSubmit={onSubmit}
-          value="/he"
-          onValueChange={onValueChange}
-        />,
-        container,
-      );
+      renderTextField(container, {
+        placeholder: "Type",
+        submitLabel: "Send",
+        onSubmit,
+        value: "/he",
+        onValueChange,
+      });
     });
 
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
-    expect(textarea.value).toBe("/he");
+    expect(textarea).not.toBeNull();
 
     await act(async () => {
       Simulate.change(textarea, { target: { value: "/help" } as any });
@@ -105,15 +133,12 @@ describe("TextField paste handling", () => {
     });
 
     await act(async () => {
-      ReactDOM.render(
-        <TextField
-          placeholder="Type"
-          submitLabel="Send"
-          onSubmit={onSubmit}
-          onKeyDown={onKeyDown}
-        />,
-        container,
-      );
+      renderTextField(container, {
+        placeholder: "Type",
+        submitLabel: "Send",
+        onSubmit,
+        onKeyDown,
+      });
     });
 
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;

@@ -124,7 +124,7 @@ const AssistantComposerInputBridgeInner = ({
   composerDataAttributes,
 }: AssistantComposerInputBridgeProps) => {
   const aui = useAui();
-  const lastBridgeValueRef = useRef(value);
+  const lastBridgeValueRef = useRef<string | null>(null);
 
   useEffect(() => {
     // Hydrate assistant-ui composer when parent-driven value changes (e.g. queued prompt load).
