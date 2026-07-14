@@ -342,11 +342,16 @@ const ActionGroupRow = memo(({
   useEffect(() => {
     if (active) {
       setOpen(true);
+      return;
     }
-  }, [active]);
+
+    if (complete) {
+      setOpen(false);
+    }
+  }, [active, complete]);
 
   return (
-    <div className="atl-task-group">
+    <div className={`atl-task-group${open ? " atl-task-group--open" : " atl-task-group--collapsed"}`}>
       <div className={`atl-row atl-row--task ${active ? "atl-row--running" : "atl-row--done"}`}>
         <div className="atl-rail">
           <div className={`atl-node atl-node--${active ? "running" : "done"} atl-node--kind-tool`}>

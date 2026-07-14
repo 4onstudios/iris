@@ -803,13 +803,22 @@
 .atl-task-group {
   display: flex;
   flex-direction: column;
-  height: 160px;
-  min-height: 160px;
-  max-height: 160px;
   overflow: hidden;
   border-radius: 10px;
   border: none;
   background: color-mix(in srgb, var(--color-bg-primary) 84%, var(--color-overlay-subtle) 16%);
+}
+
+.atl-task-group--open {
+  height: 160px;
+  min-height: 160px;
+  max-height: 160px;
+}
+
+.atl-task-group--collapsed {
+  height: auto;
+  min-height: 0;
+  max-height: none;
 }
 
 .atl-row--task {

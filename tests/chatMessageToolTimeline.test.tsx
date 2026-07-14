@@ -103,6 +103,18 @@ const renderChatMessage = (
   );
 };
 
+const expandTaskGroupIfCollapsed = async (container: HTMLDivElement) => {
+  const toggle = container.querySelector(".atl-task-toggle") as HTMLButtonElement | null;
+  if (!toggle || toggle.getAttribute("aria-expanded") === "true") {
+    return;
+  }
+
+  await act(async () => {
+    toggle.click();
+    await Promise.resolve();
+  });
+};
+
 describe("ChatMessage tool activity timeline", () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -179,6 +191,8 @@ describe("ChatMessage tool activity timeline", () => {
       await Promise.resolve();
     });
 
+    await expandTaskGroupIfCollapsed(container);
+
     const text = container.textContent || "";
     expect(text).toContain("Read");
     expect(text).toContain("ChatBot.tsx, lines 10 to 42");
@@ -212,6 +226,8 @@ describe("ChatMessage tool activity timeline", () => {
 
       await Promise.resolve();
     });
+
+    await expandTaskGroupIfCollapsed(container);
 
     expect(container.querySelector(".atl-diff-stat-added")?.textContent).toBe("+12");
     expect(container.querySelector(".atl-diff-stat-removed")?.textContent).toBe("−1");
@@ -338,6 +354,8 @@ describe("ChatMessage tool activity timeline", () => {
       });
       await Promise.resolve();
     });
+
+    await expandTaskGroupIfCollapsed(container);
 
     text = container.textContent || "";
     expect(text).toContain("Read");

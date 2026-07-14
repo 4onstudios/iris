@@ -297,6 +297,10 @@
     color: color-mix(in srgb, var(--color-text-primary) 72%, var(--color-text-secondary) 28%);
 }
 
+.assistant-thoughts-list[hidden] {
+    display: none !important;
+}
+
 .assistant-thoughts-item {
     margin: 0;
     animation: none;
