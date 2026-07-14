@@ -6,7 +6,6 @@ import React, {
   useMemo,
 } from "react";
 import {
-  ChainOfThoughtPrimitive,
   MessagePrimitive,
 } from "@assistant-ui/react";
 import { useAui, useAuiState } from "@assistant-ui/store";
@@ -552,7 +551,8 @@ const HiddenMessagePart = () => null;
 const AssistantChainOfThought = () => {
   const aui = useAui();
   const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
-  const reasoningCount = useAuiState((s) => s.chainOfThought.parts.length);
+  const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
+  const reasoningCount = thoughtParts.length;
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
 
@@ -614,17 +614,16 @@ const AssistantChainOfThought = () => {
         ) : null}
       </button>
       <div className="assistant-thoughts-list" hidden={isCollapsed}>
-        <ChainOfThoughtPrimitive.Parts>
-          {({ part }) => {
+        {thoughtParts.map((part, index) => {
             if (part.type === "reasoning") {
-              return <div className="assistant-thoughts-item">{part.text}</div>;
+              return <div key={`thought-${index}`} className="assistant-thoughts-item">{part.text}</div>;
             }
 
             if (part.type === "tool-call") {
               const toolStatus = part.status?.type === "running" ? "Running" : "Done";
 
               return (
-                <div className="assistant-thoughts-item assistant-thoughts-item--tool">
+                <div key={`thought-${index}`} className="assistant-thoughts-item assistant-thoughts-item--tool">
                   <span className="assistant-thoughts-tool-name">
                     {formatThoughtToolLabel(part.toolName)}
                   </span>
@@ -633,9 +632,8 @@ const AssistantChainOfThought = () => {
               );
             }
 
-            return <div className="assistant-thoughts-item">Step</div>;
-          }}
-        </ChainOfThoughtPrimitive.Parts>
+            return <div key={`thought-${index}`} className="assistant-thoughts-item">Step</div>;
+          })}
       </div>
     </div>
   );
