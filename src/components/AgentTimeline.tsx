@@ -1,4 +1,4 @@
-import React, { memo, useState, useRef, useEffect } from "react";
+import React, { memo, useState, useRef, useEffect, useMemo } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { CheckMark, Warning } from "./icons";
 import { TimelineKindIcon } from "./icons/TimelineKindIcon";
@@ -76,6 +76,102 @@ const AnimatedDots = ({ reducedMotion = false }: { reducedMotion?: boolean }) =>
 );
 
 const LIVE_STATUS_PHRASES = ["Processing", "Working", "Resolving", "Analyzing"];
+const STREAMING_SENTENCE_FLUSH_THRESHOLD = 120;
+
+const normalizeThinkingSteps = (steps: string[]): string[] => {
+  const collected: string[] = [];
+
+  for (const raw of steps) {
+    if (typeof raw !== "string") {
+      continue;
+    }
+
+    const normalized = raw.replace(/\r\n/g, "\n").trim();
+    if (!normalized) {
+      continue;
+    }
+
+    // Convert compact markdown-style "**Step A****Step B**" into separate steps.
+    const boldMatches = [...normalized.matchAll(/\*\*([^*]+)\*\*/g)]
+      .map((match) => (match[1] || "").trim())
+      .filter((value) => value.length > 0);
+
+    if (boldMatches.length > 0) {
+      collected.push(...boldMatches);
+      continue;
+    }
+
+    const splitByLine = normalized
+      .split(/\n+/)
+      .map((line) => line.replace(/^[-*]\s+/, "").trim())
+      .filter((line) => line.length > 0);
+
+    if (splitByLine.length > 0) {
+      collected.push(...splitByLine);
+      continue;
+    }
+
+    collected.push(normalized.replace(/\*\*/g, "").trim());
+  }
+
+  return collected;
+};
+
+const toSentenceLikeSteps = (steps: string[], streaming: boolean): string[] => {
+  if (!Array.isArray(steps) || steps.length === 0) {
+    return [];
+  }
+
+  const text = steps
+    .map((step) => (typeof step === "string" ? step.trim() : ""))
+    .filter((step) => step.length > 0)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!text) {
+    return [];
+  }
+
+  const chunks: string[] = [];
+  let buffer = "";
+
+  for (const char of text) {
+    buffer += char;
+
+    if (/[.!?]\s$/.test(buffer) || /[.!?]$/.test(buffer)) {
+      const completed = buffer.trim();
+      if (completed) {
+        chunks.push(completed);
+      }
+      buffer = "";
+      continue;
+    }
+
+    // During streaming we don't want very long unbroken fragments to stall.
+    if (streaming && buffer.length >= STREAMING_SENTENCE_FLUSH_THRESHOLD && /\s/.test(char)) {
+      const flush = buffer.trim();
+      if (flush) {
+        chunks.push(flush);
+      }
+      buffer = "";
+    }
+  }
+
+  const trailing = buffer.trim();
+  if (trailing) {
+    if (streaming) {
+      chunks.push(trailing);
+    } else if (chunks.length === 0) {
+      chunks.push(trailing);
+    } else {
+      // On completion, merge the final fragment into the previous sentence.
+      chunks[chunks.length - 1] = `${chunks[chunks.length - 1]} ${trailing}`.trim();
+    }
+  }
+
+  return chunks;
+};
 
 const usePrefersReducedMotion = (): boolean => {
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
@@ -310,11 +406,17 @@ const ThinkingRow = memo(({
   active: boolean;
   hasFollowing: boolean;
 }) => {
+  const normalizedSteps = useMemo(() => normalizeThinkingSteps(steps), [steps]);
+  const displaySteps = useMemo(
+    () => toSentenceLikeSteps(normalizedSteps, active),
+    [active, normalizedSteps],
+  );
   const [open, setOpen] = useState(active);
   const [funLabel, setFunLabel] = useState<string | undefined>(undefined);
   const [showTopFade, setShowTopFade] = useState(false);
   const [showBottomFade, setShowBottomFade] = useState(false);
   const thinkLinesRef = useRef<HTMLDivElement | null>(null);
+  const thinkStickToBottomRef = useRef(true);
   const pendingFadeRafRef = useRef<number | null>(null);
   const topFadeRef = useRef(false);
   const bottomFadeRef = useRef(false);
@@ -384,30 +486,49 @@ const ThinkingRow = memo(({
   // Auto-scroll to the last added thinking line while actively streaming.
   // This keeps the cursor pinned to the newest content, like a terminal.
   useEffect(() => {
-    if (!active || !open || steps.length === 0) return;
+    if (!active || !open || displaySteps.length === 0) return;
+    if (!thinkStickToBottomRef.current) return;
 
     const rafId = requestAnimationFrame(() => {
       const el = thinkLinesRef.current;
       if (!el) return;
 
-      // The scroll container is the inner element when .atl-think-lines--active
-      const scrollEl = el.querySelector(".atl-think-lines-inner") as HTMLElement | null;
-      if (scrollEl) {
-        scrollEl.scrollTop = scrollEl.scrollHeight;
-      } else {
-        el.scrollTop = el.scrollHeight;
-      }
+      // Keep the visible window pinned to the latest thought while streaming.
+      el.scrollTop = el.scrollHeight;
       // Update fade indicators after programmatic scroll.
       scheduleThinkScrollFades();
     });
 
     return () => cancelAnimationFrame(rafId);
-  }, [active, open, steps]);
+  }, [active, open, displaySteps]);
 
   useEffect(() => {
-    // VS Code-like behavior: expand while actively thinking, collapse when done.
-    setOpen(active);
+    // Auto-open when thinking starts, but keep user collapse/expand control.
+    if (active) {
+      setOpen(true);
+    }
   }, [active]);
+
+  useEffect(() => {
+    if (!active || !open) {
+      thinkStickToBottomRef.current = true;
+      return;
+    }
+
+    thinkStickToBottomRef.current = true;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const el = thinkLinesRef.current;
+      if (!el) {
+        return;
+      }
+
+      el.scrollTop = el.scrollHeight;
+      scheduleThinkScrollFades();
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [active, open]);
 
   useEffect(() => {
     if (!open) {
@@ -490,20 +611,32 @@ const ThinkingRow = memo(({
           {active && (
             <AnimatedDots reducedMotion={prefersReducedMotion} />
           )}
-          {steps.length > 0 && (
+          {displaySteps.length > 0 && (
             <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
           )}
         </button>
 
-        {steps.length > 0 && (
+        {displaySteps.length > 0 && (
           <div
             ref={open ? thinkLinesRef : null}
             className={`atl-think-lines-wrap${open ? " atl-think-lines-wrap--open" : ""}${active ? " atl-think-lines--active" : ""}${showTopFade ? " atl-think-lines--fade-top" : ""}${showBottomFade ? " atl-think-lines--fade-bottom" : ""}`}
-            onScroll={scheduleThinkScrollFades}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              const maxTop = el.scrollHeight - el.clientHeight;
+              const threshold = 4;
+              thinkStickToBottomRef.current =
+                maxTop <= 0 || el.scrollTop >= maxTop - threshold;
+              scheduleThinkScrollFades();
+            }}
           >
             <div className="atl-think-lines-inner">
-              {steps.map((s, i) => (
-                <div key={`think-${i}`} className="atl-think-line">{s}</div>
+              {displaySteps.map((s, i) => (
+                <div
+                  key={`think-${i}`}
+                  className={`atl-think-line atl-think-step-card ${active && i === displaySteps.length - 1 ? "atl-think-line--latest" : ""}`.trim()}
+                >
+                  <span className="atl-think-step-text">{s}</span>
+                </div>
               ))}
             </div>
           </div>

@@ -307,12 +307,9 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           }
         : undefined,
     timeline:
-      timelineEvents.length > 0 || (messagePayload.thoughtSteps || []).length > 0
+      timelineEvents.length > 0
         ? {
             events: timelineEvents,
-            thinking: (messagePayload.thoughtSteps || []).filter(
-              (step): step is string => typeof step === "string" && step.trim().length > 0,
-            ),
           }
         : undefined,
   };
@@ -323,9 +320,13 @@ const getAssistantUiMessageId = (messagePayload: ChatMessagePayload, index: numb
 
 const getAssistantUiMessageSignature = (messagePayload: ChatMessagePayload): string => {
   const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+  const thoughtText = Array.isArray(messagePayload.thoughtSteps)
+    ? messagePayload.thoughtSteps.join("\n")
+    : "";
   return [
     messagePayload.isUserSubmitted ? "user" : "assistant",
     contentText,
+    thoughtText,
     messagePayload.isLoading ? "1" : "0",
     messagePayload.isStreaming === false ? "0" : "1",
     messagePayload.isComplete ? "1" : "0",
@@ -343,6 +344,15 @@ const toAssistantUiThreadMessage = ({
   createdAt: Date;
 }): ExternalThreadMessage => {
   const contentText = typeof messagePayload.message === "string" ? messagePayload.message : "";
+  const reasoningParts = Array.isArray(messagePayload.thoughtSteps)
+    ? messagePayload.thoughtSteps
+        .filter((step): step is string => typeof step === "string" && step.trim().length > 0)
+        .map((step) => ({
+          type: "reasoning" as const,
+          text: step.trim(),
+          parentId: `${id}-reasoning`,
+        }))
+    : [];
 
   if (messagePayload.isUserSubmitted) {
     return {
@@ -365,7 +375,10 @@ const toAssistantUiThreadMessage = ({
   return {
     id,
     role: "assistant" as const,
-    content: [{ type: "text" as const, text: contentText }],
+    content: [
+      ...reasoningParts,
+      ...(contentText ? [{ type: "text" as const, text: contentText }] : []),
+    ],
     status: assistantStatus,
     createdAt,
     metadata: {

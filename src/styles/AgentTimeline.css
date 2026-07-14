@@ -64,7 +64,7 @@
   flex-direction: column;
   gap: 4px;
   margin: 0 0 4px;
-  padding: 0 2px;
+  padding: 0 2px 0 0;
   font-family: var(--app-ui-font-family);
   font-size: 11px;
   contain: layout style;
@@ -407,6 +407,9 @@
   height: 10px;
   border-radius: 50%;
   background: var(--atl-success-strong);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   color: white;
   border: 1px solid var(--color-bg-primary, #1e1e1e);
 }
@@ -924,29 +927,40 @@
 }
 
 .atl-think-lines-wrap {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.2s ease;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition: max-height 0.2s ease, opacity 0.16s ease, margin-top 0.2s ease;
   margin-top: 0;
 }
 
 .atl-think-lines-wrap--open {
-  grid-template-rows: 1fr;
+  max-height: 260px;
+  opacity: 1;
   margin-top: 4px;
+}
+
+/* Active thinking: wrapper is the scroll container so full history is reachable. */
+.atl-think-lines-wrap--open.atl-think-lines--active {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .atl-think-lines-inner {
   overflow: hidden;
-  padding: 6px 0 2px 2px;
-  border-left: 1.5px solid var(--color-border, #333);
+  padding: 4px 0 2px 2px;
+  border-left: 1.5px solid color-mix(in srgb, var(--color-border, #333) 62%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-/* Keep long thinking traces contained (VS Code-like) while still expandable. */
+/* Inner remains pure content flow; scrolling is handled by wrapper. */
 .atl-think-lines--active .atl-think-lines-inner {
-  max-height: 200px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  max-height: none;
+  overflow: visible;
+  padding-right: 6px;
 }
 
 .atl-think-lines--fade-top .atl-think-lines-inner {
@@ -965,30 +979,47 @@
 }
 
 .atl-think-line {
-  position: relative;
   display: block;
-  padding: 3px 0 3px 12px;
-  margin: 0 0 6px;
-  font-size: 12px;
+  padding: 8px 10px;
+  margin: 0;
+  font-size: 11.5px;
   line-height: 1.5;
-  color: var(--color-text-secondary);
+  color: color-mix(in srgb, var(--color-text-primary) 82%, var(--color-text-secondary) 18%);
   font-family: var(--app-ui-font-family);
   word-break: break-word;
   overflow-wrap: anywhere;
+  border: 1px solid color-mix(in srgb, var(--color-border, #444) 48%, transparent);
+  border-radius: 10px;
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-bg-primary) 90%, var(--color-overlay-subtle) 10%) 0%,
+      color-mix(in srgb, var(--color-bg-primary) 84%, var(--color-overlay-subtle) 16%) 100%
+    );
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-bg-primary) 70%, transparent);
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.atl-think-line:last-child {
-  margin-bottom: 0;
+.atl-think-line:hover {
+  border-color: color-mix(in srgb, var(--color-border, #444) 66%, transparent);
+  background:
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-bg-primary) 86%, var(--color-overlay-subtle) 14%) 0%,
+      color-mix(in srgb, var(--color-bg-primary) 80%, var(--color-overlay-subtle) 20%) 100%
+    );
 }
 
-.atl-think-line::before {
-  content: "";
-  position: absolute;
-  left: -1px;
-  top: 11px;
-  width: 6px;
-  height: 1.5px;
-  background: var(--color-border, #444);
+.atl-think-step-text {
+  display: block;
+  min-width: 0;
+}
+
+.atl-think-line--latest {
+  border-color: color-mix(in srgb, var(--atl-accent, var(--color-accent, #19D8FF)) 38%, var(--color-border, #444) 62%);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--color-bg-primary) 70%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--atl-accent, var(--color-accent, #19D8FF)) 14%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
