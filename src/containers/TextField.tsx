@@ -224,7 +224,7 @@ const AssistantComposerInputBridgeInner = ({
                   {displayItem.showIcon ? (
                     <span className="composer-context-badge-icon" aria-hidden="true">
                       <FileText className="composer-context-badge-icon-svg" width={14} height={14} />
-                      {displayItem.isCount ? (
+                      {displayItem.isCount && !displayItem.isZeroCount ? (
                         <span
                           className={`composer-context-badge-count ${displayItem.isZeroCount ? "composer-context-badge-count-zero" : "composer-context-badge-count-active"}`.trim()}
                         >
