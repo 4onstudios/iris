@@ -8,7 +8,7 @@
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                       CodeMirror 6 Text Editor                          │
-│                    (src/containers/CodeEditor.js)                       │
+│                    (src/containers/CodeEditor.tsx)                      │
 │                                                                         │
 │  Features:                                                              │
 │  • Real-time modification tracking                                     │
@@ -21,7 +21,7 @@
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                   Unified File Operations Layer                         │
-│                   (src/library/fileOperations.js)                       │
+│                   (src/library/fileOperations.tsx)                      │
 │                                                                         │
 │  API Functions:                                                         │
 │  ├─ readFileContent(fileHandle)                                        │
@@ -38,7 +38,7 @@
                 ▼                                        ▼
 ┌────────────────────────────────┐      ┌────────────────────────────────┐
 │      DESKTOP MODE (Tauri)      │      │        WEB MODE (Browser)      │
-│    src/library/tauri.js        │      │   File System Access API       │
+│    src/library/tauri.ts        │      │   File System Access API       │
 └────────────────────────────────┘      └────────────────────────────────┘
                 │                                        │
                 ▼                                        ▼
@@ -278,7 +278,7 @@ FileSystemFileHandle {
 ## Component Relationships
 
 ```
-                    App.js
+                    index.tsx
                       │
         ┌─────────────┼─────────────┐
         │             │             │
@@ -305,3 +305,11 @@ This architecture ensures:
 - ✅ Reusable components
 - ✅ Consistent user experience
 - ✅ Easy maintenance and testing
+
+## Contributing to This Document
+
+Help keep this architecture reference accurate.
+
+- Update file-path labels when implementation moves
+- Keep desktop/web flow diagrams synchronized with current behavior
+- Submit documentation updates through pull requests with brief rationale

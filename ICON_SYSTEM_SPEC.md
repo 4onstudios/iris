@@ -1,8 +1,8 @@
-# Airis Icon System Spec
+# AIRIS Icon System Spec
 
 ## Purpose
 
-This spec defines a production-ready icon system for Airis with:
+This spec defines a production-ready icon system for AIRIS with:
 
 - A recognizable primary app mark
 - A simplified small-size mark for dock/taskbar usage
@@ -181,7 +181,7 @@ Don't:
 
 Before shipping icon updates:
 
-- 16px icon remains identifiable as Airis
+- 16px icon remains identifiable as AIRIS
 - 32px icon is clear in macOS Dock and app switcher
 - Monochrome variants pass contrast against light and dark backgrounds
 - ICO and ICNS exports preserve edge sharpness
@@ -192,3 +192,11 @@ Before shipping icon updates:
 - Keep editable source in SVG with named layers: shell, eye, terminal, accents.
 - Freeze final paths before exporting raster/icon bundles.
 - If animated variants are needed later, animate only opacity/position of accents; do not alter core silhouette.
+
+## Contributing to This Document
+
+Contributions are welcome for brand-system clarity and implementation accuracy.
+
+- Keep token names and visual rules consistent with `BRAND_IDENTITY.md`
+- Update export lists when icon artifacts change under `src-tauri/icons/`
+- Include before/after visuals in pull requests when proposing visual-spec changes
