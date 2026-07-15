@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Iris editor now has unified file operations that work seamlessly across both **Desktop (Tauri)** and **Web** modes using CodeMirror 6 as the text editor.
+The AIRIS editor now has unified file operations that work seamlessly across both **Desktop (Tauri)** and **Web** modes using CodeMirror 6 as the text editor.
 
 ## Architecture
 
@@ -11,13 +11,13 @@ The Iris editor now has unified file operations that work seamlessly across both
 ```
 ┌─────────────────────────────────────────────────────┐
 │              CodeMirror Editor                      │
-│         (src/containers/CodeEditor.js)              │
+│         (src/containers/CodeEditor.tsx)             │
 └──────────────────┬──────────────────────────────────┘
                    │
                    ▼
 ┌─────────────────────────────────────────────────────┐
 │        Unified File Operations API                  │
-│      (src/library/fileOperations.js)                │
+│      (src/library/fileOperations.tsx)               │
 └──────────────┬────────────────────┬─────────────────┘
                │                    │
                ▼                    ▼
@@ -37,7 +37,7 @@ import {
   readFileContent,
   writeFileContent,
   isFileWritable,
-} from "../library/fileOperations.js";
+} from "../library/fileOperations";
 
 // Read file (works on both desktop and web)
 const content = await readFileContent(fileHandle);
@@ -66,7 +66,7 @@ The CodeEditor now tracks when a file has been modified:
 You can enable auto-save with debouncing:
 
 ```javascript
-import { createAutoSave } from "../library/fileOperations.js";
+import { createAutoSave } from "../library/fileOperations";
 
 // Create auto-save function with 2-second debounce
 const autoSave = createAutoSave(fileHandle, filePath, {
@@ -88,7 +88,7 @@ const handleChange = (newCode) => {
 ### 4. **Save with Feedback**
 
 ```javascript
-import { saveFileWithFeedback } from "../library/fileOperations.js";
+import { saveFileWithFeedback } from "../library/fileOperations";
 
 const result = await saveFileWithFeedback(fileHandle, content, filePath);
 
@@ -140,7 +140,7 @@ FileSystemFileHandle {
 
 ## Key Components
 
-### 1. CodeEditor.js
+### 1. CodeEditor.tsx
 
 **New State Variables:**
 
@@ -155,7 +155,7 @@ FileSystemFileHandle {
 - Disabled save button when no changes
 - Keyboard shortcut support (Cmd+S / Ctrl+S)
 
-### 2. fileOperations.js
+### 2. fileOperations.tsx
 
 **Core Functions:**
 
@@ -167,7 +167,7 @@ FileSystemFileHandle {
 - `createAutoSave(fileHandle, filePath, options)` - Auto-save with debounce
 - `saveFileWithFeedback(fileHandle, content, filePath)` - Save with result
 
-### 3. App.js
+### 3. index.tsx
 
 **Updated `saveCurrentFile` function:**
 
@@ -360,10 +360,18 @@ const autoSave = createAutoSave(fileHandle, filePath, {
 
 ## API Reference
 
-See [fileOperations.js](src/library/fileOperations.js) for complete API documentation.
+See [fileOperations.tsx](src/library/fileOperations.tsx) for complete API documentation.
 
 ---
 
 **Implementation Date:** December 2025  
 **CodeMirror Version:** 6.x  
 **Platforms:** Desktop (Tauri v1), Web (File System Access API)
+
+## Contributing to This Document
+
+If this guide falls behind implementation, contributions are welcome.
+
+- Keep architecture and code snippets aligned with `src/containers/CodeEditor.tsx` and `src/library/fileOperations.tsx`
+- Update troubleshooting notes when behavior changes in web or desktop modes
+- Open a pull request with a short summary of what was updated

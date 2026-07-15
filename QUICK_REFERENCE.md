@@ -1,4 +1,4 @@
-# Quick Reference: File Operations API
+# AIRIS Quick Reference: File Operations API
 
 ## Import
 
@@ -11,7 +11,7 @@ import {
   getFileMetadata,
   createAutoSave,
   saveFileWithFeedback,
-} from "../library/fileOperations.js";
+} from "../library/fileOperations";
 ```
 
 ## Basic Operations
@@ -110,6 +110,14 @@ if (result.success) {
 FileSystemFileHandle; // Native browser object
 ```
 
+## Contributing to This Document
+
+Found something outdated or unclear? Open a pull request with a docs-only fix.
+
+- Keep examples aligned with current source files in `src/library` and `src/containers`
+- Include a short before/after note in your PR description
+- For broader context, see the docs index in `README.md`
+
 ## Error Handling
 
 ```javascript
@@ -129,8 +137,8 @@ try {
 ## Platform Detection
 
 ```javascript
-import { isTauri } from "../library/tauri.js";
-import { hasFileSystemAccess } from "../library/fileOperations.js";
+import { isTauri } from "../library/tauri";
+import { hasFileSystemAccess } from "../library/fileOperations";
 
 if (isTauri()) {
   console.log("Running in Tauri desktop mode");
@@ -240,5 +248,5 @@ const autoSave = createAutoSave(fileHandle, filePath, {
 ## Links
 
 - Full Guide: [FILE_OPERATIONS_GUIDE.md](FILE_OPERATIONS_GUIDE.md)
-- Examples: [src/examples/AutoSaveCodeEditor.example.js](src/examples/AutoSaveCodeEditor.example.js)
-- Implementation: [src/library/fileOperations.js](src/library/fileOperations.js)
+- Implementation: [src/library/fileOperations.tsx](src/library/fileOperations.tsx)
+- Editor integration: [src/containers/CodeEditor.tsx](src/containers/CodeEditor.tsx)

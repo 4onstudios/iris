@@ -2,7 +2,7 @@
 
 ## Scope
 
-This document defines the integration of existing Language Server Protocol servers into the Iris editor. It is focused on editor-to-LSP connectivity, lifecycle, security controls, and auditability.
+This document defines the integration of existing Language Server Protocol servers into the AIRIS editor. It is focused on editor-to-LSP connectivity, lifecycle, security controls, and auditability.
 
 This spec uses Microsoft's implementors registry as the source for known language servers.
 
@@ -241,3 +241,11 @@ This spec explicitly excludes:
 - Model providers.
 
 This specification only covers connecting the editor to existing LSP language servers.
+
+## Contributing to This Document
+
+To improve this specification:
+
+- Keep server examples aligned with the current allowlist and runtime behavior
+- Prefer security- and lifecycle-focused edits over implementation detail drift
+- Open a pull request with a short summary of what changed and why

@@ -20,7 +20,7 @@ User Input → Safety Middleware → Redact PII/Secrets → LLM Provider
 
 ### ✅ Completed
 
-1. **Safety Middleware Library** (`src/library/safetyMiddleware.js`)
+1. **Safety Middleware Library** (`src/library/safetyMiddleware.ts`)
 
    - PII detection patterns (email, phone, credit card, SSN, IP)
    - Secret detection patterns (API keys, tokens)
@@ -28,14 +28,14 @@ User Input → Safety Middleware → Redact PII/Secrets → LLM Provider
    - Higher-order wrapper for LLM handlers
    - Audit logging (redaction-only, no raw data)
 
-2. **ChatGPT Integration** (`src/api/chatgpt.js`)
+2. **ChatGPT Integration** (`src/api/chatgpt.ts`)
 
    - All requests wrapped with safety middleware
    - Blocks on secret detection (configurable)
    - Allows PII with warnings (configurable)
    - User-friendly error messages
 
-3. **Knowledge Graph Integration** (`src/library/knowledgeGraph.js`)
+3. **Knowledge Graph Integration** (`src/library/knowledgeGraph.ts`)
    - Redaction before content indexing
    - Safe storage in knowledge nodes
    - Never stores original sensitive data
@@ -166,7 +166,7 @@ try {
 
 ### 1. LLM API Calls
 
-✅ **Implemented** in `src/api/chatgpt.js`
+✅ **Implemented** in `src/api/chatgpt.ts`
 
 - All OpenAI requests pass through safety middleware
 - Blocks on secrets by default
@@ -174,7 +174,7 @@ try {
 
 ### 2. Knowledge Graph
 
-✅ **Implemented** in `src/library/knowledgeGraph.js`
+✅ **Implemented** in `src/library/knowledgeGraph.ts`
 
 - Content redacted before node creation
 - Safe storage in graph
@@ -255,7 +255,7 @@ testCases.forEach((text) => {
 
 For issues or enhancements:
 
-1. Check pattern definitions in `src/library/safetyMiddleware.js`
+1. Check pattern definitions in `src/library/safetyMiddleware.ts`
 2. Review audit logs for detection patterns
 3. Add custom patterns for your use case
 4. Consider upgrading to ML-based detection
@@ -264,3 +264,11 @@ For issues or enhancements:
 
 **Last Updated**: 2026-06-09
 **Version**: 1.1.0
+
+## Contributing to This Document
+
+Documentation improvements are welcome.
+
+- Keep code-path references synced with current TypeScript source files
+- When changing detection behavior, update examples and implementation status together
+- Submit documentation fixes through pull requests with a concise rationale

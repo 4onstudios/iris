@@ -6,7 +6,21 @@ AIRIS is a **Bring Your Own Key (BYOK)** service designed for **enterprise teams
 
 **Enterprise-ready BYOK:** configure provider keys in **Settings -> API Keys**.
 
-![Demo](demo.gif)
+![AIRIS Workspace](public/images/deskweb.png)
+
+## 📸 App Screenshots
+
+| Main Workspace                            | Workflow                                     |
+| ----------------------------------------- | -------------------------------------------- |
+| ![Chat Interface](public/images/chat.png) | ![Workflow View](public/images/workflow.png) |
+
+| Models                                       | API Keys                               |
+| -------------------------------------------- | -------------------------------------- |
+| ![Model Selection](public/images/models.png) | ![API Keys](public/images/apikeys.png) |
+
+| Privacy                                        | Debug Dashboard                             |
+| ---------------------------------------------- | ------------------------------------------- |
+| ![Privacy Settings](public/images/privacy.png) | ![Debug Dashboard](public/images/debug.png) |
 
 ## 🎯 What is AIRIS?
 
@@ -386,22 +400,28 @@ For a team of 10 developers:
 ```
 src/
 ├── library/
-│   ├── eventBus.js           # Event emitter system
-│   ├── knowledgeGraph.js     # Token optimization via caching
-│   ├── patternMatcher.js     # Advanced code pattern detection
-│   └── observabilityHooks.js # React hooks for tracking
+│   ├── eventBus.ts             # Event emitter system
+│   ├── knowledgeGraph.ts       # Token optimization via caching
+│   ├── patternMatcher.ts       # Advanced code pattern detection
+│   └── observabilityHooks.ts   # React hooks for tracking
 ├── contexts/
-│   ├── ObservabilityContext.js # Metrics tracking
-│   ├── AgentContext.js         # Agent task management
-│   └── ThemeContext.js         # Theme management
+│   ├── ObservabilityContext.tsx # Metrics tracking
+│   ├── AgentContext.tsx         # Agent task management
+│   └── ThemeContext.tsx         # Theme management
 ├── components/
-│   ├── ObservabilityDashboard.js # Main dashboard UI
+│   ├── ObservabilityDashboard.tsx # Main dashboard UI
 │   └── [other components]
 └── containers/
-    ├── ChatBot.js            # AI chat interface
-    ├── CodeEditor.js         # Code editing
+    ├── ChatBot.tsx            # AI chat interface
+    ├── CodeEditor.tsx         # Code editing
     └── [other containers]
 ```
+
+Additional important paths:
+
+- `api/` - server routes, agent runtime wiring, and backend services
+- `src-tauri/` - desktop shell, capabilities, build settings, and native resources
+- `tests/` - integration and behavioral tests for agent, UI, and platform flows
 
 ### Key Technologies
 
@@ -420,13 +440,13 @@ import { useFileTracking, useSmartContext } from "./library/observabilityHooks";
 
 // Track file operations
 const { trackFileOpen, trackCodeChange } = useFileTracking();
-trackFileOpen({ name: "App.js", path: "/src/App.js", content: "..." });
+trackFileOpen({ name: "App.tsx", path: "/src/index.tsx", content: "..." });
 
 // Get optimized context for AI chat
 const { queryContext } = useSmartContext();
 const context = queryContext({
-  activeFile: "/src/App.js",
-  openFiles: ["/src/utils.js"],
+  activeFile: "/src/index.tsx",
+  openFiles: ["/src/library/knowledgeGraph.ts"],
   maxTokens: 4000,
 });
 // Returns only relevant code, saving tokens!
@@ -559,12 +579,25 @@ Export complete system snapshots as JSON:
 
 ## 🤝 Contributing
 
-Contributions are welcome! The event-based architecture makes it easy to extend:
+Contributions are welcome and encouraged.
 
-- Add new event types in `eventBus.js`
-- Create custom node types in `knowledgeGraph.js`
+Whether you want to fix bugs, improve docs, or ship features, your help is appreciated.
+
+Great places to contribute:
+
+- Add new event types in `src/library/eventBus.ts`
+- Improve graph extraction and context selection in `src/library/knowledgeGraph.ts`
 - Build new dashboard visualizations
 - Integrate additional metrics
+
+How to contribute:
+
+1. Fork the repo and create a feature branch from `main`
+2. Make focused changes with tests when applicable
+3. Run local checks and confirm the app still builds
+4. Open a pull request with a clear summary and screenshots for UI changes
+
+Documentation improvements are also first-class contributions. If you find outdated docs, open a PR to correct them.
 
 ### Developer Setup (Git Hooks)
 
@@ -595,6 +628,16 @@ Expected output:
 ```
 
 ## 📚 Learn More
+
+### Documentation Index
+
+- [Quick reference](QUICK_REFERENCE.md)
+- [Agent capabilities](AGENT_CAPABILITIES.md)
+- [LSP integration](LSP_INTEGRATION.md)
+- [Safety middleware guide](SAFETY_MIDDLEWARE_GUIDE.md)
+- [File operations guide](FILE_OPERATIONS_GUIDE.md)
+- [Architecture diagram](ARCHITECTURE_DIAGRAM.md)
+- [Icon system spec](ICON_SYSTEM_SPEC.md)
 
 ### Architecture Patterns Used
 
