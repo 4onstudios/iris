@@ -199,7 +199,9 @@ const hasAnyProviderKey = (keys: Record<string, string>): boolean =>
 const buildApiKeysPayload = (keys: Record<string, string>): Record<string, string> => {
   const normalized = normalizeApiKeysRecord(keys);
   return Object.fromEntries(
-    API_KEY_PROVIDERS.map(({ id }) => [id, normalized[id] || ""]),
+    API_KEY_PROVIDERS
+      .filter(({ id }) => Object.prototype.hasOwnProperty.call(normalized, id))
+      .map(({ id }) => [id, normalized[id] || ""]),
   );
 };
 

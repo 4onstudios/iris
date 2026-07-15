@@ -398,6 +398,25 @@ describe("Settings API key sync UX", () => {
     );
   });
 
+  it("does not include provider keys that are absent from local storage", async () => {
+    localStorage.setItem(
+      "settings.apiKeys",
+      JSON.stringify({ OPENROUTER_API_KEY: "or-key-123" }),
+    );
+
+    const fetchMock: jest.MockedFunction<typeof fetch> = jest.fn(
+      async () => createMockResponse({ success: true }),
+    );
+
+    global.fetch = fetchMock;
+
+    await expect(syncApiKeysToBackend()).resolves.toBeUndefined();
+
+    const postedBody = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
+    expect(postedBody.keys).toEqual({ OPENROUTER_API_KEY: "or-key-123" });
+    expect(Object.prototype.hasOwnProperty.call(postedBody.keys, "HF_TOKEN")).toBe(false);
+  });
+
   it("persists keys locally and reports local save when backend activation fails", async () => {
     localStorage.clear();
     setupApiKeyState("", false);

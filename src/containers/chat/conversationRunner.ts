@@ -4,8 +4,10 @@ import type { ContextStore, CompletionTracker } from "../../agent/utils/contextS
 import { eventBus, Events } from "../../library/eventBus";
 import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
 import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
+import { knowledgeGraph } from "../../library/knowledgeGraph";
 import { isTauri } from "../../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../../library/tauriTools";
+import { getModelContextWindow } from "../../components/ModelSelector";
 import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
 import {
   getStoredTerminalAutoApproveRules,
@@ -53,6 +55,157 @@ const WORKSPACE_MUTATION_TOOLS = new Set([
   "createDirectory",
   "applyDiff",
 ]);
+
+const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
+const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
+const KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS = 600;
+const KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT = 4;
+
+const parseContextWindowTokens = (label: string): number => {
+  const normalized = (label || "").trim().toUpperCase();
+  const match = normalized.match(/^(\d+(?:\.\d+)?)\s*([KM]?)$/);
+  if (!match) {
+    return 0;
+  }
+
+  const value = Number.parseFloat(match[1]);
+  if (!Number.isFinite(value) || value <= 0) {
+    return 0;
+  }
+
+  const suffix = match[2];
+  if (suffix === "M") {
+    return Math.round(value * 1_000_000);
+  }
+  if (suffix === "K") {
+    return Math.round(value * 1_000);
+  }
+  return Math.round(value);
+};
+
+const estimateConversationTokens = (messages: AnyRecord[]): number => {
+  let chars = 0;
+
+  for (const message of messages || []) {
+    const content = typeof message?.content === "string" ? message.content : "";
+    chars += content.length;
+  }
+
+  return Math.ceil(chars / 4);
+};
+
+const estimateFileTokens = (file: AnyRecord): number => {
+  const content = typeof file?.content === "string" ? file.content : "";
+  return Math.ceil(content.length / 4);
+};
+
+const buildKnowledgeGraphFileSummary = (filePath: string): { id: string; preview: string } | null => {
+  const fileNode = knowledgeGraph.nodes.get(filePath);
+  if (!fileNode) {
+    return null;
+  }
+
+  const relatedNodes = Array.from(knowledgeGraph.nodes.values()).filter(
+    (node) => node.metadata?.filePath === filePath,
+  );
+
+  const componentNames = relatedNodes
+    .filter((node) => node.type !== "import")
+    .map((node) => String(node.metadata?.name || node.id.split(":").pop() || ""))
+    .filter((name) => name.length > 0)
+    .slice(0, KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT);
+
+  const importNames = relatedNodes
+    .filter((node) => node.type === "import")
+    .map((node) => String(node.metadata?.name || node.id.split(":").pop() || ""))
+    .filter((name) => name.length > 0)
+    .slice(0, KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT);
+
+  const preview = [
+    `file=${String(fileNode.metadata?.name || filePath.split("/").pop() || filePath)}`,
+    `language=${String(fileNode.metadata?.language || "unknown")}`,
+    `tokens=${fileNode.tokenCount}`,
+    `components=${componentNames.join(", ") || "none"}`,
+    `imports=${importNames.join(", ") || "none"}`,
+  ].join(" | ");
+
+  return {
+    id: `knowledge_graph_file:${filePath}`,
+    preview,
+  };
+};
+
+const compressFilesWithKnowledgeGraph = ({
+  filesInContext,
+  conversationMessages,
+  modelId,
+  currentFilePath,
+}: {
+  filesInContext: AnyRecord[];
+  conversationMessages: AnyRecord[];
+  modelId: string;
+  currentFilePath?: string;
+}): {
+  filesInContext: AnyRecord[];
+  contextSummaryEntries: Array<{ id: string; preview: string }>;
+} => {
+  const contextWindowTokens = parseContextWindowTokens(getModelContextWindow(modelId));
+  if (!contextWindowTokens) {
+    return { filesInContext, contextSummaryEntries: [] };
+  }
+
+  const conversationTokens = estimateConversationTokens(conversationMessages);
+  const fileTokens = filesInContext.reduce((sum, file) => sum + estimateFileTokens(file), 0);
+  let totalEstimatedTokens = conversationTokens + fileTokens;
+
+  if (totalEstimatedTokens / contextWindowTokens < KG_CONTEXT_COMPRESSION_TRIGGER_RATIO) {
+    return { filesInContext, contextSummaryEntries: [] };
+  }
+
+  const targetTokens = Math.floor(contextWindowTokens * KG_CONTEXT_COMPRESSION_TARGET_RATIO);
+  const compressedFiles = [...filesInContext];
+  const contextSummaryEntries: Array<{ id: string; preview: string }> = [];
+
+  const candidates = compressedFiles
+    .map((file, index) => ({ file, index, tokens: estimateFileTokens(file) }))
+    .filter(({ file, tokens }) => {
+      const filePath = typeof file?.path === "string" ? file.path : "";
+      return (
+        typeof file?.content === "string" &&
+        file.content.length > 0 &&
+        filePath.length > 0 &&
+        filePath !== currentFilePath &&
+        tokens >= KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS
+      );
+    })
+    .sort((a, b) => b.tokens - a.tokens);
+
+  for (const candidate of candidates) {
+    if (totalEstimatedTokens <= targetTokens) {
+      break;
+    }
+
+    const filePath = String(candidate.file.path || "");
+    const summary = buildKnowledgeGraphFileSummary(filePath);
+    if (!summary) {
+      continue;
+    }
+
+    compressedFiles[candidate.index] = {
+      ...candidate.file,
+      content: null,
+      skippedReason: "compressed_by_knowledge_graph",
+      compressedByKnowledgeGraph: true,
+    };
+    contextSummaryEntries.push(summary);
+    totalEstimatedTokens -= candidate.tokens;
+  }
+
+  return {
+    filesInContext: compressedFiles,
+    contextSummaryEntries,
+  };
+};
 
 const isSuccessfulToolResult = (result: unknown): boolean => {
   if (!result || typeof result !== "object") {
@@ -249,6 +402,20 @@ export async function runConversationLoop<T extends AnyRecord>({
             relatedFiles: uniqueRelatedFilePaths,
           });
 
+      const {
+        filesInContext: compressedFilesInContext,
+        contextSummaryEntries: compressedFileContextSummary,
+      } = compressFilesWithKnowledgeGraph({
+        filesInContext,
+        conversationMessages,
+        modelId,
+        currentFilePath,
+      });
+
+      if (compressedFileContextSummary.length > 0) {
+        contextSummary = [...(contextSummary || []), ...compressedFileContextSummary];
+      }
+
       if (questionKnowledgeContext.length > 0) {
         eventBus.emit(Events.CONTEXT_QUERY, {
           type: "question",
@@ -291,7 +458,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           message: conversationMessages[conversationMessages.length - 1].content,
           conversationHistory: conversationMessages,
           modelId,
-          filesInContext,
+          filesInContext: compressedFilesInContext,
           workspaceRoot,
           workspaceStructure,
           isTauri: isTauri(),

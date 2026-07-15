@@ -259,6 +259,9 @@ const parseSseEvent = (rawEvent: string): { event: string; payload: AnyRecord } 
   return { event: eventName, payload };
 };
 
+const normalizeSseNewlines = (value: string): string =>
+  value.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
 export const consumeAgentChatSse = async (
   response: SseResponseLike,
   handlers: SseHandlers = {},
@@ -421,9 +424,18 @@ export const consumeAgentChatSse = async (
 
       if (done) {
         if (buffer.trim().length > 0) {
-          const directive = await consumeRawEvent(buffer);
-          if (directive?.stopStreaming) {
-            finalPayload = directive.payload || { success: true };
+          // Process all trailing events (e.g. CRLF-delimited frames) before ending.
+          const trailingEvents = normalizeSseNewlines(buffer)
+            .split("\n\n")
+            .map((event) => event.trim())
+            .filter((event) => event.length > 0);
+
+          for (const rawEvent of trailingEvents) {
+            const directive = await consumeRawEvent(rawEvent);
+            if (directive?.stopStreaming) {
+              finalPayload = directive.payload || { success: true };
+              break;
+            }
           }
         }
         break;
@@ -434,6 +446,7 @@ export const consumeAgentChatSse = async (
       }
 
       buffer += decoder.decode(value, { stream: true });
+      buffer = normalizeSseNewlines(buffer);
       const events = buffer.split("\n\n");
       buffer = events.pop() || "";
 
