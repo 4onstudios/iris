@@ -91,14 +91,15 @@
 .monaco-editor .dirty-diff-deleted.cm-inline-diff-gutter-start::after {
   content: "";
   position: absolute;
-  left: 1px;
-  top: 0;
-  transform: translateY(calc(-50% - 1px));
+  /* Use font-relative sizing so marker position/size tracks editor zoom + font size. */
+  left: 0.0625em;
+  top: 1.5em;
+  transform: translateY(-50%);
   width: 0;
   height: 0;
-  border-top: 4px solid transparent;
-  border-bottom: 4px solid transparent;
-  border-left: 6px solid var(--iris-editorGutter-deletedBackground, var(--color-git-deleted));
+  border-top: 0.28em solid transparent;
+  border-bottom: 0.28em solid transparent;
+  border-left: 0.42em solid var(--iris-editorGutter-deletedBackground, var(--color-git-deleted));
   filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--color-bg-primary) 45%, transparent));
   z-index: 2;
   pointer-events: none;
