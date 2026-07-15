@@ -86,7 +86,7 @@
   "jest": {
     "testEnvironment": "jsdom",
     "setupFiles": [
-      "<rootDir>/tests/mocks/setupEnv.ts"
+      "<rootDir>/jest.setup.cjs"
     ],
     "transform": {
       "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest"
@@ -143,6 +143,7 @@
     "@typescript-eslint/parser": "^5.62.0",
     "ajv": "^6.15.0",
     "ajv-keywords": "^3.5.2",
+    "babel-jest": "^30.4.1",
     "babel-loader": "^9.1.2",
     "copy-webpack-plugin": "^14.0.0",
     "cross-env": "^10.1.0",

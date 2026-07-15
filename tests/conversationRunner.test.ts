@@ -17,11 +17,24 @@ jest.mock("../src/library/terminalAutoApproveSettings", () => ({
   saveTerminalAutoApproveRule: jest.fn(),
 }));
 
+jest.mock("../src/components/ModelSelector", () => ({
+  getModelContextWindow: jest.fn(() => "10K"),
+}));
+
+const mockKnowledgeGraphNodes = new Map<string, any>();
+
+jest.mock("../src/library/knowledgeGraph", () => ({
+  knowledgeGraph: {
+    nodes: mockKnowledgeGraphNodes,
+  },
+}));
+
 jest.mock("../src/containers/chat/streamOrchestrator", () => ({
   orchestrateAgentSseStream: jest.fn(),
 }));
 
 import { runConversationLoop } from "../src/containers/chat/conversationRunner";
+import { knowledgeGraph } from "../src/library/knowledgeGraph";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -85,6 +98,7 @@ describe("runConversationLoop", () => {
         markConfirmationPending: jest.fn(() => ["pending-key"]),
         markResolvedFromKeys: jest.fn(),
         clearPendingFromKeys: jest.fn(),
+        ...overrides,
       },
       getMessages: () => messages,
     };
@@ -93,6 +107,8 @@ describe("runConversationLoop", () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     global.fetch = jest.fn();
+    mockKnowledgeGraphNodes.clear();
+    (knowledgeGraph as any).nodes = mockKnowledgeGraphNodes;
   });
 
   it("short-circuits when the completion tracker forces termination", async () => {
@@ -196,5 +212,87 @@ describe("runConversationLoop", () => {
       isLoading: false,
       isStreaming: false,
     });
+  });
+
+  it("compresses oversized file context into knowledge graph summaries before sending", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Compressed context sent.",
+        toolCalls: [],
+        executedToolResults: [],
+      }),
+    });
+
+    const filePath = "/Users/uka.osim/iris/src/huge.ts";
+    mockKnowledgeGraphNodes.set(filePath, {
+      id: filePath,
+      type: "file",
+      tokenCount: 10000,
+      metadata: {
+        name: "huge.ts",
+        language: "typescript",
+      },
+    });
+    mockKnowledgeGraphNodes.set(`${filePath}:function:buildHugeThing`, {
+      id: `${filePath}:function:buildHugeThing`,
+      type: "function",
+      metadata: {
+        filePath,
+        name: "buildHugeThing",
+      },
+    });
+    mockKnowledgeGraphNodes.set(`${filePath}:import:react`, {
+      id: `${filePath}:import:react`,
+      type: "import",
+      metadata: {
+        filePath,
+        name: "react",
+      },
+    });
+
+    const { params } = createParams({
+      modelId: "openrouter/openai/gpt-5.3-codex",
+      filesInContext: [
+        {
+          name: "huge.ts",
+          path: filePath,
+          content: "x".repeat(40000),
+          type: "text/typescript",
+        },
+      ],
+    });
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      success: true,
+      response: "Compressed context sent.",
+    });
+
+    const [, requestInit] = (global.fetch as jest.Mock).mock.calls[0];
+    const requestBody = JSON.parse(String(requestInit?.body || "{}"));
+
+    expect(requestBody.filesInContext).toEqual([
+      expect.objectContaining({
+        path: filePath,
+        content: null,
+        compressedByKnowledgeGraph: true,
+        skippedReason: "compressed_by_knowledge_graph",
+      }),
+    ]);
+    expect(requestBody.contextSummary).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: `knowledge_graph_file:${filePath}`,
+          preview: expect.stringContaining("components=buildHugeThing"),
+        }),
+      ]),
+    );
   });
 });

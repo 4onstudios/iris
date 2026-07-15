@@ -88,6 +88,48 @@ describe("consumeAgentChatSse", () => {
     expect(finalPayload).toMatchObject({ success: true, response: "Hi" });
   });
 
+  it("parses CRLF-delimited SSE frames and done payload", async () => {
+    let thought = "";
+    let answer = "";
+
+    const response = createMockSseResponse([
+      'event: thought_delta\r\ndata: {"text":"Plan"}\r\n\r\n',
+      'event: text_delta\r\ndata: {"text":"Hello"}\r\n\r\n',
+      'event: done\r\ndata: {"success":true,"response":"Hello"}\r\n\r\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onThoughtDelta: async (delta) => {
+        thought += delta;
+      },
+      onTextDelta: async (delta) => {
+        answer += delta;
+      },
+    });
+
+    expect(thought).toBe("Plan");
+    expect(answer).toBe("Hello");
+    expect(finalPayload).toMatchObject({ success: true, response: "Hello" });
+  });
+
+  it("parses mixed newline delimiters across chunk boundaries", async () => {
+    let answer = "";
+
+    const response = createMockSseResponse([
+      'event: text_delta\r\ndata: {"text":"Hel',
+      'lo"}\r\n\r\nevent: done\ndata: {"success":true,"response":"Hello"}\n\n',
+    ]);
+
+    const finalPayload = await consumeAgentChatSse(response, {
+      onTextDelta: async (delta) => {
+        answer += delta;
+      },
+    });
+
+    expect(answer).toBe("Hello");
+    expect(finalPayload).toMatchObject({ success: true, response: "Hello" });
+  });
+
   it("routes tool call/result events while streaming", async () => {
     const seen: string[] = [];
 

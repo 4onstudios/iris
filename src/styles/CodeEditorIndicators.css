@@ -92,13 +92,13 @@
   content: "";
   position: absolute;
   left: 1px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  transform: translateY(calc(-50% - 1px));
   width: 0;
   height: 0;
-  border-top: 5px solid transparent;
-  border-bottom: 5px solid transparent;
-  border-left: 8px solid var(--iris-editorGutter-deletedBackground, var(--color-git-deleted));
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+  border-left: 6px solid var(--iris-editorGutter-deletedBackground, var(--color-git-deleted));
   filter: drop-shadow(0 0 0.5px color-mix(in srgb, var(--color-bg-primary) 45%, transparent));
   z-index: 2;
   pointer-events: none;
