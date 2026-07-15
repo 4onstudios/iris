@@ -141,8 +141,8 @@ export class Integrations extends Component {
           <div className="int-grid">
             {items.map(({ icon, name, badge, featured }) => (
               <div key={name} className={`int-card${featured ? " featured" : ""}`}>
-                <div>
-                  {icon({ width: 30, height: 30, color: "#fff" })}
+                <div className="int-icon-wrapper">
+                  {icon({ width: 30, height: 30, color: "currentColor" })}
                 </div>
                 <div className="int-name">{name}</div>
                 <span className={`int-badge${featured ? " active" : ""}`}>{badge}</span>
