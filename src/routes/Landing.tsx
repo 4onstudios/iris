@@ -5,6 +5,7 @@ import FaqSection from "../components/FaqSection";
 import { EditorPreview, Integrations, MetricsBar, SiteFooter, Testimonials } from "../components/Section";
 import { isTauri } from "../library/tauri";
 import { AppleIcon, LinuxIcon, WindowsIcon } from "../components/icons/PlatfromIcons";
+import { Sun, Moon, Auto } from "../components/icons";
 import {
   WorkflowIcon,
   ShieldCheckIcon,
@@ -92,6 +93,8 @@ type LandingState = {
   preferredPlatform: PlatformId;
   downloadUrls: Record<PlatformId, string>;
   heroCommentIndex: number;
+  theme: 'light' | 'dark';
+  themeMode: 'light' | 'dark' | 'auto';
 };
 
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
@@ -117,6 +120,8 @@ class Landing extends Component<LandingProps, LandingState> {
   constructor(props: LandingProps) {
     super(props);
     const preferredPlatform = this.detectPreferredPlatform();
+    const savedThemeMode = (localStorage.getItem('landing-theme-mode') || 'auto') as 'light' | 'dark' | 'auto';
+    const defaultTheme = this.getDefaultTheme(savedThemeMode);
 
     this.state = {
       preferredPlatform,
@@ -126,11 +131,25 @@ class Landing extends Component<LandingProps, LandingState> {
         linux: LATEST_RELEASE_URL,
       },
       heroCommentIndex: 0,
+      theme: defaultTheme,
+      themeMode: savedThemeMode,
     };
 
     this.onGetStarted = this.onGetStarted.bind(this);
     this.onNavGetStarted = this.onNavGetStarted.bind(this);
     this.onDownload = this.onDownload.bind(this);
+    this.toggleTheme = this.toggleTheme.bind(this);
+  }
+
+  getDefaultTheme(mode: 'light' | 'dark' | 'auto'): 'light' | 'dark' {
+    if (mode === 'light') return 'light';
+    if (mode === 'dark') return 'dark';
+    
+    // Auto mode: determine based on time of day in user's timezone
+    const now = new Date();
+    const hours = now.getHours();
+    // Light theme during day (6 AM - 6 PM), dark theme at night
+    return hours >= 6 && hours < 18 ? 'light' : 'dark';
   }
 
   componentDidMount() {
@@ -267,13 +286,37 @@ class Landing extends Component<LandingProps, LandingState> {
     window.open(targetUrl, "_blank", "noopener,noreferrer");
   }
 
+  toggleTheme() {
+    const modes: ('light' | 'dark' | 'auto')[] = ['light', 'dark', 'auto'];
+    const currentIndex = modes.indexOf(this.state.themeMode);
+    const nextMode = modes[(currentIndex + 1) % modes.length];
+    const nextTheme = this.getDefaultTheme(nextMode);
+    
+    this.setState({ 
+      theme: nextTheme,
+      themeMode: nextMode,
+    });
+    localStorage.setItem('landing-theme-mode', nextMode);
+  }
+
   render() {
     const { navigate } = this.props.router;
-    const { preferredPlatform, heroCommentIndex } = this.state;
+    const { preferredPlatform, heroCommentIndex, themeMode } = this.state;
     const { icon, ext } = PLATFORM_LABELS[preferredPlatform];
 
+    const getThemeIcon = () => {
+      switch (themeMode) {
+        case 'light':
+          return <Sun width={18} height={18} />;
+        case 'dark':
+          return <Moon width={18} height={18} />;
+        case 'auto':
+          return <Auto width={18} height={18} />;
+      }
+    };
+
     return (
-      <div id="landing">
+      <div id="landing" data-theme={this.state.theme}>
 
         <nav id="airisNav">
           <div className="nav-logo">
@@ -287,6 +330,9 @@ class Landing extends Component<LandingProps, LandingState> {
             <li><a href="/docs">Docs</a></li>
           </ul>
           <div className="nav-ctas">
+            <button className="btn-theme-toggle" onClick={this.toggleTheme} title={`Theme: ${themeMode}`}>
+              {getThemeIcon()}
+            </button>
             <button className="btn-ghost" onClick={() => navigate("/login")}>Sign in</button>
             <button className="btn-primary" onClick={this.onNavGetStarted}>Get started</button>
           </div>
