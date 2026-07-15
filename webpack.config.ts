@@ -18,6 +18,7 @@ import { createAppZoomBootstrapScript } from "./src/library/appZoom";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const appVersion = fs.readFileSync(path.resolve(__dirname, "VERSION"), "utf8").trim();
 
 const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
   entry: ["./src/index.tsx"],
@@ -56,6 +57,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
       ],
     }),
     new webpack.DefinePlugin({
+      "process.env.APP_VERSION": JSON.stringify(appVersion),
       "process.env.MIXPANEL_TOKEN": JSON.stringify(process.env.MIXPANEL_TOKEN),
       "process.env.APP_API": JSON.stringify(process.env.APP_API),
       "process.env.APP_STRIPE_PK": JSON.stringify(process.env.APP_STRIPE_PK || ""),

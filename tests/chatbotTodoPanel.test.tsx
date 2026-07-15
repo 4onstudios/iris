@@ -353,6 +353,41 @@ describe("ChatBot todo panel", () => {
     expect(panel.textContent).toContain("Todos (1/3)");
     expect(panel.textContent).toContain("1 in progress · 1 pending");
 
+    const minimizeButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Minimize todo list",
+    ) as HTMLButtonElement;
+
+    expect(minimizeButton).toBeTruthy();
+    expect(minimizeButton.getAttribute("aria-expanded")).toBe("true");
+
+    await act(async () => {
+      minimizeButton.click();
+    });
+
+    await flush(1);
+
+    const expandButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Expand todo list",
+    ) as HTMLButtonElement;
+
+    expect(expandButton).toBeTruthy();
+    expect(expandButton.getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector("#chatbot-todo-list-panel")).toBeNull();
+
+    await act(async () => {
+      expandButton.click();
+    });
+
+    await flush(1);
+
+    const restoredMinimizeButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Minimize todo list",
+    ) as HTMLButtonElement;
+
+    expect(restoredMinimizeButton).toBeTruthy();
+    expect(restoredMinimizeButton.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector("#chatbot-todo-list-panel")).toBeTruthy();
+
     const completedStatus = container.querySelector('[aria-label="Todo status completed"]') as HTMLElement;
     const inProgressStatus = container.querySelector('[aria-label="Todo status in-progress"]') as HTMLElement;
     const pendingStatus = container.querySelector('[aria-label="Todo status pending"]') as HTMLElement;
@@ -370,13 +405,33 @@ describe("ChatBot todo panel", () => {
 
     expect(todoButton).toBeTruthy();
 
+    const refreshedTodoButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Use todo in composer: Write tests",
+    ) as HTMLButtonElement;
+
+    expect(refreshedTodoButton).toBeTruthy();
+
     await act(async () => {
-      todoButton.click();
+      refreshedTodoButton.click();
     });
 
     const composerInput = container.querySelector('[data-testid="composer-input"]') as HTMLTextAreaElement;
     expect(composerInput.value).toBe(
       "Continue this task: Write tests\nContext: Cover Todo panel behavior\nGive me the next concrete implementation step and start applying it.",
     );
+
+    const closeButton = Array.from(container.querySelectorAll("button")).find((button) =>
+      button.getAttribute("aria-label") === "Close todo list",
+    ) as HTMLButtonElement;
+
+    expect(closeButton).toBeTruthy();
+
+    await act(async () => {
+      closeButton.click();
+    });
+
+    await flush(1);
+
+    expect(container.querySelector('section[aria-label="Task todos"]')).toBeNull();
   });
 });

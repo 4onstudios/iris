@@ -38,7 +38,7 @@ Example: "Run the tests for me"
 
 ```
 Agent can open: Any file in VS Code (auto-detects installed editor)
-Example: "Open src/App.js in my editor"
+Example: "Open src/index.tsx in my editor"
 ```
 
 ### Open Files/Directories ✅
@@ -67,7 +67,7 @@ Example: "Start the development server in the background"
 ### Request Pattern 1: "Open [file] in my editor"
 
 ```
-You: "Open index.js in my editor"
+You: "Open src/index.tsx in my editor"
 Agent: Opens file in VS Code immediately
 ```
 
@@ -115,10 +115,10 @@ Agent:
 ### Example 1: Code Review
 
 ```
-You: "Review the new component at src/components/Button.js"
+You: "Review the new component at src/components/ModelSelector.tsx"
 
 Agent:
-1. Opens Button.js in editor (you see the code)
+1. Opens ModelSelector.tsx in editor (you see the code)
 2. Reads and analyzes the file
 3. Provides detailed code review with specific line references
 4. Suggests improvements
@@ -254,9 +254,9 @@ If none are installed, it will attempt to install VS Code or fall back to system
 You: Set up a new Button component for me
 
 Agent:
-- Creates: src/components/Button.js with template
-- Creates: src/components/__tests__/Button.test.js
-- Opens: Button.js in editor
+- Creates: src/components/Button.tsx with template
+- Creates: src/components/__tests__/Button.test.tsx
+- Opens: Button.tsx in editor
 - Runs: npm test (shows tests pass)
 - Reports: "Component created and tested"
 - You can now edit directly in editor
@@ -269,7 +269,7 @@ You: The API is returning 500 errors. Debug it for me.
 
 Agent:
 - Searches: for API endpoint code
-- Opens: server/api/endpoint.js in editor
+- Opens: server.ts in editor
 - Runs: npm run server:debug
 - Analyzes: error logs
 - Suggests: Root cause and fixes
@@ -334,6 +334,14 @@ Your agent is now a **full development environment controller** that can:
 
 For detailed documentation, see:
 
-- [EXECUTE_COMMAND_QUICK_REF.md](./EXECUTE_COMMAND_QUICK_REF.md) - Quick reference
-- [EXECUTE_COMMAND_GUIDE.md](./EXECUTE_COMMAND_GUIDE.md) - Complete guide
-- [TERMINAL_EXECUTION_SUMMARY.md](./TERMINAL_EXECUTION_SUMMARY.md) - Architecture
+- [QUICK_REFERENCE.md](./QUICK_REFERENCE.md) - File operations quick reference
+- [FILE_OPERATIONS_GUIDE.md](./FILE_OPERATIONS_GUIDE.md) - File operations implementation details
+- [LSP_INTEGRATION.md](./LSP_INTEGRATION.md) - Language server integration
+
+## Contributing to This Document
+
+Help keep this capabilities guide accurate as tools evolve.
+
+- Update examples when command flows or tool behavior changes
+- Prefer concise, user-facing descriptions over implementation detail
+- Submit docs improvements via pull request with a brief change summary

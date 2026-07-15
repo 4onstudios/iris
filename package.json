@@ -1,6 +1,6 @@
 {
   "name": "iris",
-  "version": "0.7.4",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,6 +11,7 @@
     "@ai-sdk/anthropic": "^2.0.53",
     "@ai-sdk/google": "^2.0.44",
     "@ai-sdk/openai": "^2.0.72",
+    "@assistant-ui/react": "^0.14.26",
     "@auth0/auth0-react": "^2.0.0",
     "@mastra/core": "^1.49.0",
     "@mastra/libsql": "^1.15.0",
@@ -31,6 +32,8 @@
     "isomorphic-git": "^1.38.4",
     "mixpanel-browser": "^2.45.0",
     "monaco-editor": "^0.55.1",
+    "nextra": "^4.6.1",
+    "nextra-theme-docs": "^4.6.1",
     "puppeteer": "^24.37.5",
     "pyright": "^1.1.407",
     "react": "^18.3.1",
@@ -56,7 +59,8 @@
     "zod": "^3.25.76"
   },
   "scripts": {
-    "prepare": "node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
+    "version:sync": "node scripts/sync-version.mjs",
+    "prepare": "npm run version:sync && node -e \"const fs=require('fs'); const cp=require('child_process'); if (fs.existsSync('scripts/install-git-hooks.mjs')) cp.execFileSync(process.execPath, ['scripts/install-git-hooks.mjs'], { stdio: 'inherit' });\"",
     "local": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack serve --config ./webpack.config.ts --mode development --open",
     "lint": "eslint",
     "pretty": "prettier --write \"./**/*.{js,jsx,ts,tsx,json}\"",
@@ -84,7 +88,7 @@
   "jest": {
     "testEnvironment": "jsdom",
     "setupFiles": [
-      "<rootDir>/tests/mocks/setupEnv.ts"
+      "<rootDir>/jest.setup.cjs"
     ],
     "transform": {
       "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest"
@@ -143,6 +147,7 @@
     "@typescript-eslint/parser": "^5.62.0",
     "ajv": "^6.15.0",
     "ajv-keywords": "^3.5.2",
+    "babel-jest": "^30.4.1",
     "babel-loader": "^9.1.2",
     "copy-webpack-plugin": "^14.0.0",
     "cross-env": "^10.1.0",

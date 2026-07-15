@@ -51,3 +51,6 @@ export { default as DiffSplit } from "./DiffSplit";
 export { default as DiffInline } from "./DiffInline";
 export { default as DiffFile } from "./DiffFile";
 export { default as DiffReview } from "./DiffReview";
+export { default as Sun } from "./Sun";
+export { default as Moon } from "./Moon";
+export { default as Auto } from "./Auto";

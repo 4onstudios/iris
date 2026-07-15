@@ -10,7 +10,6 @@ export type CommandTaskInfo = {
   command: string;
   commandMarkerId: number;
   terminalId?: string;
-  completionToken?: string;
   status: CommandTaskStatus;
   startedAt: number;
   updatedAt: number;
@@ -22,18 +21,14 @@ export type ExecuteInTerminalResult = {
   success: boolean;
   error?: string;
   commandMarkerId?: number;
-  completionToken?: string;
   taskId?: string;
 };
 
 export type WaitForCommandOutputParams = {
   sinceChunkId: number;
   taskId?: string;
-  completionToken?: string;
   timeoutMs?: number;
   pollIntervalMs?: number;
-  idleThresholdMs?: number;
-  noOutputSettleMs?: number;
 };
 
 export type WaitForCommandOutputResult = {

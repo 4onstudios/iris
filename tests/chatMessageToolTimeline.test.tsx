@@ -3,8 +3,16 @@
  */
 
 import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  AuiProvider,
+  ExternalThread,
+  MessageByIndexProvider,
+  ThreadPrimitive,
+  type ExternalThreadMessage,
+  useAui,
+} from "@assistant-ui/react";
 
 jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
@@ -54,17 +62,72 @@ import ChatMessage, {
   type ChatTurn,
 } from "../src/containers/ChatMessage";
 
+const AssistantUiTestHarness = ({ children }: { children: React.ReactNode }) => {
+  const aui = useAui({
+    thread: ExternalThread({
+      messages: ([
+        {
+          id: "test-message",
+          role: "assistant",
+          content: [{ type: "text", text: "" }],
+          attachments: [],
+          createdAt: new Date("2026-01-01T00:00:00.000Z"),
+          metadata: { custom: {} },
+          status: { type: "complete", reason: "stop" },
+        },
+      ] as unknown) as ExternalThreadMessage[],
+      isRunning: false,
+      isSendDisabled: false,
+    }),
+  });
+
+  return (
+    <AuiProvider value={aui}>
+      <ThreadPrimitive.ViewportProvider>
+        <MessageByIndexProvider index={0}>{children}</MessageByIndexProvider>
+      </ThreadPrimitive.ViewportProvider>
+    </AuiProvider>
+  );
+};
+
+const renderChatMessage = (
+  root: Root,
+  props: React.ComponentProps<typeof ChatMessage>,
+) => {
+  root.render(
+    React.createElement(
+      AssistantUiTestHarness,
+      null,
+      React.createElement(ChatMessage, props),
+    ),
+  );
+};
+
+const expandTaskGroupIfCollapsed = async (container: HTMLDivElement) => {
+  const toggle = container.querySelector(".atl-task-toggle") as HTMLButtonElement | null;
+  if (!toggle || toggle.getAttribute("aria-expanded") === "true") {
+    return;
+  }
+
+  await act(async () => {
+    toggle.click();
+    await Promise.resolve();
+  });
+};
+
 describe("ChatMessage tool activity timeline", () => {
   let container: HTMLDivElement;
+  let root: Root;
 
   beforeEach(() => {
     container = document.createElement("div");
     document.body.appendChild(container);
+    root = createRoot(container);
     globalOpenedDiffs.clear();
   });
 
   afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    root.unmount();
     container.remove();
     globalOpenedDiffs.clear();
     jest.restoreAllMocks();
@@ -89,13 +152,10 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "I’ve finished the inspection and I’m ready to help.",
-          turn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "I’ve finished the inspection and I’m ready to help.",
+        turn,
+      });
 
       await Promise.resolve();
     });
@@ -123,16 +183,15 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn,
+      });
 
       await Promise.resolve();
     });
+
+    await expandTaskGroupIfCollapsed(container);
 
     const text = container.textContent || "";
     expect(text).toContain("Read");
@@ -160,16 +219,15 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn,
+      });
 
       await Promise.resolve();
     });
+
+    await expandTaskGroupIfCollapsed(container);
 
     expect(container.querySelector(".atl-diff-stat-added")?.textContent).toBe("+12");
     expect(container.querySelector(".atl-diff-stat-removed")?.textContent).toBe("−1");
@@ -195,13 +253,10 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn,
+      });
 
       await Promise.resolve();
     });
@@ -233,19 +288,16 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn,
+      });
 
       await Promise.resolve();
     });
 
     const text = container.textContent || "";
-    expect(text).toContain("Thinking");
+    expect(text).toContain("Current task");
     expect(text).toContain("Searching");
   });
 
@@ -271,7 +323,7 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(React.createElement(ChatMessage, baseProps), container);
+      renderChatMessage(root, baseProps);
       await Promise.resolve();
     });
 
@@ -281,30 +333,29 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).toContain("Processing");
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          ...baseProps,
-          turn: {
-            id: "t-transition",
-            role: "assistant",
-            state: "complete",
-            timeline: {
-              events: [
-                {
-                  id: "e-read-done",
-                  kind: "read",
-                  label: "Read",
-                  detail: "ChatBot.tsx, lines 1 to 12",
-                  status: "done",
-                },
-              ],
-            },
-          } as ChatTurn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        ...baseProps,
+        turn: {
+          id: "t-transition",
+          role: "assistant",
+          state: "complete",
+          timeline: {
+            events: [
+              {
+                id: "e-read-done",
+                kind: "read",
+                label: "Read",
+                detail: "ChatBot.tsx, lines 1 to 12",
+                status: "done",
+              },
+            ],
+          },
+        } as ChatTurn,
+      });
       await Promise.resolve();
     });
+
+    await expandTaskGroupIfCollapsed(container);
 
     text = container.textContent || "";
     expect(text).toContain("Read");
@@ -332,19 +383,16 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn: streamingTurn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn: streamingTurn,
+      });
 
       await Promise.resolve();
     });
 
     let text = container.textContent || "";
-    expect(text).toContain("Thinking");
+    expect(text).toContain("Current task");
     expect(text).toContain("Processing");
 
     const completedTurn: ChatTurn = {
@@ -365,19 +413,16 @@ describe("ChatMessage tool activity timeline", () => {
     };
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "",
-          turn: completedTurn,
-        }),
-        container,
-      );
+      renderChatMessage(root, {
+        children: "",
+        turn: completedTurn,
+      });
 
       await Promise.resolve();
     });
 
     text = container.textContent || "";
-    expect(text).toContain("Thought for a moment");
+    expect(text).toContain("Finished with 1 step");
     expect(text).not.toContain("Thinking");
     expect(text).not.toContain("Processing");
   });

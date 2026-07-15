@@ -5,6 +5,14 @@
 import React from "react";
 import ReactDOM from "react-dom";
 import { act } from "react-dom/test-utils";
+import {
+  AuiProvider,
+  ExternalThread,
+  MessageByIndexProvider,
+  ThreadPrimitive,
+  useAui,
+  type ExternalThreadMessage,
+} from "@assistant-ui/react";
 
 jest.mock("../src/styles/RegexSearchResults.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ChatMessage.css", () => ({}), { virtual: true });
@@ -52,6 +60,46 @@ jest.mock("react-virtuoso", () => {
 import ChatMessage, { globalOpenedDiffs } from "../src/containers/ChatMessage";
 import { openDiffTab } from "../src/library/diff";
 
+const AssistantUiTestHarness = ({ children }: { children: React.ReactNode }) => {
+  const aui = useAui({
+    thread: ExternalThread({
+      messages: ([
+        {
+          id: "test-message",
+          role: "assistant",
+          content: [{ type: "text", text: "" }],
+          attachments: [],
+          createdAt: new Date("2026-01-01T00:00:00.000Z"),
+          metadata: { custom: {} },
+          status: { type: "complete", reason: "stop" },
+        },
+      ] as unknown) as ExternalThreadMessage[],
+      isRunning: false,
+      isSendDisabled: false,
+    }),
+  });
+
+  return (
+    <AuiProvider value={aui}>
+      <ThreadPrimitive.ViewportProvider>
+        <MessageByIndexProvider index={0}>{children}</MessageByIndexProvider>
+      </ThreadPrimitive.ViewportProvider>
+    </AuiProvider>
+  );
+};
+
+const renderChatMessage = (
+  container: HTMLDivElement,
+  props: React.ComponentProps<typeof ChatMessage>,
+) => {
+  ReactDOM.render(
+    <AssistantUiTestHarness>
+      <ChatMessage {...props} />
+    </AssistantUiTestHarness>,
+    container,
+  );
+};
+
 describe("ChatMessage diff auto-open", () => {
   let container: HTMLDivElement;
 
@@ -72,25 +120,22 @@ describe("ChatMessage diff auto-open", () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "Applied patch",
-          toolResults: [
-            {
-              name: "applyDiff",
-              args: { filePath: "src/example.ts" },
-              result: {
-                success: true,
-                filePath: "src/example.ts",
-                oldContent: "const a = 1;\n",
-                newContent: "const a = 2;\n",
-                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
-              },
+      renderChatMessage(container, {
+        children: "Applied patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              success: true,
+              filePath: "src/example.ts",
+              oldContent: "const a = 1;\n",
+              newContent: "const a = 2;\n",
+              diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
             },
-          ],
-        }),
-        container,
-      );
+          },
+        ],
+      });
 
       await Promise.resolve();
     });
@@ -108,49 +153,43 @@ describe("ChatMessage diff auto-open", () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "Applied first patch",
-          toolResults: [
-            {
-              name: "applyDiff",
-              args: { filePath: "src/example.ts" },
-              result: {
-                success: true,
-                filePath: "src/example.ts",
-                oldContent: "const a = 1;\n",
-                newContent: "const a = 2;\n",
-                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
-              },
+      renderChatMessage(container, {
+        children: "Applied first patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              success: true,
+              filePath: "src/example.ts",
+              oldContent: "const a = 1;\n",
+              newContent: "const a = 2;\n",
+              diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
             },
-          ],
-        }),
-        container,
-      );
+          },
+        ],
+      });
 
       await Promise.resolve();
     });
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "Applied second patch",
-          toolResults: [
-            {
-              name: "applyDiff",
-              args: { filePath: "src/example.ts" },
-              result: {
-                success: true,
-                filePath: "src/example.ts",
-                oldContent: "const a = 2;\n",
-                newContent: "const a = 3;\n",
-                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 2;\n+const a = 3;\n",
-              },
+      renderChatMessage(container, {
+        children: "Applied second patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              success: true,
+              filePath: "src/example.ts",
+              oldContent: "const a = 2;\n",
+              newContent: "const a = 3;\n",
+              diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 2;\n+const a = 3;\n",
             },
-          ],
-        }),
-        container,
-      );
+          },
+        ],
+      });
 
       await Promise.resolve();
     });
@@ -162,24 +201,21 @@ describe("ChatMessage diff auto-open", () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "Applied patch",
-          toolResults: [
-            {
-              name: "applyDiff",
-              args: { filePath: "src/example.ts" },
-              result: {
-                filePath: "src/example.ts",
-                oldContent: "const a = 1;\n",
-                newContent: "const a = 2;\n",
-                diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
-              },
+      renderChatMessage(container, {
+        children: "Applied patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              filePath: "src/example.ts",
+              oldContent: "const a = 1;\n",
+              newContent: "const a = 2;\n",
+              diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
             },
-          ],
-        }),
-        container,
-      );
+          },
+        ],
+      });
 
       await Promise.resolve();
     });
@@ -195,27 +231,24 @@ describe("ChatMessage diff auto-open", () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
-      ReactDOM.render(
-        React.createElement(ChatMessage, {
-          children: "Edited file",
-          toolResults: [
-            {
-              name: "mastra_workspace_edit_file",
-              args: {
-                path: "README.md",
-                old_string: "old section\n",
-                new_string: "new section\n",
-              },
-              result: {
-                value: {
-                  summary: "Replaced 1 occurrence in README.md",
-                },
+      renderChatMessage(container, {
+        children: "Edited file",
+        toolResults: [
+          {
+            name: "mastra_workspace_edit_file",
+            args: {
+              path: "README.md",
+              old_string: "old section\n",
+              new_string: "new section\n",
+            },
+            result: {
+              value: {
+                summary: "Replaced 1 occurrence in README.md",
               },
             },
-          ],
-        }),
-        container,
-      );
+          },
+        ],
+      });
 
       await Promise.resolve();
     });

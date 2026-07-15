@@ -10,6 +10,10 @@ declare module "diff";
 declare module "*.mdx" {
   import React from "react";
   const MDXComponent: React.ComponentType<any>;
+  export const meta: {
+    title: string;
+    description: string;
+  };
   export default MDXComponent;
 }
 

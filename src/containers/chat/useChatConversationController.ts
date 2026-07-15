@@ -175,7 +175,6 @@ const executeCommandConfirmation = async ({
     }
 
     const commandMarkerId = terminalExecutionResult?.commandMarkerId;
-    const completionToken = terminalExecutionResult?.completionToken;
     const taskId = terminalExecutionResult?.taskId;
     const waitForCommandOutput = terminalRef.current?.waitForCommandOutput;
     const getOutput = terminalRef.current?.getOutput;
@@ -192,7 +191,6 @@ const executeCommandConfirmation = async ({
         const polledOutput = await waitForCommandOutput({
           sinceChunkId: commandMarkerId,
           taskId,
-          completionToken,
           timeoutMs: waitTimeoutMs,
         });
         if (!polledOutput?.output && typeof getOutput === "function") {

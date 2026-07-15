@@ -525,7 +525,12 @@
   align-items: center;
   gap: 8px;
   cursor: pointer;
-  transition: border-color 0.18s;
+  transition: border-color 0.18s, background-color 0.18s;
+}
+
+[data-theme="light"] .int-card {
+  background: #FFFFFF;
+  border-color: #E0E0E0;
 }
 
 .int-card:hover {
@@ -534,6 +539,22 @@
 
 .int-card.featured {
   border-color: var(--accent);
+}
+
+.int-icon-wrapper {
+  color: var(--text-inverse, #fff);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--accent-dim);
+}
+
+[data-theme="light"] .int-icon-wrapper {
+  color: #FFFFFF;
+  background: var(--accent);
 }
 
 .int-icon {
