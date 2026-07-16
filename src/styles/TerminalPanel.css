@@ -2,7 +2,7 @@
 .terminal-panel {
   display: flex;
   flex-direction: column;
-  background: var(--terminal-bg, var(--color-bg-primary));
+  background: color-mix(in srgb, var(--terminal-bg, var(--color-bg-primary)) 94%, var(--color-bg-primary) 6%);
   color: var(--terminal-text, var(--color-text-primary));
   --terminal-scrollbar-thumb: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%);
   --terminal-scrollbar-thumb-hover: color-mix(in srgb, var(--terminal-scrollbar-hover) 88%, var(--terminal-bg) 12%);
@@ -261,12 +261,12 @@
   padding: 10px;
   overflow: hidden;
   min-height: 0;
-  /* Match xterm canvas background before it paints — VS Code approach */
   background: var(--terminal-bg, var(--color-bg-primary));
 }
 
 .terminal-content.real-terminal .terminal-xterm {
   padding: 0;
+  background-color: var(--terminal-bg, var(--color-bg-primary));
 }
 
 .terminal-xterm .xterm,
@@ -280,13 +280,13 @@
 
 /* Let the container div hold the background; xterm viewport sits on top */
 .terminal-xterm .xterm-viewport {
-  background-color: transparent !important;
+  background-color: var(--terminal-bg, var(--color-bg-primary)) !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
   border: none !important;
   box-shadow: none !important;
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%) var(--terminal-bg);
+  scrollbar-color: color-mix(in srgb, var(--terminal-scrollbar) 88%, var(--terminal-bg) 12%) var(--terminal-bg, var(--color-bg-primary));
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar {
@@ -296,17 +296,17 @@
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar-track {
-  background: var(--terminal-bg);
+  background: var(--terminal-bg, var(--color-bg-primary));
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar-track-piece {
-  background: var(--terminal-bg);
+  background: var(--terminal-bg, var(--color-bg-primary));
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb {
   background: var(--terminal-scrollbar-thumb) !important;
   border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--terminal-bg) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--terminal-bg, var(--color-bg-primary)) 80%, transparent);
   background-clip: padding-box;
 }
 
@@ -315,7 +315,7 @@
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar-corner {
-  background: var(--terminal-bg);
+  background: var(--terminal-bg, var(--color-bg-primary));
 }
 
 /* Highlight terminal-detected file links (OSC8/xterm links) similar to VS Code. */
