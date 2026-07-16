@@ -147,6 +147,7 @@ build/
 
 # Database files
 iris-diffs.db
+mastra.db*
 
 # Generated Tauri sidecar artifacts
 src-tauri/binaries/node-*

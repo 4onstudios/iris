@@ -285,6 +285,18 @@ const isToolResultsContinuationMessage = (
   return message.continuationType === "tool_results";
 };
 
+const normalizeEnabledSkills = (input: unknown): string[] => {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+
+  const normalized = input
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => /^[a-zA-Z0-9._-]{1,80}$/.test(value));
+
+  return Array.from(new Set(normalized));
+};
+
 const isRetryableModelError = (error: unknown): boolean => {
   const err = error as {
     isRetryable?: boolean;
@@ -860,7 +872,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       workspaceStructure,
       isTauri,
       contextSummary, // Accumulated context from previous interactions
-      enabledSkills,
+      enabledSkills: rawEnabledSkills,
       enableSlashCommands = true,
       approvalMode,
       preferredAgentId,
@@ -869,6 +881,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     } = req.body;
 
     requestedModelId = modelId;
+    const enabledSkills = normalizeEnabledSkills(rawEnabledSkills);
 
     if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
       return res.status(400).json({
@@ -896,6 +909,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       hasHistory: !!conversationHistory,
       historyLength: conversationHistory?.length || 0,
       hasToolResults: Array.isArray(toolResults) && toolResults.length > 0,
+      enabledSkillsCount: enabledSkills.length,
       isTauri,
     });
 
@@ -1355,7 +1369,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       maxSteps: maxSteps,
       maxOutputTokens,
       requestContext: createAgentRequestContext(
-        isWebWorkspace ? undefined : enabledSkills,
+        enabledSkills,
         {
           workspaceRoot: workspacePath,
           isWebWorkspace,
