@@ -1267,7 +1267,6 @@ const TerminalPanel = forwardRef(
     // Pre-paint guard: set terminal container background before xterm mounts,
     // so there is no white first frame during desktop startup.
     if (terminalRef.current) {
-      terminalRef.current.style.backgroundColor = xtermTheme.background;
       terminalRef.current.style.color = xtermTheme.foreground;
     }
 
