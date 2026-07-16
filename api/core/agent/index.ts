@@ -5,6 +5,7 @@ import { google } from "@ai-sdk/google";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import fs from "fs/promises";
 import path from "path";
+import os from "os";
 import { exec } from "child_process";
 import { promisify } from "util";
 
@@ -539,14 +540,37 @@ async function loadAllSkills(): Promise<SkillEntry[]> {
   return skills;
 }
 
+const isImplicitAllSkillsEnabled = (): boolean => {
+  const raw = process.env.IRIS_AGENT_IMPLICIT_ALL_SKILLS;
+  if (!raw) return false;
+
+  const normalized = raw.trim().toLowerCase();
+  return ["1", "true", "yes", "on"].includes(normalized);
+};
+
+const normalizeEnabledSkills = (enabledSkills?: string[]): string[] => {
+  if (!Array.isArray(enabledSkills)) {
+    return [];
+  }
+
+  const normalized = enabledSkills
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => /^[a-zA-Z0-9._-]{1,80}$/.test(value));
+
+  return Array.from(new Set(normalized));
+};
+
 const resolveAgentSkillPaths = async (
   enabledSkills?: string[],
 ): Promise<string[]> => {
-  if (enabledSkills === undefined) {
-    return [getSkillsDir()];
-  }
+  const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
 
-  if (enabledSkills.length === 0) {
+  if (normalizedEnabledSkills.length === 0) {
+    if (enabledSkills === undefined && isImplicitAllSkillsEnabled()) {
+      // Legacy escape hatch: only enabled when explicitly requested via env.
+      return [getSkillsDir()];
+    }
+
     return [];
   }
 
@@ -558,7 +582,7 @@ const resolveAgentSkillPaths = async (
     ]),
   );
 
-  return enabledSkills
+  return normalizedEnabledSkills
     .map((name) => pathsByName.get(name))
     .filter((skillPath): skillPath is string => Boolean(skillPath));
 };
@@ -567,8 +591,9 @@ export const createAgentRequestContext = (
   enabledSkills?: string[],
   requestValues?: AgentRequestValues,
 ): RequestContext<AgentRequestContextValues> => {
+  const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
   const context = new RequestContext<AgentRequestContextValues>(
-    enabledSkills === undefined ? [] : [["enabledSkills", enabledSkills]],
+    [["enabledSkills", normalizedEnabledSkills]],
   );
 
   // Request-scoped values (workspace, model, git state) belong here rather
@@ -596,6 +621,38 @@ export async function getSkillsList(): Promise<Array<{ id: string; description: 
   return all.map((s) => ({ id: s.name, description: s.description }));
 }
 
+/**
+ * Determine the appropriate database URL for Mastra Memory storage.
+ * - Desktop (Tauri): platform-specific app data directory (macOS: ~/Library/Application Support/AIRIS)
+ * - Web/Server: external database URL from env or shared data directory
+ * - Development: ./mastra.db (relative to cwd)
+ */
+function getDefaultDbUrl(): string {
+  // Desktop Tauri app: use platform-specific app data directory
+  if (process.env.TAURI_BUNDLED === "1") {
+    let appDataDir: string;
+    if (process.platform === "darwin") {
+      // macOS: ~/Library/Application Support/AIRIS
+      appDataDir = path.join(os.homedir(), "Library", "Application Support", "AIRIS");
+    } else if (process.platform === "win32") {
+      // Windows: %APPDATA%\AIRIS
+      appDataDir = path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "AIRIS");
+    } else {
+      // Linux: ~/.local/share/airis
+      appDataDir = path.join(os.homedir(), ".local", "share", "airis");
+    }
+    return `file:${path.join(appDataDir, "mastra.db")}`;
+  }
+
+  // Web/Server deployment: check for external database
+  if (process.env.DATABASE_URL) {
+    return process.env.DATABASE_URL;
+  }
+
+  // Development fallback
+  return "file:./mastra.db";
+}
+
 export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath: string | null = null,
@@ -616,7 +673,12 @@ export const createCodingAgent = async (
   if (!isVirtualPath) {
     try {
       workspace = new Workspace({
-        filesystem: new LocalFilesystem({ basePath }),
+        // Provide concise, token-efficient filesystem guidance.
+        // BM25 indexing enables semantic search; file/search tools provide access.
+        filesystem: new LocalFilesystem({
+          basePath,
+          instructions: "Access workspace files via search (BM25 semantic search, grep, file_search) and read_file tools. Use these to understand the codebase structure and locate relevant code.",
+        }),
         bm25: true,
       });
       await workspace.init();
@@ -1828,23 +1890,21 @@ User: "Fix the error in server.js"
       ...mcpTools,
     },
 
-    // Add memory for conversation context
-    memory: options.enableMemory
+    // Add memory for conversation context with token-aware budgeting.
+    // TokenLimiterProcessor moved to inputProcessors (new Mastra API).
+    // Disable via IRIS_AGENT_MEMORY_DISABLED=true if needed.
+    memory: !isEnabledByEnv(process.env.IRIS_AGENT_MEMORY_DISABLED, false) || options.enableMemory
       ? new Memory({
-        processors: [
-          new TokenLimiterProcessor(127000) as never, // Limit to ~127k tokens
-        ],
         storage: new LibSQLStore({
           id: options.storageId || "custom-coding-agent-storage",
-          url: options.dbUrl || "file:./mastra.db",
+          url: options.dbUrl || getDefaultDbUrl(),
         }),
         options: {
-          threads: { generateTitle: true },
-          // Keep threads small: recent turns come from history, older
-          // context is served by semantic recall / observational memory.
+          generateTitle: true,
+          // Bounded conversation history: prioritize recent turns over full replay.
+          // TokenLimiterProcessor enforces input token budget; lastMessages controls
+          // max messages to keep in context before older turns are archived.
           lastMessages: 20,
-          // Bounded retrieval instead of unbounded recall.
-          semanticRecall: { topK: 4, messageRange: 2 },
           workingMemory: { enabled: true },
           // Compress long-running conversations into observations instead
           // of replaying full history. Opt-in until embedder/model costs
@@ -1854,13 +1914,16 @@ User: "Fix the error in server.js"
             false,
           ),
         },
-        // embedder: fastembed,
         vector: new LibSQLVector({
           id: options.vectorId || "custom-coding-agent-vector",
-          url: options.dbUrl || "file:./mastra.db",
+          url: options.dbUrl || getDefaultDbUrl(),
         }),
       })
       : undefined,
+
+    // Token-aware budgeting: enforce ~127k input token limit via Mastra's new processor system.
+    // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
+    inputProcessors: [new TokenLimiterProcessor(127000)],
 
     // Default configuration
     defaultOptions: {
