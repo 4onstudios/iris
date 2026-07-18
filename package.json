@@ -65,7 +65,7 @@
     "start": "tsx server.ts",
     "heroku-postbuild": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack --config ./webpack.config.ts",
     "build": "cross-env NODE_OPTIONS=\"--require=./scripts/polyfill-modern-js.cjs --import=tsx\" webpack --config ./webpack.config.ts --mode production",
-    "test": "jest --env=jsdom",
+    "test": "cross-env NODE_OPTIONS=\"--require=./scripts/jest-resolve-patch.cjs\" jest --env=jsdom --config ./jest.config.cjs",
     "test:undo": "jest --runTestsByPath tests/fileOperations.serverFallback.test.ts tests/undoPersistence.test.ts",
     "typecheck": "tsc --noEmit",
     "agent:service": "cross-env PORT=8080 NODE_ENV=production TAURI_BUNDLED=1 tsx server.ts",
@@ -82,26 +82,6 @@
     "tauri:build": "npm run desktop:setup && npm run tauri -- build",
     "agent:dev": "tsx src/agent/run.ts",
     "agent:acp": "tsx src/agent/acp.ts"
-  },
-  "jest": {
-    "testEnvironment": "jsdom",
-    "setupFiles": [
-      "<rootDir>/jest.setup.cjs"
-    ],
-    "transform": {
-      "^.+\\.(mjs|cjs|js|jsx|ts|tsx)$": "babel-jest"
-    },
-    "transformIgnorePatterns": [],
-    "testPathIgnorePatterns": [
-      "<rootDir>/tests/dist/"
-    ],
-    "moduleNameMapper": {
-      "\\.(css|less|scss|sass)$": "<rootDir>/tests/mocks/styleMock.ts",
-      "^react-markdown$": "<rootDir>/tests/mocks/react-markdown.tsx",
-      "^remark-breaks$": "<rootDir>/tests/mocks/remark-plugin.ts",
-      "^remark-gfm$": "<rootDir>/tests/mocks/remark-plugin.ts",
-      "^shiki$": "<rootDir>/tests/mocks/shiki.ts"
-    }
   },
   "browserslist": {
     "production": [
