@@ -48,6 +48,7 @@ const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
   "openrouter/xiaomi/mimo-v2.5",
   "openrouter/minimax/minimax-m3",
   "openrouter/deepseek/deepseek-v4-flash",
+  "openrouter/moonshotai/kimi-k3",
 ]);
 
 const resolveModelOrigin = (model: ModelOption): "openrouter" | "direct" => {
@@ -162,6 +163,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
     id: "openrouter/moonshotai/kimi-k2.5",
     name: "Kimi K2.5 (via OpenRouter)",
     description: "Moonshot AI Kimi K2.5 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "256K",
+  },
+  {
+    id: "openrouter/moonshotai/kimi-k3",
+    name: "Kimi K3 (via OpenRouter)",
+    description: "Moonshot AI Kimi K3 routed through OpenRouter",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "256K",
