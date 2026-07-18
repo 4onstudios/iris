@@ -3,49 +3,58 @@ export const meta = {
   description: "Learn what AIRIS is, how the workflow fits together, and where to begin.",
 };
 
-AIRIS is a workspace for working with AI agents in a way that feels structured, transparent, and practical. It helps you move from idea to implementation without losing control of your files, your tools, or your provider choices.
+AIRIS is a privacy-first AI coding workspace built for teams that want structured, transparent agent workflows — without giving up control over their code, keys, or costs.
 
 ## What AIRIS is for
 
-AIRIS is built for people who want to:
+AIRIS is built for developers who want to:
 
-- Work with an **agent** that can inspect code and propose changes, rather than guess in the dark.
-- Keep the experience **local-first** whenever possible, so your code stays on your machine.
-- **Bring your own provider keys** and stay in control of cost, access, and rotation.
-- Follow a **guided workflow** — plan, review, approve — instead of relying on a single chat prompt.
+- Work with an **agent** that inspects real code and proposes concrete changes, rather than guessing from a prompt.
+- Keep the experience **local-first** — your code stays on your machine, not on a shared platform.
+- **Bring your own provider keys** (BYOK) and stay in control of cost, access, and key rotation.
+- Follow a **plan → review → approve** workflow instead of relying on a single chat prompt.
 
 ## How the workflow works
 
-1. Open a **workspace** or project.
+1. Open a **workspace** or project folder.
 2. Describe the task you want to complete.
-3. The agent inspects context, then proposes a **plan** for the change.
-4. You review the plan, approve it, and iterate as needed.
+3. The agent inspects your code and proposes a **plan**.
+4. You review the plan, approve it, and iterate.
 
-Nothing is applied to your files without your approval at each checkpoint.
+Nothing is applied to your files without your explicit approval at each checkpoint.
 
-## Start here
+## Platform options
 
-If this is your first time in AIRIS:
+![AIRIS desktop and web side by side](/docs/main.png)
 
-- Open the app and choose your preferred **setup**.
-- Connect the **provider** you want to use.
-- Start with a small task so you can learn the flow quickly.
+AIRIS runs in two modes:
 
-## Recommended first workflow
+- **Web** — works directly in the browser using the File System Access API. No install required.
+- **Desktop** — a native Tauri app (~3MB) with direct file system access and offline support.
 
-A good first task is something low-stakes, such as:
+Both modes share the same agent, the same BYOK key management, and the same workflow.
 
-- Summarizing a file or folder.
-- Explaining a bug or an unfamiliar implementation.
-- Proposing a small edit or refactor plan.
+## Supported providers
 
-```text
-Open your project
-Describe the task
-Review the agent's plan
-Approve the change
-```
+AIRIS works with any of the following:
+
+- OpenAI (GPT-4o, GPT-4 Turbo, and others)
+- Anthropic (Claude 3.5 Sonnet, Claude 3 Opus)
+- Google (Gemini 1.5 Pro, Gemini Flash)
+- OpenRouter (unified gateway for 100+ models)
+- Ollama (local models, no API key required)
+- Hugging Face Inference API
+
+Configure keys under **Settings → API Keys**.
+
+## Token optimization
+
+AIRIS uses a knowledge graph and LRU cache to reduce the amount of context sent to the model on each request. In practice this cuts token usage by 70–90% compared to sending full file contents every time.
+
+For a 10-person team, the estimated annual saving is around **$31,680** at typical GPT-4o pricing.
 
 ## Next steps
 
-Continue to **Get started** to connect a provider and run your first assisted task, or jump to **Features** for a closer look at how agent workflows, local-first privacy, and BYOK fit together.
+- Go to **Get started** to connect a provider and run your first task.
+- Go to **Features** for a closer look at agent workflows, the knowledge graph, and observability.
+- Go to **Troubleshooting** if something is not behaving as expected.

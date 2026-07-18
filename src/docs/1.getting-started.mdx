@@ -3,57 +3,67 @@ export const meta = {
   description: "Set up AIRIS, connect a provider, and run your first assisted workflow.",
 };
 
-This guide walks you through the fastest way to get productive in AIRIS.
+This guide walks you through the fastest path to getting productive in AIRIS.
 
 ## Choose your setup
 
-You can use AIRIS in two main ways:
+AIRIS runs in two modes. Pick the one that fits your situation:
 
-- **Desktop app** — a more local-first experience.
-- **Web playground** — try it quickly without installing anything.
+- **Web** — open [airis.4onstudios.com](https://airis.4onstudios.com) in your browser. No install needed. Uses the browser's File System Access API to read and write files.
+- **Desktop** — download the Tauri app for macOS, Windows, or Linux. Direct file system access, offline support, ~3MB bundle.
 
-If you're new to the product, the web playground is the fastest way to explore the experience.
+If you are new, start with the web version. You can switch to desktop later without losing any settings.
 
 ## Connect a provider
 
-AIRIS works with several providers, including OpenAI, Anthropic, Google, OpenRouter, Ollama, and Hugging Face.
+AIRIS uses a BYOK (Bring Your Own Key) model. You supply the API key; AIRIS uses it directly without routing through a shared platform key.
 
-To connect one:
+1. Open **Settings** (gear icon, or `⌘,` / `Ctrl+,`).
+2. Go to the **API Keys** tab.
+3. Paste your key for the provider you want to use.
+4. Save. The key is stored locally — in `localStorage` on web, or in a local SQLite database on desktop.
 
-1. Open **Settings**.
-2. Go to the **provider** section.
-3. Add the key or connection details for the provider you want to use.
-4. Save the configuration and confirm it's active.
+Supported keys:
+
+| Setting | Provider |
+|---|---|
+| `OPENAI_API_KEY` | OpenAI |
+| `ANTHROPIC_API_KEY` | Anthropic |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Gemini |
+| `OPENROUTER_API_KEY` | OpenRouter (100+ models) |
 
 ## Open a workspace
 
-Once your provider is ready, open a folder or project that you want AIRIS to help you with. From there, you can:
+Once your provider is connected, open the folder you want to work in.
 
-- Ask for a summary of the current project.
-- Request a plan for a change.
-- Ask the agent to explain a bug or an unfamiliar code path.
+- **Web** — click **Open Folder** and grant permission when the browser prompts.
+- **Desktop** — drag a folder onto the window, or use **File → Open Folder**.
+
+AIRIS will index the workspace and build an initial knowledge graph in the background.
 
 ## Run your first task
 
-Start with something exploratory:
+Start with something low-stakes to learn the flow:
 
 ```text
-"Review this project and explain the main structure in simple terms."
+"Summarize the structure of this project in plain terms."
 ```
 
 Then try something more actionable:
 
 ```text
-"Help me add a small feature to this project and outline the steps first."
+"I want to add input validation to the login form. Outline the steps first."
 ```
 
-## Learn faster
+The agent will inspect the relevant files, propose a plan, and wait for your approval before making any changes.
 
-- Start with small tasks.
-- Review the plan before approving changes.
-- Ask follow-up questions when something is unclear.
-- Iterate through chat rather than forcing one big change at once.
+## Tips for getting the most out of AIRIS
+
+- **Start small.** A focused task with a clear goal produces better results than a broad open-ended prompt.
+- **Review the plan before approving.** The plan step is where you catch misunderstandings early.
+- **Ask follow-up questions.** If the agent's plan is unclear, ask it to explain before approving.
+- **Use the observability dashboard** (`⌘K` / `Ctrl+K`) to see token usage and cache performance in real time.
 
 ## Next steps
 
-Once you're comfortable with the flow, move from exploration into real implementation work — see **Features** for the full set of agent capabilities, or **Troubleshooting** if something doesn't behave as expected.
+Once you are comfortable with the basic flow, explore **Features** for the full set of agent capabilities — including multi-step workflows, LSP integration, and the knowledge graph.

@@ -1,0 +1,97 @@
+export const meta = {
+  title: "How to use agents",
+  description: "Write effective prompts, manage multi-step tasks, and get the most out of AIRIS agent workflows.",
+};
+
+The AIRIS agent is not a chat assistant — it is a task executor that reads your code, proposes concrete changes, and waits for your approval before touching anything. Getting the most out of it means understanding how it works and how to direct it effectively.
+
+## How the agent reads your code
+
+Before responding to any prompt, the agent:
+
+1. Queries the **knowledge graph** to find files and symbols relevant to your task.
+2. Uses **LSP** to resolve definitions, references, and type information.
+3. Reads the actual file contents of relevant files using workspace tools.
+
+This means the agent has real context — not a guess based on your description. You do not need to paste code into the chat.
+
+## Writing effective prompts
+
+### Be specific about the goal, not the implementation
+
+Good:
+```text
+"Add input validation to the signup form so that email must be a valid format
+and password must be at least 8 characters. Show an inline error message for each."
+```
+
+Less effective:
+```text
+"Fix the signup form"
+```
+
+### Reference files and functions by name
+
+The agent can find things on its own, but naming them speeds things up and reduces ambiguity:
+
+```text
+"In UserService.ts, the getUser method does not handle the case where the user
+is not found. Add a proper 404 error response."
+```
+
+### Ask for a plan first on large tasks
+
+For anything that touches multiple files, ask the agent to outline the approach before executing:
+
+```text
+"Before making any changes, describe the steps you would take to migrate
+this project from CommonJS to ES modules."
+```
+
+Review the plan, correct any misunderstandings, then approve.
+
+## Multi-step tasks
+
+The agent can chain multiple operations in a single session:
+
+- Read several files to understand context
+- Search for patterns across the workspace
+- Apply edits to multiple files
+- Run a terminal command to verify the result
+
+Each file change still goes through a diff view before it is written. You can accept changes file by file.
+
+## Slash commands
+
+Type `/` in the chat input to see available slash commands:
+
+| Command | What it does |
+|---|---|
+| `/explain` | Explain the selected code or current file |
+| `/fix` | Propose a fix for the selected error or issue |
+| `/refactor` | Suggest a refactor for the selected code |
+| `/test` | Generate tests for the selected function or file |
+| `/docs` | Generate documentation comments for the selection |
+
+## Using context files
+
+You can pin specific files as context for the current conversation. Click the **+** button in the chat input to add files. The agent will prioritize these files when building context, even if the knowledge graph would not have selected them automatically.
+
+## Approval modes
+
+AIRIS supports two approval modes, configurable in the chat panel:
+
+- **Ask** (default) — the agent pauses and asks for confirmation before executing any file write or terminal command.
+- **Auto-approve writes** — file edits are applied automatically without a confirmation step. Terminal commands still require approval.
+
+Use auto-approve for low-risk tasks like generating boilerplate or adding comments. Keep the default for anything that modifies existing logic.
+
+## When the agent gets it wrong
+
+If the agent proposes something incorrect:
+
+1. Click **Undo All** in the diff view to discard the change.
+2. Send a follow-up message clarifying what was wrong.
+3. The agent will re-read the relevant files and try again with the corrected understanding.
+
+You do not need to start a new session. The agent retains the conversation history and will incorporate your correction.

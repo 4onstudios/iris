@@ -1,0 +1,92 @@
+export const meta = {
+  title: "Tutorial",
+  description: "Build something real with AIRIS from scratch — step by step.",
+};
+
+This tutorial walks you through a complete workflow: opening a project, asking the agent to make a real change, reviewing the diff, and approving it. It takes about 10 minutes.
+
+## What you will build
+
+You will use AIRIS to add a simple utility function to an existing JavaScript project, with the agent proposing the implementation and you reviewing it before it is written to disk.
+
+If you do not have a project handy, create a minimal one:
+
+```bash
+mkdir my-project && cd my-project
+echo '{}' > package.json
+echo 'export function greet(name) { return `Hello, ${name}`; }' > utils.js
+```
+
+## Step 1 — Open the workspace
+
+**Web:** Click **Open Folder**, select `my-project`, and grant read/write permission when the browser prompts.
+
+**Desktop:** Drag the `my-project` folder onto the AIRIS window, or use **File → Open Folder**.
+
+You should see `utils.js` appear in the file explorer on the left.
+
+## Step 2 — Connect a provider
+
+If you have not done this yet:
+
+1. Open **Settings** (`⌘,` / `Ctrl+,`).
+2. Go to **API Keys**.
+3. Paste your OpenAI or Anthropic key and save.
+
+## Step 3 — Open the chat
+
+Press `⌘J` / `Ctrl+J` to open the AI assistant panel on the right.
+
+## Step 4 — Describe the task
+
+Type the following into the chat input and send it:
+
+```text
+Add a formatCurrency function to utils.js that takes a number and returns
+a formatted USD string, for example formatCurrency(1234.5) returns "$1,234.50".
+Include a JSDoc comment.
+```
+
+The agent will:
+
+1. Read `utils.js` to understand the existing code.
+2. Propose a plan — something like "Add `formatCurrency` to `utils.js` with JSDoc".
+3. Wait for your approval.
+
+## Step 5 — Review the plan
+
+Read the plan the agent proposes. If it looks right, click **Approve** or type `yes` to proceed.
+
+The agent will generate the implementation and open a **diff tab** showing exactly what will change.
+
+## Step 6 — Review the diff
+
+The diff tab shows the original file on the left and the proposed change on the right. You can:
+
+- **Accept All** — write the change to disk as-is.
+- **Undo All** — discard the change entirely.
+- Accept or reject individual hunks using the per-hunk buttons.
+
+Review the new function. If it looks correct, click **Accept All**.
+
+## Step 7 — Verify the result
+
+Click `utils.js` in the file explorer. You should see the `formatCurrency` function added to the file with the JSDoc comment.
+
+## What just happened
+
+- The agent read your file using the workspace file tools.
+- It used the knowledge graph to understand the existing code structure.
+- It proposed a change and waited for your approval before touching anything.
+- The diff was applied only after you explicitly accepted it.
+
+## Next steps
+
+Try a more complex task on a real project:
+
+```text
+"Find all places in this project where we catch errors silently and suggest
+better error handling for each one."
+```
+
+Or explore the **Features** page to learn about multi-step workflows, LSP integration, and the observability dashboard.

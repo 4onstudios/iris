@@ -1,18 +1,75 @@
 export const meta = {
   title: "Troubleshooting",
-  description: "Resolve common issues and get guidance when AIRIS is not behaving as expected.",
+  description: "Diagnose and fix common issues in AIRIS.",
 };
 
-## Troubleshooting
+Start with the basics before digging deeper. Most issues fall into one of three categories: provider connectivity, file system access, or performance.
 
-If something does not behave as expected, start with the basics.
+## Provider and API key issues
 
-### Common issues
+### The agent returns an authentication error
 
-- The app cannot connect to a provider: verify the API key and endpoint settings.
-- Changes are not appearing: refresh the workspace and confirm the file is saved.
-- The app feels slow: check your network connection and reduce the size of the active workspace if needed.
+- Verify the key is correct and has not expired. Copy it fresh from your provider dashboard.
+- Check that you saved the key in **Settings → API Keys** and that the correct provider is selected in the model picker.
+- On desktop, keys are synced to the local sidecar on startup. If you added a key after the app launched, restart the app or re-save the key to force a sync.
 
-### When to ask for help
+### The agent times out or stops mid-response
 
-If the issue persists after checking the basics, collect the error message and relevant context before reporting it.
+- Large workspaces with many open files can slow context selection. Try reducing the number of open tabs.
+- Check your network connection. AIRIS streams responses over SSE; a flaky connection will interrupt the stream.
+- If you are using OpenRouter, verify the upstream model is available — some models have rate limits or maintenance windows.
+
+### A model I selected is not responding
+
+- Some models require specific API key types (e.g. Anthropic Claude requires an Anthropic key, not an OpenRouter key, unless you use the `openrouter/anthropic/...` slug).
+- Check the model slug in **Settings → Models** matches what your provider supports.
+
+## File system issues
+
+### Changes are not appearing after the agent edits a file
+
+- Confirm the diff was accepted in the diff viewer. Changes are not written until you click **Accept** or **Accept All**.
+- If you are in web mode, verify the browser still has read/write permission for the folder. Permissions can expire if the tab is reloaded.
+- Try refreshing the file explorer by clicking the refresh icon in the sidebar.
+
+### "Permission denied" when opening a folder (web mode)
+
+- The browser requires an explicit permission grant each session. Click **Open Folder** again and re-grant access when prompted.
+- Some browsers (Firefox) have limited support for the File System Access API. Use Chrome or Edge for the best experience.
+
+### Files opened in a previous session are not restoring
+
+- Session state is stored in IndexedDB (web) or on disk (desktop). If IndexedDB was cleared (e.g. by clearing browser data), the session cannot be restored.
+- On desktop, if the workspace folder was moved or renamed, AIRIS will not be able to find the files. Re-open the folder manually.
+
+## Performance issues
+
+### The app feels slow or unresponsive
+
+- Open the observability dashboard (`⌘K` / `Ctrl+K`) and check the cache hit rate. A rate below 50% means the knowledge graph is doing a lot of re-indexing. This is normal for the first few minutes after opening a large workspace.
+- Reduce the number of open tabs. Each open file is tracked by the knowledge graph and the file watcher.
+- On web, IndexedDB operations can be slow on older hardware. Consider using the desktop app for large workspaces.
+
+### Token usage is higher than expected
+
+- Check the **Metrics** tab in the observability dashboard. If cache hit rate is low, the agent is sending more context than necessary.
+- Make sure you are not including very large files in the active context. Binary files and generated files (e.g. `package-lock.json`) should be excluded from the workspace or closed as tabs.
+
+## Desktop-specific issues
+
+### The desktop app does not launch
+
+- Check that the Tauri sidecar (`node` binary) is present in `src-tauri/binaries/`. If it is missing, run `npm run setup-sidecar` to restore it.
+- On macOS, if you see a "damaged app" warning, run `xattr -cr /Applications/AIRIS.app` in Terminal to clear the quarantine flag.
+
+### API keys are not persisting between sessions on desktop
+
+- Keys are stored in a local SQLite database managed by Tauri. If the database is corrupted, delete it and re-enter your keys. The database is located at `~/Library/Application Support/com.airis.app/` on macOS.
+
+## Getting more help
+
+If the issue persists after checking the above:
+
+1. Open the **Logs** tab in the observability dashboard and look for error entries around the time the issue occurred.
+2. Export the logs as JSON using the export button.
+3. Open an issue on [GitHub](https://github.com/osimuka/iris) and attach the exported log.

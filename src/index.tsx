@@ -23,6 +23,7 @@ import { preloadTauriImports } from "./library/tauriImport";
 import App from "./routes/App";
 import Docs from "./routes/Docs";
 import Landing from "./routes/Landing";
+import { Navigate } from "react-router-dom";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -223,7 +224,8 @@ const renderApp = () => {
               <AuthProviderWithHistory>
                 <Routes>
                   <Route path="/" element={<Landing />} />
-                  <Route path="/docs" element={<Docs />} />
+                  <Route path="/docs" element={<Navigate to="/docs/overview" replace />} />
+                  <Route path="/docs/:section" element={<Docs />} />
                   <Route path="/playground" element={<App />} />
                 </Routes>
               </AuthProviderWithHistory>

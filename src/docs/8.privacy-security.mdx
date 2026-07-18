@@ -1,0 +1,58 @@
+export const meta = {
+  title: "Privacy and security",
+  description: "How AIRIS handles your code, keys, and data.",
+};
+
+AIRIS is built on a local-first, BYOK model. This page explains exactly what stays on your machine and what leaves it.
+
+## What never leaves your machine
+
+- Your source code
+- Your API keys
+- The knowledge graph and cache
+- Session history and logs
+- File system handles and workspace state
+
+None of this is transmitted to AIRIS servers. There are no AIRIS servers involved in your coding sessions.
+
+## What does leave your machine
+
+When you send a message, AIRIS sends a request directly from your browser or desktop app to your chosen provider (OpenAI, Anthropic, Google, etc.). This request includes:
+
+- The selected context from your workspace (the relevant code snippets, not your entire codebase)
+- Your conversation history for the current session
+- Your API key (in the Authorization header, over HTTPS)
+
+The request goes directly to the provider. AIRIS does not proxy, log, or store these requests.
+
+## API key storage
+
+| Mode | Where keys are stored |
+|---|---|
+| Web | Browser `localStorage` |
+| Desktop | Local SQLite database (Tauri) |
+
+Keys are never sent to AIRIS. On desktop, keys are synced to the local sidecar process on startup so the agent can use them — this sync happens entirely on your machine.
+
+## Analytics
+
+AIRIS uses Mixpanel for anonymous product analytics. This tracks things like which features are used and how often — not your code or prompts. Analytics can be disabled in **Settings → Privacy**.
+
+The Mixpanel token is injected at build time from the `.env` file. No code or workspace data is included in analytics events.
+
+## BYOK security model
+
+Because you bring your own keys:
+
+- You control which models your team can access by issuing keys with appropriate scopes.
+- You can rotate or revoke keys at any time through your provider dashboard without involving AIRIS.
+- Usage and billing are visible directly in your provider account.
+- You can use your organization's existing key management and compliance workflows.
+
+## Content Security Policy
+
+The desktop app runs under a strict Tauri CSP that blocks external script loading. All assets are bundled locally. The app cannot load scripts from external CDNs at runtime.
+
+## Open source
+
+The AIRIS core runtime is open source. You can review exactly how context is selected, how keys are used, and how the knowledge graph works. See the [GitHub repository](https://github.com/osimuka/iris).

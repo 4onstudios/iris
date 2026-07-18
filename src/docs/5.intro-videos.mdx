@@ -1,0 +1,52 @@
+export const meta = {
+  title: "Intro videos",
+  description: "Short walkthroughs covering the core AIRIS workflows.",
+};
+
+These videos cover the most common workflows in AIRIS. Each one is under 5 minutes.
+
+## Getting started in 3 minutes
+
+A quick walkthrough of opening a workspace, connecting a provider, and running your first agent task.
+
+![AIRIS workspace overview](/docs/main.png)
+
+Topics covered:
+
+- Opening a folder in web and desktop mode
+- Adding an API key in Settings
+- Sending your first prompt and reviewing the plan
+
+## The plan → review → approve loop
+
+How the agent workflow actually works — from prompt to diff to accepted change.
+
+Topics covered:
+
+- How the agent reads your code before proposing anything
+- What the plan step looks like and how to modify it
+- Navigating the diff view and accepting individual hunks
+
+## Token optimization and the observability dashboard
+
+How AIRIS reduces token usage and what the dashboard shows you.
+
+Topics covered:
+
+- Opening the dashboard with `⌘K` / `Ctrl+K`
+- Reading the cache hit rate and cost savings metrics
+- Understanding the knowledge graph visualization
+
+## BYOK setup for teams
+
+How to configure provider keys for a team environment.
+
+Topics covered:
+
+- Adding keys per provider in Settings → API Keys
+- How keys are stored locally (localStorage vs Tauri SQLite)
+- Using OpenRouter as a unified gateway for multiple models
+
+---
+
+More videos are added as new features ship. Check the [GitHub releases](https://github.com/osimuka/iris/releases) page for what is new in each version.

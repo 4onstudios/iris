@@ -1,20 +1,99 @@
 export const meta = {
   title: "Features",
-  description: "Explore the core capabilities of AIRIS, from agent workflows to control and customization.",
+  description: "Explore the core capabilities of AIRIS — agent workflows, token optimization, observability, and more.",
 };
 
-## Features
+AIRIS is designed around a small set of ideas: structured agent workflows, local-first privacy, cost transparency, and team control. This page covers each in detail.
 
-AIRIS is designed for practical delivery workflows, not just chat.
+## Agent workflows
 
-### Agent workflows
+The agent operates in a plan-then-execute loop. It does not apply changes speculatively.
 
-Use multi-step agent workflows to inspect code, propose changes, and work through implementation tasks with context.
+1. You describe a task.
+2. The agent reads the relevant files using workspace tools.
+3. It proposes a plan — a list of concrete steps with file paths and change descriptions.
+4. You approve or modify the plan.
+5. The agent executes, showing each change as a diff before it is applied.
 
-### Privacy and control
+### Multi-step tasks
 
-Keep your code local where possible and bring your own provider keys so you control access and billing.
+The agent can chain multiple tool calls in a single session — reading files, running searches, applying edits, and verifying results — without losing context between steps.
 
-### Open source core
+### LSP integration
 
-The core runtime is open source, which makes it easier to review behavior and understand how your workspace is being handled.
+AIRIS connects to a Language Server Protocol (LSP) server for the active workspace. This gives the agent access to:
+
+- Go-to-definition and find-references
+- Symbol lookup across the project
+- Type information and signature help
+- Code actions and diagnostics
+
+LSP data is used to improve context selection and reduce hallucinations about your codebase.
+
+### Approval checkpoints
+
+Every file change goes through a diff view before it is written to disk. You can accept, reject, or edit individual hunks. Nothing is applied without your explicit action.
+
+## Knowledge graph and token optimization
+
+AIRIS builds a knowledge graph of your workspace as you work. The graph tracks:
+
+- Functions, classes, and their relationships (`calls`, `extends`, `implements`, `uses`)
+- Import and module dependencies
+- Component hierarchy
+
+When you send a message, AIRIS queries the graph to select only the context that is relevant to your task. This is what drives the 70–90% token reduction compared to sending full file contents on every request.
+
+### LRU caching
+
+Frequently accessed context nodes are kept in an LRU cache. Cache hits avoid re-tokenizing the same content, which compounds the savings over a long session.
+
+### Cost tracking
+
+The observability dashboard shows real-time token usage, cache hit rate, and estimated cost savings. You can see exactly what each request cost and how much the cache saved.
+
+## Observability dashboard
+
+Press `⌘K` (Mac) or `Ctrl+K` (Windows/Linux) to open the dashboard. It contains:
+
+- **Metrics** — total requests, tokens used, tokens saved, cache hit rate, estimated cost
+- **Knowledge Graph** — visual representation of code relationships in the active workspace
+- **Events** — live stream of all system operations (file opens, cache hits, agent steps)
+- **Agent Activity** — task execution timeline with per-step timing
+- **Logs** — complete session history, exportable as JSON
+
+## Privacy and local-first design
+
+- All code processing happens locally or through your own provider API calls.
+- No code is sent to AIRIS servers.
+- API keys are stored in `localStorage` (web) or a local SQLite database (desktop). They are never transmitted to AIRIS.
+- The knowledge graph and cache are stored in IndexedDB (web) or on the local filesystem (desktop).
+
+## BYOK model
+
+AIRIS follows a Bring Your Own Key model designed for enterprise teams:
+
+- Your organization controls key issuance, rotation, and revocation.
+- Usage is billed directly to your provider account — not through a shared AIRIS platform key.
+- Keys can be scoped per team or per environment using your provider's key management tools.
+
+## Dual platform
+
+| | Web | Desktop |
+|---|---|---|
+| Install required | No | Yes (~3MB) |
+| File system access | Browser File System Access API | Direct (Tauri) |
+| Offline support | No | Yes |
+| Key storage | localStorage | Local SQLite |
+| Performance | Good | Native |
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `⌘B` / `Ctrl+B` | Toggle sidebar |
+| `⌘J` / `Ctrl+J` | Toggle AI assistant |
+| `⌘K` / `Ctrl+K` | Toggle observability dashboard |
+| `⌘P` / `Ctrl+P` | Quick open file |
+| `` ⌘` `` / `` Ctrl+` `` | Toggle terminal |
+| `⌘,` / `Ctrl+,` | Open settings |

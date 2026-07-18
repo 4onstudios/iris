@@ -53,6 +53,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     new CopyWebpackPlugin({
       patterns: [
         { from: "./public/images", to: "images" },
+        { from: "./public/docs", to: "docs" },
         { from: "./public/loader.js.map", to: "loader.js.map" },
       ],
     }),
