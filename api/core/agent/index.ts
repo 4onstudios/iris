@@ -3,6 +3,7 @@ import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import fsNative from "fs";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
@@ -628,8 +629,15 @@ export async function getSkillsList(): Promise<Array<{ id: string; description: 
  * - Development: ./mastra.db (relative to cwd)
  */
 function getDefaultDbUrl(): string {
+  const isTauriBundled = (() => {
+    const rawValue = process.env.TAURI_BUNDLED;
+    if (!rawValue) return false;
+    const normalized = rawValue.trim().toLowerCase();
+    return normalized === "1" || normalized === "true" || normalized === "yes";
+  })();
+
   // Desktop Tauri app: use platform-specific app data directory
-  if (process.env.TAURI_BUNDLED === "1") {
+  if (isTauriBundled) {
     let appDataDir: string;
     if (process.platform === "darwin") {
       // macOS: ~/Library/Application Support/AIRIS
@@ -641,6 +649,9 @@ function getDefaultDbUrl(): string {
       // Linux: ~/.local/share/airis
       appDataDir = path.join(os.homedir(), ".local", "share", "airis");
     }
+
+    // Ensure parent directory exists before SQLite opens/creates the DB file.
+    fsNative.mkdirSync(appDataDir, { recursive: true });
     return `file:${path.join(appDataDir, "mastra.db")}`;
   }
 

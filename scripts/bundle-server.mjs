@@ -42,7 +42,7 @@ const buildConfig = {
   },
   define: {
     "import.meta.url": "import_meta_url",
-    "process.env.TAURI_BUNDLED": '"true"',
+    "process.env.TAURI_BUNDLED": '"1"',
   },
   logLevel: "info",
 };

@@ -6,6 +6,7 @@ import { eventBus, Events } from "../library/eventBus";
 import { isTauri } from "../library/tauri";
 import { tauriImport } from "../library/tauriImport";
 import {
+  getWorkspaceDisplayName,
   getWorkspaceRoot,
   getWorkspaceTree,
 } from "../library/workspaceIdentity";
@@ -112,6 +113,9 @@ const Header = ({
   const [workspaceFiles, setWorkspaceFiles] = React.useState<QuickOpenFile[]>(
     [],
   );
+  const [quickOpenPlaceholder, setQuickOpenPlaceholder] = React.useState(
+    getWorkspaceDisplayName(),
+  );
   const quickOpenRef = React.useRef<HTMLDivElement | null>(null);
   const quickOpenInputRef = React.useRef<HTMLInputElement | null>(null);
   const dropdownRef = React.useRef<HTMLDivElement | null>(null);
@@ -212,6 +216,7 @@ const Header = ({
 
     const handleWorkspaceChanged = () => {
       refreshWorkspaceFiles();
+      setQuickOpenPlaceholder(getWorkspaceDisplayName());
     };
 
     const handleOutsideClick = (event: MouseEvent) => {
@@ -443,8 +448,8 @@ const Header = ({
             onFocus={handleQuickOpenFocus}
             onKeyDown={handleQuickOpenKeyDown}
             className="header-search-input"
-            placeholder="Quick open file"
-            aria-label="Quick open file"
+            placeholder={quickOpenPlaceholder}
+            aria-label={`Quick open file in ${quickOpenPlaceholder}`}
           />
 
           {isQuickOpenVisible && dropdownRect && createPortal(
