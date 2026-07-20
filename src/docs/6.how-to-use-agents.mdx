@@ -1,97 +1,186 @@
+import { StepList, PromptExample, CalloutBox, SlashCommandTable } from "../components/DocsComponents";
+
 export const meta = {
   title: "How to use agents",
   description: "Write effective prompts, manage multi-step tasks, and get the most out of AIRIS agent workflows.",
 };
 
-The AIRIS agent is not a chat assistant — it is a task executor that reads your code, proposes concrete changes, and waits for your approval before touching anything. Getting the most out of it means understanding how it works and how to direct it effectively.
+The AIRIS agent is not a chat assistant. It is a task executor — it reads your actual code, proposes concrete changes, and waits for your approval before touching anything. This page covers how to direct it effectively.
 
 ## How the agent reads your code
 
-Before responding to any prompt, the agent:
+Every time you send a prompt, the agent runs through the same pipeline before it responds.
 
-1. Queries the **knowledge graph** to find files and symbols relevant to your task.
-2. Uses **LSP** to resolve definitions, references, and type information.
-3. Reads the actual file contents of relevant files using workspace tools.
+<StepList steps={[
+  { label: "Query the knowledge graph", detail: "Finds files, functions, and symbols relevant to your task based on the indexed relationships in your workspace." },
+  { label: "Resolve with LSP", detail: "Uses the language server to follow definitions, references, and type information across the project." },
+  { label: "Read file contents", detail: "Fetches the actual source of relevant files using workspace tools — not a cached summary, the real code." },
+  { label: "Build context", detail: "Assembles only the relevant snippets, keeping token usage low while giving the model accurate information." },
+  { label: "Propose a plan", detail: "Describes the steps it will take, with file paths and change descriptions, before executing anything." },
+]} />
 
-This means the agent has real context — not a guess based on your description. You do not need to paste code into the chat.
+<CalloutBox tone="info">
+You do not need to paste code into the chat. The agent reads your files directly. Describing the goal is enough.
+</CalloutBox>
+
+{/* VIDEO PLACEHOLDER — add walkthrough of agent reading code */}
 
 ## Writing effective prompts
 
-### Be specific about the goal, not the implementation
+The quality of the agent's output is directly tied to how clearly you describe the goal. These patterns consistently produce better results.
 
-Good:
-```text
-"Add input validation to the signup form so that email must be a valid format
-and password must be at least 8 characters. Show an inline error message for each."
-```
+### Be specific about the outcome
 
-Less effective:
-```text
-"Fix the signup form"
-```
+Tell the agent what the end state should look like, not how to get there. The agent decides the implementation — you define the requirement.
 
-### Reference files and functions by name
+<PromptExample variants={[
+  {
+    tone: "good",
+    label: "Specific outcome",
+    prompt: "Add input validation to the signup form so that email must be a valid format and password must be at least 8 characters. Show an inline error message beneath each field when validation fails.",
+    note: "Clear success criteria — the agent knows exactly what done looks like."
+  },
+  {
+    tone: "bad",
+    label: "Vague instruction",
+    prompt: "Fix the signup form",
+    note: "No criteria. The agent has to guess what is wrong and what fixed means."
+  }
+]} />
 
-The agent can find things on its own, but naming them speeds things up and reduces ambiguity:
+### Name the files and functions you care about
 
-```text
-"In UserService.ts, the getUser method does not handle the case where the user
-is not found. Add a proper 404 error response."
-```
+The agent can find things on its own, but naming them removes ambiguity and speeds up context selection — especially in large workspaces.
 
-### Ask for a plan first on large tasks
+<PromptExample variants={[
+  {
+    tone: "good",
+    label: "Named target",
+    prompt: "In UserService.ts, the getUser method does not handle the case where the user is not found. Add a proper 404 error response and update the return type to reflect that the result can be null.",
+    note: "File name, method name, and expected behavior all specified."
+  },
+  {
+    tone: "bad",
+    label: "Unnamed target",
+    prompt: "Handle the case where a user doesn't exist",
+    note: "The agent has to search the entire codebase to find where this applies."
+  }
+]} />
 
-For anything that touches multiple files, ask the agent to outline the approach before executing:
+### Ask for a plan before executing on large tasks
 
-```text
-"Before making any changes, describe the steps you would take to migrate
-this project from CommonJS to ES modules."
-```
+For anything that touches multiple files or has non-obvious dependencies, ask the agent to outline its approach first. Review the plan, correct any misunderstandings, then approve.
 
-Review the plan, correct any misunderstandings, then approve.
+<PromptExample variants={[
+  {
+    tone: "good",
+    label: "Plan first",
+    prompt: "Before making any changes, describe the steps you would take to migrate this project from CommonJS require() to ES module imports. List every file that would need to change.",
+    note: "You see the full scope before a single file is touched."
+  },
+  {
+    tone: "bad",
+    label: "Execute immediately",
+    prompt: "Migrate this project to ES modules",
+    note: "The agent starts making changes across many files before you can review the approach."
+  }
+]} />
+
+<CalloutBox tone="tip">
+For tasks that touch more than 3 files, always ask for a plan first. It takes 10 seconds to read and saves you from reviewing a large diff that went in the wrong direction.
+</CalloutBox>
 
 ## Multi-step tasks
 
-The agent can chain multiple operations in a single session:
+The agent can chain multiple operations in a single session without losing context between steps.
 
-- Read several files to understand context
-- Search for patterns across the workspace
-- Apply edits to multiple files
-- Run a terminal command to verify the result
+<StepList steps={[
+  { label: "Read and understand", detail: "Opens relevant files, follows imports, and builds a picture of the affected code." },
+  { label: "Search for patterns", detail: "Runs workspace-wide searches to find all call sites, usages, or related code." },
+  { label: "Apply edits", detail: "Makes changes to one or more files, each shown as a diff before it is written." },
+  { label: "Verify", detail: "Runs a terminal command or re-reads the changed files to confirm the result is correct." },
+]} />
 
-Each file change still goes through a diff view before it is written. You can accept changes file by file.
+Each file change still goes through a diff view before it is written. You can accept changes file by file, or accept all at once.
+
+<CalloutBox tone="warning">
+For tasks that run terminal commands, approval is always required regardless of your approval mode setting. The agent will pause and wait for you to confirm before executing.
+</CalloutBox>
+
+{/* IMAGE PLACEHOLDER — multi-step task diff view screenshot */}
 
 ## Slash commands
 
-Type `/` in the chat input to see available slash commands:
+Type `/` in the chat input to see available commands. Each one scopes the agent to a specific type of task on the selected code or current file.
 
-| Command | What it does |
-|---|---|
-| `/explain` | Explain the selected code or current file |
-| `/fix` | Propose a fix for the selected error or issue |
-| `/refactor` | Suggest a refactor for the selected code |
-| `/test` | Generate tests for the selected function or file |
-| `/docs` | Generate documentation comments for the selection |
+<SlashCommandTable commands={[
+  {
+    cmd: "/explain",
+    description: "Explain what the selected code or current file does in plain terms.",
+    example: "Select a complex function, type /explain — the agent walks through it line by line."
+  },
+  {
+    cmd: "/fix",
+    description: "Propose a fix for the selected error, warning, or issue.",
+    example: "Highlight an error in the editor, type /fix — the agent diagnoses and proposes a correction."
+  },
+  {
+    cmd: "/refactor",
+    description: "Suggest a refactor for the selected code block.",
+    example: "/refactor — the agent proposes cleaner structure, better naming, or reduced duplication."
+  },
+  {
+    cmd: "/test",
+    description: "Generate tests for the selected function or file.",
+    example: "Select a function, type /test — the agent writes unit tests covering the main cases and edge cases."
+  },
+  {
+    cmd: "/docs",
+    description: "Generate documentation comments for the selected code.",
+    example: "/docs on a function — adds JSDoc or equivalent with param descriptions and return type."
+  },
+  {
+    cmd: "/review",
+    description: "Review the selected code for issues, anti-patterns, or improvements.",
+    example: "/review on a file — the agent lists concerns by severity without making any changes."
+  },
+]} />
 
-## Using context files
-
-You can pin specific files as context for the current conversation. Click the **+** button in the chat input to add files. The agent will prioritize these files when building context, even if the knowledge graph would not have selected them automatically.
+{/* VIDEO PLACEHOLDER — slash commands demo */}
 
 ## Approval modes
 
-AIRIS supports two approval modes, configurable in the chat panel:
+Control how much the agent pauses for confirmation. Configure in the chat panel settings.
 
-- **Ask** (default) — the agent pauses and asks for confirmation before executing any file write or terminal command.
-- **Auto-approve writes** — file edits are applied automatically without a confirmation step. Terminal commands still require approval.
+<StepList steps={[
+  { label: "Ask (default)", detail: "The agent pauses before every file write and terminal command. Best for tasks that modify existing logic." },
+  { label: "Auto-approve writes", detail: "File edits are applied without a confirmation step. Terminal commands still require approval. Good for generating boilerplate or adding comments." },
+]} />
 
-Use auto-approve for low-risk tasks like generating boilerplate or adding comments. Keep the default for anything that modifies existing logic.
+<CalloutBox tone="tip">
+Switch to auto-approve when you are generating new files from scratch. Switch back to Ask when you are modifying existing logic — the diff review step is where you catch misunderstandings early.
+</CalloutBox>
+
+## Using context files
+
+The agent selects context automatically via the knowledge graph, but you can pin specific files to force them into context for the current conversation.
+
+Click the **+** button in the chat input to add files. Pinned files are always included, even if the knowledge graph would not have selected them. This is useful when:
+
+- The relevant file is new and not yet indexed
+- You want to reference a config or schema file that is not directly imported by the code you are changing
+- You are working across two unrelated parts of the codebase in the same session
 
 ## When the agent gets it wrong
 
-If the agent proposes something incorrect:
+The agent will occasionally misunderstand the task or propose a change that is not quite right. This is normal and easy to recover from.
 
-1. Click **Undo All** in the diff view to discard the change.
-2. Send a follow-up message clarifying what was wrong.
-3. The agent will re-read the relevant files and try again with the corrected understanding.
+<StepList steps={[
+  { label: "Reject the diff", detail: "Click Undo All in the diff view to discard the proposed change entirely. No files are modified." },
+  { label: "Clarify in the chat", detail: "Send a follow-up message explaining what was wrong. Be specific — point to the exact part of the plan or diff that missed the mark." },
+  { label: "Let the agent retry", detail: "The agent re-reads the relevant files with your correction in context and tries again. You do not need to start a new session." },
+]} />
 
-You do not need to start a new session. The agent retains the conversation history and will incorporate your correction.
+<CalloutBox tone="info">
+The agent retains the full conversation history within a session. Each correction you send makes the next attempt more accurate. You rarely need more than one or two follow-ups to get the right result.
+</CalloutBox>

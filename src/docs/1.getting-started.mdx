@@ -1,9 +1,13 @@
+import { DocVideo, DocKeyTable } from "../components/DocsComponents";
+
 export const meta = {
   title: "Get started",
   description: "Set up AIRIS, connect a provider, and run your first assisted workflow.",
 };
 
 This guide walks you through the fastest path to getting productive in AIRIS.
+
+<DocVideo src="/docs/vid.mp4" />
 
 ## Choose your setup
 
@@ -25,12 +29,12 @@ AIRIS uses a BYOK (Bring Your Own Key) model. You supply the API key; AIRIS uses
 
 Supported keys:
 
-| Setting | Provider |
-|---|---|
-| `OPENAI_API_KEY` | OpenAI |
-| `ANTHROPIC_API_KEY` | Anthropic |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | Google Gemini |
-| `OPENROUTER_API_KEY` | OpenRouter (100+ models) |
+<DocKeyTable rows={[
+  { key: "OPENAI_API_KEY", provider: "OpenAI", description: "GPT-4o, GPT-4 Turbo, and others" },
+  { key: "ANTHROPIC_API_KEY", provider: "Anthropic", description: "Claude 3.5 Sonnet, Claude 3 Opus" },
+  { key: "GOOGLE_GENERATIVE_AI_API_KEY", provider: "Google Gemini", description: "Gemini 1.5 Pro, Gemini Flash" },
+  { key: "OPENROUTER_API_KEY", provider: "OpenRouter", description: "Unified gateway for 100+ models" },
+]} />
 
 ## Open a workspace
 

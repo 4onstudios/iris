@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useState, type ComponentType } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MDXProvider } from "@mdx-js/react";
 import { Sun, Moon, Auto } from "../components/icons";
+import { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable } from "../components/DocsComponents";
+
+export { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable };
 
 import OverViewDoc from "../docs/0.overview.mdx";
 import GettingStartedDoc from "../docs/1.getting-started.mdx";
@@ -15,7 +18,6 @@ import PrivacySecurityDoc from "../docs/8.privacy-security.mdx";
 
 import "../styles/Docs.css";
 
-const DOC_IMG = "/docs/main.png";
 const GET_STARTED_IMG = "/images/theModel.png";
 
 type DocMeta = { title: string; description: string };
@@ -164,7 +166,13 @@ const mdxComponents = {
   a: (props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => <a className="docs-link" {...props} />,
   code: (props: React.HTMLAttributes<HTMLElement>) => <code className="docs-code" {...props} />,
   pre: (props: React.HTMLAttributes<HTMLElement>) => <pre className="docs-pre" {...props} />,
-  img: (props: React.ImgHTMLAttributes<HTMLImageElement>) => <img className="docs-image" loading="lazy" {...props} />,
+  table: (props: React.HTMLAttributes<HTMLTableElement>) => <table className="docs-table" {...props} />,
+  th: (props: React.HTMLAttributes<HTMLTableCellElement>) => <th className="docs-th" {...props} />,
+  td: (props: React.HTMLAttributes<HTMLTableCellElement>) => <td className="docs-td" {...props} />,
+  img: ({ src, alt, title, ...rest }: React.ImgHTMLAttributes<HTMLImageElement>) =>
+    <img className="docs-image" loading="lazy" src={src} alt={alt} title={title} {...rest} />,
+  DocVideo,
+  DocKeyTable,
 };
 
 /* ── Theme hook — reads/writes same key as Landing ───────────────────────── */
@@ -344,18 +352,6 @@ function DocsSidebar({
   );
 }
 
-/* ── Page image — same placeholder until you swap per-page ──────────────── */
-function DocPageImage({ alt }: { alt: string }) {
-  return (
-    <img
-      src={DOC_IMG}
-      alt={alt}
-      className="docs-image"
-      loading="lazy"
-    />
-  );
-}
-
 /* ── Pagination ──────────────────────────────────────────────────────────── */
 function DocsPagination({ activeSection }: { activeSection: string }) {
   const currentIndex = NAV_ORDER.indexOf(activeSection);
@@ -435,16 +431,15 @@ export default function Docs() {
         </header>
 
         {activeSection === "overview" && (
-          <>
-            <GetStartedBanner onNavigate={navigateTo} />
-            <DocsCardGrid onNavigate={navigateTo} />
-          </>
+          <DocsCardGrid onNavigate={navigateTo} />
         )}
 
         <div className="docs-layout">
           <div className="docs-article">
-            {/* hero image for every page */}
-            <DocPageImage alt={activeDoc.meta.title} />
+            {activeSection === "overview" && <GetStartedBanner onNavigate={navigateTo} />}
+            {activeSection === "getting-started" && (
+              <img src="/docs/main.png" alt="AIRIS workspace" className="docs-image" loading="lazy" />
+            )}
 
             <MDXProvider components={mdxComponents}>
               <ActiveComponent />
