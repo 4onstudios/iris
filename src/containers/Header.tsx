@@ -450,6 +450,10 @@ const Header = ({
             className="header-search-input"
             placeholder={quickOpenPlaceholder}
             aria-label={`Quick open file in ${quickOpenPlaceholder}`}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="none"
+            data-gramm="false"
           />
 
           {isQuickOpenVisible && dropdownRect && createPortal(
