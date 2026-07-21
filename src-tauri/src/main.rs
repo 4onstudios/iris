@@ -137,7 +137,15 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
         .min_inner_size(1024.0, 680.0)
         .focused(true)
         .visible(true)
-        .resizable(true);
+        .resizable(true)
+        // Match the main window's HTTPS scheme (useHttpsScheme in tauri.conf.json).
+        // Without this, dynamically-created windows default to http://tauri.localhost
+        // while the main window uses https://tauri.localhost. Different origins means
+        // localStorage (where API keys / settings are stored) is NOT shared between
+        // the main window and workspace windows in production builds — causing settings
+        // to appear lost when opening a new folder/workspace. In dev both windows load
+        // from the devUrl so they already share an origin.
+        .use_https_scheme(true);
 
     #[cfg(target_os = "macos")]
     {

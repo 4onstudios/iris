@@ -663,7 +663,23 @@ const syncApiKeysToBackendWithRetry = async (
 export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
 
-  const keys = loadApiKeys();
+  let keys = loadApiKeys();
+
+  // Defense-in-depth: when localStorage has no provider keys (e.g. a
+  // dynamically-created workspace window whose webview origin differs from the
+  // window where keys were originally saved), fall back to the shared desktop
+  // SQLite database. The SQLite DB is file-based and shared across ALL windows,
+  // so it is the reliable source of truth for API keys in desktop builds.
+  if (!hasAnyProviderKey(keys)) {
+    const dbKeys = await loadApiKeysFromDesktopDb();
+    if (dbKeys && hasAnyProviderKey(dbKeys)) {
+      keys = dbKeys;
+      // Rehydrate localStorage so subsequent reads (and the Settings panel)
+      // see the keys without re-querying the database on every call.
+      persistApiKeys(keys);
+    }
+  }
+
   const payload = buildApiKeysPayload(keys);
   const response = await fetchDesktopAgent("/api/agent/keys", {
     method: "POST",
