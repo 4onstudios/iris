@@ -789,6 +789,9 @@ const ModelSelector = ({
               type="search"
               className="model-selector-search-input"
               placeholder="Search models..."
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {
