@@ -1341,12 +1341,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // Extract any relevant options from the request body
     // Note: isWebWorkspace already declared at line 89
 
-    // Get maxSteps from request body or model profile defaults, then clamp.
+    // Get maxSteps from request body (sourced from settings.agentMaxSteps in the client),
+    // falling back to the desktop cap. The same hard cap applies to both web and desktop
+    // so the user-configured value is always honoured.
     const requestedMaxSteps = req.body.maxSteps;
-    const defaultMaxSteps = isWebWorkspace ? 1 : modelProfile.maxStepsCapDesktop;
-    const hardCap = isWebWorkspace
-      ? modelProfile.maxStepsCapWeb
-      : modelProfile.maxStepsCapDesktop;
+    const defaultMaxSteps = modelProfile.maxStepsCapDesktop;
+    const hardCap = modelProfile.maxStepsCapDesktop;
     let maxSteps = Math.max(
       1,
       Math.min(hardCap, typeof requestedMaxSteps === "number" ? requestedMaxSteps : defaultMaxSteps),

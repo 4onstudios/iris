@@ -376,14 +376,14 @@ const ActionGroupRow = memo(({
             onClick={() => setOpen((p) => !p)}
             aria-expanded={open}
           >
-            <span className="atl-verb">{active ? "Current task" : complete ? "Task" : "Current task"}</span>
-            <span className="atl-detail">
-              {active
-                ? (summary || `${count} step${count === 1 ? "" : "s"}`)
-                : complete
-                  ? `Finished with ${count} step${count === 1 ? "" : "s"}`
-                  : `${count} step${count === 1 ? "" : "s"}`}
+            <span className="atl-verb">
+              {active ? "Working" : `Used ${count} tool action${count === 1 ? "" : "s"}`}
             </span>
+            {active && (
+              <span className="atl-detail">
+                {summary || `${count} action${count === 1 ? "" : "s"}`}
+              </span>
+            )}
             <span className={`atl-chevron${open ? " atl-chevron--open" : ""}`}>›</span>
           </button>
         </div>
@@ -417,6 +417,8 @@ const ThinkingRow = memo(({
     [active, normalizedSteps],
   );
   const [open, setOpen] = useState(active);
+  const startTimeRef = useRef<number | null>(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(null);
   const [funLabel, setFunLabel] = useState<string | undefined>(undefined);
   const [showTopFade, setShowTopFade] = useState(false);
   const [showBottomFade, setShowBottomFade] = useState(false);
@@ -478,6 +480,17 @@ const ThinkingRow = memo(({
       updateThinkScrollFades();
     });
   };
+
+  useEffect(() => {
+    if (active) {
+      startTimeRef.current = Date.now();
+      setElapsedSeconds(null);
+    } else if (startTimeRef.current !== null) {
+      const secs = Math.max(1, Math.round((Date.now() - startTimeRef.current) / 1000));
+      setElapsedSeconds(secs);
+      startTimeRef.current = null;
+    }
+  }, [active]);
 
   useEffect(() => {
     if (!active) {
@@ -574,7 +587,11 @@ const ThinkingRow = memo(({
     };
   }, [open, active]);
   const status: TimelineEventStatus = active ? "running" : "done";
-  const summary = active ? "Thinking" : "Thought for a moment";
+  const summary = active
+    ? "Thinking"
+    : elapsedSeconds !== null && elapsedSeconds > 0
+      ? `Thought for ${elapsedSeconds}s`
+      : "Thought for a moment";
 
   return (
     <div
