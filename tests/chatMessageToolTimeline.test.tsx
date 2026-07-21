@@ -297,7 +297,7 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     const text = container.textContent || "";
-    expect(text).toContain("Current task");
+    expect(text).toContain("Working");
     expect(text).toContain("Searching");
   });
 
@@ -392,7 +392,7 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     let text = container.textContent || "";
-    expect(text).toContain("Current task");
+    expect(text).toContain("Working");
     expect(text).toContain("Processing");
 
     const completedTurn: ChatTurn = {
@@ -422,7 +422,7 @@ describe("ChatMessage tool activity timeline", () => {
     });
 
     text = container.textContent || "";
-    expect(text).toContain("Finished with 1 step");
+    expect(text).toContain("Used 1 tool action");
     expect(text).not.toContain("Thinking");
     expect(text).not.toContain("Processing");
   });
