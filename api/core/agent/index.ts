@@ -68,6 +68,7 @@ import {
   loadSkillsFromDirectories,
   type SkillEntry,
 } from "./utils/skillsDiscovery";
+import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -81,6 +82,7 @@ type AgentFactoryOptions = {
   id?: string;
   name?: string;
   enableMemory?: boolean;
+  useMastraObservationalMemory?: boolean;
   storageId?: string;
   dbUrl?: string;
   vectorId?: string;
@@ -142,6 +144,78 @@ const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boole
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   return defaultValue;
+};
+
+const parseEnvPositiveInt = (
+  value: string | undefined,
+  min: number,
+  max: number,
+): number | undefined => {
+  if (!value) return undefined;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return undefined;
+  return Math.max(min, Math.min(max, parsed));
+};
+
+const resolveObservationalMemoryOption = (
+  enabledOverride?: boolean,
+): boolean | Record<string, unknown> => {
+  const enabled =
+    typeof enabledOverride === "boolean"
+      ? enabledOverride
+      : isEnabledByEnv(process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY, false);
+  if (!enabled) return false;
+
+  const model = (process.env.IRIS_AGENT_OBSERVATIONAL_MODEL || "google/gemini-2.5-flash").trim();
+  const scopeRaw = (process.env.IRIS_AGENT_OBSERVATIONAL_SCOPE || "resource").trim().toLowerCase();
+  const scope = scopeRaw === "thread" ? "thread" : "resource";
+  const messageTokens = parseEnvPositiveInt(
+    process.env.IRIS_AGENT_OBSERVATION_MESSAGE_TOKENS,
+    4_000,
+    200_000,
+  );
+  const observationTokens = parseEnvPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_OBSERVATION_TOKENS,
+    8_000,
+    400_000,
+  );
+  const previousObserverTokens = parseEnvPositiveInt(
+    process.env.IRIS_AGENT_OBSERVATION_PREVIOUS_TOKENS,
+    0,
+    100_000,
+  );
+  const activateAfterIdle = process.env.IRIS_AGENT_OBSERVATIONAL_ACTIVATE_AFTER_IDLE?.trim();
+  const activateOnProviderChange = isEnabledByEnv(
+    process.env.IRIS_AGENT_OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
+    true,
+  );
+
+  const observationalMemory: Record<string, unknown> = {
+    model,
+    scope,
+    activateOnProviderChange,
+  };
+
+  if (activateAfterIdle) {
+    observationalMemory.activateAfterIdle = activateAfterIdle;
+  }
+
+  if (messageTokens || previousObserverTokens !== undefined) {
+    observationalMemory.observation = {
+      ...(messageTokens ? { messageTokens } : {}),
+      ...(previousObserverTokens !== undefined
+        ? { previousObserverTokens }
+        : {}),
+    };
+  }
+
+  if (observationTokens) {
+    observationalMemory.reflection = {
+      observationTokens,
+    };
+  }
+
+  return observationalMemory;
 };
 
 const resolvePackageManager = async (
@@ -678,6 +752,10 @@ export const createCodingAgent = async (
   const basePath = workspacePath || process.cwd();
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
+  const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const observationalMemoryOption = resolveObservationalMemoryOption(
+    options.useMastraObservationalMemory,
+  );
 
   let workspace: Workspace | undefined;
 
@@ -1920,10 +1998,7 @@ User: "Fix the error in server.js"
           // Compress long-running conversations into observations instead
           // of replaying full history. Opt-in until embedder/model costs
           // are validated for local setups.
-          observationalMemory: isEnabledByEnv(
-            process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY,
-            false,
-          ),
+          observationalMemory: observationalMemoryOption,
         },
         vector: new LibSQLVector({
           id: options.vectorId || "custom-coding-agent-vector",
@@ -1932,9 +2007,9 @@ User: "Fix the error in server.js"
       })
       : undefined,
 
-    // Token-aware budgeting: enforce ~127k input token limit via Mastra's new processor system.
+    // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
-    inputProcessors: [new TokenLimiterProcessor(127000)],
+    inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
 
     // Default configuration
     defaultOptions: {

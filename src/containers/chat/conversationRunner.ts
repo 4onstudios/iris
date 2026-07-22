@@ -435,6 +435,7 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       let maxSteps = 25;
       let enableSlashCommands = true;
+      let useMastraObservationalMemory = false;
       try {
         const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
         if (savedMaxSteps) {
@@ -446,6 +447,13 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
         if (savedEnableSlashCommands !== null) {
           enableSlashCommands = JSON.parse(savedEnableSlashCommands);
+        }
+
+        const savedUseMastraObservationalMemory = localStorage.getItem(
+          "settings.useMastraObservationalMemory",
+        );
+        if (savedUseMastraObservationalMemory !== null) {
+          useMastraObservationalMemory = JSON.parse(savedUseMastraObservationalMemory);
         }
       } catch (err) {
         console.warn("Could not load agentMaxSteps setting:", err);
@@ -468,6 +476,7 @@ export async function runConversationLoop<T extends AnyRecord>({
             : null,
           maxSteps,
           enableSlashCommands,
+          useMastraObservationalMemory,
           enabledSkills: enabledSkillIds,
           mcpServers: getEnabledMcpServersFromStorage(),
           terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),

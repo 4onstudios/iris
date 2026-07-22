@@ -47,6 +47,7 @@ type AppSettings = {
   agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
+  useMastraObservationalMemory: boolean;
   terminalAutoApproveRulesJson: string;
   composerTabSize: number;
   composerInsertSpaces: boolean;
@@ -104,6 +105,7 @@ const SETTINGS_KEYS = {
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
+  USE_MASTRA_OBSERVATIONAL_MEMORY: "settings.useMastraObservationalMemory",
   TERMINAL_AUTO_APPROVE_RULES_JSON: TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
@@ -301,6 +303,7 @@ const DEFAULT_SETTINGS = {
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
   enableSlashCommands: true,
+  useMastraObservationalMemory: false,
   terminalAutoApproveRulesJson: "",
   composerTabSize: 2,
   composerInsertSpaces: true,
@@ -317,6 +320,9 @@ const loadSettings = () => {
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+    );
+    const useMastraObservationalMemory = localStorage.getItem(
+      SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
     );
     const terminalAutoApproveRulesJson = localStorage.getItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
@@ -351,6 +357,10 @@ const loadSettings = () => {
         enableSlashCommands !== null
           ? JSON.parse(enableSlashCommands)
           : DEFAULT_SETTINGS.enableSlashCommands,
+      useMastraObservationalMemory:
+        useMastraObservationalMemory !== null
+          ? JSON.parse(useMastraObservationalMemory)
+          : DEFAULT_SETTINGS.useMastraObservationalMemory,
       terminalAutoApproveRulesJson:
         terminalAutoApproveRulesJson !== null
           ? terminalAutoApproveRulesJson
@@ -399,6 +409,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
       JSON.stringify(settings.enableSlashCommands),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
+      JSON.stringify(settings.useMastraObservationalMemory),
     );
     localStorage.setItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
@@ -1127,6 +1141,7 @@ const Settings = ({
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+        SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
         SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
@@ -1299,6 +1314,14 @@ const Settings = ({
           "Allow /command input in the composer to run as terminal commands.",
         type: "toggle",
         value: settings.enableSlashCommands,
+      },
+      {
+        id: "useMastraObservationalMemory",
+        label: "Compress Long Chats",
+        description:
+          "Recommended for long coding sessions and tool-heavy chats. Airis compresses older turns when context gets full, so the model can keep going without the full raw transcript.",
+        type: "toggle",
+        value: settings.useMastraObservationalMemory,
       },
       {
         id: "composerInsertSpaces",
