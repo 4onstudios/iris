@@ -1,12 +1,14 @@
 // Prevents additional console window on Windows in release, DO NOT REMOVE!!
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::fs::{File, OpenOptions};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{path::BaseDirectory, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_shell::process::{CommandEvent, CommandChild};
 use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
@@ -218,20 +220,46 @@ fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
     None
 }
 
+fn sidecar_log_path<R: Runtime>(app_handle: &tauri::AppHandle<R>) -> PathBuf {
+    let mut path = app_handle
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir());
+    path.push("logs");
+    let _ = std::fs::create_dir_all(&path);
+    path.push("sidecar.log");
+    path
+}
+
+fn write_sidecar_log(log: &Mutex<File>, prefix: &str, line: &[u8]) {
+    let text = String::from_utf8_lossy(line);
+    let now = std::time::SystemTime::now();
+    let since_epoch = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let secs = since_epoch.as_secs();
+    let millis = since_epoch.subsec_millis();
+    if let Ok(mut file) = log.lock() {
+        let _ = writeln!(file, "[{}.{}] {} {}", secs, millis, prefix, text.trim_end());
+    }
+}
+
 /// Start the agent backend server using the bundled node sidecar and server bundle.
 /// Uses Tauri's shell plugin so the externalBin sidecar capability is respected.
-fn start_bundled_server(
-    app: &tauri::App,
+fn start_bundled_server<R: Runtime>(
+    app_handle: &tauri::AppHandle<R>,
     server_bundle: &PathBuf,
     port: u16,
     token: &str,
+    log_path: &PathBuf,
 ) -> Result<CommandChild, String> {
     println!("[server] Starting bundled server via sidecar…");
     println!("[server]   bundle: {:?}", server_bundle);
     println!("[server]   port:   {}", port);
+    println!("[server]   log:    {:?}", log_path);
 
     // The bundled sidecar must be declared as an externalBin named "node".
-    let sidecar = app.shell().sidecar("node")
+    let sidecar = app_handle
+        .shell()
+        .sidecar("node")
         .map_err(|e| format!("Failed to create node sidecar command: {}", e))?;
 
     let (mut rx, child) = sidecar
@@ -243,25 +271,46 @@ fn start_bundled_server(
         .spawn()
         .map_err(|e| format!("Failed to spawn node sidecar: {}", e))?;
 
-    // Stream sidecar stdout/stderr to the macOS unified log so failures are visible.
-    let app_handle = app.handle().clone();
+    // Stream sidecar stdout/stderr to a file and the macOS unified log.
+    let log_file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path)
+        .map_err(|e| format!("Failed to open sidecar log file: {}", e))?;
+    let log_file_err = log_file
+        .try_clone()
+        .map_err(|e| format!("Failed to clone sidecar log file: {}", e))?;
+    let emit_handle = app_handle.clone();
+
     tauri::async_runtime::spawn(async move {
+        let out_log = Arc::new(Mutex::new(log_file));
+        let err_log = Arc::new(Mutex::new(log_file_err));
         while let Some(event) = rx.recv().await {
             let event: CommandEvent = event;
             match event {
                 CommandEvent::Stdout(line) => {
-                    println!("[sidecar stdout] {}", String::from_utf8_lossy(&line));
-                    let _ = app_handle.emit("sidecar-stdout", String::from_utf8_lossy(&line));
+                    let text = String::from_utf8_lossy(&line);
+                    println!("[sidecar stdout] {}", text.trim_end());
+                    write_sidecar_log(&out_log, "OUT", &line);
+                    let _ = emit_handle.emit("sidecar-stdout", text.to_string());
                 }
                 CommandEvent::Stderr(line) => {
-                    eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line));
-                    let _ = app_handle.emit("sidecar-stderr", String::from_utf8_lossy(&line));
+                    let text = String::from_utf8_lossy(&line);
+                    eprintln!("[sidecar stderr] {}", text.trim_end());
+                    write_sidecar_log(&err_log, "ERR", &line);
+                    let _ = emit_handle.emit("sidecar-stderr", text.to_string());
                 }
                 CommandEvent::Error(err) => {
                     eprintln!("[sidecar error] {}", err);
+                    write_sidecar_log(&err_log, "ERR", err.to_string().as_bytes());
                 }
                 CommandEvent::Terminated(payload) => {
-                    println!("[sidecar terminated] code={:?} signal={:?}", payload.code, payload.signal);
+                    let msg = format!(
+                        "sidecar terminated: code={:?} signal={:?}",
+                        payload.code, payload.signal
+                    );
+                    println!("[{}]", msg);
+                    write_sidecar_log(&err_log, "ERR", msg.as_bytes());
                 }
                 _ => {}
             }
@@ -377,9 +426,11 @@ fn main() {
 
             // ── Try bundled sidecar first ───────────────────────────
             let bundle = find_server_bundle(app);
+            let app_handle = app.handle().clone();
+            let log_path = sidecar_log_path(&app_handle);
 
-            let started = if let Some(bundle_path) = bundle {
-                match start_bundled_server(app, &bundle_path, port, &token) {
+            let started = if let Some(bundle_path) = bundle.clone() {
+                match start_bundled_server(&app_handle, &bundle_path, port, &token, &log_path) {
                     Ok(child) => {
                         println!("[server] Started with PID: {}", child.pid());
                         *server_for_setup.lock().unwrap() = Some(Box::new(BundledServerChild(Some(child))));
@@ -419,6 +470,41 @@ fn main() {
             // ── Wait for server to be ready (up to 15s) ────────────
             if !wait_for_server(port, 15_000) {
                 eprintln!("[server] Not ready after 15s — continuing anyway…");
+            }
+
+            // ── Watchdog: restart sidecar if it dies ───────────────
+            if started {
+                let watchdog_child = server_process.clone();
+                let watchdog_handle = app_handle.clone();
+                let watchdog_bundle = bundle.unwrap();
+                let watchdog_token = token.clone();
+                let watchdog_log = log_path.clone();
+                std::thread::spawn(move || {
+                    // Give the initial startup time to settle before monitoring.
+                    std::thread::sleep(Duration::from_secs(30));
+                    loop {
+                        std::thread::sleep(Duration::from_secs(10));
+                        if check_server_running(port) {
+                            continue;
+                        }
+                        eprintln!("[server] Watchdog: sidecar not responding on port {}, restarting…", port);
+                        if let Ok(mut guard) = watchdog_child.lock() {
+                            if let Some(ref mut child) = *guard {
+                                let _ = child.kill_and_wait();
+                            }
+                            *guard = None;
+                            match start_bundled_server(&watchdog_handle, &watchdog_bundle, port, &watchdog_token, &watchdog_log) {
+                                Ok(child) => {
+                                    println!("[server] Watchdog restarted sidecar with PID: {}", child.pid());
+                                    *guard = Some(Box::new(BundledServerChild(Some(child))));
+                                }
+                                Err(e) => {
+                                    eprintln!("[server] Watchdog failed to restart sidecar: {}", e);
+                                }
+                            }
+                        }
+                    }
+                });
             }
 
             Ok(())
