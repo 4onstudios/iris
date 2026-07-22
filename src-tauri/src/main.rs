@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{path::BaseDirectory, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{path::BaseDirectory, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_shell::process::{CommandEvent, CommandChild};
+use tauri_plugin_shell::ShellExt;
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
@@ -18,6 +20,9 @@ mod terminal;
 
 use terminal::TerminalManager;
 
+// Target triple is resolved by Tauri at build time; no longer needed here
+// because the bundled Node sidecar is located via Tauri's shell plugin.
+#[allow(dead_code)]
 const TARGET_TRIPLE: &str = env!("TARGET_TRIPLE");
 
 #[tauri::command]
@@ -187,50 +192,6 @@ fn pick_server_port() -> std::io::Result<u16> {
     Ok(port)
 }
 
-/// Locate the bundled Node.js sidecar binary.
-/// In development: src-tauri/binaries/node-<triple>
-/// In production:  alongside the app executable (placed by Tauri's externalBin)
-fn find_node_sidecar() -> Option<PathBuf> {
-    let ext = if cfg!(windows) { ".exe" } else { "" };
-    let binary_name_with_triple = format!("node-{}{}", TARGET_TRIPLE, ext);
-    // Tauri strips the triple in production bundles
-    let binary_name_plain = format!("node{}", ext);
-
-    // Development: resolve relative to the Cargo manifest directory
-    if cfg!(debug_assertions) {
-        let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("binaries")
-            .join(&binary_name_with_triple);
-        if dev_path.exists() {
-            return Some(dev_path);
-        }
-    }
-
-    // Production: resolve relative to the current executable
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(exe_dir) = exe.parent() {
-            // Try with triple first (Tauri v1 may use either format)
-            for name in [&binary_name_with_triple, &binary_name_plain] {
-                let path = exe_dir.join(name);
-                if path.exists() {
-                    return Some(path);
-                }
-            }
-        }
-    }
-
-    // Fallback: system-installed node
-    if std::process::Command::new("node")
-        .arg("--version")
-        .output()
-        .is_ok()
-    {
-        return Some(PathBuf::from("node"));
-    }
-
-    None
-}
-
 /// Locate the bundled server JavaScript file.
 /// In development: src-tauri/resources/server-bundle.cjs
 /// In production:  resolved via Tauri's resource system
@@ -257,25 +218,57 @@ fn find_server_bundle(app: &tauri::App) -> Option<PathBuf> {
     None
 }
 
-/// Start the agent backend server using the bundled node binary and server bundle.
+/// Start the agent backend server using the bundled node sidecar and server bundle.
+/// Uses Tauri's shell plugin so the externalBin sidecar capability is respected.
 fn start_bundled_server(
-    node: &PathBuf,
+    app: &tauri::App,
     server_bundle: &PathBuf,
     port: u16,
     token: &str,
-) -> Result<Child, std::io::Error> {
-    println!("[server] Starting bundled server…");
-    println!("[server]   node:   {:?}", node);
+) -> Result<CommandChild, String> {
+    println!("[server] Starting bundled server via sidecar…");
     println!("[server]   bundle: {:?}", server_bundle);
     println!("[server]   port:   {}", port);
 
-    std::process::Command::new(node)
-        .arg(server_bundle)
+    // The bundled sidecar must be declared as an externalBin named "node".
+    let sidecar = app.shell().sidecar("node")
+        .map_err(|e| format!("Failed to create node sidecar command: {}", e))?;
+
+    let (mut rx, child) = sidecar
+        .args([server_bundle.to_string_lossy().as_ref()])
         .env("PORT", port.to_string())
         .env("NODE_ENV", "production")
         .env("TAURI_BUNDLED", "1")
         .env("IRIS_DESKTOP_TOKEN", token)
         .spawn()
+        .map_err(|e| format!("Failed to spawn node sidecar: {}", e))?;
+
+    // Stream sidecar stdout/stderr to the macOS unified log so failures are visible.
+    let app_handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            let event: CommandEvent = event;
+            match event {
+                CommandEvent::Stdout(line) => {
+                    println!("[sidecar stdout] {}", String::from_utf8_lossy(&line));
+                    let _ = app_handle.emit("sidecar-stdout", String::from_utf8_lossy(&line));
+                }
+                CommandEvent::Stderr(line) => {
+                    eprintln!("[sidecar stderr] {}", String::from_utf8_lossy(&line));
+                    let _ = app_handle.emit("sidecar-stderr", String::from_utf8_lossy(&line));
+                }
+                CommandEvent::Error(err) => {
+                    eprintln!("[sidecar error] {}", err);
+                }
+                CommandEvent::Terminated(payload) => {
+                    println!("[sidecar terminated] code={:?} signal={:?}", payload.code, payload.signal);
+                }
+                _ => {}
+            }
+        }
+    });
+
+    Ok(child)
 }
 
 /// Fallback: try starting the server the old way using `npm start` or `tsx server.ts`.
@@ -316,8 +309,44 @@ fn wait_for_server(port: u16, timeout_ms: u64) -> bool {
     false
 }
 
+/// Trait wrapper so the bundled sidecar (CommandChild) and dev fallback (std::process::Child)
+/// can both be stored and killed on exit.
+trait ServerChild: Send {
+    fn pid(&self) -> u32;
+    fn kill_and_wait(&mut self) -> std::io::Result<()>;
+}
+
+struct BundledServerChild(Option<CommandChild>);
+impl ServerChild for BundledServerChild {
+    fn pid(&self) -> u32 {
+        self.0.as_ref().map(|c| c.pid()).unwrap_or(0)
+    }
+
+    fn kill_and_wait(&mut self) -> std::io::Result<()> {
+        if let Some(child) = self.0.take() {
+            child.kill().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        }
+        Ok(())
+    }
+}
+
+struct DevServerChild(Option<Child>);
+impl ServerChild for DevServerChild {
+    fn pid(&self) -> u32 {
+        self.0.as_ref().map(|c| c.id()).unwrap_or(0)
+    }
+
+    fn kill_and_wait(&mut self) -> std::io::Result<()> {
+        if let Some(mut child) = self.0.take() {
+            child.kill()?;
+            let _ = child.wait();
+        }
+        Ok(())
+    }
+}
+
 fn main() {
-    let server_process: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let server_process: Arc<Mutex<Option<Box<dyn ServerChild>>>> = Arc::new(Mutex::new(None));
     let server_for_setup = server_process.clone();
     let server_for_exit = server_process.clone();
 
@@ -347,14 +376,13 @@ fn main() {
             println!("[server] Starting backend on port {}…", port);
 
             // ── Try bundled sidecar first ───────────────────────────
-            let node = find_node_sidecar();
             let bundle = find_server_bundle(app);
 
-            let started = if let (Some(node_path), Some(bundle_path)) = (node, bundle) {
-                match start_bundled_server(&node_path, &bundle_path, port, &token) {
+            let started = if let Some(bundle_path) = bundle {
+                match start_bundled_server(app, &bundle_path, port, &token) {
                     Ok(child) => {
-                        println!("[server] Started with PID: {}", child.id());
-                        *server_for_setup.lock().unwrap() = Some(child);
+                        println!("[server] Started with PID: {}", child.pid());
+                        *server_for_setup.lock().unwrap() = Some(Box::new(BundledServerChild(Some(child))));
                         true
                     }
                     Err(e) => {
@@ -363,7 +391,7 @@ fn main() {
                     }
                 }
             } else {
-                eprintln!("[server] Bundled node/server not found, trying fallback…");
+                eprintln!("[server] Bundled server bundle not found, trying fallback…");
                 false
             };
 
@@ -372,7 +400,7 @@ fn main() {
                 match start_dev_server(port, &token) {
                     Ok(child) => {
                         println!("[server] Fallback started with PID: {}", child.id());
-                        *server_for_setup.lock().unwrap() = Some(child);
+                        *server_for_setup.lock().unwrap() = Some(Box::new(DevServerChild(Some(child))));
                     }
                     Err(e) => {
                         eprintln!("[server] All start methods failed: {}", e);
@@ -425,9 +453,8 @@ fn main() {
             if let tauri::RunEvent::ExitRequested { .. } = &event {
                 if let Ok(mut guard) = server_for_exit.lock() {
                     if let Some(ref mut child) = *guard {
-                        println!("[server] Shutting down (PID: {})…", child.id());
-                        let _ = child.kill();
-                        let _ = child.wait();
+                        println!("[server] Shutting down (PID: {})…", child.pid());
+                        let _ = child.kill_and_wait();
                         println!("[server] Stopped");
                     }
                 }
