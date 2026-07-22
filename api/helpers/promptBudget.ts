@@ -1,6 +1,7 @@
 export type ConversationMessageLike = {
   content?: string;
   role?: string;
+  continuationType?: string;
 };
 
 export { resolveModelInputTokenLimit } from "./modelTokenLimits";
@@ -55,6 +56,17 @@ export const truncateTextByTokens = (value: string, maxTokens: number): string =
   return truncateText(value || "", maxChars);
 };
 
+export const truncateHeadByTokens = (value: string, maxTokens: number): string => {
+  const safeMaxTokens = Math.max(0, maxTokens);
+  const maxChars = safeMaxTokens * TOKEN_TO_CHAR_RATIO;
+  if (value.length <= maxChars) return value;
+
+  const keepChars = Math.max(0, maxChars - 31);
+  return `\n\n[truncated: prompt budget exceeded]\n${value.slice(
+    Math.max(0, value.length - keepChars),
+  )}`;
+};
+
 export const truncateMiddleByTokens = (value: string, maxTokens: number): string => {
   const safeMaxTokens = Math.max(0, maxTokens);
   const maxChars = safeMaxTokens * TOKEN_TO_CHAR_RATIO;
@@ -100,8 +112,12 @@ export const budgetConversationHistoryByTokens = <T extends ConversationMessageL
     const content = typeof message.content === "string" ? message.content : "";
     if (!content) continue;
 
+    const isToolResultsContinuation = message.continuationType === "tool_results";
+
     const perMessageBudget = Math.min(
-      safeMaxTokensPerMessage,
+      isToolResultsContinuation
+        ? Math.max(safeMaxTokensPerMessage, safeMaxTotalTokens)
+        : safeMaxTokensPerMessage,
       remainingTokens - MESSAGE_OVERHEAD_TOKENS,
     );
     if (perMessageBudget <= 0) break;
@@ -286,7 +302,11 @@ export const buildPromptWithinTokenBudget = <T extends ConversationMessageLike>(
 
   const promptEstimatedTokens = estimateTokensFromChars(prompt);
   if (promptEstimatedTokens > safeMaxPromptTokens) {
-    const hardLimitedPrompt = truncateMiddleByTokens(prompt, safeMaxPromptTokens);
+    const hardLimitedPrompt = budgetedConversationHistory.some(
+      (message) => message.continuationType === "tool_results",
+    )
+      ? truncateHeadByTokens(prompt, safeMaxPromptTokens)
+      : truncateMiddleByTokens(prompt, safeMaxPromptTokens);
     return {
       prompt: hardLimitedPrompt,
       budgetedContextInfo,
