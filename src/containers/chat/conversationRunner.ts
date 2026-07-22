@@ -446,7 +446,10 @@ export async function runConversationLoop<T extends AnyRecord>({
       try {
         const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
         if (savedMaxSteps) {
-          maxSteps = parseInt(savedMaxSteps);
+          const parsed = Number.parseInt(savedMaxSteps, 10);
+          if (Number.isFinite(parsed)) {
+            maxSteps = parsed;
+          }
         }
 
         const savedEnableSlashCommands = localStorage.getItem(

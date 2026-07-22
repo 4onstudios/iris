@@ -85,8 +85,8 @@ export const budgetConversationHistoryByTokens = <T extends ConversationMessageL
   if (!history || history.length === 0) return [];
 
   const safeMaxMessages = Math.max(1, maxMessages);
-  const safeMaxTokensPerMessage = Math.max(MIN_SECTION_TOKENS, maxTokensPerMessage);
-  const safeMaxTotalTokens = Math.max(MIN_SECTION_TOKENS, maxTotalTokens);
+  const safeMaxTokensPerMessage = Math.max(0, maxTokensPerMessage);
+  const safeMaxTotalTokens = Math.max(0, maxTotalTokens);
   const windowed = history.slice(-safeMaxMessages);
   const droppedByWindow = history.slice(0, Math.max(0, history.length - windowed.length));
   const selected: T[] = [];
@@ -94,20 +94,22 @@ export const budgetConversationHistoryByTokens = <T extends ConversationMessageL
   let selectedStartIndex = windowed.length;
 
   for (let i = windowed.length - 1; i >= 0; i -= 1) {
-    if (remainingTokens < MIN_SECTION_TOKENS) break;
+    if (remainingTokens <= MESSAGE_OVERHEAD_TOKENS) break;
 
     const message = windowed[i];
     const content = typeof message.content === "string" ? message.content : "";
     if (!content) continue;
 
-    const perMessageBudget = Math.max(
-      MIN_SECTION_TOKENS,
-      Math.min(safeMaxTokensPerMessage, remainingTokens - MESSAGE_OVERHEAD_TOKENS),
+    const perMessageBudget = Math.min(
+      safeMaxTokensPerMessage,
+      remainingTokens - MESSAGE_OVERHEAD_TOKENS,
     );
+    if (perMessageBudget <= 0) break;
 
     const truncatedContent = truncateTextByTokens(content, perMessageBudget);
     const estimatedTokens =
       estimateTokensFromChars(truncatedContent) + MESSAGE_OVERHEAD_TOKENS;
+    if (estimatedTokens > remainingTokens) break;
 
     selected.unshift({
       ...message,
@@ -115,7 +117,7 @@ export const budgetConversationHistoryByTokens = <T extends ConversationMessageL
     });
     selectedStartIndex = i;
 
-    remainingTokens -= Math.max(MIN_SECTION_TOKENS, estimatedTokens);
+    remainingTokens -= estimatedTokens;
   }
 
   const omittedMessages = [...droppedByWindow, ...windowed.slice(0, selectedStartIndex)];
@@ -125,18 +127,30 @@ export const budgetConversationHistoryByTokens = <T extends ConversationMessageL
     }
 
     const fallbackMessage = windowed[windowed.length - 1];
+    const fallbackBudget = Math.min(
+      safeMaxTokensPerMessage,
+      safeMaxTotalTokens - MESSAGE_OVERHEAD_TOKENS,
+    );
+    if (fallbackBudget <= 0) {
+      return [];
+    }
+
     return [
       {
         ...fallbackMessage,
-        content: truncateTextByTokens(
-          fallbackMessage.content || "",
-          Math.max(MIN_SECTION_TOKENS, safeMaxTotalTokens - MESSAGE_OVERHEAD_TOKENS),
-        ),
+        content: truncateTextByTokens(fallbackMessage.content || "", fallbackBudget),
       },
     ];
   }
 
-  const summaryBudget = Math.max(MIN_SECTION_TOKENS, Math.floor(safeMaxTotalTokens * 0.25));
+  const summaryBudget = Math.min(
+    Math.max(1, Math.floor(safeMaxTotalTokens * 0.25)),
+    Math.max(0, safeMaxTotalTokens - MESSAGE_OVERHEAD_TOKENS),
+  );
+  if (summaryBudget <= 0) {
+    return selected;
+  }
+
   const summaryText = truncateTextByTokens(
     buildConversationSummary(omittedMessages),
     summaryBudget,
@@ -245,7 +259,6 @@ export const buildPromptWithinTokenBudget = <T extends ConversationMessageLike>(
     : [];
 
   const budgetedContextInfo = truncateMiddleByTokens(contextInfo || "", contextBudget);
-  const contextInfoTruncated = (contextInfo || "") !== budgetedContextInfo;
 
   let prompt = "";
 

@@ -1,4 +1,7 @@
-import { budgetConversationHistoryByTokens } from "../api/helpers/promptBudget";
+import {
+  budgetConversationHistoryByTokens,
+  estimateTokensFromChars,
+} from "../api/helpers/promptBudget";
 
 describe("budgetConversationHistoryByTokens", () => {
   it("prepends a summary when older turns fall out of the window", () => {
@@ -27,5 +30,18 @@ describe("budgetConversationHistoryByTokens", () => {
     expect(result).toHaveLength(1);
     expect(result[0].role).toBe("user");
     expect(result[0].content).toBe("short question");
+  });
+
+  it("does not exceed the total budget when only one message is being kept", () => {
+    const history = [{ role: "user", content: "x".repeat(2000) }];
+
+    const result = budgetConversationHistoryByTokens(history, 4, 128, 64);
+    const totalTokenUsage = result.reduce(
+      (total, message) => total + estimateTokensFromChars(message.content || "") + 10,
+      0,
+    );
+
+    expect(result).toHaveLength(1);
+    expect(totalTokenUsage).toBeLessThanOrEqual(64);
   });
 });

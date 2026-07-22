@@ -333,6 +333,13 @@ const CHEAP_OBSERVATIONAL_MODEL_OPTIONS: ThemeOption[] = (() => {
   return cheapModels;
 })();
 
+const parseStoredInteger = (value: string | null, fallback: number): number => {
+  if (value === null) return fallback;
+
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
 // Default settings
 const DEFAULT_SETTINGS = {
   autoSave: false,
@@ -407,13 +414,9 @@ const loadSettings = () => {
       autoSave:
         autoSave !== null ? JSON.parse(autoSave) : DEFAULT_SETTINGS.autoSave,
       autoSaveDelay:
-        autoSaveDelay !== null
-          ? parseInt(autoSaveDelay)
-          : DEFAULT_SETTINGS.autoSaveDelay,
+        parseStoredInteger(autoSaveDelay, DEFAULT_SETTINGS.autoSaveDelay),
       agentMaxSteps:
-        agentMaxSteps !== null
-          ? parseInt(agentMaxSteps)
-          : DEFAULT_SETTINGS.agentMaxSteps,
+        parseStoredInteger(agentMaxSteps, DEFAULT_SETTINGS.agentMaxSteps),
       preferredAgentId:
         preferredAgentId !== null
           ? preferredAgentId
@@ -435,26 +438,28 @@ const loadSettings = () => {
           ? observationalScope
           : DEFAULT_SETTINGS.observationalScope,
       observationMessageTokens:
-        observationMessageTokens !== null
-          ? parseInt(observationMessageTokens)
-          : DEFAULT_SETTINGS.observationMessageTokens,
+        parseStoredInteger(
+          observationMessageTokens,
+          DEFAULT_SETTINGS.observationMessageTokens,
+        ),
       reflectionObservationTokens:
-        reflectionObservationTokens !== null
-          ? parseInt(reflectionObservationTokens)
-          : DEFAULT_SETTINGS.reflectionObservationTokens,
+        parseStoredInteger(
+          reflectionObservationTokens,
+          DEFAULT_SETTINGS.reflectionObservationTokens,
+        ),
       observationPreviousTokens:
-        observationPreviousTokens !== null
-          ? parseInt(observationPreviousTokens)
-          : DEFAULT_SETTINGS.observationPreviousTokens,
+        parseStoredInteger(
+          observationPreviousTokens,
+          DEFAULT_SETTINGS.observationPreviousTokens,
+        ),
       observationalActivateAfterIdle:
-        observationalActivateAfterIdle !== null
-          ? (() => {
-              const parsed = Number.parseInt(observationalActivateAfterIdle, 10);
-              return Number.isFinite(parsed) && parsed >= 0
-                ? parsed
-                : DEFAULT_SETTINGS.observationalActivateAfterIdle;
-            })()
-          : DEFAULT_SETTINGS.observationalActivateAfterIdle,
+        Math.max(
+          0,
+          parseStoredInteger(
+            observationalActivateAfterIdle,
+            DEFAULT_SETTINGS.observationalActivateAfterIdle,
+          ),
+        ),
       observationalActivateOnProviderChange:
         observationalActivateOnProviderChange !== null
           ? JSON.parse(observationalActivateOnProviderChange)
@@ -464,9 +469,7 @@ const loadSettings = () => {
           ? terminalAutoApproveRulesJson
           : DEFAULT_SETTINGS.terminalAutoApproveRulesJson,
       composerTabSize:
-        composerTabSize !== null
-          ? parseInt(composerTabSize)
-          : DEFAULT_SETTINGS.composerTabSize,
+        parseStoredInteger(composerTabSize, DEFAULT_SETTINGS.composerTabSize),
       composerInsertSpaces:
         composerInsertSpaces !== null
           ? JSON.parse(composerInsertSpaces)

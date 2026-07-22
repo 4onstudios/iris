@@ -143,7 +143,10 @@ export const requestChatCompletion = async ({
   try {
     const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
     if (savedMaxSteps) {
-      maxSteps = parseInt(savedMaxSteps);
+      const parsed = Number.parseInt(savedMaxSteps, 10);
+      if (Number.isFinite(parsed)) {
+        maxSteps = parsed;
+      }
     }
 
     const savedEnableSlashCommands = localStorage.getItem(
