@@ -11,6 +11,7 @@ import { structuredPatch } from "diff";
 import git from "isomorphic-git";
 import { requireDesktopAuth } from "./api/agent";
 import { getBackendApiRouter } from "./api/backendService";
+import { hydrateDesktopApiKeys } from "./src/agent/acpRuntime";
 
 type DiffSessionHunkLineType = "context" | "added" | "removed" | "meta";
 
@@ -1175,11 +1176,19 @@ if (fsNative.existsSync(distDir)) {
 }
 
 if (process.env.NODE_ENV !== "test") {
-  const server = app.listen(port, () => {
-    console.log(`Server running on port ${port}`);
-    console.log(`Request timeout set to ${TIMEOUT_MS / 1000} seconds`);
-  });
+  const startServer = async () => {
+    if (process.env.TAURI_BUNDLED) {
+      await hydrateDesktopApiKeys();
+    }
 
-  // Set timeout for all requests
-  server.timeout = TIMEOUT_MS;
+    const server = app.listen(port, () => {
+      console.log(`Server running on port ${port}`);
+      console.log(`Request timeout set to ${TIMEOUT_MS / 1000} seconds`);
+    });
+
+    // Set timeout for all requests
+    server.timeout = TIMEOUT_MS;
+  };
+
+  void startServer();
 }

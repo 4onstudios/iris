@@ -1477,7 +1477,6 @@ const Settings = ({
               },
               ...CHEAP_OBSERVATIONAL_MODEL_OPTIONS,
             ],
-        disabled: !settings.useMastraObservationalMemory,
       },
       {
         id: "observationalScope",
