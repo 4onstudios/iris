@@ -20,7 +20,7 @@ import {
   type TerminalAutoApproveRules,
 } from "./core/library/terminalAutoApproveSettings";
 import { executeMcpToolByKey, listMcpServerTools } from "./core/agent/tools/mcpTools";
-import { 
+import {
   initializeLanguageModelTools,
   getAvailableTools,
 } from "./core/agent/tools/languageModelToolsIntegration";
@@ -53,6 +53,10 @@ import {
   buildTokenUsageDebug,
   type TokenUsageSummary,
 } from "./helpers/tokenUsage";
+import {
+  sanitizeObservationalMemorySettings,
+  type ObservationalMemorySettingsPayload,
+} from "./helpers/observationalMemory";
 import { registerFileRoutes } from "./routes/fileRoutes";
 import { registerLspDocumentRoutes } from "./routes/lspDocumentRoutes";
 import { registerLspHierarchyRoutes } from "./routes/lspHierarchyRoutes";
@@ -98,6 +102,7 @@ type AgentChatRequestBody = {
   mcpServers?: McpServerConfig[];
   terminalAutoApproveRules?: TerminalAutoApproveRules;
   useMastraObservationalMemory?: boolean;
+  observationalMemorySettings?: ObservationalMemorySettingsPayload;
 };
 
 type CommandConfirmationRequestBody = {
@@ -399,6 +404,7 @@ async function getOrCreateAgent(
   preferredAgentId?: string,
   terminalAutoApproveRules?: TerminalAutoApproveRules,
   useMastraObservationalMemory?: boolean,
+  observationalMemorySettings?: ObservationalMemorySettingsPayload,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -413,7 +419,12 @@ async function getOrCreateAgent(
   const terminalRulesFingerprint = getTerminalAutoApproveRulesFingerprint(
     terminalAutoApproveRules,
   );
-  const memoryFingerprint = useMastraObservationalMemory ? "om:on" : "om:off";
+  const memorySettingsFingerprint = JSON.stringify(
+    observationalMemorySettings || {},
+  );
+  const memoryFingerprint = useMastraObservationalMemory
+    ? `om:on:${memorySettingsFingerprint}`
+    : "om:off";
   const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
@@ -462,6 +473,7 @@ async function getOrCreateAgent(
         mcpServers,
         terminalAutoApproveRules,
         useMastraObservationalMemory,
+        observationalMemorySettings,
       }) as Promise<GeneratedAgent>,
     externalRegistration: manifestExternalRegistration,
   });
@@ -675,18 +687,7 @@ const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boole
 const shouldUseMastraManagedContextMode = (
   useMastraObservationalMemory?: boolean,
 ): boolean => {
-  const memoryDisabled = isEnabledByEnv(process.env.IRIS_AGENT_MEMORY_DISABLED, false);
-  if (memoryDisabled) {
-    return false;
-  }
-
-  if (typeof useMastraObservationalMemory === "boolean") {
-    return useMastraObservationalMemory;
-  }
-
-  return isEnabledByEnv(process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY, false)
-    ? isEnabledByEnv(process.env.IRIS_AGENT_USE_MASTRA_CONTEXT_RESET, true)
-    : false;
+  return useMastraObservationalMemory === true;
 };
 
 const asBoundedFloat = (
@@ -921,6 +922,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       mcpServers: rawMcpServers,
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
       useMastraObservationalMemory: rawUseMastraObservationalMemory,
+      observationalMemorySettings: rawObservationalMemorySettings,
     } = req.body;
 
     requestedModelId = modelId;
@@ -944,6 +946,9 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       typeof rawUseMastraObservationalMemory === "boolean"
         ? rawUseMastraObservationalMemory
         : undefined;
+    const observationalMemorySettings = sanitizeObservationalMemorySettings(
+      rawObservationalMemorySettings,
+    );
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
 
@@ -1197,6 +1202,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       effectivePreferredAgentId,
       terminalAutoApproveRules,
       useMastraObservationalMemory,
+      observationalMemorySettings,
     );
 
     // Build context from files
