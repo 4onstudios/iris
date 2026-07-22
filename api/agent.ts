@@ -20,7 +20,7 @@ import {
   type TerminalAutoApproveRules,
 } from "./core/library/terminalAutoApproveSettings";
 import { executeMcpToolByKey, listMcpServerTools } from "./core/agent/tools/mcpTools";
-import { 
+import {
   initializeLanguageModelTools,
   getAvailableTools,
 } from "./core/agent/tools/languageModelToolsIntegration";
@@ -36,9 +36,8 @@ import {
 } from "./core/agent/host";
 import {
   truncateText,
-  truncateMiddle,
-  estimateTokensFromChars,
-  budgetConversationHistory,
+  buildPromptWithinTokenBudget,
+  resolveModelInputTokenLimit,
 } from "./helpers/promptBudget";
 import {
   parseSlashCommandRequest,
@@ -54,6 +53,10 @@ import {
   buildTokenUsageDebug,
   type TokenUsageSummary,
 } from "./helpers/tokenUsage";
+import {
+  sanitizeObservationalMemorySettings,
+  type ObservationalMemorySettingsPayload,
+} from "./helpers/observationalMemory";
 import { registerFileRoutes } from "./routes/fileRoutes";
 import { registerLspDocumentRoutes } from "./routes/lspDocumentRoutes";
 import { registerLspHierarchyRoutes } from "./routes/lspHierarchyRoutes";
@@ -98,6 +101,8 @@ type AgentChatRequestBody = {
   preferredAgentId?: string;
   mcpServers?: McpServerConfig[];
   terminalAutoApproveRules?: TerminalAutoApproveRules;
+  useMastraObservationalMemory?: boolean;
+  observationalMemorySettings?: ObservationalMemorySettingsPayload;
 };
 
 type CommandConfirmationRequestBody = {
@@ -254,11 +259,13 @@ const envSnapshotCache = new Map<string, Awaited<ReturnType<typeof getEnvironmen
 // ─────────────────────────────────────────────────────────────────────────────
 const AGENT_CACHE_MAX_SIZE = 50;
 const MAX_INLINE_FILE_CONTENT_CHARS = 6000;
-const MAX_CONTEXT_INFO_CHARS = 50000;
-const MAX_PROMPT_CHARS = 90000;
 const MAX_CONVERSATION_MESSAGES = 12;
 const MAX_CONVERSATION_MESSAGE_CHARS = 4000;
+const MAX_CONVERSATION_MESSAGE_TOKENS = 1200;
 const MAX_CONTEXT_FILES = 8;
+const DEFAULT_PROMPT_TOKEN_BUDGET_RATIO = 0.55;
+const MIN_PROMPT_TOKEN_BUDGET = 4096;
+const PROMPT_TOKEN_RESERVE = 6144;
 const agentCache = new Map<string, GeneratedAgent>();
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
 
@@ -396,6 +403,8 @@ async function getOrCreateAgent(
   mcpServers: McpServerConfig[] = [],
   preferredAgentId?: string,
   terminalAutoApproveRules?: TerminalAutoApproveRules,
+  useMastraObservationalMemory?: boolean,
+  observationalMemorySettings?: ObservationalMemorySettingsPayload,
 ) {
   // Initialize Language Model Tools system with MCP servers
   try {
@@ -410,7 +419,13 @@ async function getOrCreateAgent(
   const terminalRulesFingerprint = getTerminalAutoApproveRulesFingerprint(
     terminalAutoApproveRules,
   );
-  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}`;
+  const memorySettingsFingerprint = JSON.stringify(
+    observationalMemorySettings || {},
+  );
+  const memoryFingerprint = useMastraObservationalMemory
+    ? `om:on:${memorySettingsFingerprint}`
+    : "om:off";
+  const key = `${modelId}:${workspacePath}:${mcpFingerprint}:${normalizedPreferredAgentId}:${terminalRulesFingerprint}:${memoryFingerprint}`;
   if (agentCache.has(key)) {
     // Move to end to mark as recently used (LRU semantics via Map insertion order).
     const existing = agentCache.get(key)!;
@@ -457,6 +472,8 @@ async function getOrCreateAgent(
       createCodingAgent(modelId, workspacePath, {
         mcpServers,
         terminalAutoApproveRules,
+        useMastraObservationalMemory,
+        observationalMemorySettings,
       }) as Promise<GeneratedAgent>,
     externalRegistration: manifestExternalRegistration,
   });
@@ -655,6 +672,24 @@ const asPositiveInt = (
 ): number => {
   if (!value) return fallback;
   const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+};
+
+const shouldUseMastraManagedContextMode = (
+  useMastraObservationalMemory?: boolean,
+): boolean => {
+  return useMastraObservationalMemory === true;
+};
+
+const asBoundedFloat = (
+  value: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  if (!value) return fallback;
+  const parsed = Number.parseFloat(value);
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
 };
@@ -878,6 +913,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       preferredAgentId,
       mcpServers: rawMcpServers,
       terminalAutoApproveRules: rawTerminalAutoApproveRules,
+      useMastraObservationalMemory: rawUseMastraObservationalMemory,
+      observationalMemorySettings: rawObservationalMemorySettings,
     } = req.body;
 
     requestedModelId = modelId;
@@ -896,6 +933,13 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     const requestedMcpServers = sanitizeMcpServers(rawMcpServers);
     const terminalAutoApproveRules = sanitizeTerminalAutoApproveRules(
       rawTerminalAutoApproveRules,
+    );
+    const useMastraObservationalMemory =
+      typeof rawUseMastraObservationalMemory === "boolean"
+        ? rawUseMastraObservationalMemory
+        : undefined;
+    const observationalMemorySettings = sanitizeObservationalMemorySettings(
+      rawObservationalMemorySettings,
     );
     const allowMcp = Boolean(isTauri && hasDesktopAuth(req));
     const mcpServers = allowMcp ? requestedMcpServers : [];
@@ -1149,6 +1193,8 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
       mcpServers,
       effectivePreferredAgentId,
       terminalAutoApproveRules,
+      useMastraObservationalMemory,
+      observationalMemorySettings,
     );
 
     // Build context from files
@@ -1286,45 +1332,53 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
-    const budgetedContextInfo = truncateMiddle(contextInfo, MAX_CONTEXT_INFO_CHARS);
-    const budgetedConversationHistory = budgetConversationHistory(
-      messages,
-      MAX_CONVERSATION_MESSAGES,
-      MAX_CONVERSATION_MESSAGE_CHARS,
+    const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+    const promptBudgetRatio = asBoundedFloat(
+      process.env.IRIS_AGENT_PROMPT_TOKEN_BUDGET_RATIO,
+      DEFAULT_PROMPT_TOKEN_BUDGET_RATIO,
+      0.2,
+      0.8,
+    );
+    const promptTokenBudget = Math.max(
+      MIN_PROMPT_TOKEN_BUDGET,
+      Math.min(
+        Math.floor(modelInputTokenLimit * promptBudgetRatio),
+        Math.max(MIN_PROMPT_TOKEN_BUDGET, modelInputTokenLimit - PROMPT_TOKEN_RESERVE),
+      ),
+    );
+    const mastraManagedContextMode = shouldUseMastraManagedContextMode(
+      useMastraObservationalMemory,
     );
 
-    // Construct prompt from history if available to maintain context
-    let prompt: string;
-    if (budgetedConversationHistory.length > 0) {
-      // Check if the last message contains tool results
-      const lastMessage =
-        budgetedConversationHistory[budgetedConversationHistory.length - 1];
-      const hasToolResults = isToolResultsContinuationMessage(lastMessage);
+    const promptBuild = buildPromptWithinTokenBudget({
+      effectiveMessage: truncateText(
+        typeof messages[messages.length - 1]?.content === "string"
+          ? messages[messages.length - 1].content
+          : effectiveMessage,
+        MAX_CONVERSATION_MESSAGE_CHARS,
+      ),
+      conversationHistory: mastraManagedContextMode ? undefined : messages,
+      contextInfo,
+      maxPromptTokens: promptTokenBudget,
+      maxConversationMessages: MAX_CONVERSATION_MESSAGES,
+      maxConversationMessageTokens: MAX_CONVERSATION_MESSAGE_TOKENS,
+      continuationInstruction:
+        isToolResultsContinuationMessage(messages[messages.length - 1])
+          ? "**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary."
+          : undefined,
+    });
 
-      // Format history as a transcript
-      prompt = budgetedConversationHistory
-        .map((m) => {
-          const roleLabel = m.role === "user" ? "User" : "Assistant";
-          return `**${roleLabel}:** ${m.content}`;
-        })
-        .join("\n\n");
-      prompt += `\n\n${budgetedContextInfo}`;
-
-      // If tool results were just provided, explicitly ask for a response
-      if (hasToolResults) {
-        prompt +=
-          "\n\n**IMPORTANT:** The tool results above contain the information needed to answer the user's question. Please analyze these results and provide a clear, detailed response that directly answers what the user asked. Do not request more tools unless absolutely necessary.";
-      }
-    } else {
-      prompt = `${truncateText(effectiveMessage, MAX_CONVERSATION_MESSAGE_CHARS)}${budgetedContextInfo}`;
-    }
-
-    prompt = truncateMiddle(prompt, MAX_PROMPT_CHARS);
+    const budgetedContextInfo = promptBuild.budgetedContextInfo;
+    const budgetedConversationHistory = promptBuild.budgetedConversationHistory;
+    const prompt = promptBuild.prompt;
 
     console.log("📏 Prompt budget", {
+      modelInputTokenLimit,
+      promptTokenBudget,
+      promptBudgetRatio,
       contextInfoChars: budgetedContextInfo.length,
       promptChars: prompt.length,
-      promptEstimatedTokens: estimateTokensFromChars(prompt),
+      promptEstimatedTokens: promptBuild.promptEstimatedTokens,
       historyMessages: budgetedConversationHistory.length,
       contextFilesIncluded: safeFilesInContext.length,
     });

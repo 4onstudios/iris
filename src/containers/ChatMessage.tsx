@@ -552,7 +552,6 @@ const AssistantChainOfThought = () => {
   const aui = useAui();
   const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
   const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
-  const reasoningCount = thoughtParts.length;
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
 
@@ -607,11 +606,6 @@ const AssistantChainOfThought = () => {
         onClick={handleToggle}
       >
         <span>Reasoning</span>
-        {reasoningCount > 1 ? (
-          <span className="assistant-thoughts-count" aria-label={`${reasoningCount} steps`}>
-            {reasoningCount}
-          </span>
-        ) : null}
       </button>
       <div className="assistant-thoughts-list" hidden={isCollapsed}>
         {thoughtParts.map((part, index) => {

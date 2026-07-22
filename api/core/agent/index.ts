@@ -68,6 +68,7 @@ import {
   loadSkillsFromDirectories,
   type SkillEntry,
 } from "./utils/skillsDiscovery";
+import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -81,6 +82,16 @@ type AgentFactoryOptions = {
   id?: string;
   name?: string;
   enableMemory?: boolean;
+  useMastraObservationalMemory?: boolean;
+  observationalMemorySettings?: {
+    model?: string;
+    scope?: "resource" | "thread";
+    observationMessageTokens?: number;
+    reflectionObservationTokens?: number;
+    observationPreviousTokens?: number;
+    activateAfterIdle?: string;
+    activateOnProviderChange?: boolean;
+  };
   storageId?: string;
   dbUrl?: string;
   vectorId?: string;
@@ -142,6 +153,92 @@ const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boole
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   return defaultValue;
+};
+
+const DEFAULT_OBSERVATIONAL_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_OBSERVATIONAL_SCOPE = "resource";
+const DEFAULT_OBSERVATION_MESSAGE_TOKENS = 4_000;
+const DEFAULT_REFLECTION_OBSERVATION_TOKENS = 8_000;
+const isMemoryEnabled = (value: boolean | undefined): boolean => value !== false;
+
+const asBoundedInteger = (
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number.parseInt(value, 10)
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(parsed)));
+};
+
+const resolveObservationalMemoryOption = (
+  enabledOverride?: boolean,
+  settingsOverride?: AgentFactoryOptions["observationalMemorySettings"],
+): boolean | Record<string, unknown> => {
+  // Observational-memory mode is controlled by app settings forwarded per request.
+  // We intentionally avoid raw env fallback here to keep behavior user-scoped.
+  const enabled = typeof enabledOverride === "boolean" ? enabledOverride : false;
+  if (!enabled) return false;
+
+  const modelRaw = settingsOverride?.model;
+  const model =
+    typeof modelRaw === "string" && modelRaw.trim().length > 0
+      ? modelRaw.trim()
+      : DEFAULT_OBSERVATIONAL_MODEL;
+  const scope = settingsOverride?.scope === "thread" ? "thread" : DEFAULT_OBSERVATIONAL_SCOPE;
+  const messageTokens = asBoundedInteger(
+    settingsOverride?.observationMessageTokens,
+    DEFAULT_OBSERVATION_MESSAGE_TOKENS,
+    4_000,
+    200_000,
+  );
+  const observationTokens = asBoundedInteger(
+    settingsOverride?.reflectionObservationTokens,
+    DEFAULT_REFLECTION_OBSERVATION_TOKENS,
+    8_000,
+    400_000,
+  );
+  const previousObserverTokens = asBoundedInteger(
+    settingsOverride?.observationPreviousTokens,
+    0,
+    0,
+    100_000,
+  );
+  const activateAfterIdle =
+    typeof settingsOverride?.activateAfterIdle === "string"
+      ? settingsOverride.activateAfterIdle.trim()
+      : "";
+  const activateOnProviderChange =
+    typeof settingsOverride?.activateOnProviderChange === "boolean"
+      ? settingsOverride.activateOnProviderChange
+      : true;
+
+  const observationalMemory: Record<string, unknown> = {
+    model,
+    scope,
+    activateOnProviderChange,
+  };
+
+  observationalMemory.observation = {
+    messageTokens,
+    previousObserverTokens,
+  };
+
+  observationalMemory.reflection = {
+    observationTokens,
+  };
+
+  if (activateAfterIdle) {
+    observationalMemory.activateAfterIdle = activateAfterIdle;
+  }
+
+  return observationalMemory;
 };
 
 const resolvePackageManager = async (
@@ -678,6 +775,11 @@ export const createCodingAgent = async (
   const basePath = workspacePath || process.cwd();
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
+  const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const observationalMemoryOption = resolveObservationalMemoryOption(
+    options.useMastraObservationalMemory,
+    options.observationalMemorySettings,
+  );
 
   let workspace: Workspace | undefined;
 
@@ -1903,8 +2005,8 @@ User: "Fix the error in server.js"
 
     // Add memory for conversation context with token-aware budgeting.
     // TokenLimiterProcessor moved to inputProcessors (new Mastra API).
-    // Disable via IRIS_AGENT_MEMORY_DISABLED=true if needed.
-    memory: !isEnabledByEnv(process.env.IRIS_AGENT_MEMORY_DISABLED, false) || options.enableMemory
+    // Memory is on by default and can be disabled only via explicit options.
+    memory: isMemoryEnabled(options.enableMemory)
       ? new Memory({
         storage: new LibSQLStore({
           id: options.storageId || "custom-coding-agent-storage",
@@ -1920,10 +2022,7 @@ User: "Fix the error in server.js"
           // Compress long-running conversations into observations instead
           // of replaying full history. Opt-in until embedder/model costs
           // are validated for local setups.
-          observationalMemory: isEnabledByEnv(
-            process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY,
-            false,
-          ),
+          observationalMemory: observationalMemoryOption,
         },
         vector: new LibSQLVector({
           id: options.vectorId || "custom-coding-agent-vector",
@@ -1932,9 +2031,9 @@ User: "Fix the error in server.js"
       })
       : undefined,
 
-    // Token-aware budgeting: enforce ~127k input token limit via Mastra's new processor system.
+    // Token-aware budgeting: enforce model-specific input token limits.
     // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
-    inputProcessors: [new TokenLimiterProcessor(127000)],
+    inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
 
     // Default configuration
     defaultOptions: {

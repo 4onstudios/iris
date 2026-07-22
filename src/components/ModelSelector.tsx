@@ -13,6 +13,13 @@ type ModelOption = {
   contextWindow: string;
 };
 
+export type AvailableModelOption = {
+  id: string;
+  name: string;
+  provider: string;
+  tier: number;
+};
+
 type ModelSelectorProps = {
   selectedModel: string;
   onModelChange: (modelId: string) => void;
@@ -426,6 +433,14 @@ const MODELS_WITH_ORIGIN: ModelOption[] = AVAILABLE_MODELS.map((model) => ({
   ...model,
   origin: resolveModelOrigin(model),
 }));
+
+export const getAvailableModels = (): AvailableModelOption[] =>
+  MODELS_WITH_ORIGIN.map((model) => ({
+    id: model.id,
+    name: model.name,
+    provider: model.provider,
+    tier: model.tier,
+  }));
 
 export const getModelContextWindow = (modelId: string): string => {
   const resolvedModelId = resolveModelId(modelId);

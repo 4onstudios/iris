@@ -435,10 +435,21 @@ export async function runConversationLoop<T extends AnyRecord>({
 
       let maxSteps = 25;
       let enableSlashCommands = true;
+      let useMastraObservationalMemory = false;
+      let observationalModel = "google/gemini-2.5-flash";
+      let observationalScope: "resource" | "thread" = "resource";
+      let observationMessageTokens = 4000;
+      let reflectionObservationTokens = 8000;
+      let observationPreviousTokens = 0;
+      let observationalActivateAfterIdleSeconds = 0;
+      let observationalActivateOnProviderChange = true;
       try {
         const savedMaxSteps = localStorage.getItem("settings.agentMaxSteps");
         if (savedMaxSteps) {
-          maxSteps = parseInt(savedMaxSteps);
+          const parsed = Number.parseInt(savedMaxSteps, 10);
+          if (Number.isFinite(parsed)) {
+            maxSteps = parsed;
+          }
         }
 
         const savedEnableSlashCommands = localStorage.getItem(
@@ -446,6 +457,76 @@ export async function runConversationLoop<T extends AnyRecord>({
         );
         if (savedEnableSlashCommands !== null) {
           enableSlashCommands = JSON.parse(savedEnableSlashCommands);
+        }
+
+        const savedUseMastraObservationalMemory = localStorage.getItem(
+          "settings.useMastraObservationalMemory",
+        );
+        if (savedUseMastraObservationalMemory !== null) {
+          useMastraObservationalMemory = JSON.parse(savedUseMastraObservationalMemory);
+        }
+
+        const savedObservationalModel = localStorage.getItem(
+          "settings.observationalModel",
+        );
+        if (savedObservationalModel && savedObservationalModel.trim().length > 0) {
+          observationalModel = savedObservationalModel.trim();
+        }
+
+        const savedObservationalScope = localStorage.getItem(
+          "settings.observationalScope",
+        );
+        if (savedObservationalScope === "thread" || savedObservationalScope === "resource") {
+          observationalScope = savedObservationalScope;
+        }
+
+        const savedObservationMessageTokens = localStorage.getItem(
+          "settings.observationMessageTokens",
+        );
+        if (savedObservationMessageTokens) {
+          const parsed = parseInt(savedObservationMessageTokens, 10);
+          if (Number.isFinite(parsed)) {
+            observationMessageTokens = parsed;
+          }
+        }
+
+        const savedReflectionObservationTokens = localStorage.getItem(
+          "settings.reflectionObservationTokens",
+        );
+        if (savedReflectionObservationTokens) {
+          const parsed = parseInt(savedReflectionObservationTokens, 10);
+          if (Number.isFinite(parsed)) {
+            reflectionObservationTokens = parsed;
+          }
+        }
+
+        const savedObservationPreviousTokens = localStorage.getItem(
+          "settings.observationPreviousTokens",
+        );
+        if (savedObservationPreviousTokens) {
+          const parsed = parseInt(savedObservationPreviousTokens, 10);
+          if (Number.isFinite(parsed)) {
+            observationPreviousTokens = parsed;
+          }
+        }
+
+        const savedObservationalActivateAfterIdle = localStorage.getItem(
+          "settings.observationalActivateAfterIdle",
+        );
+        if (savedObservationalActivateAfterIdle !== null) {
+          const parsed = parseInt(savedObservationalActivateAfterIdle, 10);
+          if (Number.isFinite(parsed) && parsed >= 0) {
+            observationalActivateAfterIdleSeconds = parsed;
+          }
+        }
+
+        const savedObservationalActivateOnProviderChange = localStorage.getItem(
+          "settings.observationalActivateOnProviderChange",
+        );
+        if (savedObservationalActivateOnProviderChange !== null) {
+          observationalActivateOnProviderChange = JSON.parse(
+            savedObservationalActivateOnProviderChange,
+          );
         }
       } catch (err) {
         console.warn("Could not load agentMaxSteps setting:", err);
@@ -468,6 +549,19 @@ export async function runConversationLoop<T extends AnyRecord>({
             : null,
           maxSteps,
           enableSlashCommands,
+          useMastraObservationalMemory,
+          observationalMemorySettings: {
+            model: observationalModel,
+            scope: observationalScope,
+            observationMessageTokens,
+            reflectionObservationTokens,
+            observationPreviousTokens,
+            activateAfterIdle:
+              observationalActivateAfterIdleSeconds > 0
+                ? `${observationalActivateAfterIdleSeconds}s`
+                : "",
+            activateOnProviderChange: observationalActivateOnProviderChange,
+          },
           enabledSkills: enabledSkillIds,
           mcpServers: getEnabledMcpServersFromStorage(),
           terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
