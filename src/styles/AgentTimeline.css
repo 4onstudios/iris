@@ -940,13 +940,30 @@
   overflow: hidden;
   opacity: 0;
   transition: max-height 0.2s ease, opacity 0.16s ease, margin-top 0.2s ease;
+
+.atl-think-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
   margin-top: 0;
 }
 
 .atl-think-lines-wrap--open {
-  max-height: 260px;
+  gap: 8px;
   opacity: 1;
   margin-top: 4px;
+
+.atl-think-step-index {
+  flex: 0 0 auto;
+  min-width: 22px;
+  font-weight: 700;
+  color: var(--atl-accent-strong);
+  text-align: right;
+}
 }
 
 /* Active thinking: wrapper is the scroll container so full history is reachable. */

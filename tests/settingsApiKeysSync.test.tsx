@@ -318,6 +318,48 @@ describe("Settings API key sync UX", () => {
     expect((global.fetch as jest.Mock).mock.calls.some((call) => String(call[0]).includes("/api/agent/keys/values"))).toBe(false);
   });
 
+  it("keeps the Observational Model control available as a dropdown", async () => {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <Settings
+          isOpen
+          onClose={jest.fn()}
+          uiZoom={0}
+          editorZoom={0}
+          onUiZoomChange={jest.fn()}
+          onEditorZoomChange={jest.fn()}
+        />,
+      );
+    });
+
+    await flushPromises();
+
+    const agentTab = Array.from(container.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("Agent"),
+    ) as HTMLButtonElement;
+
+    expect(agentTab).not.toBeUndefined();
+
+    await act(async () => {
+      agentTab.click();
+    });
+
+    const observationalModelSetting = Array.from(
+      container.querySelectorAll(".setting-item"),
+    ).find((node) => node.textContent?.includes("Observational Model"));
+
+    expect(observationalModelSetting).toBeDefined();
+
+    const observationalModelSelect = observationalModelSetting?.querySelector(
+      "select",
+    ) as HTMLSelectElement | null;
+
+    expect(observationalModelSelect).not.toBeNull();
+    expect(observationalModelSelect?.disabled).toBe(false);
+    expect(observationalModelSelect?.options.length || 0).toBeGreaterThan(1);
+  });
+
   it("retries backend key activation in desktop mode without a global Tauri object", async () => {
     delete (window as any).__TAURI__;
 

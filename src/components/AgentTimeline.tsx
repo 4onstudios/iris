@@ -652,14 +652,19 @@ const ThinkingRow = memo(({
             }}
           >
             <div className="atl-think-lines-inner">
-              {displaySteps.map((s, i) => (
-                <div
-                  key={`think-${i}`}
-                  className={`atl-think-line ${active && i === displaySteps.length - 1 ? "atl-think-line--latest" : ""}`.trim()}
-                >
-                  <span className="atl-think-step-text">{s}</span>
-                </div>
-              ))}
+              <ol className="atl-think-step-list">
+                {displaySteps.map((s: any, i: number) => (
+                  <li
+                    key={`think-${i}`}
+                    className={`atl-think-line ${active && i === displaySteps.length - 1 ? "atl-think-line--latest" : ""}`.trim()}
+                  >
+                    <span className="atl-think-step-index" aria-hidden="true">
+                      {i + 1}.
+                    </span>
+                    <span className="atl-think-step-text">{s}</span>
+                  </li>
+                ))}
+              </ol>
             </div>
           </div>
         )}

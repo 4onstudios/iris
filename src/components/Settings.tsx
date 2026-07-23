@@ -211,8 +211,39 @@ const normalizeApiKeysRecord = (keys: Record<string, string>): Record<string, st
   );
 };
 
-const hasAnyProviderKey = (keys: Record<string, string>): boolean =>
-  API_KEY_PROVIDERS.some(({ id }) => (keys[id] || "").trim().length > 0);
+const DESKTOP_SYNC_CREDENTIAL_KEYS = new Set([
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "HF_TOKEN",
+]);
+
+const hasAnyDesktopSyncCredential = (keys: Record<string, string>): boolean =>
+  API_KEY_PROVIDERS.some(
+    ({ id }) =>
+      DESKTOP_SYNC_CREDENTIAL_KEYS.has(id) && (keys[id] || "").trim().length > 0,
+  );
+
+const mergeMissingApiKeys = (
+  localKeys: Record<string, string>,
+  fallbackKeys: Record<string, string>,
+): { merged: Record<string, string>; changed: boolean } => {
+  const merged = normalizeApiKeysRecord(localKeys);
+  let changed = false;
+
+  for (const { id } of API_KEY_PROVIDERS) {
+    const localValue = (merged[id] || "").trim();
+    const fallbackValue = (fallbackKeys[id] || "").trim();
+
+    if (localValue.length === 0 && fallbackValue.length > 0) {
+      merged[id] = fallbackValue;
+      changed = true;
+    }
+  }
+
+  return { merged, changed };
+};
 
 const buildApiKeysPayload = (keys: Record<string, string>): Record<string, string> => {
   const normalized = normalizeApiKeysRecord(keys);
@@ -788,7 +819,8 @@ const syncApiKeysToBackendWithRetry = async (
       const err = error as Error;
       lastError = err.message || "Failed to activate API keys";
       if (attempt < attempts) {
-        continue;
+        // Back off between attempts to give the sidecar time to start.
+        await new Promise((resolve) => setTimeout(resolve, attempt * 300));
       }
     }
   }
@@ -808,36 +840,29 @@ export const syncApiKeysToBackend = async () => {
 
   let keys = loadApiKeys();
 
-  // Defense-in-depth: when localStorage has no provider keys (e.g. a
-  // dynamically-created workspace window whose webview origin differs from the
-  // window where keys were originally saved), fall back to the shared desktop
-  // SQLite database. The SQLite DB is file-based and shared across ALL windows,
-  // so it is the reliable source of truth for API keys in desktop builds.
-  if (!hasAnyProviderKey(keys)) {
-    const dbKeys = await loadApiKeysFromDesktopDb();
-    if (dbKeys && hasAnyProviderKey(dbKeys)) {
-      keys = dbKeys;
-      // Rehydrate localStorage so subsequent reads (and the Settings panel)
-      // see the keys without re-querying the database on every call.
+  // Always merge from the shared desktop SQLite database, not just when
+  // localStorage is empty. A new workspace window may have a partially
+  // populated localStorage (e.g. base URLs copied from a different origin)
+  // while the actual API keys live only in the file-based DB that is shared
+  // across ALL windows.  Merging unconditionally ensures every window sees
+  // the complete set of keys.
+  const dbKeys = await loadApiKeysFromDesktopDb();
+  if (dbKeys && hasAnyDesktopSyncCredential(dbKeys)) {
+    const mergedResult = mergeMissingApiKeys(keys, dbKeys);
+    keys = mergedResult.merged;
+    // Rehydrate localStorage so subsequent reads (and the Settings panel)
+    // see the keys without re-querying the database on every call.
+    if (mergedResult.changed) {
       persistApiKeys(keys);
     }
   }
 
   const payload = buildApiKeysPayload(keys);
-  const response = await fetchDesktopAgent("/api/agent/keys", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ keys: payload }),
-  });
 
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const message =
-      typeof body?.error === "string" && body.error.trim().length > 0
-        ? body.error
-        : `HTTP ${response.status}`;
-    throw new Error(`Failed to sync API keys: ${message}`);
-  }
+  // Use the retry variant so the sync survives transient sidecar startup
+  // delays that are common when a new workspace window spawns its own
+  // desktop agent process.
+  await syncApiKeysToBackendWithRetry(payload, 3);
 };
 
 const Settings = ({
@@ -937,26 +962,27 @@ const Settings = ({
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
         void (async () => {
-          let resolvedKeys = localKeys;
-
-          if (!hasAnyProviderKey(resolvedKeys)) {
-            const dbKeys = await loadApiKeysFromDesktopDb();
-            if (dbKeys && hasAnyProviderKey(dbKeys)) {
-              resolvedKeys = dbKeys;
-            }
+          const dbKeys = await loadApiKeysFromDesktopDb();
+          if (!dbKeys) {
+            return;
           }
 
-          if (resolvedKeys !== localKeys) {
-            setApiKeys(resolvedKeys);
-            persistApiKeys(resolvedKeys);
+          const mergedResult = mergeMissingApiKeys(localKeys, dbKeys);
+          if (mergedResult.changed) {
+            setApiKeys(mergedResult.merged);
+            persistApiKeys(mergedResult.merged);
+            // Keys were recovered from the shared DB — push them to the
+            // backend so this window's agent has access immediately,
+            // without requiring the user to manually click "Save & Activate".
+            void syncApiKeysToBackend().catch((err: unknown) => {
+              console.warn("[Settings] Auto-sync of recovered keys failed:", err);
+            });
           }
         })();
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
-        // On initial open, only fetch the backend status — don't sync first.
-        // This lets the UI show "Not synced" for keys that exist locally but
-        // haven't been pushed to the backend yet. The user can then click
-        // "Sync now" or "Save & Activate Keys" to push them.
+        // Fetch the backend key status. If keys were just recovered from the
+        // shared DB they are auto-synced above; here we just read the status.
         void refreshBackendKeyStatus({ resyncBeforeFetch: false });
       }
     }
@@ -1477,7 +1503,6 @@ const Settings = ({
               },
               ...CHEAP_OBSERVATIONAL_MODEL_OPTIONS,
             ],
-        disabled: !settings.useMastraObservationalMemory,
       },
       {
         id: "observationalScope",
