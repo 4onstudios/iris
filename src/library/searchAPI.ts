@@ -72,6 +72,7 @@ export async function searchWorkspace({
         caseSensitive,
         regex: useRegex,
         wholeWord,
+        maxResults: 2000,
       });
 
       console.log("✅ Tauri search result:", result);
@@ -99,7 +100,7 @@ export async function searchWorkspace({
     // Web fallback - search open files only
     const contents = fileContents || {};
     console.log("🌐 Web search - files:", Object.keys(contents));
-    const results = [];
+    const results: { file: string; matches: { line: number; content: string }[] }[] = [];
 
     // Pre-compile regex patterns outside the file loop for better performance
     let compiledRegex = null;
@@ -123,7 +124,7 @@ export async function searchWorkspace({
     Object.entries(contents).forEach(([filePath, content]) => {
       if (!content || typeof content !== "string") return;
 
-      const matches = [];
+      const matches: { line: number; content: string }[] = [];
       const lines = content.split("\n");
 
       lines.forEach((line, index) => {

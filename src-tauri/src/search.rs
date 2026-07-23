@@ -1,4 +1,6 @@
-use regex::Regex;
+use grep_regex::RegexMatcher;
+use grep_searcher::{sinks::UTF8, BinaryDetection, SearcherBuilder};
+use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -380,122 +382,120 @@ pub fn search_files(
     case_sensitive: bool,
     regex: bool,
     whole_word: bool,
+    max_results: Option<usize>,
 ) -> Result<SearchResponse, String> {
-    let mut results = Vec::new();
     let cwd_path = Path::new(&cwd);
-    let search_lower = search_text.to_lowercase();
+    if !cwd_path.exists() {
+        return Err(format!("Workspace path does not exist: {}", cwd));
+    }
+    if !cwd_path.is_dir() {
+        return Err(format!("Workspace path is not a directory: {}", cwd));
+    }
 
-    // Helper function to build pattern string - ensures consistency between validation and usage
-    let build_regex_pattern = |text: &str, case_sens: bool| -> String {
-        if case_sens {
-            text.to_string()
-        } else {
-            // Check if pattern already contains case-insensitive modifiers to avoid conflicts
-            // Only add (?i) if pattern doesn't already have case-related flags
-            // Note: This is a simple heuristic check. Combined flags like (?im) or (?i-m)
-            // are not detected, but duplicate (?i) flags are harmless in the regex crate.
-            if text.contains("(?i)") || text.contains("(?-i)") {
-                // Pattern already has case modifiers - use as-is
-                text.to_string()
-            } else {
-                // Safe to add (?i) prefix for case-insensitive matching
-                format!("(?i){}", text)
-            }
+    // Build a single ripgrep regex pattern from the user's options.
+    let pattern = if regex {
+        let mut p = search_text.clone();
+        if !case_sensitive && !p.contains("(?i)") && !p.contains("(?-i)") {
+            p = format!("(?i){}", p);
         }
-    };
-
-    let build_whole_word_pattern = |text: &str, case_sens: bool| -> String {
-        // In whole_word mode (without regex), input is always literal text
-        // regex::escape() escapes all metacharacters, so user cannot provide regex modifiers
-        let escaped = regex::escape(text);
-        if case_sens {
+        p
+    } else {
+        let escaped = regex::escape(&search_text);
+        let mut p = if whole_word {
             format!(r"\b{}\b", escaped)
         } else {
-            format!(r"(?i)\b{}\b", escaped)
+            escaped
+        };
+        if !case_sensitive {
+            p = format!("(?i){}", p);
         }
+        p
     };
 
-    // Compile regex patterns ONCE upfront - validates and creates reusable patterns
-    let regex_pattern: Option<Regex> = if regex {
-        let pattern = build_regex_pattern(&search_text, case_sensitive);
-        Some(Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?)
-    } else {
-        None
-    };
+    let matcher =
+        RegexMatcher::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?;
 
-    let whole_word_pattern: Option<Regex> = if whole_word && !regex {
-        let pattern = build_whole_word_pattern(&search_text, case_sensitive);
-        Some(Regex::new(&pattern).map_err(|e| format!("Invalid regex pattern: {}", e))?)
-    } else {
-        None
-    };
+    // Searcher is configured to stop reading a file as soon as it sees a null
+    // byte (binary detection) and to report line numbers for every match.
+    let mut searcher = SearcherBuilder::new()
+        .binary_detection(BinaryDetection::quit(b'\0'))
+        .line_number(true)
+        .build();
 
-    for entry in WalkDir::new(&cwd)
+    let max = max_results.unwrap_or(0);
+    let mut results = Vec::new();
+    let mut total_matches = 0;
+
+    // `ignore::Walk` respects .gitignore files and is the same directory
+    // traversal engine used by ripgrep, so it stays fast on big repos.
+    let walker = WalkBuilder::new(cwd_path)
+        .hidden(false)
+        .ignore(true)
+        .git_ignore(true)
+        .git_global(true)
+        .git_exclude(true)
+        .require_git(false)
         .follow_links(false)
-        .into_iter()
         .filter_entry(|e| {
-            let name = e.file_name().to_string_lossy();
-            // Only apply directory exclusions to directories, not files
-            if e.file_type().is_dir() {
-                return !EXCLUDED_SEARCH_DIRS.iter().any(|dir| *dir == name);
+            let path = e.path();
+            if path.is_dir() {
+                return !should_skip_dir(path);
             }
-            // Allow files (including dotfiles); only selected directory names are skipped.
             true
         })
-        .filter_map(|e| e.ok())
-    {
-        if !entry.file_type().is_file() {
-            continue;
+        .build();
+
+    for entry in walker.filter_map(|e| e.ok()) {
+        if total_matches > 0 && max > 0 && total_matches >= max {
+            break;
         }
 
         let path = entry.path();
+        let file_type = match entry.file_type() {
+            Some(ft) => ft,
+            None => continue,
+        };
+        if !file_type.is_file() {
+            continue;
+        }
 
-        // Check file size before reading to prevent memory exhaustion
-        if let Ok(metadata) = fs::metadata(path) {
+        // Skip files that are too large to avoid memory exhaustion.
+        if let Ok(metadata) = entry.metadata() {
             if metadata.len() > MAX_FILE_SIZE {
-                continue; // Skip files larger than 10MB
+                continue;
             }
         }
 
-        if let Ok(content) = fs::read_to_string(path) {
-            let mut matches = Vec::new();
+        let relative_path = path
+            .strip_prefix(cwd_path)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
 
-            // Use pre-compiled patterns from upfront validation (no per-file recompilation)
-            for (line_num, line) in content.lines().enumerate() {
-                let found = if let Some(ref re) = regex_pattern {
-                    re.is_match(line)
-                } else if let Some(ref re) = whole_word_pattern {
-                    re.is_match(line)
-                } else {
-                    // Simple substring matching
-                    if case_sensitive {
-                        line.contains(&search_text)
-                    } else {
-                        line.to_lowercase().contains(&search_lower)
-                    }
-                };
-
-                if found {
-                    matches.push(SearchMatch {
-                        line_number: line_num + 1,
-                        line: line.to_string(),
-                    });
-                }
+        let mut file_matches: Vec<SearchMatch> = Vec::new();
+        let mut sink = UTF8(|line_number: u64, line: &str| {
+            if max > 0 && total_matches >= max {
+                return Ok(false);
             }
+            file_matches.push(SearchMatch {
+                line_number: line_number as usize,
+                line: line.trim_end_matches(['\r', '\n']).to_string(),
+            });
+            total_matches += 1;
+            Ok(true)
+        });
 
-            if !matches.is_empty() {
-                let relative = path
-                    .strip_prefix(cwd_path)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .to_string()
-                    .replace('\\', "/"); // Normalize to forward slashes for cross-platform consistency
+        // Binary files are skipped automatically by the searcher's binary
+        // detection; other read errors are ignored for a single file.
+        if searcher.search_path(&matcher, path, &mut sink).is_err() {
+            continue;
+        }
 
-                results.push(FileSearchResult {
-                    relative_path: relative,
-                    matches,
-                });
-            }
+        if !file_matches.is_empty() {
+            results.push(FileSearchResult {
+                relative_path: relative_path,
+                matches: file_matches,
+            });
         }
     }
 
