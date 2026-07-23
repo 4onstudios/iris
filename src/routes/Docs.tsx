@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState, type ComponentType } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MDXProvider } from "@mdx-js/react";
 import { Sun, Moon, Auto } from "../components/icons";
-import { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable } from "../components/DocsComponents";
+import { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable, IssueAccordion, TutorialStep, PlatformTabs } from "../components/DocsComponents";
 
-export { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable };
+export { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable, IssueAccordion, TutorialStep, PlatformTabs };
 
 import OverViewDoc from "../docs/0.overview.mdx";
 import GettingStartedDoc from "../docs/1.getting-started.mdx";
@@ -15,6 +15,7 @@ import IntroVideosDoc from "../docs/5.intro-videos.mdx";
 import HowToUseAgentsDoc from "../docs/6.how-to-use-agents.mdx";
 import KeyboardShortcutsDoc from "../docs/7.keyboard-shortcuts.mdx";
 import PrivacySecurityDoc from "../docs/8.privacy-security.mdx";
+import AboutAirisDoc from "../docs/9.about-airis.mdx";
 
 import "../styles/Docs.css";
 
@@ -65,6 +66,7 @@ const docsGroups: DocsNavGroup[] = [
   {
     label: "GET STARTED",
     items: [
+      { id: "about-airis", label: "About Airis" },
       { id: "getting-started", label: "Getting started" },
       { id: "tutorial", label: "Tutorial" },
       { id: "intro-videos", label: "Intro videos" },
@@ -100,6 +102,12 @@ const docsSections: DocsSection[] = [
     label: "Overview",
     component: OverViewDoc,
     meta: getDocMeta(OverViewDoc, { title: "AIRIS Documentation", description: "Learn what AIRIS is and how to get started." }),
+  },
+  {
+    id: "about-airis",
+    label: "About Airis",
+    component: AboutAirisDoc,
+    meta: getDocMeta(AboutAirisDoc, { title: "About Airis", description: "Set up AIRIS and begin your first workflow." }),
   },
   {
     id: "getting-started",

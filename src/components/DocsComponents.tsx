@@ -167,6 +167,90 @@ export function PlatformCompare({ rows }: { rows: CompareRow[] }) {
   );
 }
 
+/* ── IssueAccordion ──────────────────────────────────────────────────────── */
+type IssueFix = { text: string; code?: string };
+type Issue = { symptom: string; fixes: IssueFix[] };
+type IssueGroup = { label: string; issues: Issue[] };
+
+export function IssueAccordion({ groups }: { groups: IssueGroup[] }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const toggle = (key: string) => setOpen(open === key ? null : key);
+  return (
+    <div className="docs-issue-wrap">
+      {groups.map((group) => (
+        <div key={group.label} className="docs-issue-group">
+          <p className="docs-issue-group-label">{group.label}</p>
+          {group.issues.map((issue, i) => {
+            const key = `${group.label}-${i}`;
+            const isOpen = open === key;
+            return (
+              <div key={key} className={`docs-issue-card${isOpen ? " open" : ""}`}>
+                <button className="docs-issue-symptom" onClick={() => toggle(key)}>
+                  <span className="docs-issue-icon">{isOpen ? "−" : "+"}</span>
+                  <span>{issue.symptom}</span>
+                </button>
+                {isOpen && (
+                  <div className="docs-issue-fixes">
+                    {issue.fixes.map((fix, j) => (
+                      <div key={j} className="docs-issue-fix">
+                        <span className="docs-issue-fix-dot" />
+                        <div className="docs-issue-fix-content">
+                          <span className="docs-issue-fix-text">{fix.text}</span>
+                          {fix.code && <pre className="docs-issue-fix-code">{fix.code}</pre>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── TutorialStep ────────────────────────────────────────────────────────── */
+type TutorialStepProps = {
+  num: number;
+  title: string;
+  children: React.ReactNode;
+};
+
+export function TutorialStep({ num, title, children }: TutorialStepProps) {
+  return (
+    <div className="docs-tutorial-step">
+      <div className="docs-tutorial-step-header">
+        <span className="docs-tutorial-step-num">{num}</span>
+        <h3 className="docs-tutorial-step-title">{title}</h3>
+      </div>
+      <div className="docs-tutorial-step-body">{children}</div>
+    </div>
+  );
+}
+
+/* ── PlatformTabs ────────────────────────────────────────────────────────── */
+type PlatformTab = { label: string; children: React.ReactNode };
+
+export function PlatformTabs({ tabs }: { tabs: PlatformTab[] }) {
+  const [active, setActive] = useState(0);
+  return (
+    <div className="docs-ptabs-wrap">
+      <div className="docs-ptabs-bar" role="tablist">
+        {tabs.map((t, i) => (
+          <button key={i} role="tab" aria-selected={active === i}
+            className={`docs-ptabs-tab${active === i ? " active" : ""}`}
+            onClick={() => setActive(i)}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="docs-ptabs-panel">{tabs[active].children}</div>
+    </div>
+  );
+}
+
 /* ── PromptExample ───────────────────────────────────────────────────────── */
 type PromptVariant = { label: string; tone: "good" | "bad"; prompt: string; note?: string };
 

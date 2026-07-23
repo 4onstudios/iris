@@ -529,6 +529,242 @@
   font-size: 0.9rem;
 }
 
+/* ── IssueAccordion ─────────────────────────────────────────────────────── */
+.docs-issue-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5rem;
+  margin: 1.5rem 0 2rem;
+}
+
+.docs-issue-group-label {
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.docs-issue-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.docs-issue-card {
+  border: 1px solid var(--border);
+  border-bottom: none;
+  background: var(--bg2);
+  transition: background 0.12s;
+}
+
+.docs-issue-card:first-of-type { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+.docs-issue-card:last-of-type  { border-bottom: 1px solid var(--border); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+.docs-issue-card.open          { background: var(--bg3); }
+
+.docs-issue-symptom {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.9rem 1.1rem;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+
+.docs-issue-symptom:hover { color: var(--accent); }
+
+.docs-issue-icon {
+  flex-shrink: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  border: 1px solid var(--border2);
+  background: var(--bg3);
+  color: var(--text3);
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.docs-issue-card.open .docs-issue-icon {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.docs-issue-fixes {
+  padding: 0 1.1rem 1rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.85rem;
+}
+
+.docs-issue-fix {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.docs-issue-fix-dot {
+  flex-shrink: 0;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  margin-top: 0.5rem;
+}
+
+.docs-issue-fix-content {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  flex: 1;
+}
+
+.docs-issue-fix-text {
+  font-size: 0.875rem;
+  color: var(--text2);
+  line-height: 1.7;
+}
+
+.docs-issue-fix-code {
+  margin: 0;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  color: var(--accent2);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ── TutorialStep ────────────────────────────────────────────────────────── */
+.docs-tutorial-step {
+  margin: 2rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.docs-tutorial-step-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.9rem 1.25rem;
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+}
+
+.docs-tutorial-step-num {
+  flex-shrink: 0;
+  width: 1.8rem;
+  height: 1.8rem;
+  border-radius: 50%;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.docs-tutorial-step-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.docs-tutorial-step-body {
+  padding: 1.25rem 1.5rem;
+  background: var(--bg2);
+  font-size: 0.9rem;
+  color: var(--text2);
+  line-height: 1.75;
+}
+
+.docs-tutorial-step-body p  { margin: 0 0 0.75rem; }
+.docs-tutorial-step-body p:last-child { margin-bottom: 0; }
+.docs-tutorial-step-body pre { margin: 0.75rem 0 0; }
+
+/* ── PlatformTabs ────────────────────────────────────────────────────────── */
+.docs-ptabs-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  margin: 0.75rem 0;
+}
+
+.docs-ptabs-bar {
+  display: flex;
+  background: var(--bg3);
+  border-bottom: 1px solid var(--border);
+}
+
+.docs-ptabs-tab {
+  padding: 0.5rem 1.1rem;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text3);
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+  position: relative;
+}
+
+.docs-ptabs-tab:last-child { border-right: none; }
+.docs-ptabs-tab:hover { color: var(--text); background: var(--bg2); }
+
+.docs-ptabs-tab.active {
+  color: var(--accent);
+  background: var(--bg2);
+}
+
+.docs-ptabs-tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0; right: 0;
+  height: 2px;
+  background: var(--accent);
+}
+
+.docs-ptabs-panel {
+  padding: 1rem 1.25rem;
+  background: var(--bg2);
+  font-size: 0.875rem;
+  color: var(--text2);
+  line-height: 1.75;
+}
+
+.docs-ptabs-panel p   { margin: 0 0 0.5rem; }
+.docs-ptabs-panel p:last-child { margin-bottom: 0; }
+.docs-ptabs-panel pre { margin: 0.5rem 0 0; }
+
 /* ── PromptExample ───────────────────────────────────────────────────────── */
 .docs-prompt-examples {
   display: grid;
