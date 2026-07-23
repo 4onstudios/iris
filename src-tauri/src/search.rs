@@ -466,12 +466,6 @@ pub fn search_files(
             }
         }
 
-        let relative_path = path
-            .strip_prefix(cwd_path)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-
         let mut file_matches: Vec<SearchMatch> = Vec::new();
         let mut sink = UTF8(|line_number: u64, line: &str| {
             if max > 0 && total_matches >= max {
@@ -492,8 +486,14 @@ pub fn search_files(
         }
 
         if !file_matches.is_empty() {
+            let relative_path = path
+                .strip_prefix(cwd_path)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+
             results.push(FileSearchResult {
-                relative_path: relative_path,
+                relative_path,
                 matches: file_matches,
             });
         }

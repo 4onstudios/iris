@@ -3,12 +3,15 @@ import { tauriImport } from "./tauriImport";
 import { getWorkspaceRoot } from "./workspaceIdentity";
 import { escapeRegExp } from "./regexEscape";
 
+const DEFAULT_MAX_RESULTS = 2000;
+
 type SearchWorkspaceParams = {
   query: string;
   caseSensitive: boolean;
   wholeWord: boolean;
   useRegex: boolean;
   fileContents?: Record<string, string>;
+  maxResults?: number;
 };
 
 type TauriSearchMatch = {
@@ -31,6 +34,7 @@ export async function searchWorkspace({
   wholeWord,
   useRegex,
   fileContents,
+  maxResults = DEFAULT_MAX_RESULTS,
 }: SearchWorkspaceParams) {
   console.log("🔍 searchWorkspace called:", { query, isTauri: isTauri() });
 
@@ -72,7 +76,7 @@ export async function searchWorkspace({
         caseSensitive,
         regex: useRegex,
         wholeWord,
-        maxResults: 2000,
+        maxResults,
       });
 
       console.log("✅ Tauri search result:", result);
