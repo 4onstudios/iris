@@ -3,12 +3,15 @@ import { tauriImport } from "./tauriImport";
 import { getWorkspaceRoot } from "./workspaceIdentity";
 import { escapeRegExp } from "./regexEscape";
 
+const DEFAULT_MAX_RESULTS = 2000;
+
 type SearchWorkspaceParams = {
   query: string;
   caseSensitive: boolean;
   wholeWord: boolean;
   useRegex: boolean;
   fileContents?: Record<string, string>;
+  maxResults?: number;
 };
 
 type TauriSearchMatch = {
@@ -31,6 +34,7 @@ export async function searchWorkspace({
   wholeWord,
   useRegex,
   fileContents,
+  maxResults = DEFAULT_MAX_RESULTS,
 }: SearchWorkspaceParams) {
   console.log("🔍 searchWorkspace called:", { query, isTauri: isTauri() });
 
@@ -72,6 +76,7 @@ export async function searchWorkspace({
         caseSensitive,
         regex: useRegex,
         wholeWord,
+        maxResults,
       });
 
       console.log("✅ Tauri search result:", result);
@@ -99,7 +104,7 @@ export async function searchWorkspace({
     // Web fallback - search open files only
     const contents = fileContents || {};
     console.log("🌐 Web search - files:", Object.keys(contents));
-    const results = [];
+    const results: { file: string; matches: { line: number; content: string }[] }[] = [];
 
     // Pre-compile regex patterns outside the file loop for better performance
     let compiledRegex = null;
@@ -123,7 +128,7 @@ export async function searchWorkspace({
     Object.entries(contents).forEach(([filePath, content]) => {
       if (!content || typeof content !== "string") return;
 
-      const matches = [];
+      const matches: { line: number; content: string }[] = [];
       const lines = content.split("\n");
 
       lines.forEach((line, index) => {
