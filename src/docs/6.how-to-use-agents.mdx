@@ -31,6 +31,8 @@ The quality of the agent's output is directly tied to how clearly you describe t
 
 ### Be specific about the outcome
 
+<div className="docs-h3-content">
+
 Tell the agent what the end state should look like, not how to get there. The agent decides the implementation — you define the requirement.
 
 <PromptExample variants={[
@@ -48,7 +50,11 @@ Tell the agent what the end state should look like, not how to get there. The ag
   }
 ]} />
 
+</div>
+
 ### Name the files and functions you care about
+
+<div className="docs-h3-content">
 
 The agent can find things on its own, but naming them removes ambiguity and speeds up context selection — especially in large workspaces.
 
@@ -67,7 +73,11 @@ The agent can find things on its own, but naming them removes ambiguity and spee
   }
 ]} />
 
+</div>
+
 ### Ask for a plan before executing on large tasks
+
+<div className="docs-h3-content">
 
 For anything that touches multiple files or has non-obvious dependencies, ask the agent to outline its approach first. Review the plan, correct any misunderstandings, then approve.
 
@@ -89,6 +99,8 @@ For anything that touches multiple files or has non-obvious dependencies, ask th
 <CalloutBox tone="tip">
 For tasks that touch more than 3 files, always ask for a plan first. It takes 10 seconds to read and saves you from reviewing a large diff that went in the wrong direction.
 </CalloutBox>
+
+</div>
 
 ## Multi-step tasks
 

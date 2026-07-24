@@ -3,6 +3,8 @@ export const meta = {
   description: "How AIRIS handles your code, keys, and data.",
 };
 
+import { CalloutBox, PlatformCompare } from "../components/DocsComponents";
+
 AIRIS is built on a local-first, BYOK model. This page explains exactly what stays on your machine and what leaves it.
 
 ## What never leaves your machine
@@ -27,12 +29,17 @@ The request goes directly to the provider. AIRIS does not proxy, log, or store t
 
 ## API key storage
 
-| Mode | Where keys are stored |
-|---|---|
-| Web | Browser `localStorage` |
-| Desktop | Local SQLite database (Tauri) |
+<CalloutBox tone="info">
+**Your keys stay on your device.** AIRIS never receives, proxies, or stores your API keys.
+</CalloutBox>
 
-Keys are never sent to AIRIS. On desktop, keys are synced to the local sidecar process on startup so the agent can use them — this sync happens entirely on your machine.
+<PlatformCompare rows={[
+  { feature: "Stored in", web: "Browser localStorage", desktop: "Local SQLite database" },
+  { feature: "Used by", web: "Your browser", desktop: "Local sidecar process" },
+  { feature: "Sent to AIRIS", web: "Never", desktop: "Never" },
+]} />
+
+When you use desktop, keys are synced to its local sidecar process at startup so the agent can use them. This sync stays entirely on your machine; keys are only sent directly to the provider you choose when making a request.
 
 ## Analytics
 

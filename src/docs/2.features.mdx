@@ -22,9 +22,15 @@ The agent operates in a plan-then-execute loop. It never applies changes specula
 
 ### Multi-step tasks
 
+<div className="docs-h3-content">
+
 The agent can chain multiple tool calls in a single session — reading files, running searches, applying edits, and verifying results — without losing context between steps. Each file change still goes through a diff view before it is written.
 
+</div>
+
 ### LSP integration
+
+<div className="docs-h3-content">
 
 AIRIS connects to a Language Server Protocol server for the active workspace. The agent uses it for:
 
@@ -34,9 +40,15 @@ AIRIS connects to a Language Server Protocol server for the active workspace. Th
 
 LSP data improves context selection and reduces hallucinations about your codebase.
 
+</div>
+
 ### Approval checkpoints
 
+<div className="docs-h3-content">
+
 Every file write goes through a diff view. You can accept, reject, or edit individual hunks. Nothing is applied without your explicit action. You can also switch to auto-approve for low-risk tasks in the chat panel settings.
+
+</div>
 
 ## Knowledge graph and token optimization
 

@@ -2,9 +2,37 @@ import React, { useEffect, useMemo, useState, type ComponentType } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { MDXProvider } from "@mdx-js/react";
 import { Sun, Moon, Auto } from "../components/icons";
-import { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable, IssueAccordion, TutorialStep, PlatformTabs } from "../components/DocsComponents";
+import {
+  DocVideo,
+  DocKeyTable,
+  FeatureGrid,
+  StepList,
+  DashboardTabs,
+  PlatformCompare,
+  ShortcutPage,
+  PromptExample,
+  CalloutBox,
+  SlashCommandTable,
+  IssueAccordion,
+  TutorialStep,
+  PlatformTabs
+} from "../components/DocsComponents";
 
-export { DocVideo, DocKeyTable, FeatureGrid, StepList, DashboardTabs, PlatformCompare, ShortcutPage, PromptExample, CalloutBox, SlashCommandTable, IssueAccordion, TutorialStep, PlatformTabs };
+export {
+  DocVideo,
+  DocKeyTable,
+  FeatureGrid,
+  StepList,
+  DashboardTabs,
+  PlatformCompare,
+  ShortcutPage,
+  PromptExample,
+  CalloutBox,
+  SlashCommandTable,
+  IssueAccordion,
+  TutorialStep,
+  PlatformTabs
+};
 
 import OverViewDoc from "../docs/0.overview.mdx";
 import GettingStartedDoc from "../docs/1.getting-started.mdx";
@@ -92,6 +120,81 @@ const docsGroups: DocsNavGroup[] = [
 // flat ordered list for prev/next
 const NAV_ORDER = docsGroups.flatMap((g) => g.items.map((i) => i.id));
 
+type TocEntry = { id: string; text: string; level: 2 | 3 };
+
+function toId(text: string) {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}
+
+function h2(text: string): TocEntry { return { id: toId(text), text, level: 2 }; }
+function h3(text: string): TocEntry { return { id: toId(text), text, level: 3 }; }
+
+const PAGE_HEADINGS: Record<string, TocEntry[]> = {
+  "about-airis": [
+    h2("What AIRIS is for"),
+    h2("How the workflow works"),
+    h2("Platform options"),
+    h2("Supported providers"),
+    h2("Token optimization"),
+    h2("Next steps"),
+  ],
+  "getting-started": [
+    h2("Choose your setup"),
+    h2("Connect a provider"),
+    h2("Open a workspace"),
+    h2("Run your first task"),
+    h2("Tips for getting the most out of AIRIS"),
+    h2("Next steps"),
+  ],
+  "tutorial": [
+    h2("What you will build"),
+    h2("The steps"),
+    h2("What just happened"),
+    h2("Try something harder"),
+  ],
+  "intro-videos": [
+    h2("Getting started in 3 minutes"),
+    h2("The plan → review → approve loop"),
+    h2("Token optimization and the observability dashboard"),
+    h2("BYOK setup for teams"),
+  ],
+  "how-to-use-agents": [
+    h2("How the agent reads your code"),
+    h2("Writing effective prompts"),
+    h3("Be specific about the outcome"),
+    h3("Name the files and functions you care about"),
+    h3("Ask for a plan before executing on large tasks"),
+    h2("Multi-step tasks"),
+    h2("Slash commands"),
+    h2("Approval modes"),
+    h2("Using context files"),
+    h2("When the agent gets it wrong"),
+  ],
+  "troubleshooting": [
+    h2("Getting more help"),
+  ],
+  "features": [
+    h2("Agent workflow"),
+    h3("Multi-step tasks"),
+    h3("LSP integration"),
+    h3("Approval checkpoints"),
+    h2("Knowledge graph and token optimization"),
+    h2("Observability dashboard"),
+    h2("Privacy and local-first design"),
+    h2("Dual platform"),
+  ],
+  "keyboard-shortcuts": [],
+  "privacy-security": [
+    h2("What never leaves your machine"),
+    h2("What does leave your machine"),
+    h2("API key storage"),
+    h2("Analytics"),
+    h2("BYOK security model"),
+    h2("Content Security Policy"),
+    h2("Open source"),
+  ],
+};
+
 function getDocMeta(doc: ComponentType, fallback: DocMeta): DocMeta {
   return (doc as ComponentType & { meta?: DocMeta }).meta ?? fallback;
 }
@@ -162,11 +265,19 @@ const docsSections: DocsSection[] = [
 const mdxComponents = {
   h1: (props: React.HTMLAttributes<HTMLHeadingElement>) => <h1 className="docs-h1" {...props} />,
   h2: (props: React.HTMLAttributes<HTMLHeadingElement>) => {
-    const text = typeof props.children === "string" ? props.children : "";
+    const text = Array.isArray(props.children)
+      ? props.children.filter((c) => typeof c === "string").join("")
+      : typeof props.children === "string" ? props.children : "";
     const id = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     return <h2 id={id} className="docs-h2" {...props} />;
   },
-  h3: (props: React.HTMLAttributes<HTMLHeadingElement>) => <h3 className="docs-h3" {...props} />,
+  h3: (props: React.HTMLAttributes<HTMLHeadingElement>) => {
+    const text = Array.isArray(props.children)
+      ? props.children.filter((c) => typeof c === "string").join("")
+      : typeof props.children === "string" ? props.children : "";
+    const id = text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    return <h3 id={id} className="docs-h3" {...props} />;
+  },
   p: (props: React.HTMLAttributes<HTMLParagraphElement>) => <p className="docs-p" {...props} />,
   ul: (props: React.HTMLAttributes<HTMLUListElement>) => <ul className="docs-list" {...props} />,
   ol: (props: React.HTMLAttributes<HTMLOListElement>) => <ol className="docs-list" {...props} />,
@@ -183,7 +294,6 @@ const mdxComponents = {
   DocKeyTable,
 };
 
-/* ── Theme hook — reads/writes same key as Landing ───────────────────────── */
 type ThemeMode = "light" | "dark" | "auto";
 
 function getResolvedTheme(mode: ThemeMode): "light" | "dark" {
@@ -208,7 +318,6 @@ function useDocsTheme() {
   return { theme, mode, cycle };
 }
 
-/* ── Icons ───────────────────────────────────────────────────────────────── */
 function DocsIcon({ name }: { name: DocsCard["icon"] }) {
   switch (name) {
     case "plug":
@@ -238,7 +347,6 @@ function DocsIcon({ name }: { name: DocsCard["icon"] }) {
   }
 }
 
-/* ── Subcomponents ───────────────────────────────────────────────────────── */
 function DocsCardGrid({ onNavigate }: { onNavigate: (id: string) => void }) {
   return (
     <div className="docs-card-grid">
@@ -274,36 +382,49 @@ function GetStartedBanner({ onNavigate }: { onNavigate: (id: string) => void }) 
 }
 
 function TableOfContents({ activeSection }: { activeSection: string }) {
-  const [headings, setHeadings] = useState<{ id: string; text: string }[]>([]);
+  const headings = PAGE_HEADINGS[activeSection] ?? [];
   const [activeId, setActiveId] = useState("");
 
   useEffect(() => {
-    const article = document.querySelector(".docs-article");
-    if (!article) return;
-
-    const elements = Array.from(article.querySelectorAll("h2[id]")) as HTMLElement[];
-    setHeadings(elements.map((el) => ({ id: el.id, text: el.textContent?.trim() ?? "" })));
-
-    if (!elements.length) { setActiveId(""); return; }
+    setActiveId("");
+    if (!headings.length) return;
 
     const observer = new IntersectionObserver(
-      (entries) => { const v = entries.find((e) => e.isIntersecting); if (v) setActiveId(v.target.id); },
-      { rootMargin: "0px 0px -70% 0px" },
+      (entries) => {
+        const visible = entries.find((e) => e.isIntersecting);
+        if (visible) setActiveId(visible.target.id);
+      },
+      { root: null, rootMargin: "0px 0px -60% 0px", threshold: 0 },
     );
-    elements.forEach((el) => observer.observe(el));
+
+    headings.forEach(({ id }) => {
+      const el = document.getElementById(id);
+      if (el) observer.observe(el);
+    });
+
     return () => observer.disconnect();
   }, [activeSection]);
 
-  if (!headings.length) return null;
+  if (activeSection === "overview" || !headings.length) return null;
+
+  function scrollTo(id: string) {
+    const el = document.getElementById(id);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
   return (
     <aside className="docs-toc">
       <p className="docs-toc-eyebrow">On this page</p>
       <nav className="docs-toc-nav" aria-label="Page sections">
         {headings.map((h) => (
-          <a key={h.id} href={`#${h.id}`} className={`docs-toc-link${activeId === h.id ? " active" : ""}`}>
+          <button
+            key={h.id}
+            type="button"
+            onClick={() => scrollTo(h.id)}
+            className={`docs-toc-link docs-toc-h${h.level}${activeId === h.id ? " active" : ""}`}
+          >
             {h.text}
-          </a>
+          </button>
         ))}
       </nav>
     </aside>
@@ -311,25 +432,29 @@ function TableOfContents({ activeSection }: { activeSection: string }) {
 }
 
 function DocsSidebar({
-  activeSection, expandedGroups, onToggleGroup, themeMode, onToggleTheme,
+  activeSection, expandedGroups, onToggleGroup, themeMode, onToggleTheme, isOpen, onClose,
 }: {
   activeSection: string;
   expandedGroups: Record<string, boolean>;
   onToggleGroup: (label: string) => void;
   themeMode: ThemeMode;
   onToggleTheme: () => void;
+  isOpen: boolean;
+  onClose: () => void;
 }) {
   const ThemeIcon = themeMode === "light" ? Sun : themeMode === "dark" ? Moon : Auto;
 
   return (
-    <aside className="docs-sidebar">
+    <aside className={`docs-sidebar${isOpen ? " docs-sidebar-open" : ""}`}>
       <div className="docs-sidebar-top">
         <Link className="docs-brand" to="/">AIRIS</Link>
-        <button className="btn-theme-toggle" onClick={onToggleTheme} title={`Theme: ${themeMode}`}>
-          <ThemeIcon width={16} height={16} />
-        </button>
+        <div className="docs-sidebar-top-actions">
+          <button className="btn-theme-toggle" onClick={onToggleTheme} title={`Theme: ${themeMode}`}>
+            <ThemeIcon width={16} height={16} />
+          </button>
+          <button className="docs-sidebar-close" onClick={onClose} aria-label="Close navigation">✕</button>
+        </div>
       </div>
-
       <nav className="docs-nav" aria-label="Docs sections">
         {docsGroups.map((group) => {
           const isExpanded = expandedGroups[group.label] ?? true;
@@ -357,6 +482,70 @@ function DocsSidebar({
         })}
       </nav>
     </aside>
+  );
+}
+
+function DocsFooter() {
+  return (
+    <footer className="docs-footer">
+      <div className="docs-footer-help">
+        <p className="docs-footer-help-label">Still need help?</p>
+        <div className="docs-footer-help-links">
+          <a href="https://github.com/osimuka/iris/discussions" target="_blank" rel="noopener noreferrer" className="docs-footer-help-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            Ask the community
+          </a>
+          <a href="https://github.com/osimuka/iris/issues/new?template=feature_request.md" target="_blank" rel="noopener noreferrer" className="docs-footer-help-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+            </svg>
+            Request a feature
+          </a>
+          <a href="https://github.com/osimuka/iris/issues/new?template=bug_report.md" target="_blank" rel="noopener noreferrer" className="docs-footer-help-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            Report an issue
+          </a>
+        </div>
+      </div>
+
+      <div className="docs-footer-social">
+        <a href="https://github.com/osimuka/iris" target="_blank" rel="noopener noreferrer" className="docs-footer-social-link" title="AIRIS on GitHub">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2z" />
+          </svg>
+        </a>
+        <a href="https://x.com/airis_dev" target="_blank" rel="noopener noreferrer" className="docs-footer-social-link" title="Follow on X">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-4.714-6.231-5.401 6.231H2.746l7.73-8.835L1.254 2.25H8.08l4.253 5.622 5.911-5.622zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+          </svg>
+        </a>
+        <a href="https://www.youtube.com/@airis_dev" target="_blank" rel="noopener noreferrer" className="docs-footer-social-link" title="AIRIS on YouTube">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z" />
+          </svg>
+        </a>
+        <a href="https://linkedin.com/company/airis-dev" target="_blank" rel="noopener noreferrer" className="docs-footer-social-link" title="AIRIS on LinkedIn">
+          <svg viewBox="0 0 24 24" fill="currentColor">
+            <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
+          </svg>
+        </a>
+      </div>
+
+      <div className="docs-footer-bottom">
+        <span>© {new Date().getFullYear()} AIRIS · Built by Uka Osim</span>
+        <div className="docs-footer-bottom-links">
+          <a href="/docs/privacy-security">Privacy</a>
+          <a href="https://github.com/osimuka/iris/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+          <a href="https://github.com/osimuka/iris" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+      </div>
+    </footer>
   );
 }
 
@@ -392,16 +581,21 @@ function DocsPagination({ activeSection }: { activeSection: string }) {
   );
 }
 
-/* ── Main component ──────────────────────────────────────────────────────── */
 export default function Docs() {
   const { section } = useParams<{ section?: string }>();
   const navigate = useNavigate();
   const { theme, mode, cycle } = useDocsTheme();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
 
   const activeSection = useMemo(() => {
     const found = docsSections.find((s) => s.id === section);
     return found ? section! : "overview";
   }, [section]);
+
+  useEffect(() => {
+    setMobileNavOpen(false);
+  }, [activeSection]);
 
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(docsGroups.map((g) => [g.label, true])),
@@ -411,10 +605,12 @@ export default function Docs() {
     () => docsSections.find((s) => s.id === activeSection) ?? docsSections[0],
     [activeSection],
   );
-  const ActiveComponent = activeDoc.component;
+  const ActiveComponent = activeDoc.component as ComponentType<{ components?: typeof mdxComponents }>;
 
-  // scroll to top on page change
-  useEffect(() => { window.scrollTo({ top: 0, behavior: "smooth" }); }, [activeSection]);
+  // The document is the scroll container for Docs routes.
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [activeSection]);
 
   function navigateTo(id: string) { navigate(`/docs/${id}`); }
   function toggleGroup(label: string) {
@@ -423,12 +619,33 @@ export default function Docs() {
 
   return (
     <div className="docs-shell" data-theme={theme}>
+      <div className="docs-mobile-header">
+        <button
+          type="button"
+          className="docs-mobile-menu-btn"
+          onClick={() => setMobileNavOpen(true)}
+          aria-label="Open navigation"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <Link className="docs-brand" to="/">AIRIS</Link>
+      </div>
+
+      {mobileNavOpen && (
+        <div className="docs-sidebar-overlay" onClick={() => setMobileNavOpen(false)} />
+      )}
       <DocsSidebar
         activeSection={activeSection}
         expandedGroups={expandedGroups}
         onToggleGroup={toggleGroup}
         themeMode={mode}
         onToggleTheme={cycle}
+        isOpen={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
       />
 
       <main className="docs-content">
@@ -442,15 +659,12 @@ export default function Docs() {
           <DocsCardGrid onNavigate={navigateTo} />
         )}
 
-        <div className="docs-layout">
+        <div className={`docs-layout${activeSection === "overview" ? " docs-layout-full" : ""}`}>
           <div className="docs-article">
             {activeSection === "overview" && <GetStartedBanner onNavigate={navigateTo} />}
-            {activeSection === "getting-started" && (
-              <img src="/docs/main.png" alt="AIRIS workspace" className="docs-image" loading="lazy" />
-            )}
 
             <MDXProvider components={mdxComponents}>
-              <ActiveComponent />
+              <ActiveComponent components={mdxComponents} />
             </MDXProvider>
 
             <DocsPagination activeSection={activeSection} />
@@ -458,6 +672,8 @@ export default function Docs() {
 
           <TableOfContents activeSection={activeSection} />
         </div>
+
+        <DocsFooter />
       </main>
     </div>
   );
