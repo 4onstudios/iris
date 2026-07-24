@@ -632,12 +632,17 @@
     position: relative;
     isolation: isolate;
     border-radius: 14px !important;
-    border: 1px solid var(--color-border) !important;
+    border: 0.5px solid color-mix(in srgb, var(--color-border) 88%, transparent) !important;
     background: linear-gradient(180deg, var(--color-bg-input), color-mix(in srgb, var(--color-bg-input) 84%, var(--color-bg-secondary) 16%)) !important;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-border) 78%, var(--color-border-light) 22%), 0 10px 24px color-mix(in srgb, var(--color-shadow) 68%, transparent);
+    box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--color-border) 68%, transparent), 0 8px 18px color-mix(in srgb, var(--color-shadow) 58%, transparent);
     gap: 12px !important;
     overflow-x: hidden !important;
     overflow-y: visible !important;
+}
+
+.chatbot-composer #inputFieldArea {
+    padding: 11px 13px 9px;
+    gap: 9px;
 }
 
 .chatbot-composer #inputFieldArea.chatbot-composer-area--loading::before {
@@ -645,7 +650,7 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-    border: 1px solid var(--composer-loading-track);
+    border: 0.5px solid var(--composer-loading-track);
     pointer-events: none;
     z-index: 2;
 }
@@ -1449,12 +1454,27 @@
 }
 
 @media (max-width: 700px) {
+    .chatbot-composer #inputFieldArea {
+        padding: 8px 10px 7px;
+        gap: 7px;
+        border-radius: 11px !important;
+    }
+
+    .composer-context-area {
+        margin-bottom: 6px;
+    }
+
+    .chatbot-composer-toolbar {
+        min-height: 24px;
+        gap: 6px;
+    }
+
     .chatbot-composer-top {
         max-height: min(26vh, 170px);
     }
 
     .chatbot-composer-textarea {
-        min-height: 64px !important;
+        min-height: 56px !important;
     }
 
     .chatbot-queued-prompts-list {
