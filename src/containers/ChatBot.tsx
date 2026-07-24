@@ -2575,6 +2575,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
     isComposerDragOver ? "chatbot-composer-area--drag-over" : "",
+    composerSessionActive ? "chatbot-composer-area--loading" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
