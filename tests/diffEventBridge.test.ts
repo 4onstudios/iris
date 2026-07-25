@@ -100,6 +100,43 @@ describe("diffEventBridge", () => {
     );
   });
 
+  it("counts nested session text toward the queue text budget", () => {
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    openDiffTab({
+      filePath: "src/session-only.ts",
+      session: {
+        filePath: "src/session-only.ts",
+        originalContent: "",
+        modifiedContent: "",
+        diffContent: "x".repeat(4 * 1024 * 1024 + 1),
+        hunks: [],
+      },
+    });
+
+    const handler = jest.fn();
+    setOpenDiffTabHandler(handler);
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[diff-bridge] openDiffTab payload too large to queue before handler registration",
+    );
+  });
+
+  it("handles cyclic session objects while measuring retained text", () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    const session: Record<string, unknown> = { diffContent: "small diff" };
+    session.self = session;
+    const payload = { filePath: "src/cyclic.ts", session };
+
+    openDiffTab(payload);
+
+    const handler = jest.fn();
+    setOpenDiffTabHandler(handler);
+
+    expect(handler).toHaveBeenCalledWith(payload);
+  });
+
   it("continues to dispatch immediately after registration", () => {
     const handler = jest.fn();
     setOpenDiffTabHandler(handler);

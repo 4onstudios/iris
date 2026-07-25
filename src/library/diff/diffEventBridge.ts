@@ -41,24 +41,44 @@ type PendingOpenDiffTab = {
 const PENDING_OPEN_DIFF_TTL_MS = 10_000;
 const MAX_PENDING_OPEN_DIFFS = 25;
 const MAX_PENDING_OPEN_DIFF_TEXT_SIZE = 4 * 1024 * 1024;
+const MAX_PENDING_OPEN_DIFF_SCAN_NODES = 10_000;
 
 let openDiffTabHandler: OpenDiffTabHandler | null = null;
 const pendingOpenDiffTabs: PendingOpenDiffTab[] = [];
 let pendingOpenDiffTextSize = 0;
 let pendingOpenDiffExpiryTimer: ReturnType<typeof setTimeout> | null = null;
 
-const getRetainedTextSize = (payload: OpenDiffTabBridgePayload): number =>
-  [
-    payload.filePath,
-    payload.originalContent,
-    payload.modifiedContent,
-    payload.defaultContent,
-    payload.diffContent,
-    payload.diffKey,
-  ].reduce(
-    (size, value) => size + (typeof value === "string" ? value.length : 0),
-    0,
-  );
+const getRetainedTextSize = (payload: OpenDiffTabBridgePayload): number => {
+  const pending: unknown[] = [payload];
+  const visited = new WeakSet<object>();
+  let retainedTextSize = 0;
+  let scannedNodes = 0;
+
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (typeof value === "string") {
+      retainedTextSize += value.length;
+      if (retainedTextSize > MAX_PENDING_OPEN_DIFF_TEXT_SIZE) {
+        return retainedTextSize;
+      }
+      continue;
+    }
+
+    if (!value || typeof value !== "object" || visited.has(value)) {
+      continue;
+    }
+
+    visited.add(value);
+    scannedNodes += 1;
+    if (scannedNodes > MAX_PENDING_OPEN_DIFF_SCAN_NODES) {
+      return MAX_PENDING_OPEN_DIFF_TEXT_SIZE + 1;
+    }
+
+    pending.push(...Object.values(value));
+  }
+
+  return retainedTextSize;
+};
 
 const clearPendingOpenDiffExpiryTimer = (): void => {
   if (pendingOpenDiffExpiryTimer !== null) {
