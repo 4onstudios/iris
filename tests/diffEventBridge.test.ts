@@ -48,6 +48,23 @@ describe("diffEventBridge", () => {
     );
   });
 
+  it("drops expired signals on registration when the expiry timer was throttled", () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date("2026-07-25T00:00:00.000Z"));
+    const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    openDiffTab({ filePath: "src/stale.ts", diffContent: "stale diff" });
+    jest.setSystemTime(new Date("2026-07-25T00:00:10.000Z"));
+
+    const handler = jest.fn();
+    setOpenDiffTabHandler(handler);
+
+    expect(handler).not.toHaveBeenCalled();
+    expect(warnSpy).toHaveBeenCalledWith(
+      "[diff-bridge] discarded 1 expired openDiffTab payload(s)",
+    );
+  });
+
   it("bounds the pending queue and retains the newest signals", () => {
     const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
 

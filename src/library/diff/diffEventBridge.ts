@@ -99,7 +99,12 @@ const expirePendingOpenDiffTabs = (): void => {
 export const setOpenDiffTabHandler = (handler: OpenDiffTabHandler | null): void => {
   openDiffTabHandler = handler;
 
-  if (!handler || pendingOpenDiffTabs.length === 0) {
+  if (!handler) {
+    return;
+  }
+
+  expirePendingOpenDiffTabs();
+  if (pendingOpenDiffTabs.length === 0) {
     return;
   }
 
