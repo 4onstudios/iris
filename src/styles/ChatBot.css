@@ -1460,6 +1460,10 @@
         border-radius: 11px !important;
     }
 
+    .chatbot-composer #inputFieldArea.chatbot-composer-area--loading::after {
+        offset-path: inset(1px round 10px);
+    }
+
     .composer-context-area {
         margin-bottom: 6px;
     }

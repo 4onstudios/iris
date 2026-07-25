@@ -3682,11 +3682,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner idle${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${!showContextSpinner && isContextWarning ? " warning" : ""}${!showContextSpinner && isContextFull ? " full" : ""}`}
               style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
               title={
-                isContextFull
+                showContextSpinner
+                  ? "Loading context"
+                  : isContextFull
                   ? `Context almost full (${contextUsagePercent}% used)`
                   : isContextWarning
                     ? `Context filling up (${contextUsagePercent}% used)`
