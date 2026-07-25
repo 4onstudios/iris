@@ -33,14 +33,24 @@ export type OpenDiffTabBridgePayload = {
 type OpenDiffTabHandler = (payload: OpenDiffTabBridgePayload) => void | Promise<void>;
 
 let openDiffTabHandler: OpenDiffTabHandler | null = null;
+const pendingOpenDiffTabs: OpenDiffTabBridgePayload[] = [];
 
 export const setOpenDiffTabHandler = (handler: OpenDiffTabHandler | null): void => {
   openDiffTabHandler = handler;
+
+  if (!handler || pendingOpenDiffTabs.length === 0) {
+    return;
+  }
+
+  const pending = pendingOpenDiffTabs.splice(0, pendingOpenDiffTabs.length);
+  pending.forEach((payload) => {
+    void handler(payload);
+  });
 };
 
 export const openDiffTab = (payload: OpenDiffTabBridgePayload): void => {
   if (!openDiffTabHandler) {
-    console.warn("[diff-bridge] openDiffTab called before handler registered");
+    pendingOpenDiffTabs.push(payload);
     return;
   }
   void openDiffTabHandler(payload);
