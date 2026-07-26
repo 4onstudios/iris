@@ -2575,6 +2575,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
     isComposerDragOver ? "chatbot-composer-area--drag-over" : "",
+    composerSessionActive ? "chatbot-composer-area--loading" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -3681,16 +3682,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
+              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${!showContextSpinner && isContextWarning ? " warning" : ""}${!showContextSpinner && isContextFull ? " full" : ""}`}
               style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
               title={
                 showContextSpinner
                   ? "Loading context"
                   : isContextFull
-                    ? `Context almost full (${contextUsagePercent}% used)`
-                    : isContextWarning
-                      ? `Context filling up (${contextUsagePercent}% used)`
+                  ? `Context almost full (${contextUsagePercent}% used)`
+                  : isContextWarning
+                    ? `Context filling up (${contextUsagePercent}% used)`
                     : `Context ${contextUsagePercent}% used`
               }
             />
