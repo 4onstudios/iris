@@ -193,10 +193,12 @@
 }
 
 /* Apply theme colors to all elements */
+html,
 body {
   background-color: var(--color-bg-primary);
   color: var(--color-text-primary);
   transition: background-color 0.2s ease, color 0.2s ease;
+  overscroll-behavior: none;
 }
 
 /* Ensure smooth transitions when switching themes */

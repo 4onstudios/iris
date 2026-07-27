@@ -14,14 +14,15 @@
   font-size: 16px;
   color: var(--color-text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  flex-shrink: 0;
 }
 
 .header-desktop {
   position: relative;
-  height: 46px;
-  min-height: 46px;
+  height: 38px;
+  min-height: 38px;
   padding-left: max(84px, env(safe-area-inset-left));
-  padding-right: 12px;
+  padding-right: 8px;
   padding-top: 0;
   border-top: none;
   border-bottom: 1px solid color-mix(in srgb, var(--color-titlebar-border) 72%, transparent);
@@ -32,6 +33,8 @@
   -webkit-app-region: drag;
   user-select: none;
   box-shadow: none;
+  flex-shrink: 0;
+  overflow: hidden;
 }
 
 #root > div > div.header.header-desktop {
@@ -54,8 +57,8 @@
 .header-desktop .header-center {
   justify-content: flex-start;
   align-items: center;
-  gap: 12px;
-  padding: 0 8px;
+  gap: 8px;
+  padding: 0 6px;
   min-width: 0;
 }
 
@@ -101,7 +104,7 @@
 .header-desktop-nav {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: 0 0 auto;
 }
 
@@ -162,13 +165,13 @@
 }
 
 .header-desktop .header-search {
-  width: min(620px, 100%);
-  height: 28px;
+  width: min(560px, 100%);
+  height: 22px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--color-titlebar-search-border) 72%, transparent);
   background: color-mix(in srgb, var(--color-titlebar-search-bg) 95%, var(--color-bg-primary) 5%);
-  padding: 0 10px;
-  gap: 6px;
+  padding: 0 8px;
+  gap: 4px;
 }
 
 .header-desktop .header-search-input {
@@ -179,8 +182,8 @@
 }
 
 .header-desktop .header-search-icon {
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
 }
 
 .header-desktop .header-search-input::placeholder {
@@ -197,13 +200,13 @@
 }
 
 .header-nav-btn {
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   border: none;
   background: transparent;
   color: var(--color-titlebar-text);
   opacity: 1;
-  border-radius: 7px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -212,8 +215,8 @@
 }
 
 .header-nav-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
 }
 
 .header-nav-icon-forward {
@@ -244,7 +247,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px;
   width: auto;
   flex: 0 0 auto;
 }
@@ -253,12 +256,12 @@
 .desktop-toolbar-right {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
 }
 
 .desktop-toolbar-right {
-  margin-left: 8px;
-  padding-left: 10px;
+  margin-left: 6px;
+  padding-left: 8px;
   border-left: 1px solid color-mix(in srgb, var(--color-titlebar-border) 55%, transparent);
 }
 
@@ -273,10 +276,10 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 30px;
-  height: 30px;
+  width: 24px;
+  height: 24px;
   margin-right: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-titlebar-text);
@@ -288,15 +291,18 @@
 
 .desktop-toolbar-right .update-app-btn {
   width: auto;
-  min-width: 76px;
-  padding: 0 14px;
-  margin-right: 12px;
+  min-width: 56px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0 8px;
+  margin-right: 8px;
   border: 1px solid var(--color-titlebar-accent-bg);
   background: var(--color-titlebar-accent-bg);
   color: var(--color-titlebar-accent-text);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
+  border-radius: 6px;
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-titlebar-accent-bg) 20%, transparent);
 }
 
@@ -370,10 +376,10 @@
 .header-desktop .secondary-sidebar-toggle-btn svg,
 .header-desktop .logout-icon-btn svg,
 .header-desktop .code-agent-btn svg {
-  width: 16px;
-  height: 16px;
+  width: 14px;
+  height: 14px;
   display: block;
-  flex: 0 0 16px;
+  flex: 0 0 14px;
 }
 
 .header-search:focus-within {

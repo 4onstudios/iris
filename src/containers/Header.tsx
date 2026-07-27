@@ -52,8 +52,8 @@ const LeftArrowIcon = ({ className = "" }: { className?: string }) => (
   <svg
     className={className}
     viewBox="0 0 24 24"
-    width="16"
-    height="16"
+    width="14"
+    height="14"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     aria-hidden="true"
@@ -523,7 +523,7 @@ const Header = ({
               title="Toggle primary side bar (⌘B / Ctrl+B)"
               aria-label="Toggle primary side bar"
             >
-              <Menu width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Menu width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleTerminal && (
@@ -533,7 +533,7 @@ const Header = ({
               title="Toggle panel (⌘` / Ctrl+`)"
               aria-label="Toggle panel"
             >
-              <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Terminal width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleChatBot && (
@@ -543,7 +543,7 @@ const Header = ({
               title="Toggle secondary side bar (⌘J / Ctrl+J)"
               aria-label="Toggle secondary side bar"
             >
-              <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleSettings && (
@@ -553,7 +553,7 @@ const Header = ({
               title="Settings (⌘, / Ctrl+,)"
               aria-label="Settings"
             >
-              <Gear width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Gear width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
         </div>
