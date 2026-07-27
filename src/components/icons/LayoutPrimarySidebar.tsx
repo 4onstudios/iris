@@ -1,40 +1,31 @@
 import React from "react";
 
-export type LayoutPrimarySidebarProps = React.SVGProps<SVGSVGElement>;
+type LayoutPrimarySidebarProps = React.SVGProps<SVGSVGElement> & {
+  className?: string;
+  width?: number | string;
+  height?: number | string;
+  color?: string;
+};
 
 const LayoutPrimarySidebar = ({
   className = "",
+  width = 16,
+  height = 16,
+  color = "currentColor",
   ...props
 }: LayoutPrimarySidebarProps) => {
   return (
     <svg
       className={className}
-      viewBox="0 0 24 24"
-      width="14"
-      height="14"
-      fill="none"
+      width={width}
+      height={height}
+      viewBox="0 0 16 16"
+      fill={color}
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       {...props}
     >
-      <rect
-        x="3"
-        y="4"
-        width="6"
-        height="16"
-        rx="2"
-        fill="currentColor"
-        fillOpacity="0.35"
-      />
-      <rect
-        x="11"
-        y="4"
-        width="10"
-        height="16"
-        rx="2"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
+      <path d="M12.5 1C13.881 1 15 2.119 15 3.5V12.5C15 13.881 13.881 15 12.5 15H3.5C2.119 15 1 13.881 1 12.5V3.5C1 2.119 2.119 1 3.5 1H12.5ZM12.5 14C13.328 14 14 13.328 14 12.5V3.5C14 2.672 13.328 2 12.5 2H7V14H12.5Z" />
     </svg>
   );
 };

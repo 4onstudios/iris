@@ -1,37 +1,31 @@
 import React from "react";
 
-export type LayoutPanelProps = React.SVGProps<SVGSVGElement>;
+type LayoutPanelProps = React.SVGProps<SVGSVGElement> & {
+  className?: string;
+  width?: number | string;
+  height?: number | string;
+  color?: string;
+};
 
-const LayoutPanel = ({ className = "", ...props }: LayoutPanelProps) => {
+const LayoutPanel = ({
+  className = "",
+  width = 16,
+  height = 16,
+  color = "currentColor",
+  ...props
+}: LayoutPanelProps) => {
   return (
     <svg
       className={className}
-      viewBox="0 0 24 24"
-      width="14"
-      height="14"
-      fill="none"
+      width={width}
+      height={height}
+      viewBox="0 0 16 16"
+      fill={color}
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       {...props}
     >
-      <rect
-        x="3"
-        y="4"
-        width="18"
-        height="10"
-        rx="2"
-        stroke="currentColor"
-        strokeWidth="1.75"
-      />
-      <rect
-        x="3"
-        y="15.5"
-        width="18"
-        height="4.5"
-        rx="2"
-        fill="currentColor"
-        fillOpacity="0.35"
-      />
+      <path d="M15 12.5C15 13.881 13.881 15 12.5 15H3.5C2.119 15 1 13.881 1 12.5V3.5C1 2.119 2.119 1 3.5 1H12.5C13.881 1 15 2.119 15 3.5V12.5ZM2 10H14V3.5C14 2.672 13.328 2 12.5 2H3.5C2.672 2 2 2.672 2 3.5V10Z" />
     </svg>
   );
 };
