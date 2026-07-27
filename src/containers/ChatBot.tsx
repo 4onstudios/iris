@@ -915,6 +915,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const scrollLockRef = useRef(true);
   const isGeneratingRef = useRef(false);
   const pendingScrollToLatestRef = useRef(false);
+  const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
+  const userScrollIntentTimeoutRef = useRef<number | null>(null);
   const requestScrollToLatest = useCallback(() => {
     pendingScrollToLatestRef.current = true;
   }, []);
@@ -1637,7 +1639,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       cancelAnimationFrame(scrollRafRef.current);
     }
 
-    scrollRafRef.current = requestAnimationFrame(() => {
+    const scheduleScroll = () => {
       const prefersReducedMotion =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1645,10 +1647,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      if (messagesVirtuosoRef.current && scrollLockRef.current && assistantThreadMessages.length > 0) {
+      const messageCount = messagesRef.current.length;
+      if (messagesVirtuosoRef.current && scrollLockRef.current && messageCount > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: assistantThreadMessages.length - 1,
+          index: messageCount - 1,
           align: "end",
           behavior: virtuosoBehavior,
         });
@@ -1668,7 +1671,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       }
       scrollRafRef.current = null;
-    });
+    };
+
+    // Smooth scrolls need to wait for the next paint so row heights are
+    // up-to-date and the final index is known; otherwise Virtuoso can target
+    // stale geometry and stop short of the bottom.
+    scrollRafRef.current =
+      behavior === "smooth"
+        ? requestAnimationFrame(() => requestAnimationFrame(scheduleScroll))
+        : requestAnimationFrame(scheduleScroll);
   }, [beginProgrammaticScroll]);
 
   const withPersistedAutoScroll = useCallback((
@@ -1718,6 +1729,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     const atBottom = isAtBottom(container);
+    const previousScrollTop = container.dataset.previousScrollTop
+      ? Number(container.dataset.previousScrollTop)
+      : container.scrollTop;
+    const scrollDelta = container.scrollTop - previousScrollTop;
+    container.dataset.previousScrollTop = String(container.scrollTop);
+
+    // Detect explicit user intent. Upward movement while generation is active
+    // should immediately unlock so reading the last result isn't jittery.
+    if (!programmaticScrollRef.current && isGeneratingRef.current && scrollDelta < -10) {
+      userScrollIntentRef.current = "up";
+      if (userScrollIntentTimeoutRef.current !== null) {
+        window.clearTimeout(userScrollIntentTimeoutRef.current);
+      }
+      userScrollIntentTimeoutRef.current = window.setTimeout(() => {
+        userScrollIntentRef.current = "none";
+        userScrollIntentTimeoutRef.current = null;
+      }, 3000);
+      scrollLockRef.current = false;
+      return;
+    }
+
+    if (scrollDelta > 10) {
+      userScrollIntentRef.current = "down";
+    }
+
     if (shouldKeepScrollLockDuringStreamingDrift({
       atBottom,
       isGenerating: isGeneratingRef.current,
@@ -1737,7 +1773,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   // the actual scroll-to-bottom via withPersistedAutoScroll.
   useEffect(() => {
     if (isGenerating) {
-      scrollLockRef.current = true;
+      // Respect explicit user scroll-up intent; don't immediately re-engage
+      // follow mode so reading the streaming result stays stable.
+      if (userScrollIntentRef.current !== "up") {
+        scrollLockRef.current = true;
+      }
     }
   }, [isGenerating]);
 
@@ -2703,6 +2743,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       }
       if (programmaticScrollTimeoutRef.current !== null) {
         window.clearTimeout(programmaticScrollTimeoutRef.current);
+      }
+      if (userScrollIntentTimeoutRef.current !== null) {
+        window.clearTimeout(userScrollIntentTimeoutRef.current);
       }
     };
   }, []);
