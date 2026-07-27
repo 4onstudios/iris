@@ -106,6 +106,7 @@ import {
 } from "./chat/keepUndoResume";
 import {
   STREAMING_SCROLL_UNLOCK_GRACE_PX,
+  isAtBottomPosition,
   shouldKeepScrollLockDuringStreamingDrift,
 } from "./chat/scrollLock";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
@@ -1551,7 +1552,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
-    return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
+    return isAtBottomPosition(
+      container.scrollTop,
+      container.clientHeight,
+      container.scrollHeight,
+      threshold,
+    );
   };
 
   const beginProgrammaticScroll = useCallback(() => {

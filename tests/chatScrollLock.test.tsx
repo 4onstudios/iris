@@ -7,6 +7,7 @@
  */
 
 import {
+  STREAMING_SCROLL_UNLOCK_GRACE_PX,
   isAtBottomPosition,
   shouldKeepScrollLockDuringStreamingDrift,
 } from "../src/containers/chat/scrollLock";
@@ -75,6 +76,7 @@ const handleScrollWithStreamingGrace = (
     scrollTop,
     clientHeight,
     scrollHeight,
+    gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
   })) {
     return state;
   }
