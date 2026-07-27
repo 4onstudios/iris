@@ -6,6 +6,12 @@
  * scroll DOM simulation.
  */
 
+import {
+  STREAMING_SCROLL_UNLOCK_GRACE_PX,
+  isAtBottomPosition,
+  shouldKeepScrollLockDuringStreamingDrift,
+} from "../src/containers/chat/scrollLock";
+
 // ─── isAtBottom helper ────────────────────────────────────────────────────────
 // Extracted test-surface: mirrors the logic inside ChatBot.tsx.
 const isAtBottom = (
@@ -13,7 +19,7 @@ const isAtBottom = (
   clientHeight: number,
   scrollHeight: number,
   threshold = 6,
-): boolean => scrollTop + clientHeight >= scrollHeight - threshold;
+): boolean => isAtBottomPosition(scrollTop, clientHeight, scrollHeight, threshold);
 
 describe("isAtBottom", () => {
   it("returns true when scrolled to exact bottom", () => {
@@ -53,6 +59,30 @@ const handleScroll = (
   return { locked: isAtBottom(scrollTop, clientHeight, scrollHeight) };
 };
 
+const handleScrollWithStreamingGrace = (
+  state: ScrollLockState,
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+  trusted: boolean,
+  isGenerating: boolean,
+): ScrollLockState => {
+  if (!trusted) return state;
+  const atBottom = isAtBottom(scrollTop, clientHeight, scrollHeight);
+  if (shouldKeepScrollLockDuringStreamingDrift({
+    atBottom,
+    isGenerating,
+    wasScrollLocked: state.locked,
+    scrollTop,
+    clientHeight,
+    scrollHeight,
+    gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
+  })) {
+    return state;
+  }
+  return { locked: atBottom };
+};
+
 const handleSend = (): ScrollLockState => ({ locked: true });
 
 describe("scroll lock state machine", () => {
@@ -85,6 +115,21 @@ describe("scroll lock state machine", () => {
   it("unlocks again after send if user scrolls up", () => {
     let s = handleSend();
     s = handleScroll(s, 200, 120, 1000, true);
+    expect(s.locked).toBe(false);
+  });
+
+  it("keeps lock during streaming for minor bottom drift", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 850, 120, 1000, true, true);
+    expect(s.locked).toBe(true);
+  });
+
+  it("unlocks during streaming when detached far from bottom", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 700, 120, 1000, true, true);
+    expect(s.locked).toBe(false);
+  });
+
+  it("does not apply drift grace when not streaming", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 850, 120, 1000, true, false);
     expect(s.locked).toBe(false);
   });
 });

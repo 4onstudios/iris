@@ -12,6 +12,11 @@
     --chat-divider-color: color-mix(in srgb, var(--color-border) 76%, transparent);
     --chat-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
     --chat-divider-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--color-border) 25%);
+    --composer-loading-track: color-mix(in srgb, var(--color-primary) 28%, var(--color-border) 72%);
+    --composer-loading-ribbon-start: color-mix(in srgb, var(--color-primary) 52%, transparent);
+    --composer-loading-ribbon-core: color-mix(in srgb, var(--color-primary) 96%, #ffffff 4%);
+    --composer-loading-ribbon-end: color-mix(in srgb, var(--color-primary) 52%, transparent);
+    --composer-loading-ribbon-glow: color-mix(in srgb, var(--color-primary) 40%, transparent);
     width: 100%;
     height: 100%;
     padding-left: 0;
@@ -23,6 +28,15 @@
     overflow: hidden;
     position: relative;
     background-color: var(--color-bg-primary);
+}
+
+[data-theme="light"] .chatBot,
+[data-theme="quiet-light"] .chatBot {
+    --composer-loading-track: color-mix(in srgb, var(--color-primary) 44%, var(--color-border) 56%);
+    --composer-loading-ribbon-start: color-mix(in srgb, var(--color-primary) 66%, transparent);
+    --composer-loading-ribbon-core: color-mix(in srgb, var(--color-primary) 98%, #000000 2%);
+    --composer-loading-ribbon-end: color-mix(in srgb, var(--color-primary) 66%, transparent);
+    --composer-loading-ribbon-glow: color-mix(in srgb, var(--color-primary) 34%, transparent);
 }
 
 .chatBot.expanded {
@@ -543,7 +557,8 @@
     overflow-y: auto;
     overflow-x: hidden;
     overflow-anchor: none;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
     position: relative;
     margin-bottom: 0;
     padding-left: 22px;
@@ -616,13 +631,63 @@
 
 .chatbot-composer-area {
     position: relative;
+    isolation: isolate;
     border-radius: 14px !important;
-    border: 1px solid var(--color-border) !important;
+    border: 0.5px solid color-mix(in srgb, var(--color-border) 88%, transparent) !important;
     background: linear-gradient(180deg, var(--color-bg-input), color-mix(in srgb, var(--color-bg-input) 84%, var(--color-bg-secondary) 16%)) !important;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-border) 78%, var(--color-border-light) 22%), 0 10px 24px color-mix(in srgb, var(--color-shadow) 68%, transparent);
+    box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--color-border) 68%, transparent), 0 8px 18px color-mix(in srgb, var(--color-shadow) 58%, transparent);
     gap: 12px !important;
     overflow-x: hidden !important;
     overflow-y: visible !important;
+}
+
+.chatbot-composer #inputFieldArea {
+    padding: 11px 13px 9px;
+    gap: 9px;
+}
+
+.chatbot-composer #inputFieldArea.chatbot-composer-area--loading::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    border: 0.5px solid var(--composer-loading-track);
+    pointer-events: none;
+    z-index: 2;
+}
+
+.chatbot-composer #inputFieldArea.chatbot-composer-area--loading::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 56px;
+    height: 2px;
+    border-radius: 999px;
+    background: linear-gradient(
+        90deg,
+        var(--composer-loading-ribbon-start) 0%,
+        var(--composer-loading-ribbon-core) 55%,
+        var(--composer-loading-ribbon-end) 100%
+    );
+    box-shadow: 0 0 6px var(--composer-loading-ribbon-glow);
+    pointer-events: none;
+    z-index: 3;
+    offset-path: inset(1px round 13px);
+    offset-distance: 0%;
+    offset-rotate: auto 0deg;
+    will-change: offset-distance;
+    animation: chatbot-composer-border-runner 2s linear infinite;
+}
+
+@keyframes chatbot-composer-border-runner {
+    from {
+        offset-distance: 0%;
+    }
+
+    to {
+        offset-distance: 100%;
+    }
 }
 
 .chatbot-composer-area--has-edit-session {
@@ -684,6 +749,7 @@
     border: 1px solid color-mix(in srgb, var(--color-border) 75%, transparent);
     border-radius: 10px;
     background: color-mix(in srgb, var(--color-bg-secondary) 92%, var(--color-bg-primary) 8%);
+    box-shadow: 0 8px 16px color-mix(in srgb, var(--color-shadow) 24%, transparent);
 }
 
 .chatbot-slash-suggestion {
@@ -695,7 +761,7 @@
     border: 1px solid transparent;
     border-radius: 8px;
     background: transparent;
-    color: var(--color-text-primary);
+    color: inherit;
     padding: 6px 8px;
     text-align: left;
     cursor: pointer;
@@ -708,7 +774,6 @@
 
 .chatbot-slash-suggestion.active {
     border-color: var(--chat-divider-accent);
-    background: color-mix(in srgb, var(--color-bg-hover) 92%, transparent);
 }
 
 .chatbot-slash-suggestion:focus-visible {
@@ -1390,12 +1455,27 @@
 }
 
 @media (max-width: 700px) {
+    .chatbot-composer #inputFieldArea {
+        padding: 8px 10px 7px;
+        gap: 7px;
+        border-radius: 11px !important;
+    }
+
+    .composer-context-area {
+        margin-bottom: 6px;
+    }
+
+    .chatbot-composer-toolbar {
+        min-height: 24px;
+        gap: 6px;
+    }
+
     .chatbot-composer-top {
         max-height: min(26vh, 170px);
     }
 
     .chatbot-composer-textarea {
-        min-height: 64px !important;
+        min-height: 56px !important;
     }
 
     .chatbot-queued-prompts-list {

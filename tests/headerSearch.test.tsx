@@ -176,7 +176,11 @@ describe("Header – search input (web mode)", () => {
 
   test("renders search input", () => {
     render(container);
-    expect(getSearchInput(container)).not.toBeNull();
+    const input = getSearchInput(container);
+    expect(input).not.toBeNull();
+    expect(input.getAttribute("spellcheck")).toBe("false");
+    expect(input.getAttribute("autocorrect")).toBe("off");
+    expect(input.getAttribute("autocapitalize")).toBe("none");
   });
 
   test("dropdown is not visible on initial render", () => {

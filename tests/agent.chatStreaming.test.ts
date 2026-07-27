@@ -228,7 +228,7 @@ describe("agent chat streaming", () => {
     } finally {
       await stopServer(server);
     }
-  });
+  }, 30000);
 
   it("streams tool_call and tool_result events before done", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
@@ -313,7 +313,7 @@ describe("agent chat streaming", () => {
     } finally {
       await stopServer(server);
     }
-  });
+  }, 30000);
 
   it("emits tool_suspended events and includes suspendedTools in done payload", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({

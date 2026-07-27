@@ -15,6 +15,16 @@ const ALLOWED_KEY_NAMES = new Set([
   "HF_TOKEN",
 ]);
 
+const ensureDesktopKeysTable = async (
+  db: Awaited<ReturnType<typeof open>>,
+): Promise<void> => {
+  await db.exec(`CREATE TABLE IF NOT EXISTS app_kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`);
+};
+
 export const loadDesktopStoredApiKeys = async (): Promise<Record<string, string> | null> => {
   for (const dbPath of getDesktopApiKeysDbCandidates()) {
     try {
@@ -30,6 +40,8 @@ export const loadDesktopStoredApiKeys = async (): Promise<Record<string, string>
       });
 
       try {
+        await ensureDesktopKeysTable(db);
+
         const row = await db.get<{ value: string }>(
           "SELECT value FROM app_kv WHERE key = ? LIMIT 1",
           ["api_keys"],

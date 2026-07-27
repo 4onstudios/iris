@@ -53,4 +53,20 @@ describe("ACP desktop API key hydration", () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it("treats a fresh desktop database with no app_kv table as empty state", async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "iris-acp-desktop-keys-empty-"));
+    const dbPath = path.join(tempDir, "iris_settings.db");
+
+    try {
+      const db = await open({ filename: dbPath, driver: sqlite3.Database });
+      await db.close();
+
+      process.env.IRIS_ACP_DESKTOP_KEYS_DB_PATH = dbPath;
+
+      await expect(loadDesktopStoredApiKeys()).resolves.toEqual({});
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -2670,16 +2670,11 @@ const Explorer = () => {
         />
       </div>
 
-      {isLoading && (
-        <div className="loading-overlay">
-          <div className="loading-message">{loadingMessage}</div>
-          <div className="loading-bar">
-            <div className="loading-bar-fill"></div>
-          </div>
-        </div>
-      )}
-
-      <div className="file-tree">
+      <div
+        className={`file-tree ${isLoading ? "is-loading" : ""}`.trim()}
+        aria-busy={isLoading}
+        aria-label={isLoading ? loadingMessage : undefined}
+      >
         {fileStructure ? (
           <ExplorerTree
             rootNode={fileStructure}

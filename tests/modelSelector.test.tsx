@@ -162,6 +162,49 @@ describe("ModelSelector", () => {
     );
   });
 
+  it("shows and selects Kimi K3 via OpenRouter", async () => {
+    const onModelChange = jest.fn();
+
+    await act(async () => {
+      ReactDOM.render(
+        <ModelSelector
+          selectedModel="gpt-5.3-codex"
+          onModelChange={onModelChange}
+          compact
+        />,
+        container,
+      );
+    });
+
+    const trigger = container.querySelector(".model-selector-button") as HTMLButtonElement;
+
+    await act(async () => {
+      Simulate.click(trigger);
+      jest.runOnlyPendingTimers();
+    });
+
+    const searchInput = container.querySelector(
+      ".model-selector-search-input",
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      searchInput.value = "kimi k3";
+      Simulate.change(searchInput);
+    });
+
+    const kimiK3Option = Array.from(
+      container.querySelectorAll<HTMLElement>(".model-selector-option"),
+    ).find((el) => el.textContent?.includes("Kimi K3 (via OpenRouter)"));
+
+    expect(kimiK3Option).not.toBeNull();
+
+    await act(async () => {
+      Simulate.click(kimiK3Option!);
+    });
+
+    expect(onModelChange).toHaveBeenCalledWith("openrouter/moonshotai/kimi-k3");
+  });
+
   it("clears search on first Escape and closes on second Escape", async () => {
     const onModelChange = jest.fn();
 

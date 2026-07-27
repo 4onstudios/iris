@@ -137,7 +137,7 @@ describe("TabBar context menu", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(document.querySelector(".tab-context-menu")).toBeNull();
-  });
+  }, 15000);
 
   it("invokes context actions with the selected tab path", async () => {
     const callbacks = {

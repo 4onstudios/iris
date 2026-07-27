@@ -163,3 +163,49 @@ export const agentHeaders = (): Record<string, string> => {
   }
   return headers;
 };
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Block until the desktop sidecar backend is reachable and authenticated.
+ *
+ * The sidecar process is spawned by Tauri, but the webview can mount before
+ * the HTTP server has bound its port. This helper refreshes the token/port,
+ * probes the backend with an authenticated request, and retries with backoff
+ * until the backend responds successfully or the attempt budget is exhausted.
+ */
+export const waitForDesktopConnection = async (
+  options: { maxAttempts?: number; initialDelayMs?: number } = {},
+): Promise<void> => {
+  if (!isTauri() && !isTauriWebview()) return;
+
+  const { maxAttempts = 10, initialDelayMs = 300 } = options;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      await refreshDesktopConnection();
+
+      const headers = agentHeaders();
+      if (!headers["X-Desktop-Token"]) {
+        throw new Error("Desktop auth token not available");
+      }
+
+      const probeUrl = resolveApiUrl("/api/agent/keys");
+      const res = await fetch(probeUrl, { headers });
+      if (res.ok) {
+        return;
+      }
+
+      throw new Error(`Backend probe failed: HTTP ${res.status}`);
+    } catch (error) {
+      const isLastAttempt = attempt === maxAttempts;
+      if (isLastAttempt) {
+        throw error instanceof Error
+          ? error
+          : new Error(String(error));
+      }
+      await sleep(initialDelayMs * attempt);
+    }
+  }
+};

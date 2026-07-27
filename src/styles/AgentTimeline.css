@@ -940,13 +940,30 @@
   overflow: hidden;
   opacity: 0;
   transition: max-height 0.2s ease, opacity 0.16s ease, margin-top 0.2s ease;
+
+.atl-think-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
   margin-top: 0;
 }
 
 .atl-think-lines-wrap--open {
-  max-height: 260px;
+  gap: 8px;
   opacity: 1;
   margin-top: 4px;
+
+.atl-think-step-index {
+  flex: 0 0 auto;
+  min-width: 22px;
+  font-weight: 700;
+  color: var(--atl-accent-strong);
+  text-align: right;
+}
 }
 
 /* Active thinking: wrapper is the scroll container so full history is reachable. */
@@ -1035,4 +1052,90 @@
   .atl-chevron {
     transition: none;
   }
+}
+
+/* ── VS Code-like flat list style for tool rows inside the action group ─────
+ *
+ * Individual steps shown inside the collapsible group use a simpler, flatter
+ * presentation: no shimmer sweep, smaller nodes, subtler connector line.
+ * The outer group row (ThinkingRow / ActionGroupRow) keeps the full treatment.
+ * ─────────────────────────────────────────────────────────────────────────── */
+
+/* Strip the shimmer and edge-pulse from inner rows — too heavy for a list. */
+.atl-task-items .atl-row--running::before,
+.atl-task-items .atl-row--running::after {
+  display: none;
+}
+
+/* Remove the entrance slide animation — inner items appear instantly. */
+.atl-task-items .atl-row {
+  animation: none;
+  min-height: 22px;
+  padding: 1px 0;
+  border-radius: 4px;
+}
+
+/* Resolve flash is also too noisy at list scale. */
+.atl-task-items .atl-row--done {
+  animation: none;
+}
+
+/* Smaller node — 12 × 12px, 1px border, no pulsing halo. */
+.atl-task-items .atl-node {
+  width: 12px;
+  height: 12px;
+  border-width: 1px;
+}
+
+.atl-task-items .atl-node--running::after,
+.atl-task-items .atl-node--done,
+.atl-task-items .atl-node--failed {
+  animation: none;
+}
+
+/* Pop animation removed for inner done nodes. */
+.atl-task-items .atl-node--done {
+  box-shadow: none;
+}
+
+/* Subtler checkmark badge position on smaller node. */
+.atl-task-items .atl-node-check {
+  bottom: -2px;
+  right: -2px;
+  width: 8px;
+  height: 8px;
+}
+
+/* Thinner, more muted connector inside the group. */
+.atl-task-items .atl-connector {
+  width: 1px;
+  opacity: 0.35 !important;
+  background: var(--atl-border) !important;
+  animation: none !important;
+}
+
+/* Tighter content padding inside the list. */
+.atl-task-items .atl-content {
+  padding: 1px 0 2px 8px;
+  min-height: 18px;
+}
+
+.atl-task-items .atl-verb {
+  font-size: 10.5px;
+}
+
+.atl-task-items .atl-detail {
+  font-size: 9.5px;
+}
+
+/* Suppress text glow on inner running rows. */
+.atl-task-items .atl-row--running .atl-verb,
+.atl-task-items .atl-row--running .atl-detail {
+  animation: none;
+}
+
+/* Subtle row background for the active inner item only. */
+.atl-task-items .atl-row--running {
+  background: color-mix(in srgb, var(--color-bg-hover, var(--atl-accent-soft)) 30%, transparent);
+  box-shadow: none;
 }

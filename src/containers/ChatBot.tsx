@@ -104,6 +104,11 @@ import {
 import {
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
 } from "./chat/keepUndoResume";
+import {
+  STREAMING_SCROLL_UNLOCK_GRACE_PX,
+  isAtBottomPosition,
+  shouldKeepScrollLockDuringStreamingDrift,
+} from "./chat/scrollLock";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
@@ -901,12 +906,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const footerRelayoutRafRef = useRef<number | null>(null);
+  const scrollUnlockRafRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollReleaseRafRef = useRef<number | null>(null);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
   const suppressAutoScrollRef = useRef(false);
   const lastFooterHeightRef = useRef<number>(0);
   const scrollLockRef = useRef(true);
+  const isGeneratingRef = useRef(false);
+  const pendingScrollToLatestRef = useRef(false);
+  const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
+  const userScrollIntentTimeoutRef = useRef<number | null>(null);
+  const requestScrollToLatest = useCallback(() => {
+    pendingScrollToLatestRef.current = true;
+  }, []);
 
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -993,6 +1006,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     buildQuestionKnowledgeContext: buildQuestionKnowledgeGraphContext,
     setComposerValue,
   });
+  isGeneratingRef.current = isGenerating;
   const showContextSpinner = isGenerating && filesInContext.length > 0;
   const assistantThreadMessages = useMemo(() => {
     const previousCache = assistantThreadCacheRef.current;
@@ -1166,6 +1180,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         setActiveChatSessionId(boot.activeSessionId);
         setSelectedChatSessionId(boot.activeSessionId);
         setChatSessionSummaries(boot.sessions);
+        if (Array.isArray(boot.messages) && boot.messages.length > 0) {
+          requestScrollToLatest();
+        }
         setMessages(boot.messages as ChatMessagePayload[]);
         restoreTimelineState(boot.timelineState);
       } catch (error) {
@@ -1183,7 +1200,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       disposed = true;
     };
-  }, [restoreTimelineState]);
+  }, [requestScrollToLatest, restoreTimelineState]);
 
   useEffect(() => {
     return registerChatTimelineEditorActions({
@@ -1546,7 +1563,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
-    return container.scrollTop + container.clientHeight >= container.scrollHeight - threshold;
+    return isAtBottomPosition(
+      container.scrollTop,
+      container.clientHeight,
+      container.scrollHeight,
+      threshold,
+    );
   };
 
   const beginProgrammaticScroll = useCallback(() => {
@@ -1606,11 +1628,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    // If a smooth scroll is already in flight, don't cancel it and restart;
+    // that causes visible vibration. Allow auto (instant) requests to override
+    // other auto requests, but let smooth animations complete naturally.
+    if (scrollRafRef.current !== null && behavior === "smooth") {
+      return;
+    }
+
     if (scrollRafRef.current !== null) {
       cancelAnimationFrame(scrollRafRef.current);
     }
 
-    scrollRafRef.current = requestAnimationFrame(() => {
+    const scheduleScroll = () => {
       const prefersReducedMotion =
         typeof window.matchMedia === "function" &&
         window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -1618,10 +1647,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      if (messagesVirtuosoRef.current && scrollLockRef.current && assistantThreadMessages.length > 0) {
+      const messageCount = messagesRef.current.length;
+      if (messagesVirtuosoRef.current && scrollLockRef.current && messageCount > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: assistantThreadMessages.length - 1,
+          index: messageCount - 1,
           align: "end",
           behavior: virtuosoBehavior,
         });
@@ -1641,8 +1671,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       }
       scrollRafRef.current = null;
-    });
-  }, [beginProgrammaticScroll, assistantThreadMessages.length]);
+    };
+
+    // Smooth scrolls need to wait for the next paint so row heights are
+    // up-to-date and the final index is known; otherwise Virtuoso can target
+    // stale geometry and stop short of the bottom.
+    scrollRafRef.current =
+      behavior === "smooth"
+        ? requestAnimationFrame(() => requestAnimationFrame(scheduleScroll))
+        : requestAnimationFrame(scheduleScroll);
+  }, [beginProgrammaticScroll]);
 
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
@@ -1691,6 +1729,42 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     const atBottom = isAtBottom(container);
+    const previousScrollTop = container.dataset.previousScrollTop
+      ? Number(container.dataset.previousScrollTop)
+      : container.scrollTop;
+    const scrollDelta = container.scrollTop - previousScrollTop;
+    container.dataset.previousScrollTop = String(container.scrollTop);
+
+    // Detect explicit user intent. Upward movement while generation is active
+    // should immediately unlock so reading the last result isn't jittery.
+    if (!programmaticScrollRef.current && isGeneratingRef.current && scrollDelta < -10) {
+      userScrollIntentRef.current = "up";
+      if (userScrollIntentTimeoutRef.current !== null) {
+        window.clearTimeout(userScrollIntentTimeoutRef.current);
+      }
+      userScrollIntentTimeoutRef.current = window.setTimeout(() => {
+        userScrollIntentRef.current = "none";
+        userScrollIntentTimeoutRef.current = null;
+      }, 3000);
+      scrollLockRef.current = false;
+      return;
+    }
+
+    if (scrollDelta > 10) {
+      userScrollIntentRef.current = "down";
+    }
+
+    if (shouldKeepScrollLockDuringStreamingDrift({
+      atBottom,
+      isGenerating: isGeneratingRef.current,
+      wasScrollLocked: scrollLockRef.current,
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+      gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
+    })) {
+      return;
+    }
     scrollLockRef.current = atBottom;
     // no-op: we intentionally keep scroll lock internal without a jump button.
   }, []);
@@ -1699,7 +1773,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   // the actual scroll-to-bottom via withPersistedAutoScroll.
   useEffect(() => {
     if (isGenerating) {
-      scrollLockRef.current = true;
+      // Respect explicit user scroll-up intent; don't immediately re-engage
+      // follow mode so reading the streaming result stays stable.
+      if (userScrollIntentRef.current !== "up") {
+        scrollLockRef.current = true;
+      }
     }
   }, [isGenerating]);
 
@@ -1718,6 +1796,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         store,
         sessionId,
         onApplyResult: (result) => {
+          if (Array.isArray(result?.messages) && result.messages.length > 0) {
+            requestScrollToLatest();
+          }
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -1732,7 +1813,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
-  }, [resetChatEditingUi, restoreTimelineState]);
+  }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
@@ -1740,6 +1821,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       await createChatSessionAction({
         store,
         onApplyResult: (result) => {
+          if (Array.isArray(result?.messages) && result.messages.length > 0) {
+            requestScrollToLatest();
+          }
           setActiveChatSessionId(result.activeSessionId);
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
@@ -1751,7 +1835,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     } catch (error) {
       console.error("Failed to create chat session:", error);
     }
-  }, [resetChatEditingUi, restoreTimelineState]);
+  }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
   const handleDeleteChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
@@ -1767,6 +1851,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             title: "Confirm Delete Session",
           }),
         onApplyResult: (result) => {
+          if (Array.isArray(result?.messages) && result.messages.length > 0) {
+            requestScrollToLatest();
+          }
           applySessionResultToView({
             result,
             setActiveChatSessionId,
@@ -1784,10 +1871,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [
     activeChatSessionId,
     chatSessionSummaries,
+    requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
     selectedChatSessionId,
   ]);
+
+  useEffect(() => {
+    if (!pendingScrollToLatestRef.current) {
+      return;
+    }
+
+    if (assistantThreadMessages.length === 0) {
+      pendingScrollToLatestRef.current = false;
+      return;
+    }
+
+    if (!messagesVirtuosoRef.current && !messagesScrollContainerRef.current) {
+      return;
+    }
+
+    scrollLockRef.current = true;
+    scrollToBottom("auto");
+    pendingScrollToLatestRef.current = false;
+  }, [assistantThreadMessages.length, scrollToBottom]);
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
@@ -2051,7 +2158,48 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
       return;
     }
-    scrollLockRef.current = atBottom;
+    if (atBottom) {
+      if (scrollUnlockRafRef.current !== null) {
+        cancelAnimationFrame(scrollUnlockRafRef.current);
+        scrollUnlockRafRef.current = null;
+      }
+      scrollLockRef.current = true;
+      return;
+    }
+
+    if (scrollUnlockRafRef.current !== null) {
+      return;
+    }
+
+    // Defer unlock one frame so we can ignore transient measurement jitter.
+    scrollUnlockRafRef.current = requestAnimationFrame(() => {
+      scrollUnlockRafRef.current = null;
+      const container = messagesScrollContainerRef.current;
+      if (!container) {
+        scrollLockRef.current = false;
+        return;
+      }
+
+      const stillAtBottom = isAtBottom(container);
+      if (stillAtBottom) {
+        scrollLockRef.current = true;
+        return;
+      }
+
+      if (shouldKeepScrollLockDuringStreamingDrift({
+        atBottom: stillAtBottom,
+        isGenerating: isGeneratingRef.current,
+        wasScrollLocked: scrollLockRef.current,
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+        gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
+      })) {
+        return;
+      }
+
+      scrollLockRef.current = false;
+    });
   }, []);
 
   const virtuosoComponents = useMemo(() => {
@@ -2065,6 +2213,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               id="messages"
               ref={(node) => {
                 messagesScrollContainerRef.current = node;
+                if (
+                  node &&
+                  pendingScrollToLatestRef.current &&
+                  assistantThreadMessages.length > 0
+                ) {
+                  requestAnimationFrame(() => {
+                    if (!pendingScrollToLatestRef.current) {
+                      return;
+                    }
+                    scrollLockRef.current = true;
+                    scrollToBottom("auto");
+                    pendingScrollToLatestRef.current = false;
+                  });
+                }
                 if (typeof ref === "function") {
                   ref(node);
                 } else if (ref) {
@@ -2122,7 +2284,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         },
       ),
     };
-  }, [handleMessagesScroll]);
+  }, [assistantThreadMessages.length, handleMessagesScroll, scrollToBottom]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
@@ -2461,13 +2623,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       (lastMessage.isStreaming === true ||
         lastMessage.isLoading === true ||
         lastMessage.isComplete !== true);
+    const getBoundedArrayFingerprint = (
+      arr: unknown[] | undefined,
+      maxItems = 5,
+    ): string => {
+      if (!Array.isArray(arr)) {
+        return "";
+      }
+      const last = arr[arr.length - 1];
+      const lastSummary = last && typeof last === "object"
+        ? `${"name" in last ? String(last.name) : ""}|${"status" in last ? String(last.status) : ""}|${"result" in last && typeof last.result === "string" ? String(last.result.length) : ""}`
+        : String(last);
+      return `${arr.length}|${lastSummary}|${arr.length > maxItems ? "+" : ""}`;
+    };
+
     const nextLastSignature = lastMessage
       ? [
           typeof lastMessage.id === "string" ? lastMessage.id : "",
           typeof lastMessage.message === "string" ? lastMessage.message : "",
+          Array.isArray(lastMessage.thoughtSteps)
+            ? `${lastMessage.thoughtSteps.length}|${lastMessage.thoughtSteps.length > 0 ? String(lastMessage.thoughtSteps[lastMessage.thoughtSteps.length - 1]).slice(0, 64) : ""}`
+            : "",
           lastMessage.isComplete ? "1" : "0",
           lastMessage.isLoading ? "1" : "0",
-          Array.isArray(lastMessage.toolResults) ? String(lastMessage.toolResults.length) : "0",
+          getBoundedArrayFingerprint(lastMessage.toolResults),
         ].join("|")
       : "";
     const prevLastSignature = prevLastMessageSignatureRef.current;
@@ -2560,11 +2739,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       if (footerRelayoutRafRef.current !== null) {
         cancelAnimationFrame(footerRelayoutRafRef.current);
       }
+      if (scrollUnlockRafRef.current !== null) {
+        cancelAnimationFrame(scrollUnlockRafRef.current);
+      }
       if (programmaticScrollReleaseRafRef.current !== null) {
         cancelAnimationFrame(programmaticScrollReleaseRafRef.current);
       }
       if (programmaticScrollTimeoutRef.current !== null) {
         window.clearTimeout(programmaticScrollTimeoutRef.current);
+      }
+      if (userScrollIntentTimeoutRef.current !== null) {
+        window.clearTimeout(userScrollIntentTimeoutRef.current);
       }
     };
   }, []);
@@ -2575,6 +2760,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const composerAreaClassName = [
     hasPendingComposerEdits ? "chatbot-composer-area--has-edit-session" : "",
     isComposerDragOver ? "chatbot-composer-area--drag-over" : "",
+    composerSessionActive ? "chatbot-composer-area--loading" : "",
     "chatbot-composer-area",
   ].filter(Boolean).join(" ");
   const quickAddContextLabel = currentFile?.name
@@ -3681,16 +3867,14 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           >
             <span className="chatbot-context-window-label">{selectedModelContextWindow}</span>
             <span
-              className={`chatbot-context-spinner ${showContextSpinner ? "loading" : "idle"}${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
+              className={`chatbot-context-spinner idle${isContextWarning ? " warning" : ""}${isContextFull ? " full" : ""}`}
               style={{ ["--context-usage" as string]: `${contextUsagePercent}%` } as React.CSSProperties}
               aria-hidden="true"
               title={
-                showContextSpinner
-                  ? "Loading context"
-                  : isContextFull
-                    ? `Context almost full (${contextUsagePercent}% used)`
-                    : isContextWarning
-                      ? `Context filling up (${contextUsagePercent}% used)`
+                isContextFull
+                  ? `Context almost full (${contextUsagePercent}% used)`
+                  : isContextWarning
+                    ? `Context filling up (${contextUsagePercent}% used)`
                     : `Context ${contextUsagePercent}% used`
               }
             />

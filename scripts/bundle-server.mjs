@@ -13,6 +13,7 @@ const OUTFILE = "src-tauri/resources/server-bundle.cjs";
 const TAURI_NODE_MODULES_DIR = "src-tauri/resources/node_modules";
 const LIBSQL_SCOPE_SOURCE = "node_modules/@libsql";
 const LIBSQL_SCOPE_DEST = `${TAURI_NODE_MODULES_DIR}/@libsql`;
+const RUNTIME_MODULES = ["sqlite3", "bindings", "file-uri-to-path"];
 const SKILLS_SOURCE = "api/core/skills";
 const SKILLS_DEST = "src-tauri/resources/skills";
 
@@ -42,7 +43,7 @@ const buildConfig = {
   },
   define: {
     "import.meta.url": "import_meta_url",
-    "process.env.TAURI_BUNDLED": '"true"',
+    "process.env.TAURI_BUNDLED": '"1"',
   },
   logLevel: "info",
 };
@@ -97,6 +98,19 @@ async function runBuildWithRecovery() {
   }
 }
 
+function copyRuntimeModule(moduleName) {
+  const source = `node_modules/${moduleName}`;
+  const dest = `${TAURI_NODE_MODULES_DIR}/${moduleName}`;
+
+  rmSync(dest, { recursive: true, force: true });
+  if (!existsSync(source)) {
+    throw new Error(`Required runtime module is missing: ${source}`);
+  }
+
+  mkdirSync(TAURI_NODE_MODULES_DIR, { recursive: true });
+  cpSync(source, dest, { recursive: true });
+}
+
 try {
   await runBuildWithRecovery();
 
@@ -108,6 +122,12 @@ try {
   if (existsSync(LIBSQL_SCOPE_SOURCE)) {
     mkdirSync(TAURI_NODE_MODULES_DIR, { recursive: true });
     cpSync(LIBSQL_SCOPE_SOURCE, LIBSQL_SCOPE_DEST, { recursive: true });
+  }
+
+  // Ship native runtime modules that remain external in the server bundle.
+  // sqlite3 resolves through bindings -> file-uri-to-path at runtime.
+  for (const moduleName of RUNTIME_MODULES) {
+    copyRuntimeModule(moduleName);
   }
 
   // Ship bundled skill definitions so desktop sidecar can populate

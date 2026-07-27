@@ -690,14 +690,27 @@ const App = (props: any) => {
     );
 
     // Sync locally-stored API keys to the backend on app start.
-    // Only runs in Tauri desktop builds. The token must be fetched first so
-    // that the subsequent POST /api/agent/keys carries the auth header.
+    // Only runs in Tauri desktop builds. Wait until the sidecar backend is
+    // reachable and authenticated before pushing keys; the webview can mount
+    // before the sidecar has bound its port.
     if (isTauri()) {
-      import("../library/agentApi")
-        .then(({ initDesktopConnection }) => initDesktopConnection())
-        .then(() => import("../components/Settings"))
-        .then((mod) => mod.syncApiKeysToBackend?.())
-        .catch((err) => { console.warn("[startup] Failed to sync API keys:", err); });
+      const syncWithRetry = async (maxAttempts = 5) => {
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          try {
+            const { waitForDesktopConnection } = await import("../library/agentApi");
+            await waitForDesktopConnection({ maxAttempts: 10, initialDelayMs: 300 });
+            const mod = await import("../components/Settings");
+            await mod.syncApiKeysToBackend?.();
+            return;
+          } catch (err) {
+            console.warn(`[startup] API key sync attempt ${attempt}/${maxAttempts} failed:`, err);
+            if (attempt < maxAttempts) {
+              await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+            }
+          }
+        }
+      };
+      void syncWithRetry();
     }
   }, []);
 

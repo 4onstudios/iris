@@ -3,8 +3,10 @@ import { openai, createOpenAI } from "@ai-sdk/openai";
 import { anthropic, createAnthropic } from "@ai-sdk/anthropic";
 import { google } from "@ai-sdk/google";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
+import fsNative from "fs";
 import fs from "fs/promises";
 import path from "path";
+import os from "os";
 import { exec } from "child_process";
 import { promisify } from "util";
 
@@ -66,6 +68,7 @@ import {
   loadSkillsFromDirectories,
   type SkillEntry,
 } from "./utils/skillsDiscovery";
+import { resolveModelInputTokenLimit } from "../../helpers/promptBudget";
 // Web Search tool
 import { webSearchTool } from "./tools/webSearch";
 //for skills to be called by the workspace
@@ -79,6 +82,16 @@ type AgentFactoryOptions = {
   id?: string;
   name?: string;
   enableMemory?: boolean;
+  useMastraObservationalMemory?: boolean;
+  observationalMemorySettings?: {
+    model?: string;
+    scope?: "resource" | "thread";
+    observationMessageTokens?: number;
+    reflectionObservationTokens?: number;
+    observationPreviousTokens?: number;
+    activateAfterIdle?: string;
+    activateOnProviderChange?: boolean;
+  };
   storageId?: string;
   dbUrl?: string;
   vectorId?: string;
@@ -140,6 +153,92 @@ const isEnabledByEnv = (value: string | undefined, defaultValue: boolean): boole
   if (["1", "true", "yes", "on"].includes(normalized)) return true;
   if (["0", "false", "no", "off"].includes(normalized)) return false;
   return defaultValue;
+};
+
+const DEFAULT_OBSERVATIONAL_MODEL = "google/gemini-2.5-flash";
+const DEFAULT_OBSERVATIONAL_SCOPE = "resource";
+const DEFAULT_OBSERVATION_MESSAGE_TOKENS = 4_000;
+const DEFAULT_REFLECTION_OBSERVATION_TOKENS = 8_000;
+const isMemoryEnabled = (value: boolean | undefined): boolean => value !== false;
+
+const asBoundedInteger = (
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string"
+        ? Number.parseInt(value, 10)
+        : Number.NaN;
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.trunc(parsed)));
+};
+
+const resolveObservationalMemoryOption = (
+  enabledOverride?: boolean,
+  settingsOverride?: AgentFactoryOptions["observationalMemorySettings"],
+): boolean | Record<string, unknown> => {
+  // Observational-memory mode is controlled by app settings forwarded per request.
+  // We intentionally avoid raw env fallback here to keep behavior user-scoped.
+  const enabled = typeof enabledOverride === "boolean" ? enabledOverride : false;
+  if (!enabled) return false;
+
+  const modelRaw = settingsOverride?.model;
+  const model =
+    typeof modelRaw === "string" && modelRaw.trim().length > 0
+      ? modelRaw.trim()
+      : DEFAULT_OBSERVATIONAL_MODEL;
+  const scope = settingsOverride?.scope === "thread" ? "thread" : DEFAULT_OBSERVATIONAL_SCOPE;
+  const messageTokens = asBoundedInteger(
+    settingsOverride?.observationMessageTokens,
+    DEFAULT_OBSERVATION_MESSAGE_TOKENS,
+    4_000,
+    200_000,
+  );
+  const observationTokens = asBoundedInteger(
+    settingsOverride?.reflectionObservationTokens,
+    DEFAULT_REFLECTION_OBSERVATION_TOKENS,
+    8_000,
+    400_000,
+  );
+  const previousObserverTokens = asBoundedInteger(
+    settingsOverride?.observationPreviousTokens,
+    0,
+    0,
+    100_000,
+  );
+  const activateAfterIdle =
+    typeof settingsOverride?.activateAfterIdle === "string"
+      ? settingsOverride.activateAfterIdle.trim()
+      : "";
+  const activateOnProviderChange =
+    typeof settingsOverride?.activateOnProviderChange === "boolean"
+      ? settingsOverride.activateOnProviderChange
+      : true;
+
+  const observationalMemory: Record<string, unknown> = {
+    model,
+    scope,
+    activateOnProviderChange,
+  };
+
+  observationalMemory.observation = {
+    messageTokens,
+    previousObserverTokens,
+  };
+
+  observationalMemory.reflection = {
+    observationTokens,
+  };
+
+  if (activateAfterIdle) {
+    observationalMemory.activateAfterIdle = activateAfterIdle;
+  }
+
+  return observationalMemory;
 };
 
 const resolvePackageManager = async (
@@ -539,14 +638,37 @@ async function loadAllSkills(): Promise<SkillEntry[]> {
   return skills;
 }
 
+const isImplicitAllSkillsEnabled = (): boolean => {
+  const raw = process.env.IRIS_AGENT_IMPLICIT_ALL_SKILLS;
+  if (!raw) return false;
+
+  const normalized = raw.trim().toLowerCase();
+  return ["1", "true", "yes", "on"].includes(normalized);
+};
+
+const normalizeEnabledSkills = (enabledSkills?: string[]): string[] => {
+  if (!Array.isArray(enabledSkills)) {
+    return [];
+  }
+
+  const normalized = enabledSkills
+    .map((value) => (typeof value === "string" ? value.trim() : ""))
+    .filter((value) => /^[a-zA-Z0-9._-]{1,80}$/.test(value));
+
+  return Array.from(new Set(normalized));
+};
+
 const resolveAgentSkillPaths = async (
   enabledSkills?: string[],
 ): Promise<string[]> => {
-  if (enabledSkills === undefined) {
-    return [getSkillsDir()];
-  }
+  const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
 
-  if (enabledSkills.length === 0) {
+  if (normalizedEnabledSkills.length === 0) {
+    if (enabledSkills === undefined && isImplicitAllSkillsEnabled()) {
+      // Legacy escape hatch: only enabled when explicitly requested via env.
+      return [getSkillsDir()];
+    }
+
     return [];
   }
 
@@ -558,7 +680,7 @@ const resolveAgentSkillPaths = async (
     ]),
   );
 
-  return enabledSkills
+  return normalizedEnabledSkills
     .map((name) => pathsByName.get(name))
     .filter((skillPath): skillPath is string => Boolean(skillPath));
 };
@@ -567,8 +689,9 @@ export const createAgentRequestContext = (
   enabledSkills?: string[],
   requestValues?: AgentRequestValues,
 ): RequestContext<AgentRequestContextValues> => {
+  const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
   const context = new RequestContext<AgentRequestContextValues>(
-    enabledSkills === undefined ? [] : [["enabledSkills", enabledSkills]],
+    [["enabledSkills", normalizedEnabledSkills]],
   );
 
   // Request-scoped values (workspace, model, git state) belong here rather
@@ -596,6 +719,48 @@ export async function getSkillsList(): Promise<Array<{ id: string; description: 
   return all.map((s) => ({ id: s.name, description: s.description }));
 }
 
+/**
+ * Determine the appropriate database URL for Mastra Memory storage.
+ * - Desktop (Tauri): platform-specific app data directory (macOS: ~/Library/Application Support/AIRIS)
+ * - Web/Server: external database URL from env or shared data directory
+ * - Development: ./mastra.db (relative to cwd)
+ */
+function getDefaultDbUrl(): string {
+  const isTauriBundled = (() => {
+    const rawValue = process.env.TAURI_BUNDLED;
+    if (!rawValue) return false;
+    const normalized = rawValue.trim().toLowerCase();
+    return normalized === "1" || normalized === "true" || normalized === "yes";
+  })();
+
+  // Desktop Tauri app: use platform-specific app data directory
+  if (isTauriBundled) {
+    let appDataDir: string;
+    if (process.platform === "darwin") {
+      // macOS: ~/Library/Application Support/AIRIS
+      appDataDir = path.join(os.homedir(), "Library", "Application Support", "AIRIS");
+    } else if (process.platform === "win32") {
+      // Windows: %APPDATA%\AIRIS
+      appDataDir = path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "AIRIS");
+    } else {
+      // Linux: ~/.local/share/airis
+      appDataDir = path.join(os.homedir(), ".local", "share", "airis");
+    }
+
+    // Ensure parent directory exists before SQLite opens/creates the DB file.
+    fsNative.mkdirSync(appDataDir, { recursive: true });
+    return `file:${path.join(appDataDir, "mastra.db")}`;
+  }
+
+  // Web/Server deployment: check for external database
+  if (process.env.DATABASE_URL) {
+    return process.env.DATABASE_URL;
+  }
+
+  // Development fallback
+  return "file:./mastra.db";
+}
+
 export const createCodingAgent = async (
   modelId = "gpt-4o",
   workspacePath: string | null = null,
@@ -610,13 +775,23 @@ export const createCodingAgent = async (
   const basePath = workspacePath || process.cwd();
   const mcpServers = options.mcpServers || [];
   const terminalAutoApproveRules = options.terminalAutoApproveRules;
+  const modelInputTokenLimit = resolveModelInputTokenLimit(modelId);
+  const observationalMemoryOption = resolveObservationalMemoryOption(
+    options.useMastraObservationalMemory,
+    options.observationalMemorySettings,
+  );
 
   let workspace: Workspace | undefined;
 
   if (!isVirtualPath) {
     try {
       workspace = new Workspace({
-        filesystem: new LocalFilesystem({ basePath }),
+        // Provide concise, token-efficient filesystem guidance.
+        // BM25 indexing enables semantic search; file/search tools provide access.
+        filesystem: new LocalFilesystem({
+          basePath,
+          instructions: "Access workspace files via search (BM25 semantic search, grep, file_search) and read_file tools. Use these to understand the codebase structure and locate relevant code.",
+        }),
         bm25: true,
       });
       await workspace.init();
@@ -1828,39 +2003,37 @@ User: "Fix the error in server.js"
       ...mcpTools,
     },
 
-    // Add memory for conversation context
-    memory: options.enableMemory
+    // Add memory for conversation context with token-aware budgeting.
+    // TokenLimiterProcessor moved to inputProcessors (new Mastra API).
+    // Memory is on by default and can be disabled only via explicit options.
+    memory: isMemoryEnabled(options.enableMemory)
       ? new Memory({
-        processors: [
-          new TokenLimiterProcessor(127000) as never, // Limit to ~127k tokens
-        ],
         storage: new LibSQLStore({
           id: options.storageId || "custom-coding-agent-storage",
-          url: options.dbUrl || "file:./mastra.db",
+          url: options.dbUrl || getDefaultDbUrl(),
         }),
         options: {
-          threads: { generateTitle: true },
-          // Keep threads small: recent turns come from history, older
-          // context is served by semantic recall / observational memory.
+          generateTitle: true,
+          // Bounded conversation history: prioritize recent turns over full replay.
+          // TokenLimiterProcessor enforces input token budget; lastMessages controls
+          // max messages to keep in context before older turns are archived.
           lastMessages: 20,
-          // Bounded retrieval instead of unbounded recall.
-          semanticRecall: { topK: 4, messageRange: 2 },
           workingMemory: { enabled: true },
           // Compress long-running conversations into observations instead
           // of replaying full history. Opt-in until embedder/model costs
           // are validated for local setups.
-          observationalMemory: isEnabledByEnv(
-            process.env.IRIS_AGENT_OBSERVATIONAL_MEMORY,
-            false,
-          ),
+          observationalMemory: observationalMemoryOption,
         },
-        // embedder: fastembed,
         vector: new LibSQLVector({
           id: options.vectorId || "custom-coding-agent-vector",
-          url: options.dbUrl || "file:./mastra.db",
+          url: options.dbUrl || getDefaultDbUrl(),
         }),
       })
       : undefined,
+
+    // Token-aware budgeting: enforce model-specific input token limits.
+    // TokenLimiterProcessor limits input tokens; outputProcessors can compress output if needed.
+    inputProcessors: [new TokenLimiterProcessor(modelInputTokenLimit)],
 
     // Default configuration
     defaultOptions: {

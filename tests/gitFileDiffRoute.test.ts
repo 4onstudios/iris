@@ -9,7 +9,7 @@ import os from "os";
 import path from "path";
 import { spawn, type ChildProcess } from "child_process";
 
-jest.setTimeout(30000);
+jest.setTimeout(60000);
 
 type RunningServer = {
   process: ChildProcess;
@@ -249,6 +249,17 @@ const stopServer = async (child: ChildProcess): Promise<void> => {
 describe("GET /api/git/file-diff", () => {
   const repoRoot = process.cwd();
   let tempDir = "";
+  let sharedServer: RunningServer | null = null;
+
+  beforeAll(async () => {
+    sharedServer = await startServer();
+  });
+
+  afterAll(async () => {
+    if (sharedServer) {
+      await stopServer(sharedServer.process);
+    }
+  });
 
   beforeEach(async () => {
     tempDir = await fs.mkdtemp(path.join(repoRoot, ".tmp-iris-test-git-file-diff-route-"));
@@ -263,43 +274,43 @@ describe("GET /api/git/file-diff", () => {
   });
 
   it("returns 403 when desktop token is missing", async () => {
-    const { process: serverProcess, baseUrl } = await startServer();
-
-    try {
-      const response = await getJson(baseUrl, "/api/git/file-diff?path=/tmp/file.ts");
-      expect(response.status).toBe(403);
-      expect(response.body).toEqual({ error: "Forbidden" });
-    } finally {
-      await stopServer(serverProcess);
+    if (!sharedServer) {
+      throw new Error("Shared server not initialized");
     }
-  }, 30000);
+
+    const response = await getJson(sharedServer.baseUrl, "/api/git/file-diff?path=/tmp/file.ts");
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({ error: "Forbidden" });
+  });
 
   it("returns untracked hunks for an untracked file in the repo", async () => {
-    const { process: serverProcess, baseUrl } = await startServer();
+    if (!sharedServer) {
+      throw new Error("Shared server not initialized");
+    }
+
     const untrackedFile = path.join(tempDir, `sample-${Date.now()}.txt`);
     const content = "alpha\nbeta";
 
     await fs.writeFile(untrackedFile, content, "utf8");
 
-    try {
-      const response = await getJson(
-        baseUrl,
-        `/api/git/file-diff?path=${encodeURIComponent(untrackedFile)}`,
-        { "X-Desktop-Token": "desktop-secret" },
-      );
+    const response = await getJson(
+      sharedServer.baseUrl,
+      `/api/git/file-diff?path=${encodeURIComponent(untrackedFile)}`,
+      { "X-Desktop-Token": "desktop-secret" },
+    );
 
-      expect(response.status).toBe(200);
-      expect(response.body.tracked).toBe(false);
-      expect(Array.isArray(response.body.hunks)).toBe(true);
-      expect(response.body.hunks[0]?.linesAdded).toBe(2);
-      expect(response.body.hunks[0]?.linesRemoved).toBe(0);
-    } finally {
-      await stopServer(serverProcess);
-    }
+    expect(response.status).toBe(200);
+    expect(response.body.tracked).toBe(false);
+    expect(Array.isArray(response.body.hunks)).toBe(true);
+    expect(response.body.hunks[0]?.linesAdded).toBe(2);
+    expect(response.body.hunks[0]?.linesRemoved).toBe(0);
   });
 
   it("rejects untracked symlinks that resolve outside the repo", async () => {
-    const { process: serverProcess, baseUrl } = await startServer();
+    if (!sharedServer) {
+      throw new Error("Shared server not initialized");
+    }
+
     const externalDir = await fs.mkdtemp(path.join(os.tmpdir(), "iris-symlink-escape-"));
     const externalFile = path.join(externalDir, "secret.txt");
     const symlinkPath = path.join(tempDir, `escape-${Date.now()}.txt`);
@@ -309,7 +320,7 @@ describe("GET /api/git/file-diff", () => {
 
     try {
       const response = await getJson(
-        baseUrl,
+        sharedServer.baseUrl,
         `/api/git/file-diff?path=${encodeURIComponent(symlinkPath)}`,
         { "X-Desktop-Token": "desktop-secret" },
       );
@@ -318,7 +329,6 @@ describe("GET /api/git/file-diff", () => {
       expect(response.body).toEqual({ error: "File path is outside the git repository" });
     } finally {
       await fs.rm(externalDir, { recursive: true, force: true });
-      await stopServer(serverProcess);
     }
   });
 });

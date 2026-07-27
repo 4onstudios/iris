@@ -13,6 +13,13 @@ type ModelOption = {
   contextWindow: string;
 };
 
+export type AvailableModelOption = {
+  id: string;
+  name: string;
+  provider: string;
+  tier: number;
+};
+
 type ModelSelectorProps = {
   selectedModel: string;
   onModelChange: (modelId: string) => void;
@@ -48,6 +55,7 @@ const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
   "openrouter/xiaomi/mimo-v2.5",
   "openrouter/minimax/minimax-m3",
   "openrouter/deepseek/deepseek-v4-flash",
+  "openrouter/moonshotai/kimi-k3",
 ]);
 
 const resolveModelOrigin = (model: ModelOption): "openrouter" | "direct" => {
@@ -162,6 +170,14 @@ const AVAILABLE_MODELS: ModelOption[] = [
     id: "openrouter/moonshotai/kimi-k2.5",
     name: "Kimi K2.5 (via OpenRouter)",
     description: "Moonshot AI Kimi K2.5 routed through OpenRouter",
+    provider: "OpenRouter",
+    tier: 3,
+    contextWindow: "256K",
+  },
+  {
+    id: "openrouter/moonshotai/kimi-k3",
+    name: "Kimi K3 (via OpenRouter)",
+    description: "Moonshot AI Kimi K3 routed through OpenRouter",
     provider: "OpenRouter",
     tier: 3,
     contextWindow: "256K",
@@ -417,6 +433,14 @@ const MODELS_WITH_ORIGIN: ModelOption[] = AVAILABLE_MODELS.map((model) => ({
   ...model,
   origin: resolveModelOrigin(model),
 }));
+
+export const getAvailableModels = (): AvailableModelOption[] =>
+  MODELS_WITH_ORIGIN.map((model) => ({
+    id: model.id,
+    name: model.name,
+    provider: model.provider,
+    tier: model.tier,
+  }));
 
 export const getModelContextWindow = (modelId: string): string => {
   const resolvedModelId = resolveModelId(modelId);
@@ -780,6 +804,9 @@ const ModelSelector = ({
               type="search"
               className="model-selector-search-input"
               placeholder="Search models..."
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onKeyDown={(e) => {

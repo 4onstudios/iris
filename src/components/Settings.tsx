@@ -39,6 +39,7 @@ import {
   parseTerminalAutoApproveRulesJson,
   TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
 } from "../library/terminalAutoApproveSettings";
+import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
 
 type AppSettings = {
@@ -47,6 +48,14 @@ type AppSettings = {
   agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
+  useMastraObservationalMemory: boolean;
+  observationalModel: string;
+  observationalScope: "resource" | "thread";
+  observationMessageTokens: number;
+  reflectionObservationTokens: number;
+  observationPreviousTokens: number;
+  observationalActivateAfterIdle: number;
+  observationalActivateOnProviderChange: boolean;
   terminalAutoApproveRulesJson: string;
   composerTabSize: number;
   composerInsertSpaces: boolean;
@@ -104,6 +113,15 @@ const SETTINGS_KEYS = {
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
+  USE_MASTRA_OBSERVATIONAL_MEMORY: "settings.useMastraObservationalMemory",
+  OBSERVATIONAL_MODEL: "settings.observationalModel",
+  OBSERVATIONAL_SCOPE: "settings.observationalScope",
+  OBSERVATION_MESSAGE_TOKENS: "settings.observationMessageTokens",
+  REFLECTION_OBSERVATION_TOKENS: "settings.reflectionObservationTokens",
+  OBSERVATION_PREVIOUS_TOKENS: "settings.observationPreviousTokens",
+  OBSERVATIONAL_ACTIVATE_AFTER_IDLE: "settings.observationalActivateAfterIdle",
+  OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE:
+    "settings.observationalActivateOnProviderChange",
   TERMINAL_AUTO_APPROVE_RULES_JSON: TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
@@ -193,8 +211,39 @@ const normalizeApiKeysRecord = (keys: Record<string, string>): Record<string, st
   );
 };
 
-const hasAnyProviderKey = (keys: Record<string, string>): boolean =>
-  API_KEY_PROVIDERS.some(({ id }) => (keys[id] || "").trim().length > 0);
+const DESKTOP_SYNC_CREDENTIAL_KEYS = new Set([
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "OPENROUTER_API_KEY",
+  "HF_TOKEN",
+]);
+
+const hasAnyDesktopSyncCredential = (keys: Record<string, string>): boolean =>
+  API_KEY_PROVIDERS.some(
+    ({ id }) =>
+      DESKTOP_SYNC_CREDENTIAL_KEYS.has(id) && (keys[id] || "").trim().length > 0,
+  );
+
+const mergeMissingApiKeys = (
+  localKeys: Record<string, string>,
+  fallbackKeys: Record<string, string>,
+): { merged: Record<string, string>; changed: boolean } => {
+  const merged = normalizeApiKeysRecord(localKeys);
+  let changed = false;
+
+  for (const { id } of API_KEY_PROVIDERS) {
+    const localValue = (merged[id] || "").trim();
+    const fallbackValue = (fallbackKeys[id] || "").trim();
+
+    if (localValue.length === 0 && fallbackValue.length > 0) {
+      merged[id] = fallbackValue;
+      changed = true;
+    }
+  }
+
+  return { merged, changed };
+};
 
 const buildApiKeysPayload = (keys: Record<string, string>): Record<string, string> => {
   const normalized = normalizeApiKeysRecord(keys);
@@ -294,6 +343,34 @@ const COLOR_THEME_OPTIONS = [
   },
 ];
 
+const CHEAP_OBSERVATIONAL_MODEL_OPTIONS: ThemeOption[] = (() => {
+  const cheapModels = getAvailableModels()
+    .filter((model) => model.tier <= 2)
+    .map((model) => ({
+      value: model.id,
+      label: `${model.name} (${model.provider})`,
+    }));
+
+  // Keep a direct, low-cost default available even if not in the selector list.
+  const fallback = {
+    value: "google/gemini-2.5-flash",
+    label: "Gemini 2.5 Flash (Google)",
+  };
+
+  if (!cheapModels.some((option) => option.value === fallback.value)) {
+    cheapModels.unshift(fallback);
+  }
+
+  return cheapModels;
+})();
+
+const parseStoredInteger = (value: string | null, fallback: number): number => {
+  if (value === null) return fallback;
+
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : fallback;
+};
+
 // Default settings
 const DEFAULT_SETTINGS = {
   autoSave: false,
@@ -301,6 +378,14 @@ const DEFAULT_SETTINGS = {
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
   enableSlashCommands: true,
+  useMastraObservationalMemory: false,
+  observationalModel: "google/gemini-2.5-flash",
+  observationalScope: "resource" as "resource" | "thread",
+  observationMessageTokens: 4000,
+  reflectionObservationTokens: 8000,
+  observationPreviousTokens: 0,
+  observationalActivateAfterIdle: 0,
+  observationalActivateOnProviderChange: true,
   terminalAutoApproveRulesJson: "",
   composerTabSize: 2,
   composerInsertSpaces: true,
@@ -317,6 +402,30 @@ const loadSettings = () => {
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+    );
+    const useMastraObservationalMemory = localStorage.getItem(
+      SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
+    );
+    const observationalModel = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATIONAL_MODEL,
+    );
+    const observationalScope = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATIONAL_SCOPE,
+    );
+    const observationMessageTokens = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATION_MESSAGE_TOKENS,
+    );
+    const reflectionObservationTokens = localStorage.getItem(
+      SETTINGS_KEYS.REFLECTION_OBSERVATION_TOKENS,
+    );
+    const observationPreviousTokens = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATION_PREVIOUS_TOKENS,
+    );
+    const observationalActivateAfterIdle = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_AFTER_IDLE,
+    );
+    const observationalActivateOnProviderChange = localStorage.getItem(
+      SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
     );
     const terminalAutoApproveRulesJson = localStorage.getItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
@@ -336,13 +445,9 @@ const loadSettings = () => {
       autoSave:
         autoSave !== null ? JSON.parse(autoSave) : DEFAULT_SETTINGS.autoSave,
       autoSaveDelay:
-        autoSaveDelay !== null
-          ? parseInt(autoSaveDelay)
-          : DEFAULT_SETTINGS.autoSaveDelay,
+        parseStoredInteger(autoSaveDelay, DEFAULT_SETTINGS.autoSaveDelay),
       agentMaxSteps:
-        agentMaxSteps !== null
-          ? parseInt(agentMaxSteps)
-          : DEFAULT_SETTINGS.agentMaxSteps,
+        parseStoredInteger(agentMaxSteps, DEFAULT_SETTINGS.agentMaxSteps),
       preferredAgentId:
         preferredAgentId !== null
           ? preferredAgentId
@@ -351,14 +456,51 @@ const loadSettings = () => {
         enableSlashCommands !== null
           ? JSON.parse(enableSlashCommands)
           : DEFAULT_SETTINGS.enableSlashCommands,
+      useMastraObservationalMemory:
+        useMastraObservationalMemory !== null
+          ? JSON.parse(useMastraObservationalMemory)
+          : DEFAULT_SETTINGS.useMastraObservationalMemory,
+      observationalModel:
+        observationalModel !== null && observationalModel.trim().length > 0
+          ? observationalModel.trim()
+          : DEFAULT_SETTINGS.observationalModel,
+      observationalScope:
+        observationalScope === "thread" || observationalScope === "resource"
+          ? observationalScope
+          : DEFAULT_SETTINGS.observationalScope,
+      observationMessageTokens:
+        parseStoredInteger(
+          observationMessageTokens,
+          DEFAULT_SETTINGS.observationMessageTokens,
+        ),
+      reflectionObservationTokens:
+        parseStoredInteger(
+          reflectionObservationTokens,
+          DEFAULT_SETTINGS.reflectionObservationTokens,
+        ),
+      observationPreviousTokens:
+        parseStoredInteger(
+          observationPreviousTokens,
+          DEFAULT_SETTINGS.observationPreviousTokens,
+        ),
+      observationalActivateAfterIdle:
+        Math.max(
+          0,
+          parseStoredInteger(
+            observationalActivateAfterIdle,
+            DEFAULT_SETTINGS.observationalActivateAfterIdle,
+          ),
+        ),
+      observationalActivateOnProviderChange:
+        observationalActivateOnProviderChange !== null
+          ? JSON.parse(observationalActivateOnProviderChange)
+          : DEFAULT_SETTINGS.observationalActivateOnProviderChange,
       terminalAutoApproveRulesJson:
         terminalAutoApproveRulesJson !== null
           ? terminalAutoApproveRulesJson
           : DEFAULT_SETTINGS.terminalAutoApproveRulesJson,
       composerTabSize:
-        composerTabSize !== null
-          ? parseInt(composerTabSize)
-          : DEFAULT_SETTINGS.composerTabSize,
+        parseStoredInteger(composerTabSize, DEFAULT_SETTINGS.composerTabSize),
       composerInsertSpaces:
         composerInsertSpaces !== null
           ? JSON.parse(composerInsertSpaces)
@@ -399,6 +541,38 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
       JSON.stringify(settings.enableSlashCommands),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
+      JSON.stringify(settings.useMastraObservationalMemory),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATIONAL_MODEL,
+      settings.observationalModel,
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATIONAL_SCOPE,
+      settings.observationalScope,
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATION_MESSAGE_TOKENS,
+      settings.observationMessageTokens.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.REFLECTION_OBSERVATION_TOKENS,
+      settings.reflectionObservationTokens.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATION_PREVIOUS_TOKENS,
+      settings.observationPreviousTokens.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_AFTER_IDLE,
+      settings.observationalActivateAfterIdle.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
+      JSON.stringify(settings.observationalActivateOnProviderChange),
     );
     localStorage.setItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
@@ -645,7 +819,8 @@ const syncApiKeysToBackendWithRetry = async (
       const err = error as Error;
       lastError = err.message || "Failed to activate API keys";
       if (attempt < attempts) {
-        continue;
+        // Back off between attempts to give the sidecar time to start.
+        await new Promise((resolve) => setTimeout(resolve, attempt * 300));
       }
     }
   }
@@ -663,22 +838,31 @@ const syncApiKeysToBackendWithRetry = async (
 export const syncApiKeysToBackend = async () => {
   if (!isTauri()) return;
 
-  const keys = loadApiKeys();
-  const payload = buildApiKeysPayload(keys);
-  const response = await fetchDesktopAgent("/api/agent/keys", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ keys: payload }),
-  });
+  let keys = loadApiKeys();
 
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const message =
-      typeof body?.error === "string" && body.error.trim().length > 0
-        ? body.error
-        : `HTTP ${response.status}`;
-    throw new Error(`Failed to sync API keys: ${message}`);
+  // Always merge from the shared desktop SQLite database, not just when
+  // localStorage is empty. A new workspace window may have a partially
+  // populated localStorage (e.g. base URLs copied from a different origin)
+  // while the actual API keys live only in the file-based DB that is shared
+  // across ALL windows.  Merging unconditionally ensures every window sees
+  // the complete set of keys.
+  const dbKeys = await loadApiKeysFromDesktopDb();
+  if (dbKeys && hasAnyDesktopSyncCredential(dbKeys)) {
+    const mergedResult = mergeMissingApiKeys(keys, dbKeys);
+    keys = mergedResult.merged;
+    // Rehydrate localStorage so subsequent reads (and the Settings panel)
+    // see the keys without re-querying the database on every call.
+    if (mergedResult.changed) {
+      persistApiKeys(keys);
+    }
   }
+
+  const payload = buildApiKeysPayload(keys);
+
+  // Use the retry variant so the sync survives transient sidecar startup
+  // delays that are common when a new workspace window spawns its own
+  // desktop agent process.
+  await syncApiKeysToBackendWithRetry(payload, 3);
 };
 
 const Settings = ({
@@ -778,26 +962,27 @@ const Settings = ({
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
         void (async () => {
-          let resolvedKeys = localKeys;
-
-          if (!hasAnyProviderKey(resolvedKeys)) {
-            const dbKeys = await loadApiKeysFromDesktopDb();
-            if (dbKeys && hasAnyProviderKey(dbKeys)) {
-              resolvedKeys = dbKeys;
-            }
+          const dbKeys = await loadApiKeysFromDesktopDb();
+          if (!dbKeys) {
+            return;
           }
 
-          if (resolvedKeys !== localKeys) {
-            setApiKeys(resolvedKeys);
-            persistApiKeys(resolvedKeys);
+          const mergedResult = mergeMissingApiKeys(localKeys, dbKeys);
+          if (mergedResult.changed) {
+            setApiKeys(mergedResult.merged);
+            persistApiKeys(mergedResult.merged);
+            // Keys were recovered from the shared DB — push them to the
+            // backend so this window's agent has access immediately,
+            // without requiring the user to manually click "Save & Activate".
+            void syncApiKeysToBackend().catch((err: unknown) => {
+              console.warn("[Settings] Auto-sync of recovered keys failed:", err);
+            });
           }
         })();
         setMcpServers(loadMcpServersFromStorage());
         setLocalRuntimeLastTestedAt(loadLocalRuntimeLastTestedAt());
-        // On initial open, only fetch the backend status — don't sync first.
-        // This lets the UI show "Not synced" for keys that exist locally but
-        // haven't been pushed to the backend yet. The user can then click
-        // "Sync now" or "Save & Activate Keys" to push them.
+        // Fetch the backend key status. If keys were just recovered from the
+        // shared DB they are auto-synced above; here we just read the status.
         void refreshBackendKeyStatus({ resyncBeforeFetch: false });
       }
     }
@@ -1111,6 +1296,14 @@ const Settings = ({
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
+        SETTINGS_KEYS.USE_MASTRA_OBSERVATIONAL_MEMORY,
+        SETTINGS_KEYS.OBSERVATIONAL_MODEL,
+        SETTINGS_KEYS.OBSERVATIONAL_SCOPE,
+        SETTINGS_KEYS.OBSERVATION_MESSAGE_TOKENS,
+        SETTINGS_KEYS.REFLECTION_OBSERVATION_TOKENS,
+        SETTINGS_KEYS.OBSERVATION_PREVIOUS_TOKENS,
+        SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_AFTER_IDLE,
+        SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
         SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
@@ -1283,6 +1476,103 @@ const Settings = ({
           "Allow /command input in the composer to run as terminal commands.",
         type: "toggle",
         value: settings.enableSlashCommands,
+      },
+      {
+        id: "useMastraObservationalMemory",
+        label: "Compress Long Chats",
+        description:
+          "Recommended for long coding sessions and tool-heavy chats. Airis compresses older turns when context gets full, so the model can keep going without the full raw transcript.",
+        type: "toggle",
+        value: settings.useMastraObservationalMemory,
+      },
+      {
+        id: "observationalModel",
+        label: "Observational Model",
+        description:
+          "Low-cost model used for observational memory reflection.",
+        type: "select",
+        value: settings.observationalModel,
+        options: CHEAP_OBSERVATIONAL_MODEL_OPTIONS.some(
+          (option) => option.value === settings.observationalModel,
+        )
+          ? CHEAP_OBSERVATIONAL_MODEL_OPTIONS
+          : [
+              {
+                value: settings.observationalModel,
+                label: `${settings.observationalModel} (current)`,
+              },
+              ...CHEAP_OBSERVATIONAL_MODEL_OPTIONS,
+            ],
+      },
+      {
+        id: "observationalScope",
+        label: "Observational Scope",
+        description:
+          "Scope for memory observations.",
+        type: "select",
+        value: settings.observationalScope,
+        options: [
+          { value: "resource", label: "resource" },
+          { value: "thread", label: "thread" },
+        ],
+        disabled: !settings.useMastraObservationalMemory,
+      },
+      {
+        id: "observationMessageTokens",
+        label: "Observation Message Tokens",
+        description:
+          "Token budget per observed message.",
+        type: "number",
+        value: settings.observationMessageTokens,
+        min: 4000,
+        max: 200000,
+        step: 1000,
+        disabled: !settings.useMastraObservationalMemory,
+      },
+      {
+        id: "reflectionObservationTokens",
+        label: "Reflection Observation Tokens",
+        description:
+          "Token budget for reflection summarization.",
+        type: "number",
+        value: settings.reflectionObservationTokens,
+        min: 8000,
+        max: 400000,
+        step: 1000,
+        disabled: !settings.useMastraObservationalMemory,
+      },
+      {
+        id: "observationPreviousTokens",
+        label: "Observation Previous Tokens",
+        description:
+          "Previous observer token carry-over.",
+        type: "number",
+        value: settings.observationPreviousTokens,
+        min: 0,
+        max: 100000,
+        step: 500,
+        disabled: !settings.useMastraObservationalMemory,
+      },
+      {
+        id: "observationalActivateAfterIdle",
+        label: "Activate After Idle",
+        description:
+          "Idle duration trigger value in seconds. Example: 30.",
+        type: "number",
+        value: settings.observationalActivateAfterIdle,
+        min: 0,
+        max: 86400,
+        step: 1,
+        disabled: !settings.useMastraObservationalMemory,
+      },
+      {
+        id: "observationalActivateOnProviderChange",
+        label: "Activate On Provider Change",
+        description:
+          "Enable activation when model/provider changes.",
+        type: "toggle",
+        value: settings.observationalActivateOnProviderChange,
+        disabled: !settings.useMastraObservationalMemory,
       },
       {
         id: "composerInsertSpaces",
