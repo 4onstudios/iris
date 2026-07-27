@@ -557,7 +557,8 @@
     overflow-y: auto;
     overflow-x: hidden;
     overflow-anchor: none;
-    overscroll-behavior: contain;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: none;
     position: relative;
     margin-bottom: 0;
     padding-left: 22px;
