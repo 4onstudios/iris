@@ -54,3 +54,7 @@ export { default as DiffReview } from "./DiffReview";
 export { default as Sun } from "./Sun";
 export { default as Moon } from "./Moon";
 export { default as Auto } from "./Auto";
+export { default as LayoutMenu } from "./LayoutMenu";
+export { default as LayoutPrimarySidebar } from "./LayoutPrimarySidebar";
+export { default as LayoutPanel } from "./LayoutPanel";
+export { default as LayoutSecondarySidebar } from "./LayoutSecondarySidebar";

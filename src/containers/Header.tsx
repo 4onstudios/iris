@@ -20,6 +20,10 @@ import {
   Terminal,
   Search,
   Logout,
+  LayoutMenu,
+  LayoutPrimarySidebar,
+  LayoutPanel,
+  LayoutSecondarySidebar,
 } from "../components/icons";
 import { ICON_SIZE } from "../library/iconSizes";
 
@@ -84,6 +88,14 @@ const LeftArrowIcon = ({ className = "" }: { className?: string }) => (
   </svg>
 );
 
+type LayoutToggle = {
+  id: string;
+  label: string;
+  title: string;
+  Icon: React.FC<{ className?: string }>;
+  action: () => void;
+};
+
 const Header = ({
   isTransparent = false,
   onToggleChatBot = undefined,
@@ -124,6 +136,53 @@ const Header = ({
     left: number;
     width: number;
   } | null>(null);
+
+  const layoutBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const layoutMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const [isLayoutMenuOpen, setIsLayoutMenuOpen] = React.useState(false);
+  const [layoutMenuRect, setLayoutMenuRect] = React.useState<{
+    top: number;
+    left: number;
+    minWidth: number;
+  } | null>(null);
+
+  const layoutToggles = React.useMemo<LayoutToggle[]>(
+    () => [
+      {
+        id: "primary-sidebar",
+        label: "Toggle Primary Side Bar",
+        title: "Toggle primary side bar (⌘B / Ctrl+B)",
+        Icon: LayoutPrimarySidebar,
+        action: () => onToggleSidebar?.(),
+      },
+      {
+        id: "panel",
+        label: "Toggle Panel",
+        title: "Toggle panel (⌘` / Ctrl+`)",
+        Icon: LayoutPanel,
+        action: () => onToggleTerminal?.(),
+      },
+      {
+        id: "secondary-sidebar",
+        label: "Toggle Secondary Side Bar",
+        title: "Toggle secondary side bar (⌘J / Ctrl+J)",
+        Icon: LayoutSecondarySidebar,
+        action: () => onToggleChatBot?.(),
+      },
+    ],
+    [onToggleSidebar, onToggleTerminal, onToggleChatBot],
+  );
+
+  const updateLayoutMenuRect = React.useCallback(() => {
+    if (layoutBtnRef.current) {
+      const r = layoutBtnRef.current.getBoundingClientRect();
+      setLayoutMenuRect({
+        top: r.bottom + 6,
+        left: r.left,
+        minWidth: r.width,
+      });
+    }
+  }, []);
 
   const updateDropdownRect = React.useCallback(() => {
     if (quickOpenRef.current) {
@@ -223,8 +282,13 @@ const Header = ({
       const target = event.target as Node | null;
       const inSearch = target && quickOpenRef.current?.contains(target);
       const inDropdown = target && dropdownRef.current?.contains(target);
+      const inLayoutBtn = target && layoutBtnRef.current?.contains(target);
+      const inLayoutMenu = target && layoutMenuRef.current?.contains(target);
       if (!inSearch && !inDropdown) {
         setIsQuickOpenVisible(false);
+      }
+      if (!inLayoutBtn && !inLayoutMenu) {
+        setIsLayoutMenuOpen(false);
       }
     };
 
@@ -512,6 +576,61 @@ const Header = ({
           )}
         </div>
       </div>
+
+      {isDesktopShell && layoutToggles.length > 0 && (
+        <div className="desktop-layout-controls" aria-label="IDE layout">
+          <button
+            ref={layoutBtnRef}
+            className={`layout-menu-btn ${isLayoutMenuOpen ? "active" : ""}`}
+            type="button"
+            onClick={() => {
+              updateLayoutMenuRect();
+              setIsLayoutMenuOpen((open) => !open);
+            }}
+            title="Customize Layout"
+            aria-label="Customize layout"
+            aria-haspopup="menu"
+            aria-expanded={isLayoutMenuOpen}
+          >
+            <LayoutMenu />
+          </button>
+          {isLayoutMenuOpen && layoutMenuRect && createPortal(
+            <div
+              ref={layoutMenuRef}
+              className="layout-menu-dropdown"
+              role="menu"
+              style={{
+                position: "fixed",
+                top: layoutMenuRect.top,
+                left: layoutMenuRect.left,
+                minWidth: layoutMenuRect.minWidth,
+                zIndex: 9999,
+              }}
+            >
+              {layoutToggles.map(({ id, label, title, Icon, action }) => (
+                <button
+                  key={id}
+                  className="layout-menu-item"
+                  type="button"
+                  role="menuitem"
+                  title={title}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    action();
+                    setIsLayoutMenuOpen(false);
+                  }}
+                >
+                  <span className="layout-menu-item-icon">
+                    <Icon />
+                  </span>
+                  <span className="layout-menu-item-label">{label}</span>
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )}
+        </div>
+      )}
 
       <div className="buttons">
         <div className="desktop-toolbar-left">
