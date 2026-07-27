@@ -166,6 +166,7 @@ const AssistantThreadVirtualizedMessages = ({
 };
 
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
+const STREAMING_SCROLL_UNLOCK_GRACE_PX = 48;
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
@@ -901,6 +902,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const footerRef = useRef<HTMLDivElement | null>(null);
   const scrollRafRef = useRef<number | null>(null);
   const footerRelayoutRafRef = useRef<number | null>(null);
+  const scrollUnlockRafRef = useRef<number | null>(null);
   const programmaticScrollRef = useRef(false);
   const programmaticScrollReleaseRafRef = useRef<number | null>(null);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
@@ -1691,9 +1693,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     const atBottom = isAtBottom(container);
+    if (!atBottom && isGenerating && scrollLockRef.current) {
+      const distanceFromBottom = Math.max(
+        0,
+        container.scrollHeight - (container.scrollTop + container.clientHeight),
+      );
+      if (distanceFromBottom <= STREAMING_SCROLL_UNLOCK_GRACE_PX) {
+        return;
+      }
+    }
     scrollLockRef.current = atBottom;
     // no-op: we intentionally keep scroll lock internal without a jump button.
-  }, []);
+  }, [isGenerating]);
 
   // When generation starts, just relock — the [messages] effect handles
   // the actual scroll-to-bottom via withPersistedAutoScroll.
@@ -2051,8 +2062,47 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
       return;
     }
-    scrollLockRef.current = atBottom;
-  }, []);
+    if (atBottom) {
+      if (scrollUnlockRafRef.current !== null) {
+        cancelAnimationFrame(scrollUnlockRafRef.current);
+        scrollUnlockRafRef.current = null;
+      }
+      scrollLockRef.current = true;
+      return;
+    }
+
+    if (scrollUnlockRafRef.current !== null) {
+      return;
+    }
+
+    // Defer unlock one frame so we can ignore transient measurement jitter.
+    scrollUnlockRafRef.current = requestAnimationFrame(() => {
+      scrollUnlockRafRef.current = null;
+      const container = messagesScrollContainerRef.current;
+      if (!container) {
+        scrollLockRef.current = false;
+        return;
+      }
+
+      const stillAtBottom = isAtBottom(container);
+      if (stillAtBottom) {
+        scrollLockRef.current = true;
+        return;
+      }
+
+      if (isGenerating && scrollLockRef.current) {
+        const distanceFromBottom = Math.max(
+          0,
+          container.scrollHeight - (container.scrollTop + container.clientHeight),
+        );
+        if (distanceFromBottom <= STREAMING_SCROLL_UNLOCK_GRACE_PX) {
+          return;
+        }
+      }
+
+      scrollLockRef.current = false;
+    });
+  }, [isGenerating]);
 
   const virtuosoComponents = useMemo(() => {
     return {
@@ -2559,6 +2609,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       }
       if (footerRelayoutRafRef.current !== null) {
         cancelAnimationFrame(footerRelayoutRafRef.current);
+      }
+      if (scrollUnlockRafRef.current !== null) {
+        cancelAnimationFrame(scrollUnlockRafRef.current);
       }
       if (programmaticScrollReleaseRafRef.current !== null) {
         cancelAnimationFrame(programmaticScrollReleaseRafRef.current);

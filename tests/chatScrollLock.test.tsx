@@ -53,6 +53,25 @@ const handleScroll = (
   return { locked: isAtBottom(scrollTop, clientHeight, scrollHeight) };
 };
 
+const handleScrollWithStreamingGrace = (
+  state: ScrollLockState,
+  scrollTop: number,
+  clientHeight: number,
+  scrollHeight: number,
+  trusted: boolean,
+  isGenerating: boolean,
+): ScrollLockState => {
+  if (!trusted) return state;
+  const atBottom = isAtBottom(scrollTop, clientHeight, scrollHeight);
+  if (!atBottom && isGenerating && state.locked) {
+    const distanceFromBottom = Math.max(0, scrollHeight - (scrollTop + clientHeight));
+    if (distanceFromBottom <= 48) {
+      return state;
+    }
+  }
+  return { locked: atBottom };
+};
+
 const handleSend = (): ScrollLockState => ({ locked: true });
 
 describe("scroll lock state machine", () => {
@@ -85,6 +104,21 @@ describe("scroll lock state machine", () => {
   it("unlocks again after send if user scrolls up", () => {
     let s = handleSend();
     s = handleScroll(s, 200, 120, 1000, true);
+    expect(s.locked).toBe(false);
+  });
+
+  it("keeps lock during streaming for minor bottom drift", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 850, 120, 1000, true, true);
+    expect(s.locked).toBe(true);
+  });
+
+  it("unlocks during streaming when detached far from bottom", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 700, 120, 1000, true, true);
+    expect(s.locked).toBe(false);
+  });
+
+  it("does not apply drift grace when not streaming", () => {
+    const s = handleScrollWithStreamingGrace({ locked: true }, 850, 120, 1000, true, false);
     expect(s.locked).toBe(false);
   });
 });
