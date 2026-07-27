@@ -6,6 +6,11 @@
  * scroll DOM simulation.
  */
 
+import {
+  isAtBottomPosition,
+  shouldKeepScrollLockDuringStreamingDrift,
+} from "../src/containers/chat/scrollLock";
+
 // ─── isAtBottom helper ────────────────────────────────────────────────────────
 // Extracted test-surface: mirrors the logic inside ChatBot.tsx.
 const isAtBottom = (
@@ -13,7 +18,7 @@ const isAtBottom = (
   clientHeight: number,
   scrollHeight: number,
   threshold = 6,
-): boolean => scrollTop + clientHeight >= scrollHeight - threshold;
+): boolean => isAtBottomPosition(scrollTop, clientHeight, scrollHeight, threshold);
 
 describe("isAtBottom", () => {
   it("returns true when scrolled to exact bottom", () => {
@@ -63,11 +68,15 @@ const handleScrollWithStreamingGrace = (
 ): ScrollLockState => {
   if (!trusted) return state;
   const atBottom = isAtBottom(scrollTop, clientHeight, scrollHeight);
-  if (!atBottom && isGenerating && state.locked) {
-    const distanceFromBottom = Math.max(0, scrollHeight - (scrollTop + clientHeight));
-    if (distanceFromBottom <= 48) {
-      return state;
-    }
+  if (shouldKeepScrollLockDuringStreamingDrift({
+    atBottom,
+    isGenerating,
+    wasScrollLocked: state.locked,
+    scrollTop,
+    clientHeight,
+    scrollHeight,
+  })) {
+    return state;
   }
   return { locked: atBottom };
 };

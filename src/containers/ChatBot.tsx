@@ -104,6 +104,10 @@ import {
 import {
   waitForKeepUndoNavigationAndResume as waitForKeepUndoNavigationAndResumeAction,
 } from "./chat/keepUndoResume";
+import {
+  STREAMING_SCROLL_UNLOCK_GRACE_PX,
+  shouldKeepScrollLockDuringStreamingDrift,
+} from "./chat/scrollLock";
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
@@ -166,7 +170,6 @@ const AssistantThreadVirtualizedMessages = ({
 };
 
 const RENDERED_MESSAGE_CACHE_MAX_ENTRIES = 300;
-const STREAMING_SCROLL_UNLOCK_GRACE_PX = 48;
 
 const mapStatusToTurnState = (
   isLoading?: boolean,
@@ -1693,14 +1696,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     const atBottom = isAtBottom(container);
-    if (!atBottom && isGenerating && scrollLockRef.current) {
-      const distanceFromBottom = Math.max(
-        0,
-        container.scrollHeight - (container.scrollTop + container.clientHeight),
-      );
-      if (distanceFromBottom <= STREAMING_SCROLL_UNLOCK_GRACE_PX) {
-        return;
-      }
+    if (shouldKeepScrollLockDuringStreamingDrift({
+      atBottom,
+      isGenerating,
+      wasScrollLocked: scrollLockRef.current,
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+      gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
+    })) {
+      return;
     }
     scrollLockRef.current = atBottom;
     // no-op: we intentionally keep scroll lock internal without a jump button.
@@ -2090,14 +2095,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return;
       }
 
-      if (isGenerating && scrollLockRef.current) {
-        const distanceFromBottom = Math.max(
-          0,
-          container.scrollHeight - (container.scrollTop + container.clientHeight),
-        );
-        if (distanceFromBottom <= STREAMING_SCROLL_UNLOCK_GRACE_PX) {
-          return;
-        }
+      if (shouldKeepScrollLockDuringStreamingDrift({
+        atBottom: stillAtBottom,
+        isGenerating,
+        wasScrollLocked: scrollLockRef.current,
+        scrollTop: container.scrollTop,
+        clientHeight: container.clientHeight,
+        scrollHeight: container.scrollHeight,
+        gracePx: STREAMING_SCROLL_UNLOCK_GRACE_PX,
+      })) {
+        return;
       }
 
       scrollLockRef.current = false;
