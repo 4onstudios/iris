@@ -2623,26 +2623,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       (lastMessage.isStreaming === true ||
         lastMessage.isLoading === true ||
         lastMessage.isComplete !== true);
+    const getBoundedArrayFingerprint = (
+      arr: unknown[] | undefined,
+      maxItems = 5,
+    ): string => {
+      if (!Array.isArray(arr)) {
+        return "";
+      }
+      const last = arr[arr.length - 1];
+      const lastSummary = last && typeof last === "object"
+        ? `${"name" in last ? String(last.name) : ""}|${"status" in last ? String(last.status) : ""}|${"result" in last && typeof last.result === "string" ? String(last.result.length) : ""}`
+        : String(last);
+      return `${arr.length}|${lastSummary}|${arr.length > maxItems ? "+" : ""}`;
+    };
+
     const nextLastSignature = lastMessage
       ? [
           typeof lastMessage.id === "string" ? lastMessage.id : "",
           typeof lastMessage.message === "string" ? lastMessage.message : "",
           Array.isArray(lastMessage.thoughtSteps)
-            ? lastMessage.thoughtSteps.join("\n").slice(0, 512)
+            ? `${lastMessage.thoughtSteps.length}|${lastMessage.thoughtSteps.length > 0 ? String(lastMessage.thoughtSteps[lastMessage.thoughtSteps.length - 1]).slice(0, 64) : ""}`
             : "",
           lastMessage.isComplete ? "1" : "0",
           lastMessage.isLoading ? "1" : "0",
-          Array.isArray(lastMessage.toolResults)
-            ? lastMessage.toolResults
-                .map((tr: AnyRecord) =>
-                  [
-                    typeof tr?.name === "string" ? tr.name : typeof tr?.tool === "string" ? tr.tool : "",
-                    typeof tr?.status === "string" ? tr.status : "",
-                    typeof tr?.result === "string" ? tr.result.slice(0, 128) : "",
-                  ].join("|"),
-                )
-                .join(",")
-            : "",
+          getBoundedArrayFingerprint(lastMessage.toolResults),
         ].join("|")
       : "";
     const prevLastSignature = prevLastMessageSignatureRef.current;
