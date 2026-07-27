@@ -31,6 +31,9 @@ import "../styles/Header.css";
 
 type HeaderProps = {
   isTransparent?: boolean;
+  isSidebarVisible?: boolean;
+  isPanelVisible?: boolean;
+  isSecondarySidebarVisible?: boolean;
   onToggleChatBot?: (() => void) | undefined;
   onToggleSidebar?: (() => void) | undefined;
   onToggleTerminal?: (() => void) | undefined;
@@ -92,12 +95,16 @@ type LayoutToggle = {
   id: string;
   label: string;
   title: string;
-  Icon: React.FC<{ className?: string }>;
+  Icon: React.FC<{ className?: string; isActive?: boolean }>;
+  isActive: boolean;
   action: () => void;
 };
 
 const Header = ({
   isTransparent = false,
+  isSidebarVisible = true,
+  isPanelVisible = false,
+  isSecondarySidebarVisible = false,
   onToggleChatBot = undefined,
   onToggleSidebar = undefined,
   onToggleTerminal = undefined,
@@ -153,6 +160,7 @@ const Header = ({
         label: "Toggle Primary Side Bar",
         title: "Toggle primary side bar (⌘B / Ctrl+B)",
         Icon: LayoutPrimarySidebar,
+        isActive: isSidebarVisible,
         action: () => onToggleSidebar?.(),
       },
       {
@@ -160,6 +168,7 @@ const Header = ({
         label: "Toggle Panel",
         title: "Toggle panel (⌘` / Ctrl+`)",
         Icon: LayoutPanel,
+        isActive: isPanelVisible,
         action: () => onToggleTerminal?.(),
       },
       {
@@ -167,10 +176,18 @@ const Header = ({
         label: "Toggle Secondary Side Bar",
         title: "Toggle secondary side bar (⌘J / Ctrl+J)",
         Icon: LayoutSecondarySidebar,
+        isActive: isSecondarySidebarVisible,
         action: () => onToggleChatBot?.(),
       },
     ],
-    [onToggleSidebar, onToggleTerminal, onToggleChatBot],
+    [
+      isSidebarVisible,
+      isPanelVisible,
+      isSecondarySidebarVisible,
+      onToggleSidebar,
+      onToggleTerminal,
+      onToggleChatBot,
+    ],
   );
 
   const updateLayoutMenuRect = React.useCallback(() => {
@@ -607,7 +624,7 @@ const Header = ({
                 zIndex: 9999,
               }}
             >
-              {layoutToggles.map(({ id, label, title, Icon, action }) => (
+              {layoutToggles.map(({ id, label, title, Icon, isActive, action }) => (
                 <button
                   key={id}
                   className="layout-menu-item"
@@ -621,7 +638,7 @@ const Header = ({
                   }}
                 >
                   <span className="layout-menu-item-icon">
-                    <Icon />
+                    <Icon isActive={isActive} />
                   </span>
                   <span className="layout-menu-item-label">{label}</span>
                 </button>

@@ -5618,6 +5618,9 @@ const App = (props: any) => {
       >
         <div className="app">
           <Header
+            isSidebarVisible={isSidebarVisible}
+            isPanelVisible={isTerminalOpen}
+            isSecondarySidebarVisible={isChatBotVisible}
             onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
             onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
             onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
