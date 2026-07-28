@@ -53,6 +53,7 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
     new CopyWebpackPlugin({
       patterns: [
         { from: "./public/images", to: "images" },
+        { from: "./public/docs", to: "docs" },
         { from: "./public/loader.js.map", to: "loader.js.map" },
       ],
     }),
@@ -165,6 +166,24 @@ const config: webpack.Configuration & { devServer?: DevServerConfiguration } = {
         resolve: {
           fullySpecified: false,
         },
+      },
+      {
+        test: /\.mdx$/,
+        use: [
+          {
+            loader: "babel-loader",
+            options: {
+              presets: [
+                "@babel/preset-env",
+                "@babel/preset-react",
+                "@babel/preset-typescript",
+              ],
+            },
+          },
+          {
+            loader: "@mdx-js/loader",
+          },
+        ],
       },
       {
         test: /\.css$/i,

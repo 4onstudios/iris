@@ -1,0 +1,137 @@
+import { FeatureGrid, StepList, DashboardTabs, PlatformCompare } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Features",
+  description: "Explore the core capabilities of AIRIS — agent workflows, token optimization, observability, and more.",
+};
+
+<FeatureGrid />
+
+## Agent workflow
+
+The agent operates in a plan-then-execute loop. It never applies changes speculatively.
+
+<StepList steps={[
+  { label: "Describe your task", detail: "Type a prompt in the chat panel. Be specific about the goal, not the implementation." },
+  { label: "Agent reads your code", detail: "Queries the knowledge graph and LSP, then reads the actual file contents of relevant files." },
+  { label: "Plan is proposed", detail: "A list of concrete steps with file paths and change descriptions. You can edit or reject the plan." },
+  { label: "You approve", detail: "Nothing is written until you explicitly approve. You can approve the whole plan or step by step." },
+  { label: "Diff is shown", detail: "Each file change opens a diff view. Accept all, reject all, or accept individual hunks." },
+  { label: "Changes are applied", detail: "Only accepted hunks are written to disk. The agent verifies the result and reports back." },
+]} />
+
+### Multi-step tasks
+
+<div className="docs-h3-content">
+
+The agent can chain multiple tool calls in a single session — reading files, running searches, applying edits, and verifying results — without losing context between steps. Each file change still goes through a diff view before it is written.
+
+</div>
+
+### LSP integration
+
+<div className="docs-h3-content">
+
+AIRIS connects to a Language Server Protocol server for the active workspace. The agent uses it for:
+
+- Go-to-definition and find-references across the project
+- Symbol lookup and type information
+- Code actions and inline diagnostics
+
+LSP data improves context selection and reduces hallucinations about your codebase.
+
+</div>
+
+### Approval checkpoints
+
+<div className="docs-h3-content">
+
+Every file write goes through a diff view. You can accept, reject, or edit individual hunks. Nothing is applied without your explicit action. You can also switch to auto-approve for low-risk tasks in the chat panel settings.
+
+</div>
+
+## Knowledge graph and token optimization
+
+AIRIS builds a knowledge graph of your workspace as you work. It tracks functions, classes, imports, and relationships — `calls`, `extends`, `implements`, `uses`, `defines`. When you send a message, AIRIS queries the graph to select only the context relevant to your task.
+
+This is what drives the **70–90% token reduction** compared to sending full file contents on every request. For a 10-person team, the estimated annual saving is around **$31,680** at typical GPT-4o pricing.
+
+The LRU cache keeps frequently accessed context nodes warm. Cache hits avoid re-tokenizing the same content, which compounds savings over a long session.
+
+## Observability dashboard
+
+Press `⌘K` (Mac) or `Ctrl+K` (Windows / Linux) to open the dashboard.
+
+<DashboardTabs panels={[
+  {
+    label: "Metrics",
+    shortcut: "⌘K",
+    description: "Live counters for every dimension of your session cost and performance.",
+    bullets: [
+      "Total requests and token usage",
+      "Tokens saved via cache hits",
+      "Cache hit rate percentage",
+      "Estimated cost and savings in USD",
+      "Error rate and average response time",
+    ],
+  },
+  {
+    label: "Knowledge Graph",
+    description: "Visual map of code relationships in the active workspace.",
+    bullets: [
+      "Nodes for files, functions, and classes",
+      "Edges for calls, extends, imports, and uses",
+      "Click a node to inspect its relationships",
+      "Updates live as you open and edit files",
+    ],
+  },
+  {
+    label: "Events",
+    description: "Live stream of every system operation as it happens.",
+    bullets: [
+      "File opens, closes, and saves",
+      "Cache hits and misses",
+      "Agent tool calls and results",
+      "LSP requests and responses",
+    ],
+  },
+  {
+    label: "Agent Activity",
+    description: "Timeline of the current agent session with per-step timing.",
+    bullets: [
+      "Each tool call with duration",
+      "Files read and written",
+      "Plan steps and their status",
+      "Token cost per step",
+    ],
+  },
+  {
+    label: "Logs",
+    description: "Complete session history, searchable and exportable.",
+    bullets: [
+      "All events with timestamps",
+      "Error entries with stack traces",
+      "Export as JSON for debugging",
+      "Persists across page reloads (desktop)",
+    ],
+  },
+]} />
+
+## Privacy and local-first design
+
+All code processing happens locally or through your own provider API calls. No code is sent to AIRIS servers — there are no AIRIS servers involved in your coding sessions.
+
+- API keys are stored in `localStorage` (web) or a local SQLite database (desktop) and never transmitted to AIRIS
+- The knowledge graph and cache live in IndexedDB (web) or on the local filesystem (desktop)
+- Analytics are anonymous and can be disabled in **Settings → Privacy**
+
+## Dual platform
+
+<PlatformCompare rows={[
+  { feature: "Install required", web: "No — runs in browser", desktop: "Yes (~3 MB, Tauri)" },
+  { feature: "File system access", web: "File System Access API", desktop: "Direct (native)" },
+  { feature: "Offline support", web: "No", desktop: "Yes" },
+  { feature: "Key storage", web: "localStorage", desktop: "Local SQLite" },
+  { feature: "Performance", web: "Good", desktop: "Native" },
+  { feature: "Bundle size", web: "—", desktop: "~3 MB (vs 100 MB+ Electron)" },
+]} />

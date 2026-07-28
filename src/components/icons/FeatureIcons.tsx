@@ -247,3 +247,52 @@ export const PaletteIcon = ({
         <circle cx="8.5" cy="7.5" r=".5" fill={color} />
     </svg>
 );
+
+export const TrendingDownIcon = ({
+    className = "",
+    width = 24,
+    height = 24,
+    color = "currentColor",
+    ...props
+}: IconProps) => (
+    <svg
+        className={className}
+        width={width}
+        height={height}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        xmlns="http://www.w3.org/2000/svg"
+        {...props}
+    >
+        <polyline points="22 17 13.5 8.5 8.5 13.5 2 7" />
+        <polyline points="16 17 22 17 22 11" />
+    </svg>
+);
+
+export const ActivityIcon = ({
+    className = "",
+    width = 24,
+    height = 24,
+    color = "currentColor",
+    ...props
+}: IconProps) => (
+    <svg
+        className={className}
+        width={width}
+        height={height}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        xmlns="http://www.w3.org/2000/svg"
+        {...props}
+    >
+        <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+    </svg>
+);
