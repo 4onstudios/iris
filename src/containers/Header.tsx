@@ -680,10 +680,10 @@ const Header = ({
                   key={id}
                   className="layout-menu-item"
                   type="button"
-                  role="menuitem"
+                  role="menuitemcheckbox"
+                  aria-checked={isActive}
                   title={title}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
+                  onClick={() => {
                     action();
                     setIsLayoutMenuOpen(false);
                   }}
@@ -702,11 +702,10 @@ const Header = ({
                   key={arrangement}
                   className={`layout-menu-item ${layoutArrangement === arrangement ? "active" : ""}`}
                   type="button"
-                  role="menuitem"
+                  role="menuitemcheckbox"
                   title={title}
                   aria-checked={layoutArrangement === arrangement}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
+                  onClick={() => {
                     onLayoutArrangementChange?.(arrangement);
                     setIsLayoutMenuOpen(false);
                   }}
