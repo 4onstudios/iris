@@ -1,0 +1,45 @@
+import { DocKeyTable, CalloutBox } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Providers and models",
+  description: "Connect a hosted provider, OpenRouter, Hugging Face, or an OpenAI-compatible local runtime.",
+};
+
+AIRIS uses your provider credentials directly. Add them in **Settings → API Keys**, then select a compatible model in the model picker.
+
+<DocKeyTable rows={[
+  { key: "OPENAI_API_KEY", provider: "OpenAI", description: "Use OpenAI models available to your account." },
+  { key: "ANTHROPIC_API_KEY", provider: "Anthropic", description: "Use Claude models available to your account." },
+  { key: "GOOGLE_GENERATIVE_AI_API_KEY", provider: "Google AI", description: "Use Gemini models available to your account." },
+  { key: "OPENROUTER_API_KEY", provider: "OpenRouter", description: "Use model slugs prefixed with openrouter/." },
+  { key: "HF_TOKEN", provider: "Hugging Face", description: "Use router model slugs prefixed with huggingface/." },
+  { key: "OLLAMA_BASE_URL", provider: "Local runtime", description: "Use an OpenAI-compatible endpoint, such as a local Ollama runtime." },
+]} />
+
+## Add and test a provider
+
+1. Open **Settings** with `⌘,` or `Ctrl+,`.
+2. Add the key or base URL for the provider you use.
+3. Save the setting, then choose a model in the model picker.
+4. Start with a short task to verify the connection.
+
+## OpenRouter and Hugging Face model names
+
+These providers route requests by model slug. Keep the required provider prefix when entering a custom model:
+
+```text
+openrouter/<provider>/<model>
+huggingface/<model>
+```
+
+<CalloutBox tone="warning">
+Provider keys are not interchangeable. A direct Anthropic key cannot authenticate an OpenAI model, for example. If a model does not respond, first confirm its provider, key, and model slug match.
+</CalloutBox>
+
+## Local runtimes
+
+For a local, OpenAI-compatible runtime, set **Local Model Base URL** to the endpoint exposed by your runtime. AIRIS uses `http://127.0.0.1:11434/v1` as the common Ollama-style example. If your runtime requires a token, add it as **Local Model API Key**; otherwise the default value is `ollama`.
+
+## Cost and rate limits
+
+AIRIS does not bill for model usage. Your selected provider does. Review usage, model availability, and rate limits in that provider's dashboard. If requests begin failing after working normally, provider limits are a good first check.

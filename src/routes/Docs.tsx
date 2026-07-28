@@ -44,6 +44,14 @@ import HowToUseAgentsDoc from "../docs/6.how-to-use-agents.mdx";
 import KeyboardShortcutsDoc from "../docs/7.keyboard-shortcuts.mdx";
 import PrivacySecurityDoc from "../docs/8.privacy-security.mdx";
 import AboutAirisDoc from "../docs/9.about-airis.mdx";
+import InstallationDoc from "../docs/10.installation.mdx";
+import ProvidersModelsDoc from "../docs/11.providers-and-models.mdx";
+import WorkspacesFilesDoc from "../docs/12.workspaces-and-files.mdx";
+import PlansReviewDoc from "../docs/13.plans-and-review.mdx";
+import TerminalCommandsDoc from "../docs/14.terminal-and-commands.mdx";
+import SettingsReferenceDoc from "../docs/15.settings-reference.mdx";
+import ExtensionsDoc from "../docs/16.extensions.mdx";
+import FaqDoc from "../docs/17.faq.mdx";
 
 import "../styles/Docs.css";
 
@@ -95,6 +103,7 @@ const docsGroups: DocsNavGroup[] = [
     label: "GET STARTED",
     items: [
       { id: "about-airis", label: "About Airis" },
+      { id: "installation", label: "Install AIRIS" },
       { id: "getting-started", label: "Getting started" },
       { id: "tutorial", label: "Tutorial" },
       { id: "intro-videos", label: "Intro videos" },
@@ -104,6 +113,9 @@ const docsGroups: DocsNavGroup[] = [
     label: "AGENTS",
     items: [
       { id: "how-to-use-agents", label: "How to use agents" },
+      { id: "plans-and-review", label: "Plans and review" },
+      { id: "workspaces-and-files", label: "Workspaces and files" },
+      { id: "terminal-and-commands", label: "Terminal and commands" },
       { id: "troubleshooting", label: "Troubleshooting" },
     ],
   },
@@ -111,8 +123,12 @@ const docsGroups: DocsNavGroup[] = [
     label: "REFERENCE",
     items: [
       { id: "features", label: "Features" },
+      { id: "providers-and-models", label: "Providers and models" },
+      { id: "settings-reference", label: "Settings reference" },
+      { id: "extensions", label: "Extensions and integrations" },
       { id: "keyboard-shortcuts", label: "Keyboard shortcuts" },
       { id: "privacy-security", label: "Privacy and security" },
+      { id: "faq", label: "FAQ" },
     ],
   },
 ];
@@ -145,6 +161,48 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Run your first task"),
     h2("Tips for getting the most out of AIRIS"),
     h2("Next steps"),
+  ],
+  "installation": [
+    h2("Choose a platform"),
+    h2("Install the desktop app"),
+    h2("Browser requirements"),
+    h2("Update AIRIS"),
+  ],
+  "providers-and-models": [
+    h2("Add and test a provider"),
+    h2("OpenRouter and Hugging Face model names"),
+    h2("Local runtimes"),
+    h2("Cost and rate limits"),
+  ],
+  "workspaces-and-files": [
+    h2("Open a workspace"),
+    h2("Workspace boundaries"),
+    h2("Large projects"),
+    h2("Re-indexing and external changes"),
+  ],
+  "plans-and-review": [
+    h2("The review loop"),
+    h2("Writing better plans"),
+    h2("Reviewing a diff"),
+    h2("When the plan is wrong"),
+  ],
+  "terminal-and-commands": [
+    h2("Open the terminal"),
+    h2("Command approvals"),
+    h2("Terminal troubleshooting"),
+  ],
+  "settings-reference": [],
+  "extensions": [
+    h2("Browse extensions"),
+    h2("Installation status"),
+  ],
+  "faq": [
+    h2("Does AIRIS upload my whole codebase?"),
+    h2("Where are my API keys stored?"),
+    h2("Can I use a local model?"),
+    h2("Why does AIRIS need folder permission?"),
+    h2("Does AIRIS work offline?"),
+    h2("Which model should I choose?"),
   ],
   "tutorial": [
     h2("What you will build"),
@@ -213,6 +271,12 @@ const docsSections: DocsSection[] = [
     meta: getDocMeta(AboutAirisDoc, { title: "About Airis", description: "Set up AIRIS and begin your first workflow." }),
   },
   {
+    id: "installation",
+    label: "Install AIRIS",
+    component: InstallationDoc,
+    meta: getDocMeta(InstallationDoc, { title: "Install AIRIS", description: "Choose the web or desktop version of AIRIS and prepare your first workspace." }),
+  },
+  {
     id: "getting-started",
     label: "Getting started",
     component: GettingStartedDoc,
@@ -243,6 +307,42 @@ const docsSections: DocsSection[] = [
     meta: getDocMeta(FeaturesDoc, { title: "Features", description: "Explore the core capabilities of AIRIS." }),
   },
   {
+    id: "providers-and-models",
+    label: "Providers and models",
+    component: ProvidersModelsDoc,
+    meta: getDocMeta(ProvidersModelsDoc, { title: "Providers and models", description: "Connect a hosted provider, OpenRouter, Hugging Face, or an OpenAI-compatible local runtime." }),
+  },
+  {
+    id: "workspaces-and-files",
+    label: "Workspaces and files",
+    component: WorkspacesFilesDoc,
+    meta: getDocMeta(WorkspacesFilesDoc, { title: "Workspaces and file access", description: "Open a project safely and manage folder permissions." }),
+  },
+  {
+    id: "plans-and-review",
+    label: "Plans and review",
+    component: PlansReviewDoc,
+    meta: getDocMeta(PlansReviewDoc, { title: "Plans, approvals, and review", description: "Understand AIRIS's review workflow before changes reach your project." }),
+  },
+  {
+    id: "terminal-and-commands",
+    label: "Terminal and commands",
+    component: TerminalCommandsDoc,
+    meta: getDocMeta(TerminalCommandsDoc, { title: "Terminal and commands", description: "Use the AIRIS terminal in a desktop workspace and understand command approvals." }),
+  },
+  {
+    id: "settings-reference",
+    label: "Settings reference",
+    component: SettingsReferenceDoc,
+    meta: getDocMeta(SettingsReferenceDoc, { title: "Settings reference", description: "Find AIRIS provider, model, privacy, editor, and terminal settings." }),
+  },
+  {
+    id: "extensions",
+    label: "Extensions and integrations",
+    component: ExtensionsDoc,
+    meta: getDocMeta(ExtensionsDoc, { title: "Extensions and integrations", description: "Browse available AIRIS extensions and verify local integration requirements." }),
+  },
+  {
     id: "keyboard-shortcuts",
     label: "Keyboard shortcuts",
     component: KeyboardShortcutsDoc,
@@ -259,6 +359,12 @@ const docsSections: DocsSection[] = [
     label: "Troubleshooting",
     component: TroubleshootingDoc,
     meta: getDocMeta(TroubleshootingDoc, { title: "Troubleshooting", description: "Resolve common issues and get guidance." }),
+  },
+  {
+    id: "faq",
+    label: "FAQ",
+    component: FaqDoc,
+    meta: getDocMeta(FaqDoc, { title: "FAQ", description: "Quick answers to common questions about AIRIS, provider keys, data, and workspaces." }),
   },
 ];
 

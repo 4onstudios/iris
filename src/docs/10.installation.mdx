@@ -1,0 +1,38 @@
+import { PlatformCompare, CalloutBox, StepList } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Install AIRIS",
+  description: "Choose the web or desktop version of AIRIS and prepare your first workspace.",
+};
+
+## Choose a platform
+
+AIRIS is available in the browser and as a desktop application. Both use the same plan → review → approve workflow.
+
+<PlatformCompare rows={[
+  { feature: "Installation", web: "None — open AIRIS in a supported browser", desktop: "Download the app for macOS, Windows, or Linux" },
+  { feature: "File access", web: "Folder access you explicitly grant in the browser", desktop: "Direct access to the folder you open" },
+  { feature: "Terminal", web: "Not available", desktop: "Available for the active workspace" },
+  { feature: "Best for", web: "Trying AIRIS or working from a managed device", desktop: "Daily development and local tooling" },
+]} />
+
+## Install the desktop app
+
+<StepList steps={[
+  { label: "Download AIRIS", detail: "Choose the build for your operating system from the AIRIS download page." },
+  { label: "Move it to your Applications folder", detail: "On macOS, open the downloaded disk image and drag AIRIS to Applications. On Windows and Linux, follow the installer prompts." },
+  { label: "Open a project folder", detail: "Select a folder you trust. AIRIS uses that folder as the boundary for its workspace tools." },
+  { label: "Connect a provider", detail: "Add an API key or local runtime URL in Settings before starting your first task." },
+]} />
+
+## Browser requirements
+
+The web experience needs a modern, Chromium-based browser with the File System Access API enabled. When AIRIS asks to open a folder, choose the project folder—not a parent directory containing unrelated work.
+
+<CalloutBox tone="tip">
+Use desktop when your workflow depends on a local terminal or when your browser's folder-permission policy is managed by your organization.
+</CalloutBox>
+
+## Update AIRIS
+
+Keep the desktop application current to receive fixes and improvements. Your workspace and provider settings stay local to your machine; updating AIRIS does not upload either.

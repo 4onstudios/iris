@@ -1,0 +1,20 @@
+import { DashboardTabs, CalloutBox } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Settings reference",
+  description: "Find AIRIS provider, model, privacy, editor, and terminal settings.",
+};
+
+Open Settings with `⌘,` on macOS or `Ctrl+,` on Windows and Linux. Settings are saved automatically and persist across sessions on the device where you configure them.
+
+<DashboardTabs panels={[
+  { label: "Providers", description: "Connect hosted providers, OpenRouter, Hugging Face, or a local OpenAI-compatible runtime.", bullets: ["API keys and local runtime URLs", "Optional OpenRouter endpoint override", "Provider-specific model access"] },
+  { label: "Models", description: "Choose the model AIRIS uses for an agent task.", bullets: ["Select a provider-backed model", "Use the exact model slug required by routed providers", "Confirm the selected provider has a matching credential"] },
+  { label: "Privacy", description: "Control analytics and review how AIRIS handles local data.", bullets: ["Disable anonymous product analytics", "Keep provider credentials on the local device", "Review the privacy and security guide"] },
+  { label: "Editor & review", description: "Adjust the editing experience and diff presentation.", bullets: ["Composer indentation preferences", "Collapsed unchanged diff regions", "Moved-block indicators in diffs"] },
+  { label: "Terminal", description: "Configure how AIRIS handles proposed terminal commands.", bullets: ["Review terminal approval settings", "Keep auto-approval rules narrow", "Use a workspace-specific terminal session"] },
+]} />
+
+<CalloutBox tone="tip">
+If a provider setting changes, save it before retrying the model. A model error usually means the key, endpoint, or model slug does not match the selected provider.
+</CalloutBox>
