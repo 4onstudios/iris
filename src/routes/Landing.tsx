@@ -95,6 +95,7 @@ type LandingState = {
   heroCommentIndex: number;
   theme: 'light' | 'dark';
   themeMode: 'light' | 'dark' | 'auto';
+  shortcutPlatform: 'mac' | 'win';
 };
 
 const LATEST_RELEASE_URL = "https://github.com/osimuka/iris/releases/latest";
@@ -113,6 +114,51 @@ const HERO_COMMENTS = [
   "Open source core: inspect behavior for full transparency",
   "Hugging Face support available alongside OpenAI, Anthropic, and Google",
 ];
+
+type LandingShortcut = { mac: string; win: string; action: string };
+
+const LANDING_SHORTCUT_GROUPS: Array<{ label: string; shortcuts: LandingShortcut[] }> = [
+  {
+    label: "Workspace",
+    shortcuts: [
+      { mac: "⌘ + B", win: "Ctrl + B", action: "Toggle sidebar" },
+      { mac: "⌘ + J", win: "Ctrl + J", action: "Toggle AI assistant panel" },
+      { mac: "⌘ + P", win: "Ctrl + P", action: "Quick open file" },
+      { mac: "⌘ + `", win: "Ctrl + `", action: "Toggle terminal" },
+    ],
+  },
+  {
+    label: "Editor",
+    shortcuts: [
+      { mac: "⌘ + S", win: "Ctrl + S", action: "Save current file" },
+      { mac: "⌘ + /", win: "Ctrl + /", action: "Toggle line comment" },
+      { mac: "⌘ + ⇧ + F", win: "Ctrl + ⇧ + F", action: "Search across workspace" },
+      { mac: "F12", win: "F12", action: "Go to definition" },
+    ],
+  },
+  {
+    label: "Review changes",
+    shortcuts: [
+      { mac: "⌘ + Enter", win: "Ctrl + Enter", action: "Accept all changes" },
+      { mac: "⌘ + ⌫", win: "Ctrl + ⌫", action: "Undo all changes" },
+      { mac: "]", win: "]", action: "Next hunk" },
+      { mac: "[", win: "[", action: "Previous hunk" },
+    ],
+  },
+];
+
+function ShortcutKeys({ value }: { value: string }) {
+  return (
+    <span className="landing-shortcut-keys" aria-label={value}>
+      {value.split("+").map((key, index) => (
+        <React.Fragment key={`${key}-${index}`}>
+          {index > 0 && <span className="landing-shortcut-plus">+</span>}
+          <kbd>{key.trim()}</kbd>
+        </React.Fragment>
+      ))}
+    </span>
+  );
+}
 
 class Landing extends Component<LandingProps, LandingState> {
   private heroCommentTimer: ReturnType<typeof setInterval> | null = null;
@@ -133,6 +179,7 @@ class Landing extends Component<LandingProps, LandingState> {
       heroCommentIndex: 0,
       theme: defaultTheme,
       themeMode: savedThemeMode,
+      shortcutPlatform: preferredPlatform === "macos" ? "mac" : "win",
     };
 
     this.onGetStarted = this.onGetStarted.bind(this);
@@ -144,7 +191,7 @@ class Landing extends Component<LandingProps, LandingState> {
   getDefaultTheme(mode: 'light' | 'dark' | 'auto'): 'light' | 'dark' {
     if (mode === 'light') return 'light';
     if (mode === 'dark') return 'dark';
-    
+
     // Auto mode: determine based on time of day in user's timezone
     const now = new Date();
     const hours = now.getHours();
@@ -291,8 +338,8 @@ class Landing extends Component<LandingProps, LandingState> {
     const currentIndex = modes.indexOf(this.state.themeMode);
     const nextMode = modes[(currentIndex + 1) % modes.length];
     const nextTheme = this.getDefaultTheme(nextMode);
-    
-    this.setState({ 
+
+    this.setState({
       theme: nextTheme,
       themeMode: nextMode,
     });
@@ -301,7 +348,7 @@ class Landing extends Component<LandingProps, LandingState> {
 
   render() {
     const { navigate } = this.props.router;
-    const { preferredPlatform, heroCommentIndex, themeMode } = this.state;
+    const { preferredPlatform, heroCommentIndex, themeMode, shortcutPlatform } = this.state;
     const { icon, ext } = PLATFORM_LABELS[preferredPlatform];
 
     const getThemeIcon = () => {
@@ -326,6 +373,7 @@ class Landing extends Component<LandingProps, LandingState> {
           <ul className="nav-links">
             <li><a href="#features">Features</a></li>
             <li><a href="#how-it-works">How it works</a></li>
+            <li><a href="#shortcuts">Shortcuts</a></li>
             <li><a href="#pricing">Pricing</a></li>
             <li><a href="/docs">Docs</a></li>
           </ul>
@@ -346,7 +394,7 @@ class Landing extends Component<LandingProps, LandingState> {
 
           <h1 id="heroTitle">
             AI-native coding workspace.<br />
-            Built for <em>professional</em> teams.
+            Built for <em style={{ fontStyle: "italic" }}>professional</em> teams.
 
             {/* AI-native coding, <br /><em>privacy first</em>. */}
           </h1>
@@ -452,6 +500,44 @@ class Landing extends Component<LandingProps, LandingState> {
               </div>
             ))}
           </div>
+        </section>
+
+        <section id="shortcuts" className="shortcuts-section" aria-labelledby="shortcuts-title">
+          <div className="shortcuts-heading">
+            <div>
+              <p className="section-label shortcuts-label">AIRIS Shortcuts</p>
+              <h2 id="shortcuts-title" className="shortcuts-title">Stay in the flow.</h2>
+              <p className="shortcuts-subtitle">Everyday AIRIS actions are ready at your fingertips, so your hands can stay on the keyboard.</p>
+            </div>
+            <div className="shortcuts-platform-toggle" role="group" aria-label="Shortcut platform">
+              <button
+                className={shortcutPlatform === "mac" ? "active" : ""}
+                onClick={() => this.setState({ shortcutPlatform: "mac" })}
+                aria-pressed={shortcutPlatform === "mac"}
+              >macOS</button>
+              <button
+                className={shortcutPlatform === "win" ? "active" : ""}
+                onClick={() => this.setState({ shortcutPlatform: "win" })}
+                aria-pressed={shortcutPlatform === "win"}
+              >Windows / Linux</button>
+            </div>
+          </div>
+          <div className="shortcuts-grid">
+            {LANDING_SHORTCUT_GROUPS.map((group) => (
+              <div className="landing-shortcut-group" key={group.label}>
+                <h3>{group.label}</h3>
+                <div className="landing-shortcut-list">
+                  {group.shortcuts.map((shortcut) => (
+                    <div className="landing-shortcut-row" key={shortcut.action}>
+                      <span>{shortcut.action}</span>
+                      <ShortcutKeys value={shortcut[shortcutPlatform]} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+          <a className="shortcuts-reference-link" href="/docs/keyboard-shortcuts">View the complete shortcut reference <span aria-hidden="true">→</span></a>
         </section>
 
         <Integrations />
