@@ -1,0 +1,67 @@
+import { ShortcutPage } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Keyboard shortcuts",
+  description: "Complete keyboard shortcut reference for AIRIS.",
+};
+
+Use the toggle below to switch between macOS and Windows / Linux bindings.
+
+<ShortcutPage groups={[
+  {
+    label: "General",
+    shortcuts: [
+      { mac: "⌘ + ,",   win: "Ctrl + ,",       action: "Open Settings" },
+      { mac: "⌘ + B",   win: "Ctrl + B",        action: "Toggle sidebar" },
+      { mac: "⌘ + J",   win: "Ctrl + J",        action: "Toggle AI assistant panel" },
+      { mac: "⌘ + K",   win: "Ctrl + K",        action: "Toggle observability dashboard" },
+      { mac: "⌘ + P",   win: "Ctrl + P",        action: "Quick open file" },
+      { mac: "⌘ + `",   win: "Ctrl + `",        action: "Toggle terminal" },
+      { mac: "⌘ + \\",  win: "Ctrl + \\",       action: "Split editor" },
+      { mac: "⌘ + W",   win: "Ctrl + W",        action: "Close active tab" },
+    ],
+  },
+  {
+    label: "Editor",
+    shortcuts: [
+      { mac: "⌘ + S",       win: "Ctrl + S",        action: "Save current file" },
+      { mac: "⌘ + Z",       win: "Ctrl + Z",        action: "Undo" },
+      { mac: "⌘ + ⇧ + Z",  win: "Ctrl + ⇧ + Z",   action: "Redo" },
+      { mac: "⌘ + /",       win: "Ctrl + /",        action: "Toggle line comment" },
+      { mac: "⌘ + D",       win: "Ctrl + D",        action: "Select next occurrence" },
+      { mac: "⌘ + F",       win: "Ctrl + F",        action: "Find in file" },
+      { mac: "⌘ + ⇧ + F",  win: "Ctrl + ⇧ + F",   action: "Search across workspace" },
+      { mac: "⌘ + G",       win: "Ctrl + G",        action: "Go to line" },
+      { mac: "F12",          win: "F12",             action: "Go to definition (LSP)" },
+      { mac: "⇧ + F12",     win: "⇧ + F12",        action: "Find all references (LSP)" },
+    ],
+  },
+  {
+    label: "Diff view",
+    shortcuts: [
+      { mac: "⌘ + Enter",  win: "Ctrl + Enter",  action: "Accept all changes" },
+      { mac: "⌘ + ⌫",     win: "Ctrl + ⌫",      action: "Undo all changes" },
+      { mac: "]",           win: "]",              action: "Next hunk" },
+      { mac: "[",           win: "[",              action: "Previous hunk" },
+    ],
+  },
+  {
+    label: "Navigation",
+    shortcuts: [
+      { mac: "⌘ + ⌥ + ←",  win: "Alt + ←",        action: "Navigate back" },
+      { mac: "⌘ + ⌥ + →",  win: "Alt + →",        action: "Navigate forward" },
+      { mac: "⌘ + ⇧ + E",  win: "Ctrl + ⇧ + E",  action: "Focus file explorer" },
+      { mac: "⌘ + ⇧ + G",  win: "Ctrl + ⇧ + G",  action: "Focus source control" },
+    ],
+  },
+  {
+    label: "Zoom",
+    shortcuts: [
+      { mac: "⌘ + =",       win: "Ctrl + =",       action: "Zoom UI in" },
+      { mac: "⌘ + -",       win: "Ctrl + -",       action: "Zoom UI out" },
+      { mac: "⌘ + 0",       win: "Ctrl + 0",       action: "Reset UI zoom" },
+      { mac: "⌘ + ⇧ + =",  win: "Ctrl + ⇧ + =",  action: "Zoom editor font in" },
+      { mac: "⌘ + ⇧ + -",  win: "Ctrl + ⇧ + -",  action: "Zoom editor font out" },
+    ],
+  },
+]} />

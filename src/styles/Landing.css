@@ -80,6 +80,18 @@
   font-size: 14px;
   line-height: 1.6;
   min-height: 100vh;
+  transition: background-color 0.3s ease, color 0.3s ease;
+}
+
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translateY(18px);
+  transition: opacity 0.55s ease-out, transform 0.55s ease-out;
+}
+
+.reveal-on-scroll.is-revealed {
+  opacity: 1;
+  transform: translateY(0);
 }
 
 #airisNav {
@@ -235,6 +247,7 @@
   letter-spacing: 0.08em;
   color: var(--text2);
   margin-bottom: 32px;
+  animation: landing-enter 0.5s ease-out both;
 }
 
 .badge-dot {
@@ -264,6 +277,7 @@
   line-height: 1.1;
   max-width: 760px;
   margin: 0 auto 20px;
+  animation: landing-enter 0.6s 0.08s ease-out both;
 }
 
 #heroTitle em {
@@ -278,6 +292,7 @@
   max-width: 500px;
   margin: 0 auto 40px;
   line-height: 1.7;
+  animation: landing-enter 0.6s 0.14s ease-out both;
 }
 
 .hero-actions {
@@ -287,6 +302,7 @@
   gap: 12px;
   flex-wrap: wrap;
   margin-bottom: 56px;
+  animation: landing-enter 0.6s 0.2s ease-out both;
 }
 
 .btn-lg {
@@ -382,6 +398,19 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   overflow: hidden;
+  animation: landing-enter 0.7s 0.26s ease-out both;
+}
+
+@keyframes landing-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .terminal-bar {
@@ -573,7 +602,7 @@
 
 .feat-card {
   background: var(--bg2);
-  transition: background 0.2s;
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -583,6 +612,9 @@
 
 .feat-card:hover {
   background: var(--bg3);
+  border-color: var(--border2);
+  transform: translateY(-3px);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.1);
 }
 
 .feat-card-visual {
@@ -898,6 +930,180 @@
   color: var(--accent2);
 }
 
+/* Keyboard shortcuts: a dense, editorial reference inspired by the Hermes layout. */
+.shortcuts-section {
+  padding: 96px 48px;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.shortcuts-heading {
+  max-width: 1200px;
+  margin: 0 auto 44px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 28px;
+}
+
+.shortcuts-label {
+  margin-bottom: 18px;
+}
+
+.shortcuts-title {
+  max-width: 610px;
+  font-size: clamp(36px, 4vw, 56px);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 1;
+}
+
+.shortcuts-subtitle {
+  max-width: 520px;
+  margin-top: 18px;
+  color: var(--text2);
+  font-size: 16px;
+  font-weight: 300;
+  line-height: 1.6;
+}
+
+.shortcuts-platform-toggle {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--border2);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg2);
+}
+
+.shortcuts-platform-toggle button {
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 0;
+  border-right: 1px solid var(--border2);
+  background: transparent;
+  color: var(--text2);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.shortcuts-platform-toggle button:last-child {
+  border-right: 0;
+}
+
+.shortcuts-platform-toggle button:hover,
+.shortcuts-platform-toggle button.active {
+  background: var(--accent-dim);
+  color: var(--accent2);
+}
+
+.shortcuts-grid {
+  max-width: 1200px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px 48px;
+}
+
+.landing-shortcut-group h3 {
+  margin: 0 0 12px;
+  color: var(--text3);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.landing-shortcut-list {
+  border-top: 1px solid var(--border);
+}
+
+.landing-shortcut-row {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  border-bottom: 1px dotted var(--border2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.25;
+  transition: color 0.18s ease, padding-left 0.18s ease, border-color 0.18s ease;
+}
+
+.landing-shortcut-row:hover {
+  padding-left: 4px;
+  color: var(--accent2);
+  border-bottom-color: var(--accent);
+}
+
+.landing-shortcut-row:hover .landing-shortcut-keys kbd {
+  border-color: var(--accent);
+  color: var(--accent2);
+}
+
+.landing-shortcut-keys {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  flex: none;
+  color: var(--text2);
+}
+
+.landing-shortcut-keys kbd {
+  min-width: 25px;
+  padding: 4px 6px;
+  border: 1px solid var(--border2);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg2);
+  color: var(--text2);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.landing-shortcut-plus {
+  color: var(--text3);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+
+.shortcuts-reference-link {
+  display: block;
+  width: fit-content;
+  max-width: 1200px;
+  margin: 40px auto 0;
+  color: var(--accent2);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+}
+
+.shortcuts-reference-link:hover {
+  color: var(--text);
+}
+
+.shortcuts-reference-link span {
+  margin-left: 6px;
+  transition: margin-left 0.2s;
+}
+
+.shortcuts-reference-link:hover span {
+  margin-left: 10px;
+}
+
 .plan-btn {
   width: 100%;
   margin-top: 28px;
@@ -1051,8 +1257,30 @@
 
   .section,
   .how-section,
-  .pricing-section {
+  .pricing-section,
+  .shortcuts-section {
     padding: 56px 24px;
+  }
+
+  .features-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    place-items: stretch;
+  }
+
+  .feat-card-body {
+    padding: 22px;
+  }
+
+  .shortcuts-heading {
+    margin-bottom: 32px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .shortcuts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 28px;
   }
 
   #ctaSection {
@@ -1070,5 +1298,67 @@
     width: 28px;
     height: 28px;
     padding: 4px;
+  }
+}
+
+@media (max-width: 560px) {
+  #features .section-title {
+    font-size: 30px;
+  }
+
+  #features .section-sub {
+    margin-bottom: 30px;
+    font-size: 15px;
+  }
+
+  .features-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .feat-card-visual {
+    aspect-ratio: 16 / 9;
+  }
+
+  .feat-card-body {
+    padding: 20px;
+  }
+
+  .feat-title {
+    font-size: 18px;
+  }
+
+  .shortcuts-grid {
+    grid-template-columns: 1fr;
+    gap: 30px;
+  }
+
+  .shortcuts-platform-toggle {
+    width: 100%;
+  }
+
+  .shortcuts-platform-toggle button {
+    flex: 1;
+  }
+
+  .landing-shortcut-row {
+    min-height: 50px;
+    font-size: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .reveal-on-scroll {
+    opacity: 1;
+    transform: none;
   }
 }

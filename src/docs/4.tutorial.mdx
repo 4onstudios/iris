@@ -1,0 +1,177 @@
+import { TutorialStep, PlatformTabs, CalloutBox, StepList } from "../components/DocsComponents";
+
+export const meta = {
+  title: "Tutorial",
+  description: "Build something real with AIRIS from scratch — step by step.",
+};
+
+This tutorial walks you through a complete AIRIS workflow from scratch. You will open a project, send a task to the agent, review the proposed plan, inspect the diff, and accept the change. It takes about 10 minutes.
+
+## What you will build
+
+You will add a `formatCurrency` utility function to a small JavaScript project. The agent will read your existing code, propose the implementation, and wait for your approval before writing anything to disk.
+
+<CalloutBox tone="tip">
+If you do not have a project ready, the first step below creates a minimal one you can use.
+</CalloutBox>
+
+{/* IMAGE PLACEHOLDER — screenshot of finished result in editor */}
+
+## The steps
+
+<TutorialStep num={1} title="Create or open a project">
+
+If you do not have a project handy, create a minimal one in your terminal:
+
+```bash
+mkdir my-project && cd my-project
+echo '{}' > package.json
+echo 'export function greet(name) { return `Hello, ${name}`; }' > utils.js
+```
+
+Then open it in AIRIS:
+
+<PlatformTabs tabs={[
+  {
+    label: "Web",
+    children: <p>Go to <a href="https://airis.4onstudios.com" className="docs-link">airis.4onstudios.com</a>, click <strong>Open Folder</strong>, select <code className="docs-code">my-project</code>, and grant read/write permission when the browser prompts.</p>
+  },
+  {
+    label: "Desktop",
+    children: <p>Drag the <code className="docs-code">my-project</code> folder onto the AIRIS window, or use <strong>File → Open Folder</strong>.</p>
+  }
+]} />
+
+You should see `utils.js` appear in the file explorer on the left.
+
+</TutorialStep>
+
+<TutorialStep num={2} title="Connect a provider">
+
+If you have not added an API key yet:
+
+<PlatformTabs tabs={[
+  {
+    label: "Settings",
+    children: <p>Open <strong>Settings</strong> with <code className="docs-code">⌘,</code> / <code className="docs-code">Ctrl+,</code>, go to the <strong>API Keys</strong> tab, paste your OpenAI or Anthropic key, and save.</p>
+  },
+  {
+    label: "Already configured",
+    children: <p>If you already have a key saved, skip this step. You can confirm which provider is active in the model picker at the top of the chat panel.</p>
+  }
+]} />
+
+<CalloutBox tone="info">
+AIRIS never sends your key to its own servers. It is stored locally and used only to make requests directly to your provider.
+</CalloutBox>
+
+</TutorialStep>
+
+<TutorialStep num={3} title="Open the chat panel">
+
+Press `⌘J` (Mac) or `Ctrl+J` (Windows / Linux) to open the AI assistant panel on the right side of the workspace.
+
+{/* IMAGE PLACEHOLDER — screenshot of chat panel open */}
+
+</TutorialStep>
+
+<TutorialStep num={4} title="Describe the task">
+
+Type the following prompt into the chat input and press Enter:
+
+```text
+Add a formatCurrency function to utils.js that takes a number and returns
+a formatted USD string. For example, formatCurrency(1234.5) should return
+"$1,234.50". Include a JSDoc comment.
+```
+
+The agent will:
+
+<StepList steps={[
+  { label: "Read utils.js", detail: "Uses workspace file tools to read the actual file content — not a guess." },
+  { label: "Query the knowledge graph", detail: "Checks what already exists in the file and how it is structured." },
+  { label: "Propose a plan", detail: "Describes the change it will make before executing anything." },
+  { label: "Wait for your approval", detail: "Nothing is written until you explicitly approve." },
+]} />
+
+</TutorialStep>
+
+<TutorialStep num={5} title="Review and approve the plan">
+
+Read the plan the agent proposes. It should say something like: *"Add `formatCurrency` to `utils.js` with a JSDoc comment."*
+
+If it looks right, click **Approve** or type `yes` to proceed. If something looks off, type a correction before approving — the agent will revise the plan.
+
+<CalloutBox tone="tip">
+This is the most important step. The plan is where you catch misunderstandings before any file is touched. Take 10 seconds to read it.
+</CalloutBox>
+
+{/* IMAGE PLACEHOLDER — screenshot of plan approval UI */}
+
+</TutorialStep>
+
+<TutorialStep num={6} title="Review the diff">
+
+After you approve, the agent generates the implementation and opens a diff tab showing exactly what will change.
+
+The diff shows the original file on the left and the proposed change on the right. You have three options:
+
+<PlatformTabs tabs={[
+  {
+    label: "Accept All",
+    children: <p>Writes the entire change to disk as-is. Use this when the diff looks exactly right.</p>
+  },
+  {
+    label: "Accept hunk by hunk",
+    children: <p>Use the per-hunk buttons to accept or reject individual sections of the change. Useful when the agent got most of it right but one part needs adjustment.</p>
+  },
+  {
+    label: "Undo All",
+    children: <p>Discards the entire change. The file is not modified. Send a follow-up message to the agent explaining what was wrong.</p>
+  }
+]} />
+
+{/* IMAGE PLACEHOLDER — screenshot of diff view */}
+
+</TutorialStep>
+
+<TutorialStep num={7} title="Verify the result">
+
+Click `utils.js` in the file explorer. You should see the `formatCurrency` function added below the existing `greet` function, with a JSDoc comment above it.
+
+```js
+/**
+ * Formats a number as a USD currency string.
+ * @param {number} amount
+ * @returns {string} e.g. "$1,234.50"
+ */
+export function formatCurrency(amount) {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+  }).format(amount);
+}
+```
+
+</TutorialStep>
+
+## What just happened
+
+<StepList steps={[
+  { label: "The agent read your file", detail: "It used workspace tools to read the actual source — not a cached or guessed version." },
+  { label: "It used the knowledge graph", detail: "It understood the existing code structure before proposing anything." },
+  { label: "It proposed before executing", detail: "You saw the plan and approved it before a single character was written." },
+  { label: "The diff gave you final control", detail: "You chose exactly which changes to accept. Nothing was applied without your action." },
+]} />
+
+## Try something harder
+
+Now that you know the flow, try a task on a real project:
+
+```text
+Find all places in this project where errors are caught silently
+(empty catch blocks or console.log only). List each one with the
+file path and line number, then suggest better error handling for each.
+```
+
+Or explore the **Features** page to learn about multi-step workflows, LSP integration, and the observability dashboard.

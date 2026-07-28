@@ -21,7 +21,9 @@ import {
 import { applyInitialZoomCssVariables } from "./library/appZoom";
 import { preloadTauriImports } from "./library/tauriImport";
 import App from "./routes/App";
+import Docs from "./routes/Docs";
 import Landing from "./routes/Landing";
+import { Navigate } from "react-router-dom";
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -105,14 +107,14 @@ const formatUnhandledReason = (reason: unknown): string => {
 const isSuppressibleRejection = (reason: unknown): boolean => {
   if (!reason || typeof reason !== "object") return false;
   const obj = reason as Record<string, unknown>;
-  
+
   // Check type field
   if (obj.type === "cancelation") return true;
-  
+
   // Check message/msg fields
   const msg = String(obj.msg || obj.message || "");
   if (msg.includes("cancel") || msg.includes("not available in web mode")) return true;
-  
+
   return false;
 };
 
@@ -132,7 +134,7 @@ if (typeof window !== "undefined") {
   // Wrap console methods to suppress source map and network resource errors
   const originalError = console.error;
   const originalWarn = console.warn;
-  
+
   const formatArgs = (args: unknown[]): unknown[] => {
     return args.map((arg) => {
       // Format error objects properly
@@ -162,7 +164,7 @@ if (typeof window !== "undefined") {
         return true; // Suppress empty objects
       }
     }
-    
+
     const message = args
       .map((arg) => {
         if (arg instanceof Error) return arg.message;
@@ -222,6 +224,8 @@ const renderApp = () => {
               <AuthProviderWithHistory>
                 <Routes>
                   <Route path="/" element={<Landing />} />
+                  <Route path="/docs" element={<Navigate to="/docs/overview" replace />} />
+                  <Route path="/docs/:section" element={<Docs />} />
                   <Route path="/playground" element={<App />} />
                 </Routes>
               </AuthProviderWithHistory>
