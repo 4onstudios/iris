@@ -58,3 +58,7 @@ export { default as LayoutMenu } from "./LayoutMenu";
 export { default as LayoutPrimarySidebar } from "./LayoutPrimarySidebar";
 export { default as LayoutPanel } from "./LayoutPanel";
 export { default as LayoutSecondarySidebar } from "./LayoutSecondarySidebar";
+export { default as LayoutArrangementDefault } from "./LayoutArrangementDefault";
+export { default as LayoutArrangementSwapped } from "./LayoutArrangementSwapped";
+export { default as LayoutArrangementEditorLeft } from "./LayoutArrangementEditorLeft";
+export { default as LayoutArrangementStackedLeft } from "./LayoutArrangementStackedLeft";

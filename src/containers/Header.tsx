@@ -24,21 +24,33 @@ import {
   LayoutPrimarySidebar,
   LayoutPanel,
   LayoutSecondarySidebar,
+  LayoutArrangementDefault,
+  LayoutArrangementSwapped,
+  LayoutArrangementEditorLeft,
+  LayoutArrangementStackedLeft,
 } from "../components/icons";
 import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/Header.css";
+
+export type LayoutArrangement =
+  | "sidebar-editor-assistant"
+  | "assistant-editor-sidebar"
+  | "editor-sidebar-assistant"
+  | "sidebar-assistant-editor";
 
 type HeaderProps = {
   isTransparent?: boolean;
   isSidebarVisible?: boolean;
   isPanelVisible?: boolean;
   isSecondarySidebarVisible?: boolean;
+  layoutArrangement?: LayoutArrangement;
   onToggleChatBot?: (() => void) | undefined;
   onToggleSidebar?: (() => void) | undefined;
   onToggleTerminal?: (() => void) | undefined;
   onToggleSettings?: (() => void) | undefined;
   onUpdateApp?: (() => void | Promise<void>) | undefined;
+  onLayoutArrangementChange?: ((arrangement: LayoutArrangement) => void) | undefined;
 };
 
 type QuickOpenFile = {
@@ -100,16 +112,25 @@ type LayoutToggle = {
   action: () => void;
 };
 
+type LayoutArrangementOption = {
+  arrangement: LayoutArrangement;
+  label: string;
+  title: string;
+  Icon: React.FC<{ className?: string }>;
+};
+
 const Header = ({
   isTransparent = false,
   isSidebarVisible = true,
   isPanelVisible = false,
   isSecondarySidebarVisible = false,
+  layoutArrangement = "sidebar-editor-assistant",
   onToggleChatBot = undefined,
   onToggleSidebar = undefined,
   onToggleTerminal = undefined,
   onToggleSettings = undefined,
   onUpdateApp = undefined,
+  onLayoutArrangementChange = undefined,
 }: HeaderProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const isDesktopShell = isTauri();
@@ -188,6 +209,36 @@ const Header = ({
       onToggleTerminal,
       onToggleChatBot,
     ],
+  );
+
+  const layoutArrangements = React.useMemo<LayoutArrangementOption[]>(
+    () => [
+      {
+        arrangement: "sidebar-editor-assistant",
+        label: "Sidebar — Editor — Assistant",
+        title: "Primary sidebar, editor, then assistant",
+        Icon: LayoutArrangementDefault,
+      },
+      {
+        arrangement: "assistant-editor-sidebar",
+        label: "Assistant — Editor — Sidebar",
+        title: "Assistant, editor, then primary sidebar",
+        Icon: LayoutArrangementSwapped,
+      },
+      {
+        arrangement: "editor-sidebar-assistant",
+        label: "Editor — Sidebar — Assistant",
+        title: "Editor first, then primary sidebar and assistant",
+        Icon: LayoutArrangementEditorLeft,
+      },
+      {
+        arrangement: "sidebar-assistant-editor",
+        label: "Sidebar — Assistant — Editor",
+        title: "Primary sidebar, assistant, then editor",
+        Icon: LayoutArrangementStackedLeft,
+      },
+    ],
+    [],
   );
 
   const updateLayoutMenuRect = React.useCallback(() => {
@@ -643,6 +694,31 @@ const Header = ({
                   <span className="layout-menu-item-label">{label}</span>
                 </button>
               ))}
+              {onLayoutArrangementChange && (
+                <>
+                  <div className="layout-menu-divider" role="separator" />
+                  {layoutArrangements.map(({ arrangement, label, title, Icon }) => (
+                <button
+                  key={arrangement}
+                  className={`layout-menu-item ${layoutArrangement === arrangement ? "active" : ""}`}
+                  type="button"
+                  role="menuitem"
+                  title={title}
+                  aria-checked={layoutArrangement === arrangement}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onLayoutArrangementChange?.(arrangement);
+                    setIsLayoutMenuOpen(false);
+                  }}
+                >
+                  <span className="layout-menu-item-icon">
+                    <Icon />
+                  </span>
+                  <span className="layout-menu-item-label">{label}</span>
+                </button>
+              ))}
+                </>
+              )}
             </div>,
             document.body,
           )}
