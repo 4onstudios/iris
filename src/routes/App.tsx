@@ -5658,7 +5658,6 @@ const App = (props: any) => {
                 <div
                   id="sidebar-activity-bar-host"
                   className="sidebar-activity-bar-host"
-                  aria-hidden="true"
                 />
               )}
 
@@ -5675,7 +5674,7 @@ const App = (props: any) => {
                         : "left"
                   }
                   storageKey="sidebar"
-                  forceWidth={isSidebarPanelExpanded ? null : 48}
+                  forceWidth={isSidebarPanelExpanded ? null : 0}
                   snapThreshold={120}
                   style={{
                     order:
