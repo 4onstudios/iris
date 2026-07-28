@@ -17,10 +17,20 @@
       height: 100%;
     }
 
+    .sidebar-icons {
+      width: 48px;
+      min-width: 48px;
+      max-width: 48px;
+      background-color: var(--color-bg-secondary);
+      border-right: 1px solid var(--color-border);
+      display: flex;
+      flex-direction: column;
+      flex: 0 0 48px;
+    }
+
     /* Expandable Panel */
     .sidebar-panel {
       background-color: var(--color-bg-primary);
-      border-left: 1px solid var(--color-border);
       transition: width 0.3s ease;
       flex: 1;
       min-width: 0;
@@ -129,15 +139,6 @@
     .empty-state {
       font-size: var(--app-sidebar-font-size);
       color: var(--color-text-tertiary);
-    }
-
-    /* Icon Bar */
-    .sidebar-icons {
-      width: 48px;
-      background-color: var(--color-bg-secondary);
-      border-left: 1px solid var(--color-border);
-      display: flex;
-      flex-direction: column;
     }
 
     .sidebar-icons .icon-button:last-child {

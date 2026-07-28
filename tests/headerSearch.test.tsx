@@ -66,9 +66,18 @@ jest.mock("../src/components/icons", () => ({
   __esModule: true,
   AiAgent: () => <svg data-testid="icon-aiagent" />,
   Gear: () => <svg data-testid="icon-gear" />,
+  Menu: () => <svg data-testid="icon-menu" />,
   Terminal: () => <svg data-testid="icon-terminal" />,
   Search: () => <svg data-testid="icon-search" />,
   Logout: () => <svg data-testid="icon-logout" />,
+  LayoutMenu: () => <svg data-testid="icon-layout-menu" />,
+  LayoutPrimarySidebar: () => <svg data-testid="icon-layout-primary" />,
+  LayoutPanel: () => <svg data-testid="icon-layout-panel" />,
+  LayoutSecondarySidebar: () => <svg data-testid="icon-layout-secondary" />,
+  LayoutArrangementDefault: () => <svg data-testid="icon-layout-arr-default" />,
+  LayoutArrangementSwapped: () => <svg data-testid="icon-layout-arr-swapped" />,
+  LayoutArrangementEditorLeft: () => <svg data-testid="icon-layout-arr-editor-left" />,
+  LayoutArrangementStackedLeft: () => <svg data-testid="icon-layout-arr-stacked-left" />,
 }));
 
 jest.mock("../src/library/iconSizes", () => ({

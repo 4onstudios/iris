@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import "../styles/SideBar.css";
 import { Files, PullRequest, Extensions, Account } from "../components/icons";
 import useAuth from "../auth/useAuth";
@@ -61,6 +62,7 @@ const isSidebarTabId = (value: unknown): value is SidebarTabId =>
 const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<SidebarTabId>("files");
+  const [activityBarHost, setActivityBarHost] = useState<Element | null>(null);
   const [sourceFiles, setSourceFiles] = useState<SourceControlFile[]>([]);
   const [sourceRepoRoot, setSourceRepoRoot] = useState<string>("");
   const [sourceLoading, setSourceLoading] = useState<boolean>(false);
@@ -655,47 +657,56 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
     }
   };
 
+  useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+    setActivityBarHost(document.getElementById("sidebar-activity-bar-host"));
+  }, []);
+
+  const activityBar = (
+    <div className="sidebar-icons" role="navigation" aria-label="Sidebar sections">
+      {tabs.map((tab) => {
+        const Icon = tab.icon;
+        const isActive = activeTab === tab.id;
+        const changeCount =
+          tab.id === "source" ? sourceFiles.length : 0;
+        const badgeLabel = changeCount > 99 ? "99+" : String(changeCount);
+
+        return (
+          <button
+            key={tab.id}
+            onClick={() => handleTabClick(tab.id)}
+            className={`icon-button ${isActive ? "active" : ""}`}
+            title={
+              changeCount > 0
+                ? `${tab.label} (${changeCount} change${changeCount === 1 ? "" : "s"})`
+                : tab.label
+            }
+            aria-label={
+              changeCount > 0
+                ? `${tab.label}, ${changeCount} pending change${changeCount === 1 ? "" : "s"}`
+                : tab.label
+            }
+            aria-pressed={isActive}
+          >
+            <Icon className="icon-lg" />
+            {changeCount > 0 ? (
+              <span className="icon-badge" aria-hidden="true">
+                {badgeLabel}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="sidebar-container">
+      {activityBarHost ? createPortal(activityBar, activityBarHost) : activityBar}
       <div className="sidebar-wrapper">
-        {/* Icon Bar */}
-        <div className="sidebar-icons">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id && isExpanded;
-            const changeCount =
-              tab.id === "source" ? sourceFiles.length : 0;
-            const badgeLabel = changeCount > 99 ? "99+" : String(changeCount);
-
-            return (
-              <button
-                key={tab.id}
-                onClick={() => handleTabClick(tab.id)}
-                className={`icon-button ${isActive ? "active" : ""}`}
-                title={
-                  changeCount > 0
-                    ? `${tab.label} (${changeCount} change${changeCount === 1 ? "" : "s"})`
-                    : tab.label
-                }
-                aria-label={
-                  changeCount > 0
-                    ? `${tab.label}, ${changeCount} pending change${changeCount === 1 ? "" : "s"}`
-                    : tab.label
-                }
-                aria-pressed={isActive}
-              >
-                <Icon className="icon-lg" />
-                {changeCount > 0 ? (
-                  <span className="icon-badge" aria-hidden="true">
-                    {badgeLabel}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Expandable Panel */}
+        {/* Expandable content panel */}
         <div
           className={`sidebar-panel ${isExpanded ? "expanded" : "collapsed"}`}
           role="complementary"
