@@ -5655,6 +5655,14 @@ const App = (props: any) => {
               }`}
             >
               {isSidebarVisible && (
+                <div
+                  id="sidebar-activity-bar-host"
+                  className="sidebar-activity-bar-host"
+                  aria-hidden="true"
+                />
+              )}
+
+              {isSidebarVisible && (
                 <ResizablePanel
                   defaultWidth={300}
                   minWidth={48}

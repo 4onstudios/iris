@@ -47,6 +47,18 @@
   flex: 1;
 }
 
+.sidebar-activity-bar-host {
+  width: 48px;
+  min-width: 48px;
+  max-width: 48px;
+  flex: 0 0 48px;
+  order: -1;
+  display: flex;
+  align-items: stretch;
+  background: var(--color-bg-secondary);
+  border-right: 1px solid var(--color-border);
+}
+
 /* Terminal Container */
 .terminal-container {
   width: 100%;
