@@ -162,6 +162,7 @@ function ShortcutKeys({ value }: { value: string }) {
 
 class Landing extends Component<LandingProps, LandingState> {
   private heroCommentTimer: ReturnType<typeof setInterval> | null = null;
+  private revealObserver: IntersectionObserver | null = null;
 
   constructor(props: LandingProps) {
     super(props);
@@ -210,6 +211,26 @@ class Landing extends Component<LandingProps, LandingState> {
 
     this.loadLatestDownloadUrls();
 
+    const revealTargets = Array.from(document.querySelectorAll<HTMLElement>("#landing .reveal-on-scroll"));
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (reduceMotion || !("IntersectionObserver" in window)) {
+      revealTargets.forEach((target) => target.classList.add("is-revealed"));
+    } else {
+      this.revealObserver = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              entry.target.classList.add("is-revealed");
+              this.revealObserver?.unobserve(entry.target);
+            }
+          });
+        },
+        { threshold: 0.12 },
+      );
+      revealTargets.forEach((target) => this.revealObserver?.observe(target));
+    }
+
     this.heroCommentTimer = setInterval(() => {
       this.setState((prevState) => ({
         heroCommentIndex: (prevState.heroCommentIndex + 1) % HERO_COMMENTS.length,
@@ -222,6 +243,8 @@ class Landing extends Component<LandingProps, LandingState> {
       clearInterval(this.heroCommentTimer);
       this.heroCommentTimer = null;
     }
+    this.revealObserver?.disconnect();
+    this.revealObserver = null;
   }
 
   detectPreferredPlatform(): PlatformId {
@@ -443,7 +466,7 @@ class Landing extends Component<LandingProps, LandingState> {
           </div>
         </div>
         <MetricsBar />
-        <section id="features" className="section">
+        <section id="features" className="section reveal-on-scroll">
           <p className="section-label">Capabilities</p>
           <h2 className="section-title">Everything your team needs,<br />nothing you don't.</h2>
           <p className="section-sub">
@@ -483,7 +506,7 @@ class Landing extends Component<LandingProps, LandingState> {
 
         <EditorPreview />
 
-        <section id="how-it-works" className="how-section">
+        <section id="how-it-works" className="how-section reveal-on-scroll">
           <p className="section-label">How it works</p>
           <h2 className="section-title">From prompt to pull request.</h2>
           <div className="steps">
@@ -502,7 +525,7 @@ class Landing extends Component<LandingProps, LandingState> {
           </div>
         </section>
 
-        <section id="shortcuts" className="shortcuts-section" aria-labelledby="shortcuts-title">
+        <section id="shortcuts" className="shortcuts-section reveal-on-scroll" aria-labelledby="shortcuts-title">
           <div className="shortcuts-heading">
             <div>
               <p className="section-label shortcuts-label">AIRIS Shortcuts</p>
@@ -544,7 +567,7 @@ class Landing extends Component<LandingProps, LandingState> {
 
         <Testimonials />
 
-        <section id="pricing" className="pricing-section">
+        <section id="pricing" className="pricing-section reveal-on-scroll">
           <p className="section-label centered">Pricing</p>
           <h2 className="section-title centered">Scale with confidence.</h2>
           <p className="section-sub centered">
@@ -602,7 +625,7 @@ class Landing extends Component<LandingProps, LandingState> {
 
         <FaqSection />
 
-        <div id="ctaSection">
+        <div id="ctaSection" className="reveal-on-scroll">
           <h2>Ready to ship faster?</h2>
           <p>Build with a privacy-first workspace and your own model stack.</p>
           <div className="cta-actions">
