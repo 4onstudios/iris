@@ -116,7 +116,7 @@ type LayoutArrangementOption = {
   arrangement: LayoutArrangement;
   label: string;
   title: string;
-  Icon: React.FC<{ className?: string }>;
+  Icon: React.FC<{ className?: string; isActive?: boolean }>;
 };
 
 const Header = ({
@@ -712,7 +712,7 @@ const Header = ({
                   }}
                 >
                   <span className="layout-menu-item-icon">
-                    <Icon />
+                    <Icon isActive={layoutArrangement === arrangement} />
                   </span>
                   <span className="layout-menu-item-label">{label}</span>
                 </button>
