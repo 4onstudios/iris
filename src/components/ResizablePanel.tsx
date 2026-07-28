@@ -6,12 +6,13 @@ type ResizablePanelProps = {
   minWidth?: number;
   maxWidth?: number;
   defaultWidth?: number;
-  side?: "left" | "right";
+  side?: "left" | "right" | "between";
   storageKey?: string | null;
   forceWidth?: number | null;
   snapThreshold?: number | null;
   onSnap?: (() => void) | null;
   onExpand?: (() => void) | null;
+  style?: React.CSSProperties;
 };
 
 const ResizablePanel = ({
@@ -25,6 +26,7 @@ const ResizablePanel = ({
   snapThreshold = null,
   onSnap = null,
   onExpand = null,
+  style = {},
 }: ResizablePanelProps) => {
   // Load saved width from localStorage if storageKey is provided
   const getSavedWidth = () => {
@@ -50,6 +52,8 @@ const ResizablePanel = ({
   const onSnapRef = useRef(onSnap);
   const snapThresholdRef = useRef(snapThreshold);
   const defaultWidthRef = useRef(defaultWidth);
+  const betweenStartXRef = useRef(0);
+  const betweenStartWidthRef = useRef(0);
   useEffect(() => {
     forceWidthRef.current = forceWidth;
   }, [forceWidth]);
@@ -85,8 +89,10 @@ const ResizablePanel = ({
 
       if (side === "left") {
         newWidth = e.clientX - containerRect.left;
-      } else {
+      } else if (side === "right") {
         newWidth = containerRect.right - e.clientX;
+      } else {
+        newWidth = betweenStartWidthRef.current + (e.clientX - betweenStartXRef.current);
       }
 
       // If currently forced to collapsed width and user drags outward, expand
@@ -159,6 +165,10 @@ const ResizablePanel = ({
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
+    if (side === "between") {
+      betweenStartXRef.current = e.clientX;
+      betweenStartWidthRef.current = actualWidth;
+    }
     setIsDragging(true);
   };
 
@@ -171,16 +181,17 @@ const ResizablePanel = ({
   };
 
   const isCollapsed = forceWidth !== null;
+  const displaySide = side === "between" ? "left" : side;
 
   return (
     <div
       ref={panelRef}
-      className={`resizable-panel ${side}`}
-      style={{ width: `${actualWidth}px` }}
+      className={`resizable-panel ${displaySide}`}
+      style={{ width: `${actualWidth}px`, ...style }}
     >
       <div className="panel-content">{children}</div>
       <div
-        className={`resize-handle ${side}${isCollapsed ? " collapsed" : ""}`}
+        className={`resize-handle ${displaySide}${isCollapsed ? " collapsed" : ""}`}
         onMouseDown={handleMouseDown}
         onClick={handleHandleClick}
         style={{ cursor: "col-resize" }}

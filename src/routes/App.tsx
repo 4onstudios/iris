@@ -12,7 +12,7 @@ import React, {
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
 
 import withAuth from "../auth/withAuth";
-import Header from "../containers/Header";
+import Header, { LayoutArrangement } from "../containers/Header";
 import CodeEditor, {
   detectLanguageFromFilename,
 } from "../containers/CodeEditor";
@@ -564,6 +564,20 @@ const App = (props: any) => {
   );
   const [isTerminalOpen, setIsTerminalOpen] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(250);
+  const [layoutArrangement, setLayoutArrangement] = useState<LayoutArrangement>(
+    () => {
+      const stored = window.localStorage.getItem("iris.layoutArrangement");
+      if (
+        stored === "sidebar-editor-assistant" ||
+        stored === "assistant-editor-sidebar" ||
+        stored === "editor-sidebar-assistant" ||
+        stored === "sidebar-assistant-editor"
+      ) {
+        return stored;
+      }
+      return "sidebar-editor-assistant";
+    },
+  );
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
   const [editorZoom, setEditorZoom] = useState(() =>
@@ -808,6 +822,10 @@ const App = (props: any) => {
       document.documentElement.style.removeProperty("--app-ui-zoom");
     };
   }, [uiZoom]);
+
+  useEffect(() => {
+    window.localStorage.setItem("iris.layoutArrangement", layoutArrangement);
+  }, [layoutArrangement]);
 
   useEffect(() => {
     window.localStorage.setItem(
@@ -5618,11 +5636,16 @@ const App = (props: any) => {
       >
         <div className="app">
           <Header
+            isSidebarVisible={isSidebarVisible}
+            isPanelVisible={isTerminalOpen}
+            isSecondarySidebarVisible={isChatBotVisible}
+            layoutArrangement={layoutArrangement}
             onToggleChatBot={() => setIsChatBotVisible((prev) => !prev)}
             onToggleSidebar={() => setIsSidebarVisible((prev) => !prev)}
             onToggleTerminal={() => setIsTerminalOpen((prev) => !prev)}
             onToggleSettings={() => setIsSettingsOpen((prev) => !prev)}
             onUpdateApp={handleAppUpdate}
+            onLayoutArrangementChange={setLayoutArrangement}
           />
 
           <div className="body">
@@ -5632,14 +5655,35 @@ const App = (props: any) => {
               }`}
             >
               {isSidebarVisible && (
+                <div
+                  id="sidebar-activity-bar-host"
+                  className="sidebar-activity-bar-host"
+                />
+              )}
+
+              {isSidebarVisible && (
                 <ResizablePanel
                   defaultWidth={300}
                   minWidth={48}
                   maxWidth={600}
-                  side="left"
+                  side={
+                    layoutArrangement === "assistant-editor-sidebar"
+                      ? "right"
+                      : layoutArrangement === "editor-sidebar-assistant"
+                        ? "between"
+                        : "left"
+                  }
                   storageKey="sidebar"
-                  forceWidth={isSidebarPanelExpanded ? null : 48}
+                  forceWidth={isSidebarPanelExpanded ? null : 0}
                   snapThreshold={120}
+                  style={{
+                    order:
+                      layoutArrangement === "assistant-editor-sidebar"
+                        ? 2
+                        : layoutArrangement === "editor-sidebar-assistant"
+                          ? 1
+                          : 0,
+                  }}
                   onSnap={() => {
                     setIsSidebarPanelExpanded(false);
                   }}
@@ -5656,7 +5700,17 @@ const App = (props: any) => {
                 </ResizablePanel>
               )}
 
-              <div className="editor-column">
+              <div
+                className="editor-column"
+                style={{
+                  order:
+                    layoutArrangement === "editor-sidebar-assistant"
+                      ? 0
+                      : layoutArrangement === "sidebar-assistant-editor"
+                        ? 2
+                        : 1,
+                }}
+              >
                 <div
                   className={`editor-container${
                     isSplitView ? " split-view" : ""
@@ -6122,8 +6176,22 @@ const App = (props: any) => {
                   defaultWidth={400}
                   minWidth={300}
                   maxWidth={800}
-                  side="right"
+                  side={
+                    layoutArrangement === "assistant-editor-sidebar"
+                      ? "left"
+                      : layoutArrangement === "sidebar-assistant-editor"
+                        ? "between"
+                        : "right"
+                  }
                   storageKey="chatbot"
+                  style={{
+                    order:
+                      layoutArrangement === "assistant-editor-sidebar"
+                        ? 0
+                        : layoutArrangement === "sidebar-assistant-editor"
+                          ? 1
+                          : 2,
+                  }}
                 >
                   <ChatBot
                     isExpanded={isChatBotVisible}

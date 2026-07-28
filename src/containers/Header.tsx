@@ -20,18 +20,37 @@ import {
   Terminal,
   Search,
   Logout,
+  LayoutMenu,
+  LayoutPrimarySidebar,
+  LayoutPanel,
+  LayoutSecondarySidebar,
+  LayoutArrangementDefault,
+  LayoutArrangementSwapped,
+  LayoutArrangementEditorLeft,
+  LayoutArrangementStackedLeft,
 } from "../components/icons";
 import { ICON_SIZE } from "../library/iconSizes";
 
 import "../styles/Header.css";
 
+export type LayoutArrangement =
+  | "sidebar-editor-assistant"
+  | "assistant-editor-sidebar"
+  | "editor-sidebar-assistant"
+  | "sidebar-assistant-editor";
+
 type HeaderProps = {
   isTransparent?: boolean;
+  isSidebarVisible?: boolean;
+  isPanelVisible?: boolean;
+  isSecondarySidebarVisible?: boolean;
+  layoutArrangement?: LayoutArrangement;
   onToggleChatBot?: (() => void) | undefined;
   onToggleSidebar?: (() => void) | undefined;
   onToggleTerminal?: (() => void) | undefined;
   onToggleSettings?: (() => void) | undefined;
   onUpdateApp?: (() => void | Promise<void>) | undefined;
+  onLayoutArrangementChange?: ((arrangement: LayoutArrangement) => void) | undefined;
 };
 
 type QuickOpenFile = {
@@ -52,8 +71,8 @@ const LeftArrowIcon = ({ className = "" }: { className?: string }) => (
   <svg
     className={className}
     viewBox="0 0 24 24"
-    width="16"
-    height="16"
+    width="14"
+    height="14"
     fill="none"
     xmlns="http://www.w3.org/2000/svg"
     aria-hidden="true"
@@ -84,13 +103,34 @@ const LeftArrowIcon = ({ className = "" }: { className?: string }) => (
   </svg>
 );
 
+type LayoutToggle = {
+  id: string;
+  label: string;
+  title: string;
+  Icon: React.FC<{ className?: string; isActive?: boolean }>;
+  isActive: boolean;
+  action: () => void;
+};
+
+type LayoutArrangementOption = {
+  arrangement: LayoutArrangement;
+  label: string;
+  title: string;
+  Icon: React.FC<{ className?: string; isActive?: boolean }>;
+};
+
 const Header = ({
   isTransparent = false,
+  isSidebarVisible = true,
+  isPanelVisible = false,
+  isSecondarySidebarVisible = false,
+  layoutArrangement = "sidebar-editor-assistant",
   onToggleChatBot = undefined,
   onToggleSidebar = undefined,
   onToggleTerminal = undefined,
   onToggleSettings = undefined,
   onUpdateApp = undefined,
+  onLayoutArrangementChange = undefined,
 }: HeaderProps) => {
   const { isAuthenticated, loginWithRedirect, logout } = useAuth();
   const isDesktopShell = isTauri();
@@ -124,6 +164,93 @@ const Header = ({
     left: number;
     width: number;
   } | null>(null);
+
+  const layoutBtnRef = React.useRef<HTMLButtonElement | null>(null);
+  const layoutMenuRef = React.useRef<HTMLDivElement | null>(null);
+  const [isLayoutMenuOpen, setIsLayoutMenuOpen] = React.useState(false);
+  const [layoutMenuRect, setLayoutMenuRect] = React.useState<{
+    top: number;
+    left: number;
+    minWidth: number;
+  } | null>(null);
+
+  const layoutToggles = React.useMemo<LayoutToggle[]>(
+    () => [
+      {
+        id: "primary-sidebar",
+        label: "Toggle Primary Side Bar",
+        title: "Toggle primary side bar (⌘B / Ctrl+B)",
+        Icon: LayoutPrimarySidebar,
+        isActive: isSidebarVisible,
+        action: () => onToggleSidebar?.(),
+      },
+      {
+        id: "panel",
+        label: "Toggle Panel",
+        title: "Toggle panel (⌘` / Ctrl+`)",
+        Icon: LayoutPanel,
+        isActive: isPanelVisible,
+        action: () => onToggleTerminal?.(),
+      },
+      {
+        id: "secondary-sidebar",
+        label: "Toggle Secondary Side Bar",
+        title: "Toggle secondary side bar (⌘J / Ctrl+J)",
+        Icon: LayoutSecondarySidebar,
+        isActive: isSecondarySidebarVisible,
+        action: () => onToggleChatBot?.(),
+      },
+    ],
+    [
+      isSidebarVisible,
+      isPanelVisible,
+      isSecondarySidebarVisible,
+      onToggleSidebar,
+      onToggleTerminal,
+      onToggleChatBot,
+    ],
+  );
+
+  const layoutArrangements = React.useMemo<LayoutArrangementOption[]>(
+    () => [
+      {
+        arrangement: "sidebar-editor-assistant",
+        label: "Sidebar — Editor — Assistant",
+        title: "Primary sidebar, editor, then assistant",
+        Icon: LayoutArrangementDefault,
+      },
+      {
+        arrangement: "assistant-editor-sidebar",
+        label: "Assistant — Editor — Sidebar",
+        title: "Assistant, editor, then primary sidebar",
+        Icon: LayoutArrangementSwapped,
+      },
+      {
+        arrangement: "editor-sidebar-assistant",
+        label: "Editor — Sidebar — Assistant",
+        title: "Editor first, then primary sidebar and assistant",
+        Icon: LayoutArrangementEditorLeft,
+      },
+      {
+        arrangement: "sidebar-assistant-editor",
+        label: "Sidebar — Assistant — Editor",
+        title: "Primary sidebar, assistant, then editor",
+        Icon: LayoutArrangementStackedLeft,
+      },
+    ],
+    [],
+  );
+
+  const updateLayoutMenuRect = React.useCallback(() => {
+    if (layoutBtnRef.current) {
+      const r = layoutBtnRef.current.getBoundingClientRect();
+      setLayoutMenuRect({
+        top: r.bottom + 6,
+        left: r.left,
+        minWidth: r.width,
+      });
+    }
+  }, []);
 
   const updateDropdownRect = React.useCallback(() => {
     if (quickOpenRef.current) {
@@ -223,8 +350,13 @@ const Header = ({
       const target = event.target as Node | null;
       const inSearch = target && quickOpenRef.current?.contains(target);
       const inDropdown = target && dropdownRef.current?.contains(target);
+      const inLayoutBtn = target && layoutBtnRef.current?.contains(target);
+      const inLayoutMenu = target && layoutMenuRef.current?.contains(target);
       if (!inSearch && !inDropdown) {
         setIsQuickOpenVisible(false);
+      }
+      if (!inLayoutBtn && !inLayoutMenu) {
+        setIsLayoutMenuOpen(false);
       }
     };
 
@@ -513,6 +645,85 @@ const Header = ({
         </div>
       </div>
 
+      {isDesktopShell && layoutToggles.length > 0 && (
+        <div className="desktop-layout-controls" aria-label="IDE layout">
+          <button
+            ref={layoutBtnRef}
+            className={`layout-menu-btn ${isLayoutMenuOpen ? "active" : ""}`}
+            type="button"
+            onClick={() => {
+              updateLayoutMenuRect();
+              setIsLayoutMenuOpen((open) => !open);
+            }}
+            title="Customize Layout"
+            aria-label="Customize layout"
+            aria-haspopup="menu"
+            aria-expanded={isLayoutMenuOpen}
+          >
+            <LayoutMenu />
+          </button>
+          {isLayoutMenuOpen && layoutMenuRect && createPortal(
+            <div
+              ref={layoutMenuRef}
+              className="layout-menu-dropdown"
+              role="menu"
+              style={{
+                position: "fixed",
+                top: layoutMenuRect.top,
+                left: layoutMenuRect.left,
+                minWidth: layoutMenuRect.minWidth,
+                zIndex: 9999,
+              }}
+            >
+              {layoutToggles.map(({ id, label, title, Icon, isActive, action }) => (
+                <button
+                  key={id}
+                  className="layout-menu-item"
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={isActive}
+                  title={title}
+                  onClick={() => {
+                    action();
+                    setIsLayoutMenuOpen(false);
+                  }}
+                >
+                  <span className="layout-menu-item-icon">
+                    <Icon isActive={isActive} />
+                  </span>
+                  <span className="layout-menu-item-label">{label}</span>
+                </button>
+              ))}
+              {onLayoutArrangementChange && (
+                <>
+                  <div className="layout-menu-divider" role="separator" />
+                  {layoutArrangements.map(({ arrangement, label, title, Icon }) => (
+                <button
+                  key={arrangement}
+                  className={`layout-menu-item ${layoutArrangement === arrangement ? "active" : ""}`}
+                  type="button"
+                  role="menuitemcheckbox"
+                  title={title}
+                  aria-checked={layoutArrangement === arrangement}
+                  onClick={() => {
+                    onLayoutArrangementChange?.(arrangement);
+                    setIsLayoutMenuOpen(false);
+                  }}
+                >
+                  <span className="layout-menu-item-icon">
+                    <Icon isActive={layoutArrangement === arrangement} />
+                  </span>
+                  <span className="layout-menu-item-label">{label}</span>
+                </button>
+              ))}
+                </>
+              )}
+            </div>,
+            document.body,
+          )}
+        </div>
+      )}
+
       <div className="buttons">
         <div className="desktop-toolbar-left">
           {!isDesktopShell && <ThemeToggle />}
@@ -523,7 +734,7 @@ const Header = ({
               title="Toggle primary side bar (⌘B / Ctrl+B)"
               aria-label="Toggle primary side bar"
             >
-              <Menu width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Menu width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleTerminal && (
@@ -533,7 +744,7 @@ const Header = ({
               title="Toggle panel (⌘` / Ctrl+`)"
               aria-label="Toggle panel"
             >
-              <Terminal width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Terminal width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleChatBot && (
@@ -543,7 +754,7 @@ const Header = ({
               title="Toggle secondary side bar (⌘J / Ctrl+J)"
               aria-label="Toggle secondary side bar"
             >
-              <AiAgent width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <AiAgent width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
           {!isWorkspaceChildWindow && isDesktopShell && onToggleSettings && (
@@ -553,7 +764,7 @@ const Header = ({
               title="Settings (⌘, / Ctrl+,)"
               aria-label="Settings"
             >
-              <Gear width={ICON_SIZE.section} height={ICON_SIZE.section} />
+              <Gear width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
             </button>
           )}
         </div>
