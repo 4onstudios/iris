@@ -59,6 +59,20 @@ describe("resolveImageMessageParts", () => {
     expect(parts).toHaveLength(0);
   });
 
+  it("blocks relative paths that escape the workspace", async () => {
+    const secretPath = path.join(externalRoot, "secret.png");
+    await fs.writeFile(secretPath, Buffer.from("secret-png-data"));
+
+    const relativeEscape = path.relative(workspaceRoot, secretPath);
+    const parts = await resolveImageMessageParts(
+      [{ name: "secret.png", path: relativeEscape, type: "image/png" }],
+      workspaceRoot,
+      false,
+    );
+
+    expect(parts).toHaveLength(0);
+  });
+
   it("passes through client-provided data URLs unchanged", async () => {
     const dataUrl = "data:image/png;base64,ZmFrZQ==";
 

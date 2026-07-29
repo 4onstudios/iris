@@ -215,6 +215,7 @@ export const resolveImageMessageParts = async (
   isWebWorkspace: boolean,
 ): Promise<MultimodalContentPart[]> => {
   const parts: MultimodalContentPart[] = [];
+  const resolvedWorkspace = path.resolve(workspacePath);
 
   for (const file of filesInContext) {
     if (!isLikelyImageFile(file)) {
@@ -259,8 +260,15 @@ export const resolveImageMessageParts = async (
     }
 
     const absolutePath = path.isAbsolute(filePathValue)
-      ? filePathValue
-      : path.join(workspacePath, filePathValue);
+      ? path.resolve(filePathValue)
+      : path.resolve(path.join(resolvedWorkspace, filePathValue));
+
+    if (!path.isAbsolute(filePathValue)) {
+      if (!absolutePath.startsWith(resolvedWorkspace + path.sep)) {
+        console.warn("Skipping path-traversing relative image path:", filePathValue);
+        continue;
+      }
+    }
 
     try {
       const stats = await fs.stat(absolutePath);
