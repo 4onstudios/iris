@@ -429,6 +429,75 @@ describe("agent chat streaming", () => {
     }
   });
 
+  it("sends multimodal input when image context is provided", async () => {
+    const generateMock = jest.fn<
+      Promise<{ text: string; steps: []; toolCalls: [] }>,
+      [unknown, (Record<string, unknown> | undefined)?]
+    >(async () => ({
+      text: "Image processed",
+      steps: [],
+      toolCalls: [],
+    }));
+
+    mockCreateCodingAgent.mockResolvedValueOnce({
+      generate: generateMock,
+      stream: jest.fn(async () => ({
+        fullStream: createMockFullStream([]),
+        text: Promise.resolve(""),
+        toolCalls: Promise.resolve([]),
+      })),
+    });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "What is in this image?",
+        modelId: "gpt-4o-mini",
+        workspaceRoot: "/tmp/multimodal-image-context",
+        isTauri: false,
+        filesInContext: [
+          {
+            name: "diagram.png",
+            path: "diagram.png",
+            type: "image/png",
+            imageDataUrl: "data:image/png;base64,AAAA",
+          },
+        ],
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.contentType).toContain("application/json");
+      expect(response.body.success).toBe(true);
+
+      expect(generateMock).toHaveBeenCalledTimes(1);
+      const firstCallArgs = generateMock.mock.calls[0];
+      expect(firstCallArgs).toBeDefined();
+      const input = firstCallArgs?.[0] as unknown;
+
+      expect(Array.isArray(input)).toBe(true);
+      const messages = input as Array<Record<string, unknown>>;
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.role).toBe("user");
+
+      const contentParts = messages[0]?.content as Array<Record<string, unknown>>;
+      expect(Array.isArray(contentParts)).toBe(true);
+      expect(contentParts.some((part) => part.type === "text")).toBe(true);
+      expect(contentParts.some((part) => part.type === "image")).toBe(true);
+      expect(contentParts).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "image",
+            image: "data:image/png;base64,AAAA",
+            mediaType: "image/png",
+          }),
+        ]),
+      );
+    } finally {
+      await stopServer(server);
+    }
+  });
+
   it("emits actionable OpenRouter auth errors in stream mode", async () => {
     mockCreateCodingAgent.mockResolvedValueOnce({
       generate: jest.fn(async () => ({ text: "fallback", steps: [], toolCalls: [] })),

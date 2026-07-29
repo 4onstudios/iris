@@ -38,5 +38,6 @@ export type ChatMessagePayload = {
   onAlwaysAllow?: () => Promise<void> | void;
   confirmationMode?: "command" | "question";
   waitingForUserInput?: boolean;
+  streamRecovery?: "timeout-recovered" | "partial-recovered";
   [key: string]: any;
 };

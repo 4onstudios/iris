@@ -31,7 +31,14 @@ import {
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
 
-import { Refresh, Files, Warning, Copy as CopyIcon, CheckMark, Close } from "../components/icons";
+import {
+  Refresh,
+  Files,
+  Warning,
+  Copy as CopyIcon,
+  CheckMark,
+  Close,
+} from "../components/icons";
 import {
   linkifyAssistantMarkdown,
   parseWorkspaceFileLinkHref,
@@ -165,12 +172,46 @@ type ChatMessageProps = {
   onRegenerateResponse?: (() => void) | undefined;
   toolResults?: ToolResultItem[];
   codeReferences?: unknown[];
+  streamRecovery?: "timeout-recovered" | "partial-recovered";
   onFileClick?:
   // eslint-disable-next-line no-unused-vars
   | ((...args: [string, (number | string | null)?]) => void)
   | undefined;
   suppressDiffAutoOpen?: boolean;
   [key: string]: unknown;
+};
+
+type StreamingSentenceChunk = {
+  text: string;
+  settled: boolean;
+};
+
+const splitStreamingSentenceChunks = (raw: string): StreamingSentenceChunk[] => {
+  if (typeof raw !== "string" || raw.length === 0) {
+    return [];
+  }
+
+  const chunks: StreamingSentenceChunk[] = [];
+  let buffer = "";
+
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    buffer += char;
+
+    const isSentenceBoundary = char === "\n" || /[.!?]/.test(char);
+    const isSoftBoundary = buffer.length >= 140 && /\s/.test(char);
+
+    if (isSentenceBoundary || isSoftBoundary) {
+      chunks.push({ text: buffer, settled: true });
+      buffer = "";
+    }
+  }
+
+  if (buffer.length > 0) {
+    chunks.push({ text: buffer, settled: false });
+  }
+
+  return chunks;
 };
 
 const getToolResultValue = (
@@ -797,6 +838,7 @@ const ChatMessageContent = ({
   onRegenerateResponse = undefined,
   toolResults = [],
   codeReferences = [],
+  streamRecovery,
   onFileClick = undefined,
   suppressDiffAutoOpen = false,
 }: ChatMessageProps) => {
@@ -1206,6 +1248,9 @@ const ChatMessageContent = ({
       !useRichMarkdownRender &&
       !isUserSubmitted &&
       hasMessageContent;
+    const sentenceChunks = shouldUsePlainStreamingRender
+      ? splitStreamingSentenceChunks(renderedMessageContent)
+      : [];
     const linkifiedMessageContent = !isUserSubmitted && !shouldUsePlainStreamingRender
       ? linkifyAssistantMarkdown(renderedMessageContent)
       : renderedMessageContent;
@@ -1285,11 +1330,35 @@ const ChatMessageContent = ({
             <span className="chat-warning-label">Warning</span>
           </div>
         )}
+        {!isUserSubmitted &&
+        (streamRecovery === "timeout-recovered" ||
+          streamRecovery === "partial-recovered") ? (
+          <div className="chat-completion-safety-badge" role="status" aria-live="polite">
+            <span className="chat-completion-safety-dot" aria-hidden="true" />
+            {streamRecovery === "timeout-recovered"
+              ? "Recovered from stream timeout"
+              : "Recovered from partial stream completion"}
+          </div>
+        ) : null}
         <div className="markdown-body">
           {isUserSubmitted ? (
             <p className="chat-user-message-text">{renderedMessageContent}</p>
           ) : shouldUsePlainStreamingRender ? (
-            <pre className="chat-streaming-plain-text">{renderedMessageContent}</pre>
+            <pre className="chat-streaming-plain-text">
+              <span className="chat-streaming-sentence-list" aria-hidden="true">
+                {sentenceChunks.map((chunk, index) => (
+                  <span
+                    key={`stream-sentence-${index}-${chunk.text.length}`}
+                    className={`chat-streaming-sentence ${chunk.settled ? "settled" : "tail"}`.trim()}
+                  >
+                    {chunk.text}
+                  </span>
+                ))}
+              </span>
+              <span className="chat-streaming-a11y chat-streaming-plain-text-a11y" aria-live="off">
+                {renderedMessageContent}
+              </span>
+            </pre>
           ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm, remarkBreaks]}
@@ -1526,7 +1595,6 @@ const ChatMessageContent = ({
 
     if (
       isFinalizedAssistantTurn &&
-      isLastMessage &&
       (canRetry || canCopyResponse)
     ) {
       return (

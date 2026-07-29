@@ -2106,6 +2106,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             onRegenerateResponse={onRegenerateResponse}
             toolResults={toolResults}
             codeReferences={codeReferences}
+            streamRecovery={messagePayload.streamRecovery}
             onFileClick={handleFileClick}
             isStreaming={isStreaming}
           >
@@ -2912,6 +2913,52 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [handleAddFile, normalizeDroppedPath]);
 
+  const handleComposerPaste = useCallback(
+    (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+      const transfer = event.clipboardData;
+      if (!transfer) {
+        return;
+      }
+
+      const fileItems = Array.from(transfer.items || []).filter(
+        (item) => item.kind === "file",
+      );
+      if (fileItems.length === 0) {
+        return;
+      }
+
+      const pastedFiles = fileItems
+        .map((item) => item.getAsFile())
+        .filter((file): file is File => Boolean(file));
+      if (pastedFiles.length === 0) {
+        return;
+      }
+
+      event.preventDefault();
+
+      pastedFiles.forEach((file, index) => {
+        const fallbackExt = file.type.startsWith("image/")
+          ? file.type.split("/")[1] || "png"
+          : "bin";
+        const fallbackName = `pasted-${Date.now()}-${index + 1}.${fallbackExt}`;
+        const name = (file.name || "").trim() || fallbackName;
+
+        const entry: AnyRecord = {
+          id: null,
+          name,
+          path: file.webkitRelativePath || name,
+          fileObject: file,
+          size: file.size,
+          lastModified: file.lastModified,
+          type: file.type,
+        };
+        entry.id = getContextFileId(entry);
+        handleAddFile(entry);
+      });
+    },
+    [handleAddFile],
+  );
+
   const handleSlashSuggestionSelect = useCallback((commandName: string) => {
     setComposerValue(`/${commandName} `);
   }, []);
@@ -3028,8 +3075,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     { modified: 0, accepted: 0, rejected: 0 },
   );
 
-  const getSendButtonModifier = (generating: boolean, ready: boolean) =>
-    generating ? "generating" : ready ? "ready" : "disabled";
+  const getSendButtonModifier = (
+    generating: boolean,
+    ready: boolean,
+    hasQueuedAction: boolean,
+  ) => {
+    if (generating) {
+      return "generating";
+    }
+    if (ready) {
+      return "ready";
+    }
+    if (hasQueuedAction) {
+      return "queued";
+    }
+    return "disabled";
+  };
 
   const selectedSessionSummary = chatSessionSummaries.find(
     (session) => session.id === (selectedChatSessionId || activeChatSessionId),
@@ -3267,6 +3328,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           onDragOver={handleComposerDragOver}
           onDragLeave={handleComposerDragLeave}
           onDrop={handleComposerDrop}
+          onPaste={handleComposerPaste}
           composerContextData={composerContextData}
           composerContextActions={composerContextActions}
           placeholder={
@@ -3718,15 +3780,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               </div>
               <div className="chatbot-composer-toolbar-right">
                 {(() => {
+                  const hasQueuedAction = !composerSessionActive && !hasValue && !disabled && queuedPrompts.length > 0;
                   const sendAction = composerSessionActive
                     ? handleForceEndSession
-                    : submit;
+                    : hasQueuedAction
+                      ? () => handleQueuedPromptSelect(activeQueuedPromptIndex)
+                      : submit;
                   const sendTitle = composerSessionActive
                     ? "End active session"
-                    : "Send message";
+                    : hasQueuedAction
+                      ? "Run queued prompt"
+                      : "Send message";
                   const sendLabel = composerSessionActive
                     ? "End active session"
-                    : "Send message";
+                    : hasQueuedAction
+                      ? "Run queued prompt"
+                      : "Send message";
 
                   return (
                     <>
@@ -3747,16 +3816,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </div>
                 ) : null}
                 <button
-                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled)}`}
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}
                   type="button"
-                  disabled={!composerSessionActive && (!hasValue || disabled)}
+                  disabled={disabled || (!composerSessionActive && !hasValue && !hasQueuedAction)}
                   title={sendTitle}
                   aria-label={sendLabel}
                   aria-pressed={composerSessionActive}
                 >
                   {composerSessionActive ? (
                     <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
+                  ) : hasQueuedAction ? (
+                    <Refresh width={ICON_SIZE.control} height={ICON_SIZE.control} />
                   ) : (
                     <Send />
                   )}

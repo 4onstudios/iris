@@ -40,10 +40,12 @@ export const serializeToolResultForContinuation = (
     rawResult.content,
     rawResult.text,
     rawResult.stdout,
+    rawResult.stderr,
     nestedValue?.output,
     nestedValue?.content,
     nestedValue?.text,
     nestedValue?.stdout,
+    nestedValue?.stderr,
   );
 
   const error = firstNonEmptyString(rawResult.error, nestedValue?.error);
@@ -55,9 +57,16 @@ export const serializeToolResultForContinuation = (
         ? nestedValue.exitCode
         : undefined;
 
+  const indicatesFailure =
+    rawResult.success === false ||
+    nestedValue?.success === false ||
+    (typeof exitCode === "number" && exitCode !== 0);
+
+  const displayStatus = indicatesFailure ? "failed" : status;
+
   const parts = [
     `Tool: ${toolName}`,
-    `Status: ${status}`,
+    `Status: ${displayStatus}`,
     typeof exitCode !== "undefined" ? `ExitCode: ${String(exitCode)}` : "",
     error ? `Error: ${error}` : "",
     output ? `Output:\n${output}` : "",

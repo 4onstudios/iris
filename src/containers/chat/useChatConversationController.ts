@@ -931,6 +931,11 @@ export const useChatConversationController = ({
             typeof resultData.response === "string" ? resultData.response : "";
           const hasAnyModelText = rawModelResponse.trim().length > 0;
           const isWaitingForInput = resultData.waitingForUserInput === true;
+          const streamRecovery =
+            resultData.streamRecovery === "timeout-recovered" ||
+            resultData.streamRecovery === "partial-recovered"
+              ? resultData.streamRecovery
+              : undefined;
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -948,6 +953,7 @@ export const useChatConversationController = ({
                 waitingForUserInput: isWaitingForInput,
                 isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
                 toolResults: existingToolResults,
+                ...(streamRecovery ? { streamRecovery } : {}),
               },
               continuationMessageId,
             ),
