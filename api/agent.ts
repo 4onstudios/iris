@@ -181,6 +181,8 @@ const IMAGE_EXT_TO_MIME: Record<string, string> = {
   avif: "image/avif",
 };
 
+const MAX_IMAGE_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+
 const resolveImageMediaType = (file: Record<string, any>): string | undefined => {
   const rawType = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
   if (rawType.startsWith("image/")) {
@@ -207,7 +209,7 @@ const isLikelyImageFile = (file: Record<string, any>): boolean => {
 const toDataUrlFromBuffer = (bytes: Buffer, mediaType: string): string =>
   `data:${mediaType};base64,${bytes.toString("base64")}`;
 
-const resolveImageMessageParts = async (
+export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
   isWebWorkspace: boolean,
@@ -261,6 +263,14 @@ const resolveImageMessageParts = async (
       : path.join(workspacePath, filePathValue);
 
     try {
+      const stats = await fs.stat(absolutePath);
+      if (!stats.isFile()) {
+        continue;
+      }
+      if (stats.size > MAX_IMAGE_FILE_SIZE_BYTES) {
+        console.warn("Skipping oversized image:", filePathValue, stats.size);
+        continue;
+      }
       const bytes = await fs.readFile(absolutePath);
       parts.push({
         type: "image",
@@ -2878,7 +2888,7 @@ router.get("/skills", async (_req: Request, res: Response) => {
 router.get("/tools", async (req: Request, res: Response) => {
   try {
     const tools = await getAvailableTools();
-    
+
     res.json({
       success: true,
       count: tools.length,
