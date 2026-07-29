@@ -32,7 +32,22 @@ describe("resolveImageMessageParts", () => {
     expect((parts[0] as any).image).toMatch(/^data:image\/png;base64,/);
   });
 
-  it("reads an image outside the workspace using an absolute path", async () => {
+  it("reads an image outside the workspace using an absolute path when explicitly allowed", async () => {
+    const imagePath = path.join(externalRoot, "outside.png");
+    await fs.writeFile(imagePath, Buffer.from("external-png-data"));
+
+    const parts = await resolveImageMessageParts(
+      [{ name: "outside.png", path: imagePath, type: "image/png" }],
+      workspaceRoot,
+      false,
+      true,
+    );
+
+    expect(parts).toHaveLength(1);
+    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png" });
+  });
+
+  it("skips out-of-workspace absolute paths by default", async () => {
     const imagePath = path.join(externalRoot, "outside.png");
     await fs.writeFile(imagePath, Buffer.from("external-png-data"));
 
@@ -42,8 +57,7 @@ describe("resolveImageMessageParts", () => {
       false,
     );
 
-    expect(parts).toHaveLength(1);
-    expect(parts[0]).toMatchObject({ type: "image", mediaType: "image/png" });
+    expect(parts).toHaveLength(0);
   });
 
   it("skips images larger than the 5MB limit", async () => {

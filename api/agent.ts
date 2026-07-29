@@ -213,6 +213,7 @@ export const resolveImageMessageParts = async (
   filesInContext: Array<Record<string, any>>,
   workspacePath: string,
   isWebWorkspace: boolean,
+  allowOutOfWorkspace = false,
 ): Promise<MultimodalContentPart[]> => {
   const parts: MultimodalContentPart[] = [];
   const resolvedWorkspace = path.resolve(workspacePath);
@@ -268,6 +269,9 @@ export const resolveImageMessageParts = async (
         console.warn("Skipping path-traversing relative image path:", filePathValue);
         continue;
       }
+    } else if (!allowOutOfWorkspace && !absolutePath.startsWith(resolvedWorkspace + path.sep)) {
+      console.warn("Skipping out-of-workspace absolute image path:", filePathValue);
+      continue;
     }
 
     try {
@@ -1513,6 +1517,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       safeFilesInContext,
       workspacePath,
       isWebWorkspace,
+      hasDesktopAuth(req),
     );
     const modelInput: string | MultimodalMessage[] =
       multimodalImageParts.length > 0
