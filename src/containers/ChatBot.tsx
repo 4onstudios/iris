@@ -3079,7 +3079,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     generating: boolean,
     ready: boolean,
     hasQueuedAction: boolean,
-    isContextAction: boolean,
   ) => {
     if (generating) {
       return "generating";
@@ -3089,9 +3088,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
     if (hasQueuedAction) {
       return "queued";
-    }
-    if (isContextAction) {
-      return "context";
     }
     return "disabled";
   };
@@ -3785,29 +3781,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               <div className="chatbot-composer-toolbar-right">
                 {(() => {
                   const hasQueuedAction = !composerSessionActive && !hasValue && !disabled && queuedPrompts.length > 0;
-                  const isContextAction =
-                    !composerSessionActive && !hasValue && !disabled && queuedPrompts.length === 0;
                   const sendAction = composerSessionActive
                     ? handleForceEndSession
-                    : hasValue
-                      ? submit
-                      : hasQueuedAction
-                        ? () => handleQueuedPromptSelect(activeQueuedPromptIndex)
-                        : handleQuickAddContext;
+                    : hasQueuedAction
+                      ? () => handleQueuedPromptSelect(activeQueuedPromptIndex)
+                      : submit;
                   const sendTitle = composerSessionActive
                     ? "End active session"
-                    : hasValue
-                      ? "Send message"
-                      : hasQueuedAction
-                        ? "Run queued prompt"
-                        : "Add files to context";
+                    : hasQueuedAction
+                      ? "Run queued prompt"
+                      : "Send message";
                   const sendLabel = composerSessionActive
                     ? "End active session"
-                    : hasValue
-                      ? "Send message"
-                      : hasQueuedAction
-                        ? "Run queued prompt"
-                        : "Add files to context";
+                    : hasQueuedAction
+                      ? "Run queued prompt"
+                      : "Send message";
 
                   return (
                     <>
@@ -3828,10 +3816,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </div>
                 ) : null}
                 <button
-                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction, isContextAction)}`}
+                  className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}
                   type="button"
-                  disabled={disabled}
+                  disabled={disabled || (!composerSessionActive && !hasValue && !hasQueuedAction)}
                   title={sendTitle}
                   aria-label={sendLabel}
                   aria-pressed={composerSessionActive}
@@ -3840,8 +3828,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     <Close width={ICON_SIZE.control} height={ICON_SIZE.control} />
                   ) : hasQueuedAction ? (
                     <Refresh width={ICON_SIZE.control} height={ICON_SIZE.control} />
-                  ) : isContextAction ? (
-                    <PlusCircle width={ICON_SIZE.control} height={ICON_SIZE.control} />
                   ) : (
                     <Send />
                   )}
