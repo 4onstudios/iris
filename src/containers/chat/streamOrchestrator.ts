@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { isTauri } from "../../library/tauri";
 import { consumeAgentChatSse } from "../utils/chatSseStream";
 import type { SseResponseLike } from "../utils/chatSseStream";
 import {
@@ -188,6 +189,10 @@ export const orchestrateAgentSseStream = async <
     scheduleStreamRender();
   };
 
+  const SSE_READ_TIMEOUT_DESKTOP_MS = 180_000;
+  const SSE_READ_TIMEOUT_WEB_MS = 45_000;
+  const SSE_MAX_TOTAL_DURATION_MS = 900_000;
+
   const responseData = (await consumeAgentChatSse(agentResponse as SseResponseLike, {
     onThoughtDelta: async (delta: string) => {
       await streamDeltaChunk(delta, true);
@@ -230,6 +235,9 @@ export const orchestrateAgentSseStream = async <
         };
       }
     },
+  }, {
+    readTimeoutMs: isTauri() ? SSE_READ_TIMEOUT_DESKTOP_MS : SSE_READ_TIMEOUT_WEB_MS,
+    maxTotalDurationMs: SSE_MAX_TOTAL_DURATION_MS,
   })) as AnyRecord;
 
   if (Array.isArray(responseData?.executedToolResults)) {
