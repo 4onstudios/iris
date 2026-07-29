@@ -325,8 +325,9 @@ describe("consumeAgentChatSse", () => {
     const finalPayload = await consumeAgentChatSse(response, {});
 
     expect(finalPayload).toMatchObject({
-      success: false,
+      success: true,
       streamEndedWithoutDone: true,
+      streamRecovery: "partial-recovered",
     });
     expect(finalPayload.toolCalls).toEqual([
       {
@@ -419,6 +420,7 @@ describe("consumeAgentChatSse", () => {
       error: "Stream ended before final payload",
       streamEndedWithoutDone: true,
     });
+    expect(finalPayload.streamRecovery).toBeUndefined();
   });
 
   it("stops infinite stream when max total duration is exceeded", async () => {

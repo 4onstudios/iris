@@ -18,6 +18,42 @@ type OrchestrateAgentSseStreamParams<T extends StreamRenderableMessage> = {
   setMessages: Dispatch<SetStateAction<T[]>>;
 };
 
+const hasRecoverableStreamData = (responseData: AnyRecord | null, streamState: AnyRecord): boolean => {
+  const responseText =
+    typeof responseData?.response === "string"
+      ? responseData.response
+      : typeof streamState?.answerText === "string"
+        ? streamState.answerText
+        : "";
+  const hasResponseText = responseText.trim().length > 0;
+
+  const hasThoughtSteps = Array.isArray(responseData?.thoughtSteps)
+    ? responseData.thoughtSteps.some(
+        (step: unknown) => typeof step === "string" && step.trim().length > 0,
+      )
+    : false;
+  const hasStreamThought =
+    typeof streamState?.thoughtText === "string" && streamState.thoughtText.trim().length > 0;
+
+  const hasToolCalls = Array.isArray(responseData?.toolCalls) && responseData.toolCalls.length > 0;
+  const hasExecutedToolResults =
+    Array.isArray(responseData?.executedToolResults) && responseData.executedToolResults.length > 0;
+  const hasSuspendedTools =
+    Array.isArray(responseData?.suspendedTools) && responseData.suspendedTools.length > 0;
+  const hasStreamToolResults =
+    Array.isArray(streamState?.streamedToolResults) && streamState.streamedToolResults.length > 0;
+
+  return (
+    hasResponseText ||
+    hasThoughtSteps ||
+    hasStreamThought ||
+    hasToolCalls ||
+    hasExecutedToolResults ||
+    hasSuspendedTools ||
+    hasStreamToolResults
+  );
+};
+
 const resolvePendingConfirmationStatus = (payload: AnyRecord): string => {
   const directStatus =
     typeof payload?.status === "string" ? payload.status.toLowerCase() : "";
@@ -211,7 +247,10 @@ export const orchestrateAgentSseStream = async <
   ) {
     if (responseData?.streamTimeout === true) {
       responseData.streamRecovery = "timeout-recovered";
-    } else if (responseData?.streamEndedWithoutDone === true) {
+    } else if (
+      responseData?.streamEndedWithoutDone === true &&
+      hasRecoverableStreamData(responseData, streamState)
+    ) {
       responseData.streamRecovery = "partial-recovered";
     }
   }

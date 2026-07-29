@@ -504,19 +504,26 @@ export const consumeAgentChatSse = async (
     throw error;
   }
 
+  const hasRecoverableStreamData =
+    streamedText.trim().length > 0 ||
+    streamedThought.trim().length > 0 ||
+    streamedToolCalls.length > 0 ||
+    streamedExecutedToolResults.length > 0 ||
+    suspendedTools.length > 0;
+
   return (
     finalPayload || {
-      success: streamedText.trim().length > 0 || streamedThought.trim().length > 0,
+      success: hasRecoverableStreamData,
       response: streamedText,
       thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
       toolCalls: streamedToolCalls,
       executedToolResults: streamedExecutedToolResults,
       suspendedTools,
       streamEndedWithoutDone: true,
-      ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
+      ...(hasRecoverableStreamData
         ? { streamRecovery: "partial-recovered" }
         : {}),
-      ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
+      ...(hasRecoverableStreamData
         ? {}
         : { error: "Stream ended before final payload" }),
     }

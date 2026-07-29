@@ -1355,6 +1355,9 @@ const ChatMessageContent = ({
                   </span>
                 ))}
               </span>
+              <span className="chat-streaming-a11y chat-streaming-plain-text-a11y" aria-live="off">
+                {renderedMessageContent}
+              </span>
             </pre>
           ) : (
             <ReactMarkdown

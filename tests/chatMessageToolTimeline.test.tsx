@@ -427,4 +427,27 @@ describe("ChatMessage tool activity timeline", () => {
     expect(text).not.toContain("Processing");
   });
 
+  it("keeps animated plain-streaming spans hidden but exposes readable text for assistive tech", async () => {
+    const streamedText = "First sentence. Second sentence.";
+
+    await act(async () => {
+      renderChatMessage(root, {
+        children: streamedText,
+        isLoading: true,
+        isStreaming: true,
+        isComplete: false,
+      });
+
+      await Promise.resolve();
+    });
+
+    const animatedSentenceList = container.querySelector(".chat-streaming-sentence-list");
+    expect(animatedSentenceList?.getAttribute("aria-hidden")).toBe("true");
+
+    const srAlternative = container.querySelector(".chat-streaming-plain-text-a11y");
+    expect(srAlternative).not.toBeNull();
+    expect(srAlternative?.textContent).toContain(streamedText);
+    expect(srAlternative?.getAttribute("aria-live")).toBe("off");
+  });
+
 });
