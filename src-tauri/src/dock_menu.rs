@@ -22,11 +22,15 @@ mod macos {
     const MAX_RECENTS: usize = 10;
     static RECENTS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
 
-    /// Format a dock-menu title like VS Code: "iris — /Users/uka.osim"
+    /// Format a dock-menu title like VS Code: "dock_menu.rs — iris"
     fn format_name_title(name: &str, path: &str) -> String {
         let path_ref = std::path::Path::new(path);
-        if let Some(parent) = path_ref.parent().and_then(|p: &std::path::Path| p.to_str()) {
-            format!("{} — {}", name, parent)
+        if let Some(parent_name) = path_ref
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+        {
+            format!("{} — {}", name, parent_name)
         } else {
             name.to_string()
         }
@@ -274,7 +278,11 @@ pub fn start_dock_menu_handler<R: Runtime>(app_handle: &AppHandle<R>) {
 ///
 /// On non-macOS platforms this is a no-op.
 #[tauri::command]
-pub fn note_recent_workspace(workspace_path: String) -> Result<bool, String> {
+pub fn note_recent_workspace(
+    app_handle: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    workspace_path: String,
+) -> Result<bool, String> {
     let trimmed_path = workspace_path.trim();
     if trimmed_path.is_empty() {
         return Err("Workspace path is required".to_string());
@@ -290,6 +298,11 @@ pub fn note_recent_workspace(workspace_path: String) -> Result<bool, String> {
         .and_then(|n| n.to_str())
         .unwrap_or(trimmed_path)
         .to_string();
+    let window_title = workspace_window_title(trimmed_path);
+
+    // Replace the default app title as soon as a workspace is opened.
+    let _ = window.set_title(&window_title);
+    sync_workspace_window_titles(&app_handle, trimmed_path, &window_title);
 
     #[cfg(target_os = "macos")]
     {
@@ -349,6 +362,48 @@ fn workspace_url(workspace_path: &str, base_url: Option<&Url>) -> Result<Url, St
     Url::parse(&url_str).map_err(|e| format!("Failed to parse workspace URL: {}", e))
 }
 
+fn workspace_window_title(workspace_path: &str) -> String {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() {
+        return "AIRIS".to_string();
+    }
+
+    let path = std::path::Path::new(trimmed);
+    path.components()
+        .rev()
+        .find_map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(trimmed)
+        .to_string()
+}
+
+fn sync_workspace_window_titles<R: Runtime>(
+    app_handle: &AppHandle<R>,
+    workspace_path: &str,
+    title: &str,
+) {
+    let normalized_target = std::path::Path::new(workspace_path)
+        .canonicalize()
+        .unwrap_or_else(|_| PathBuf::from(workspace_path));
+
+    for window in app_handle.webview_windows().values() {
+        if let Ok(current_url) = window.url() {
+            if let Some(current_path) = extract_workspace_path_from_url(&current_url) {
+                let normalized_current = std::path::Path::new(&current_path)
+                    .canonicalize()
+                    .unwrap_or_else(|_| PathBuf::from(&current_path));
+
+                if normalized_current == normalized_target {
+                    let _ = window.set_title(title);
+                }
+            }
+        }
+    }
+}
+
 /// Apply an initial workspace path to the main window by navigating it to the
 /// playground URL with the workspace query parameter.
 pub fn apply_initial_workspace_to_main_window<R: Runtime>(
@@ -370,6 +425,7 @@ pub fn apply_initial_workspace_to_main_window<R: Runtime>(
             .url()
             .map_err(|e| format!("Failed to read main window URL: {}", e))?;
         let url = workspace_url(trimmed_path, Some(&base))?;
+        let _ = window.set_title(&workspace_window_title(trimmed_path));
         window
             .navigate(url)
             .map_err(|e| format!("Failed to navigate main window: {}", e))?;
@@ -473,6 +529,7 @@ fn open_workspace_window_or_focus<R: Runtime>(
                         workspace_path
                     );
                     let url = workspace_url(workspace_path, Some(&main_url))?;
+                    let _ = main_window.set_title(&workspace_window_title(workspace_path));
                     return main_window
                         .navigate(url)
                         .map_err(|e| format!("Failed to navigate main window: {}", e));
@@ -511,7 +568,7 @@ fn open_new_workspace_window<R: Runtime>(
         label,
         tauri::WebviewUrl::App(window_url.into()),
     )
-    .title("AIRIS")
+    .title(&workspace_window_title(workspace_path))
     .center()
     .inner_size(1400.0, 900.0)
     .min_inner_size(1024.0, 680.0)

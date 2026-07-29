@@ -115,6 +115,24 @@ fn encode_query_component(value: &str) -> String {
     out
 }
 
+fn workspace_window_title(workspace_path: &str) -> String {
+    let trimmed = workspace_path.trim();
+    if trimmed.is_empty() {
+        return "AIRIS".to_string();
+    }
+
+    let path = std::path::Path::new(trimmed);
+    path.components()
+        .rev()
+        .find_map(|component| match component {
+            std::path::Component::Normal(name) => name.to_str(),
+            _ => None,
+        })
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(trimmed)
+        .to_string()
+}
+
 #[tauri::command]
 fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Result<bool, String> {
     let trimmed_path = workspace_path.trim();
@@ -144,7 +162,7 @@ fn open_workspace_window(app: tauri::AppHandle, workspace_path: String) -> Resul
     );
 
     let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::App(window_url.into()))
-        .title("AIRIS")
+        .title(&workspace_window_title(trimmed_path))
         .center()
         .inner_size(1400.0, 900.0)
         .min_inner_size(1024.0, 680.0)
@@ -404,6 +422,9 @@ fn main() {
     let server_process: Arc<Mutex<Option<Box<dyn ServerChild>>>> = Arc::new(Mutex::new(None));
     let server_for_setup = server_process.clone();
     let server_for_exit = server_process.clone();
+    let pending_initial_workspace: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let pending_for_setup = pending_initial_workspace.clone();
+    let pending_for_run = pending_initial_workspace.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
@@ -484,7 +505,18 @@ fn main() {
                     "[workspace-launch] CLI workspace argument detected: {}",
                     initial_workspace
                 );
-                let _ = apply_initial_workspace_to_main_window(&app_handle, &initial_workspace);
+                // Store for a second-chance apply at runtime-ready in case the
+                // main window is not yet available during setup.
+                if let Ok(mut pending) = pending_for_setup.lock() {
+                    *pending = Some(initial_workspace.clone());
+                }
+
+                if apply_initial_workspace_to_main_window(&app_handle, &initial_workspace).is_ok()
+                {
+                    if let Ok(mut pending) = pending_for_setup.lock() {
+                        *pending = None;
+                    }
+                }
             }
             // ── Start dock-menu click handler (macOS recent workspaces) ─
             if let Err(_) = catch_unwind(AssertUnwindSafe(|| {
@@ -558,6 +590,25 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(move |app_handle, event| {
+            if let tauri::RunEvent::Ready = &event {
+                let pending_workspace = pending_for_run
+                    .lock()
+                    .ok()
+                    .and_then(|pending| pending.clone());
+
+                if let Some(workspace) = pending_workspace {
+                    println!(
+                        "[workspace-launch] Applying deferred CLI workspace on ready: {}",
+                        workspace
+                    );
+                    if apply_initial_workspace_to_main_window(app_handle, &workspace).is_ok() {
+                        if let Ok(mut pending) = pending_for_run.lock() {
+                            *pending = None;
+                        }
+                    }
+                }
+            }
+
             // ── Handle Dock / Finder open requests on macOS ────────
             if let tauri::RunEvent::Opened { urls } = &event {
                 println!("[dock-menu] Received Opened event with {} URL(s)", urls.len());
