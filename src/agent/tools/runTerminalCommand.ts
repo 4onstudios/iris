@@ -29,7 +29,7 @@ type CommandResult = Record<string, unknown> & {
  * @param {Object} params - The parameters for running a command
  * @param {string} params.command - The command to execute
  * @param {string} [params.cwd] - Current working directory for the command
- * @param {number} [params.timeout=30000] - Timeout in milliseconds
+ * @param {number} [params.timeout=120000] - Timeout in milliseconds
  * @param {Object} [params.env] - Environment variables
  * @param {boolean} [params.skipConfirmation=false] - Skip user confirmation (used internally after user approves)
  * @returns {Promise<Object>} Object containing success status and command output or error
@@ -38,7 +38,7 @@ export async function runTerminalCommand({
   command,
   cwd = process.cwd(),
   workspaceRoot,
-  timeout = 30000,
+  timeout = 120000,
   env = {},
   runInBackground = false,
   description,
@@ -78,7 +78,7 @@ export const runTerminalCommandTool = {
       .describe(
         "Workspace root path for security validation - defaults to inferred repo root",
       ),
-    timeout: z.number().default(30000).describe("Timeout in milliseconds"),
+    timeout: z.number().default(120000).describe("Timeout in milliseconds"),
     env: z.record(z.string()).optional().describe("Environment variables"),
     runInBackground: z
       .boolean()
