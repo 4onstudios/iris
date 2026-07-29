@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
@@ -16,10 +17,15 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
 
+mod dock_menu;
 mod git;
 mod search;
 mod terminal;
 
+use dock_menu::{
+    apply_initial_workspace_to_main_window, handle_opened_url, initial_workspace_from_cli,
+    note_recent_workspace, start_dock_menu_handler,
+};
 use terminal::TerminalManager;
 
 // Target triple is resolved by Tauri at build time; no longer needed here
@@ -472,6 +478,22 @@ fn main() {
                 eprintln!("[server] Not ready after 15s — continuing anyway…");
             }
 
+            // ── Apply initial workspace from CLI (--workspace) ───────
+            if let Some(initial_workspace) = initial_workspace_from_cli(app) {
+                println!(
+                    "[workspace-launch] CLI workspace argument detected: {}",
+                    initial_workspace
+                );
+                let _ = apply_initial_workspace_to_main_window(&app_handle, &initial_workspace);
+            }
+            // ── Start dock-menu click handler (macOS recent workspaces) ─
+            if let Err(_) = catch_unwind(AssertUnwindSafe(|| {
+                start_dock_menu_handler(&app_handle);
+            })) {
+                eprintln!(
+                    "[dock-menu] Initialization panicked during app launch; continuing without dock menu"
+                );
+            }
             // ── Watchdog: restart sidecar if it dies ───────────────
             if started {
                 let watchdog_child = server_process.clone();
@@ -515,6 +537,7 @@ fn main() {
             get_agent_port,
             open_workspace_window,
             open_workspace_in_new_instance,
+            note_recent_workspace,
             search::search_files,
             search::list_workspace_files,
             search::quick_open_files,
@@ -534,7 +557,17 @@ fn main() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
-        .run(move |_app_handle, event| {
+        .run(move |app_handle, event| {
+            // ── Handle Dock / Finder open requests on macOS ────────
+            if let tauri::RunEvent::Opened { urls } = &event {
+                println!("[dock-menu] Received Opened event with {} URL(s)", urls.len());
+                for url in urls {
+                    if let Err(err) = handle_opened_url(app_handle, url) {
+                        eprintln!("[dock-menu] Failed to handle opened URL {}: {}", url, err);
+                    }
+                }
+            }
+
             // ── Kill server when the app exits ─────────────────────
             if let tauri::RunEvent::ExitRequested { .. } = &event {
                 if let Ok(mut guard) = server_for_exit.lock() {

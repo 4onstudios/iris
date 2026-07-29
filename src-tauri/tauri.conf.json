@@ -55,6 +55,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "title": "AIRIS",
         "fullscreen": false,
         "resizable": true,
         "titleBarStyle": "Overlay",
