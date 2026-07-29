@@ -205,6 +205,17 @@ export const orchestrateAgentSseStream = async <
     );
   }
 
+  if (
+    responseData?.streamRecovery !== "timeout-recovered" &&
+    responseData?.streamRecovery !== "partial-recovered"
+  ) {
+    if (responseData?.streamTimeout === true) {
+      responseData.streamRecovery = "timeout-recovered";
+    } else if (responseData?.streamEndedWithoutDone === true) {
+      responseData.streamRecovery = "partial-recovered";
+    }
+  }
+
   flushStreamRender();
   streamFinalized = true;
   clearScheduledStreamRender();

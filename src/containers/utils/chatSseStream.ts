@@ -33,7 +33,9 @@ type SseConsumeOptions = {
 };
 
 const DEFAULT_SSE_READ_TIMEOUT_MS = 45_000;
-const DEFAULT_SSE_MAX_TOTAL_DURATION_MS = 120_000;
+// Reasoning-heavy models can legitimately stream for several minutes.
+// Keep a bounded watchdog, but avoid truncating valid long responses at 2m.
+const DEFAULT_SSE_MAX_TOTAL_DURATION_MS = 900_000;
 
 const getToolCallId = (payload: AnyRecord): string =>
   typeof payload?.toolCallId === "string" ? payload.toolCallId.trim() : "";
@@ -495,6 +497,7 @@ export const consumeAgentChatSse = async (
         executedToolResults: streamedExecutedToolResults,
         suspendedTools,
         streamTimeout: true,
+        streamRecovery: "timeout-recovered",
       };
     }
 
@@ -510,6 +513,9 @@ export const consumeAgentChatSse = async (
       executedToolResults: streamedExecutedToolResults,
       suspendedTools,
       streamEndedWithoutDone: true,
+      ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
+        ? { streamRecovery: "partial-recovered" }
+        : {}),
       ...(streamedText.trim().length > 0 || streamedThought.trim().length > 0
         ? {}
         : { error: "Stream ended before final payload" }),
