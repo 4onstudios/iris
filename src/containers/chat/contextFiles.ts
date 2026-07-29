@@ -2,6 +2,7 @@ import { isExtensionTabPath } from "../../addons/extensions";
 import type { AnyRecord } from "./core";
 
 const MAX_INLINE_CONTEXT_FILE_SIZE = 1024 * 1024;
+const MAX_INLINE_IMAGE_CONTEXT_FILE_SIZE = 5 * 1024 * 1024;
 const INLINE_TEXT_FILE_EXTENSIONS = new Set([
   "c",
   "cc",
@@ -127,6 +128,42 @@ export const buildContextFilePayload = async (
 
   if (!fileObject) {
     return contextFile;
+  }
+
+  const mimeType = String(fileObject.type || baseFile.type || "").toLowerCase();
+  if (mimeType.startsWith("image/")) {
+    if (
+      typeof fileObject.size === "number" &&
+      fileObject.size > MAX_INLINE_IMAGE_CONTEXT_FILE_SIZE
+    ) {
+      return {
+        ...contextFile,
+        skippedReason: "Image exceeds inline context size limit",
+      };
+    }
+
+    try {
+      const arrayBuffer = await fileObject.arrayBuffer();
+      let binary = "";
+      const bytes = new Uint8Array(arrayBuffer);
+      const chunkSize = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunkSize) {
+        const chunk = bytes.subarray(index, index + chunkSize);
+        binary += String.fromCharCode(...chunk);
+      }
+      const imageDataUrl = `data:${mimeType || "image/png"};base64,${btoa(binary)}`;
+
+      return {
+        ...contextFile,
+        content: null,
+        imageDataUrl,
+      };
+    } catch {
+      return {
+        ...contextFile,
+        skippedReason: "Failed to encode image for context",
+      };
+    }
   }
 
   if (!canInlineContextFile(fileObject)) {

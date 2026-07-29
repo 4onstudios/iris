@@ -108,6 +108,14 @@ type AgentRequestContextValues = {
   isWebWorkspace?: boolean;
   gitDetected?: boolean;
   modelId?: string;
+  contextFilesMeta?: Array<{
+    name?: string;
+    path?: string;
+    type?: string;
+    size?: number;
+    isImage?: boolean;
+  }>;
+  multimodalImageCount?: number;
 };
 
 export type AgentRequestValues = Omit<AgentRequestContextValues, "enabledSkills">;

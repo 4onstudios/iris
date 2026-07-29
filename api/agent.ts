@@ -76,6 +76,15 @@ type ConversationMessage = {
   continuationType?: "tool_results";
 };
 
+type MultimodalContentPart =
+  | { type: "text"; text: string }
+  | { type: "image"; image: string; mediaType?: string };
+
+type MultimodalMessage = {
+  role: "user" | "assistant" | "system";
+  content: MultimodalContentPart[];
+};
+
 type WorkspaceTreeNode = {
   name: string;
   type: "file" | "directory";
@@ -153,7 +162,117 @@ type AgentGenerateResult = {
 
 type GeneratedAgent = {
   // eslint-disable-next-line no-unused-vars
-  generate: (...args: [string, (Record<string, unknown> | undefined)?]) => Promise<AgentGenerateResult>;
+  generate: (
+    ...args: [
+      string | MultimodalMessage[],
+      (Record<string, unknown> | undefined)?,
+    ]
+  ) => Promise<AgentGenerateResult>;
+};
+
+const IMAGE_EXT_TO_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+  avif: "image/avif",
+};
+
+const resolveImageMediaType = (file: Record<string, any>): string | undefined => {
+  const rawType = typeof file?.type === "string" ? file.type.trim().toLowerCase() : "";
+  if (rawType.startsWith("image/")) {
+    return rawType;
+  }
+
+  const ext =
+    typeof file?.name === "string"
+      ? file.name.split(".").pop()?.toLowerCase() || ""
+      : "";
+  return IMAGE_EXT_TO_MIME[ext] || undefined;
+};
+
+const isLikelyImageFile = (file: Record<string, any>): boolean => {
+  const mediaType = resolveImageMediaType(file);
+  if (mediaType) {
+    return true;
+  }
+
+  const pathValue = typeof file?.path === "string" ? file.path.toLowerCase() : "";
+  return /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/.test(pathValue);
+};
+
+const toDataUrlFromBuffer = (bytes: Buffer, mediaType: string): string =>
+  `data:${mediaType};base64,${bytes.toString("base64")}`;
+
+const resolveImageMessageParts = async (
+  filesInContext: Array<Record<string, any>>,
+  workspacePath: string,
+  isWebWorkspace: boolean,
+): Promise<MultimodalContentPart[]> => {
+  const parts: MultimodalContentPart[] = [];
+
+  for (const file of filesInContext) {
+    if (!isLikelyImageFile(file)) {
+      continue;
+    }
+
+    const mediaType = resolveImageMediaType(file) || "image/png";
+    const encodedFromClient =
+      typeof file?.imageDataUrl === "string" ? file.imageDataUrl.trim() : "";
+    if (encodedFromClient.startsWith("data:image/")) {
+      parts.push({
+        type: "image",
+        image: encodedFromClient,
+        mediaType,
+      });
+      continue;
+    }
+
+    const directUrlCandidates = [file?.imageUrl, file?.previewUrl, file?.path]
+      .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
+      .map((value) => value.trim());
+    const httpsUrl = directUrlCandidates.find((value) => /^https?:\/\//i.test(value));
+    if (httpsUrl) {
+      parts.push({
+        type: "image",
+        image: httpsUrl,
+        mediaType,
+      });
+      continue;
+    }
+
+    if (isWebWorkspace) {
+      continue;
+    }
+
+    const filePathValue =
+      typeof file?.path === "string" && file.path.trim().length > 0
+        ? file.path.trim()
+        : "";
+    if (!filePathValue || /^blob:/i.test(filePathValue)) {
+      continue;
+    }
+
+    const absolutePath = path.isAbsolute(filePathValue)
+      ? filePathValue
+      : path.join(workspacePath, filePathValue);
+
+    try {
+      const bytes = await fs.readFile(absolutePath);
+      parts.push({
+        type: "image",
+        image: toDataUrlFromBuffer(bytes, mediaType),
+        mediaType,
+      });
+    } catch {
+      // Skip unreadable image paths and continue with other context files.
+    }
+  }
+
+  return parts;
 };
 
 type ExecutedToolResult = {
@@ -369,7 +488,7 @@ router.get("/slash-commands", (req: Request, res: Response) => {
 
 const generateWithRetry = async (
   agent: GeneratedAgent,
-  prompt: string,
+  prompt: string | MultimodalMessage[],
   generateOptions: Record<string, unknown>,
   maxAttempts = 3,
 ): Promise<AgentGenerateResult> => {
@@ -1372,6 +1491,27 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const budgetedConversationHistory = promptBuild.budgetedConversationHistory;
     const prompt = promptBuild.prompt;
 
+    const multimodalImageParts = await resolveImageMessageParts(
+      safeFilesInContext,
+      workspacePath,
+      isWebWorkspace,
+    );
+    const modelInput: string | MultimodalMessage[] =
+      multimodalImageParts.length > 0
+        ? [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: prompt,
+                },
+                ...multimodalImageParts,
+              ],
+            },
+          ]
+        : prompt;
+
     console.log("📏 Prompt budget", {
       modelInputTokenLimit,
       promptTokenBudget,
@@ -1381,6 +1521,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       promptEstimatedTokens: promptBuild.promptEstimatedTokens,
       historyMessages: budgetedConversationHistory.length,
       contextFilesIncluded: safeFilesInContext.length,
+      multimodalImagesIncluded: multimodalImageParts.length,
     });
 
     // Generate response with agent
@@ -1429,6 +1570,14 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           isWebWorkspace,
           gitDetected,
           modelId,
+          contextFilesMeta: safeFilesInContext.map((file) => ({
+            name: typeof file?.name === "string" ? file.name : undefined,
+            path: typeof file?.path === "string" ? file.path : undefined,
+            type: typeof file?.type === "string" ? file.type : undefined,
+            size: typeof file?.size === "number" ? file.size : undefined,
+            isImage: isLikelyImageFile(file),
+          })),
+          multimodalImageCount: multimodalImageParts.length,
         },
       ),
     };
@@ -1453,12 +1602,12 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
       try {
         const streamResult = await (agent as unknown as {
-          stream: (...args: [string, Record<string, unknown>]) => Promise<{
+          stream: (...args: [string | MultimodalMessage[], Record<string, unknown>]) => Promise<{
             fullStream: ReadableStream<any>;
             text: Promise<string>;
             toolCalls: Promise<Array<{ toolName?: string; args?: Record<string, unknown>; toolCallId?: string }>>;
           }>;
-        }).stream(prompt, generateOptions);
+        }).stream(modelInput, generateOptions);
 
         const reader = streamResult.fullStream.getReader();
         const thoughtBuffer: string[] = [];
@@ -1714,7 +1863,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     const result = await generateWithRetry(
       agent,
-      prompt,
+      modelInput,
       generateOptions,
       modelProfile.generateRetryAttempts,
     );
