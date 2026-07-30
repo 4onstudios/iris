@@ -50,6 +50,7 @@ import {
   type ChatSessionSummary,
   type StoredChatMessage,
 } from "../library/chatSessionStore";
+import { resolveChatSessionStorageScope } from "../library/airisConfig";
 import {
   type TimelineState,
 } from "../library/chatEditingTimeline";
@@ -115,6 +116,42 @@ import { useChatConversationController } from "./chat/useChatConversationControl
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
+
+function formatRelativeTime(timestamp: number): string {
+  const seconds = Math.floor((Date.now() - timestamp) / 1000);
+  const minute = 60;
+  const hour = minute * 60;
+  const day = hour * 24;
+  const week = day * 7;
+  const month = day * 30;
+  const year = day * 365;
+
+  if (seconds < minute) {
+    return "just now";
+  }
+  if (seconds < hour) {
+    const value = Math.floor(seconds / minute);
+    return `${value} min${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < day) {
+    const value = Math.floor(seconds / hour);
+    return `${value} hr${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < week) {
+    const value = Math.floor(seconds / day);
+    return `${value} day${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < month) {
+    const value = Math.floor(seconds / week);
+    return `${value} wk${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < year) {
+    const value = Math.floor(seconds / month);
+    return `${value} mo${value === 1 ? "" : "s"} ago`;
+  }
+  const value = Math.floor(seconds / year);
+  return `${value} yr${value === 1 ? "" : "s"} ago`;
+}
 
 type FileChange = ChatEditingModifiedDocumentEntry;
 
@@ -1167,11 +1204,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       getHeaders: () => agentHeaders(),
     });
 
-    const store = createChatSessionStore({ remoteAdapter });
-    chatSessionStoreRef.current = store;
-
     const bootstrapSessions = async () => {
       try {
+        const storageScope = await resolveChatSessionStorageScope(workspaceRoot);
+        const store = createChatSessionStore({ remoteAdapter, storageScope });
+        chatSessionStoreRef.current = store;
+
         const boot = await store.bootstrap();
         if (disposed) {
           return;
@@ -1200,7 +1238,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       disposed = true;
     };
-  }, [requestScrollToLatest, restoreTimelineState]);
+  }, [requestScrollToLatest, restoreTimelineState, workspaceRoot]);
 
   useEffect(() => {
     return registerChatTimelineEditorActions({
@@ -3166,142 +3204,159 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     <AuiProvider value={assistantUiAui}>
       <ThreadPrimitive.ViewportProvider>
         <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
-      <div className="chatbot-header">
-        <div className="chatbot-header-top">
-          <span className="chatbot-header-channel">CHAT</span>
-          <div className="chatbot-header-actions">
-            <button
-              type="button"
-              className="chatbot-new-session-button"
-              onClick={() => {
-                void handleCreateChatSession();
-              }}
-              title="Start a new chat session"
-              aria-label="Start a new chat session"
-            >
-              <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
-            <button
-              type="button"
-              className="chatbot-delete-session-button"
-              onClick={() => {
-                void handleDeleteChatSession();
-              }}
-              title="Delete selected chat session"
-              aria-label="Delete selected chat session"
-              disabled={!selectedChatSessionId && !activeChatSessionId}
-            >
-              <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
-            {activeChatSessionId && (
-              <button
-                type="button"
-                className="clear-chat-button"
-                onClick={() => {
-                  void onClearChat();
-                }}
-                title="Clear current session conversation"
-                aria-label="Clear current session conversation"
-              >
-                <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-              </button>
-            )}
-            {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
-            {onHide && (
-              <button
-                type="button"
-                className="chatbot-hide-button"
-                onClick={onHide}
-                title="Hide chat panel"
-                aria-label="Hide chat panel"
-              >
-                <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="chatbot-session-row">
-          <button
-            type="button"
-            className="chatbot-open-session-button"
-            onClick={() => {
-              const targetSessionId = selectedChatSessionId || activeChatSessionId;
-              if (targetSessionId) {
-                void handleOpenChatSession(targetSessionId);
-              }
-            }}
-            title="Open selected chat session"
-            aria-label="Open selected chat session"
-            disabled={
-              !selectedChatSessionId || selectedChatSessionId === activeChatSessionId
-            }
-          >
-            <ChevronRight
-              width={ICON_SIZE.compact}
-              height={ICON_SIZE.compact}
-              className="chatbot-open-session-icon"
-            />
-          </button>
-
-          <h3 className="chatbot-session-title" title={selectedSessionTitle}>
-            {selectedSessionTitle.toUpperCase()}
-          </h3>
-
-          <div className="chatbot-session-picker" title="Select a chat session">
-            <select
-              className="chatbot-session-picker-select"
-              value={selectedChatSessionId || activeChatSessionId || ""}
-              onChange={(event) => {
-                setSelectedChatSessionId(event.target.value);
-              }}
-              aria-label="Select a chat session"
-              disabled={chatSessionSummaries.length === 0}
-            >
-              {chatSessionSummaries.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.title}
-                </option>
-              ))}
-            </select>
-            <ChevronRight
-              width={ICON_SIZE.compact}
-              height={ICON_SIZE.compact}
-              className="chatbot-session-picker-icon"
-            />
-          </div>
-        </div>
-      </div>
-
-      {messages.length === 0 ? (
-        <WelcomeBackdrop />
-      ) : (
-        <div className="chatbot-messages-shell">
-          {shouldUseVirtualizedMessages ? (
-            <AssistantThreadVirtualizedMessages
-              messagesVirtuosoRef={messagesVirtuosoRef}
-              virtuosoComponents={virtuosoComponents}
-              assistantUiMessageIds={assistantUiMessageIds}
-              renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
-              onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
-            />
-          ) : (
-            <div
-              id="messages"
-              ref={messagesScrollContainerRef}
-              onScroll={handleMessagesScroll}
-            >
-              <ThreadPrimitive.Messages>
-                {({ message }) => renderChatMessageByAssistantUiId(message.id)}
-              </ThreadPrimitive.Messages>
+          <div className="chatbot-session-sidebar">
+            <div className="chatbot-session-sidebar-header">
+              <span className="chatbot-header-channel">CHAT</span>
+              <div className="chatbot-session-sidebar-actions">
+                <button
+                  type="button"
+                  className="chatbot-new-session-button"
+                  onClick={() => {
+                    void handleCreateChatSession();
+                  }}
+                  title="Start a new chat session"
+                  aria-label="Start a new chat session"
+                >
+                  <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
+                <button
+                  type="button"
+                  className="chatbot-delete-session-button"
+                  onClick={() => {
+                    void handleDeleteChatSession();
+                  }}
+                  title="Delete selected chat session"
+                  aria-label="Delete selected chat session"
+                  disabled={!selectedChatSessionId && !activeChatSessionId}
+                >
+                  <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+            <div className="chatbot-session-list-header">SESSIONS</div>
+            <ul
+              className="chatbot-session-list"
+              role="listbox"
+              aria-label="Chat sessions"
+            >
+              {chatSessionSummaries.map((session) => {
+                const isActiveSession =
+                  session.id === (selectedChatSessionId || activeChatSessionId);
+                return (
+                  <li
+                    key={session.id}
+                    className={`chatbot-session-list-item ${
+                      isActiveSession ? "active" : ""
+                    }`}
+                    role="option"
+                    aria-selected={isActiveSession}
+                    onClick={() => {
+                      void handleOpenChatSession(session.id);
+                    }}
+                    title={session.title}
+                  >
+                    <span className="chatbot-session-list-title">
+                      {session.title}
+                    </span>
+                    <span className="chatbot-session-list-time">
+                      {formatRelativeTime(session.updatedAt)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
 
-      <div
-        className="chatbot-sticky-footer"
-        ref={footerRef}
-      >
+          <div className="chatbot-main">
+            <div className="chatbot-header">
+              <div className="chatbot-header-top">
+                <div className="chatbot-header-actions">
+                  {activeChatSessionId && (
+                    <button
+                      type="button"
+                      className="clear-chat-button"
+                      onClick={() => {
+                        void onClearChat();
+                      }}
+                      title="Clear current session conversation"
+                      aria-label="Clear current session conversation"
+                    >
+                      <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  )}
+                  {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
+                  {onHide && (
+                    <button
+                      type="button"
+                      className="chatbot-hide-button"
+                      onClick={onHide}
+                      title="Hide chat panel"
+                      aria-label="Hide chat panel"
+                    >
+                      <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="chatbot-session-row">
+                <h3 className="chatbot-session-title" title={selectedSessionTitle}>
+                  {selectedSessionTitle.toUpperCase()}
+                </h3>
+                <div className="chatbot-session-picker chatbot-session-picker--mobile" title="Select a chat session">
+                  <select
+                    className="chatbot-session-picker-select"
+                    value={selectedChatSessionId || activeChatSessionId || ""}
+                    onChange={(event) => {
+                      void handleOpenChatSession(event.target.value);
+                    }}
+                    aria-label="Select a chat session"
+                    disabled={chatSessionSummaries.length === 0}
+                  >
+                    {chatSessionSummaries.map((session) => (
+                      <option key={session.id} value={session.id}>
+                        {session.title}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronRight
+                    width={ICON_SIZE.compact}
+                    height={ICON_SIZE.compact}
+                    className="chatbot-session-picker-icon"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {messages.length === 0 ? (
+              <WelcomeBackdrop />
+            ) : (
+              <div className="chatbot-messages-shell">
+                {shouldUseVirtualizedMessages ? (
+                  <AssistantThreadVirtualizedMessages
+                    messagesVirtuosoRef={messagesVirtuosoRef}
+                    virtuosoComponents={virtuosoComponents}
+                    assistantUiMessageIds={assistantUiMessageIds}
+                    renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
+                    onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
+                  />
+                ) : (
+                  <div
+                    id="messages"
+                    ref={messagesScrollContainerRef}
+                    onScroll={handleMessagesScroll}
+                  >
+                    <ThreadPrimitive.Messages>
+                      {({ message }) => renderChatMessageByAssistantUiId(message.id)}
+                    </ThreadPrimitive.Messages>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div
+              className="chatbot-sticky-footer"
+              ref={footerRef}
+            >
         {isTodoPanelVisible && todoPanelState ? (
           <TodoPanel
             stats={{
@@ -3950,6 +4005,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               }
             />
           </div>
+        </div>
         </div>
         </div>
         </div>

@@ -743,6 +743,127 @@ app.post("/api/gdscript/lint", requireDesktopAuth, async (req: Request, res: Res
   }
 });
 
+app.get("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const workspaceRoot =
+    typeof req.query.workspaceRoot === "string" ? req.query.workspaceRoot.trim() : "";
+
+  if (!workspaceRoot || workspaceRoot.startsWith("/workspace/")) {
+    return res.json({ config: null });
+  }
+
+  try {
+    let resolvedWorkspaceRoot = workspaceRoot;
+
+    if (!process.env.TAURI_BUNDLED) {
+      const { targetPath } = await resolveWebGitRepoRoot(workspaceRoot);
+      resolvedWorkspaceRoot = targetPath;
+    } else {
+      resolvedWorkspaceRoot = path.resolve(workspaceRoot);
+    }
+
+    const configPath = path.join(resolvedWorkspaceRoot, ".airis");
+    const raw = await fs.readFile(configPath, "utf8").catch((error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "ENOENT") {
+        return "";
+      }
+      throw error;
+    });
+
+    if (!raw) {
+      return res.json({ config: null });
+    }
+
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") {
+      return res.json({ config: null });
+    }
+
+    return res.json({ config: parsed });
+  } catch (error) {
+    const err = error as Error;
+    return res.status(400).json({ error: err.message || "Failed to read .airis config" });
+  }
+});
+
+app.put("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: Request, res: Response) => {
+  const workspaceRoot =
+    typeof req.query.workspaceRoot === "string" ? req.query.workspaceRoot.trim() : "";
+
+  if (!workspaceRoot || workspaceRoot.startsWith("/workspace/")) {
+    return res.status(400).json({ error: "Invalid workspace root" });
+  }
+
+  const incomingConfig =
+    req.body && typeof req.body === "object" && req.body.config && typeof req.body.config === "object"
+      ? (req.body.config as Record<string, unknown>)
+      : null;
+
+  if (!incomingConfig) {
+    return res.status(400).json({ error: "Missing config payload" });
+  }
+
+  try {
+    let resolvedWorkspaceRoot = workspaceRoot;
+
+    if (!process.env.TAURI_BUNDLED) {
+      const { targetPath } = await resolveWebGitRepoRoot(workspaceRoot);
+      resolvedWorkspaceRoot = targetPath;
+    } else {
+      resolvedWorkspaceRoot = path.resolve(workspaceRoot);
+    }
+
+    const configPath = path.join(resolvedWorkspaceRoot, ".airis");
+
+    const existingRaw = await fs.readFile(configPath, "utf8").catch((error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "ENOENT") {
+        return "";
+      }
+      throw error;
+    });
+
+    const existingConfig = existingRaw
+      ? ((JSON.parse(existingRaw) as Record<string, unknown>) || {})
+      : {};
+
+    const existingChatSessions =
+      existingConfig.chatSessions && typeof existingConfig.chatSessions === "object"
+        ? (existingConfig.chatSessions as Record<string, unknown>)
+        : {};
+
+    const incomingChatSessions =
+      incomingConfig.chatSessions && typeof incomingConfig.chatSessions === "object"
+        ? (incomingConfig.chatSessions as Record<string, unknown>)
+        : null;
+
+    const merged: Record<string, unknown> = {
+      ...existingConfig,
+      ...incomingConfig,
+      version:
+        typeof incomingConfig.version === "number"
+          ? incomingConfig.version
+          : typeof existingConfig.version === "number"
+            ? existingConfig.version
+            : 1,
+      chatSessions: incomingChatSessions
+        ? {
+            ...existingChatSessions,
+            ...incomingChatSessions,
+          }
+        : existingChatSessions,
+    };
+
+    const serialized = `${JSON.stringify(merged, null, 2)}\n`;
+    await fs.writeFile(configPath, serialized, "utf8");
+
+    return res.json({ config: merged });
+  } catch (error) {
+    const err = error as Error;
+    return res.status(400).json({ error: err.message || "Failed to write .airis config" });
+  }
+});
+
 // Return JSON for oversized payloads instead of HTML error pages.
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   if (err?.type === "entity.too.large" || err?.status === 413) {
