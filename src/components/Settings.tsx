@@ -39,12 +39,6 @@ import {
   parseTerminalAutoApproveRulesJson,
   TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
 } from "../library/terminalAutoApproveSettings";
-import type { ChatSessionStorageScope } from "../library/chatSessionStore";
-import {
-  resolveChatSessionStorageScope,
-  saveWorkspaceAirisConfig,
-} from "../library/airisConfig";
-import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
 
@@ -901,19 +895,10 @@ const Settings = ({
   const [mcpInspectById, setMcpInspectById] = useState<Record<string, McpInspectState>>({});
   const [isAddMcpDialogOpen, setIsAddMcpDialogOpen] = useState(false);
   const [isClearingLocalData, setIsClearingLocalData] = useState(false);
-  const [chatSessionStorageScope, setChatSessionStorageScope] =
-    useState<ChatSessionStorageScope>("workspace");
-  const [chatSessionScopeStatus, setChatSessionScopeStatus] =
-    useState<"idle" | "saving" | "saved" | "error">("idle");
-  const [chatSessionScopeMessage, setChatSessionScopeMessage] = useState("");
   const [newMcpName, setNewMcpName] = useState("");
   const [newMcpType, setNewMcpType] = useState<McpServerType>("command");
   const [newMcpCommand, setNewMcpCommand] = useState("");
   const mcpCommandInputRefs = React.useRef<Record<string, HTMLInputElement | null>>({});
-  const workspaceRootForConfig = getWorkspaceRoot({
-    preferDesktopRoot: true,
-    allowVirtualRoot: false,
-  }) || null;
 
   const refreshBackendKeyStatus = async ({
     resyncBeforeFetch = false,
@@ -973,10 +958,6 @@ const Settings = ({
     if (isOpen) {
       const loaded = loadSettings();
       setSettings(loaded);
-      void (async () => {
-        const scope = await resolveChatSessionStorageScope(workspaceRootForConfig);
-        setChatSessionStorageScope(scope);
-      })();
       if (isTauri()) {
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
@@ -1005,36 +986,7 @@ const Settings = ({
         void refreshBackendKeyStatus({ resyncBeforeFetch: false });
       }
     }
-  }, [isOpen, workspaceRootForConfig]);
-
-  const handleChatSessionScopeChange = async (scope: ChatSessionStorageScope) => {
-    setChatSessionStorageScope(scope);
-    setChatSessionScopeStatus("saving");
-    setChatSessionScopeMessage("");
-
-    const savedConfig = await saveWorkspaceAirisConfig(workspaceRootForConfig, {
-      chatSessions: {
-        storageScope: scope,
-      },
-    });
-
-    if (!savedConfig) {
-      setChatSessionScopeStatus("error");
-      setChatSessionScopeMessage(
-        workspaceRootForConfig
-          ? "Could not update .airis."
-          : "Open a local workspace folder to save .airis settings.",
-      );
-      return;
-    }
-
-    setChatSessionScopeStatus("saved");
-    setChatSessionScopeMessage("Saved to .airis. New sessions will follow this scope.");
-    setTimeout(() => {
-      setChatSessionScopeStatus("idle");
-      setChatSessionScopeMessage("");
-    }, 2200);
-  };
+  }, [isOpen]);
 
   const persistMcpServers = (nextServers: McpServerConfig[]) => {
     saveMcpServersToStorage(nextServers);
@@ -1284,11 +1236,6 @@ const Settings = ({
       return;
     }
 
-    if (key === "chatSessionStorageScope") {
-      void handleChatSessionScopeChange(value as ChatSessionStorageScope);
-      return;
-    }
-
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -1503,19 +1450,6 @@ const Settings = ({
       },
     ],
     agent: [
-      {
-        id: "chatSessionStorageScope",
-        label: "Chat Session Scope",
-        description:
-          "Choose where chat sessions are stored. Workspace keeps sessions isolated per folder; global shares sessions across workspaces.",
-        type: "select",
-        value: chatSessionStorageScope,
-        options: [
-          { value: "workspace", label: "workspace (.airis)" },
-          { value: "global", label: "global (shared)" },
-        ],
-        disabled: !workspaceRootForConfig,
-      },
       {
         id: "agentMaxSteps",
         label: "Max Steps",
@@ -2335,15 +2269,6 @@ const Settings = ({
         return (
           <div className="settings-list">
             {visibleSettings[activeTab]?.map(renderSetting)}
-            {activeTab === "agent" && chatSessionScopeMessage && (
-              <p
-                className={`api-runtime-status-message ${
-                  chatSessionScopeStatus === "error" ? "error" : chatSessionScopeStatus === "saving" ? "testing" : "ok"
-                }`}
-              >
-                {chatSessionScopeMessage}
-              </p>
-            )}
             {visibleSettings[activeTab]?.length === 0 && (
               <div className="settings-empty-state">
                 No settings match &quot;{searchQuery}&quot;.

@@ -901,6 +901,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     null,
   );
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
+  const [isSessionListView, setIsSessionListView] = useState(true);
 
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
@@ -1218,6 +1219,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         setActiveChatSessionId(boot.activeSessionId);
         setSelectedChatSessionId(boot.activeSessionId);
         setChatSessionSummaries(boot.sessions);
+        setIsSessionListView(true);
         if (Array.isArray(boot.messages) && boot.messages.length > 0) {
           requestScrollToLatest();
         }
@@ -1914,6 +1916,19 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     restoreTimelineState,
     selectedChatSessionId,
   ]);
+
+  const handleOpenChatSessionFromList = useCallback(
+    async (sessionId: string) => {
+      await handleOpenChatSession(sessionId);
+      setIsSessionListView(false);
+    },
+    [handleOpenChatSession],
+  );
+
+  const handleCreateChatSessionFromList = useCallback(async () => {
+    await handleCreateChatSession();
+    setIsSessionListView(false);
+  }, [handleCreateChatSession]);
 
   useEffect(() => {
     if (!pendingScrollToLatestRef.current) {
@@ -3204,7 +3219,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     <AuiProvider value={assistantUiAui}>
       <ThreadPrimitive.ViewportProvider>
         <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
-          <div className="chatbot-session-sidebar">
+          <div className={`chatbot-session-sidebar ${isSessionListView ? "" : "chatbot-view-hidden"}`}>
             <div className="chatbot-session-sidebar-header">
               <span className="chatbot-header-channel">CHAT</span>
               <div className="chatbot-session-sidebar-actions">
@@ -3212,7 +3227,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   type="button"
                   className="chatbot-new-session-button"
                   onClick={() => {
-                    void handleCreateChatSession();
+                    void handleCreateChatSessionFromList();
                   }}
                   title="Start a new chat session"
                   aria-label="Start a new chat session"
@@ -3251,7 +3266,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     role="option"
                     aria-selected={isActiveSession}
                     onClick={() => {
-                      void handleOpenChatSession(session.id);
+                      void handleOpenChatSessionFromList(session.id);
                     }}
                     title={session.title}
                   >
@@ -3267,10 +3282,25 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             </ul>
           </div>
 
-          <div className="chatbot-main">
+          <div className={`chatbot-main ${isSessionListView ? "chatbot-view-hidden" : ""}`}>
             <div className="chatbot-header">
               <div className="chatbot-header-top">
                 <div className="chatbot-header-actions">
+                  <button
+                    type="button"
+                    className="chatbot-open-session-button"
+                    onClick={() => {
+                      setIsSessionListView(true);
+                    }}
+                    title="Back to chat sessions"
+                    aria-label="Back to chat sessions"
+                  >
+                    <ChevronRight
+                      width={ICON_SIZE.compact}
+                      height={ICON_SIZE.compact}
+                      className="chatbot-open-session-icon"
+                    />
+                  </button>
                   {activeChatSessionId && (
                     <button
                       type="button"
@@ -3302,28 +3332,6 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 <h3 className="chatbot-session-title" title={selectedSessionTitle}>
                   {selectedSessionTitle.toUpperCase()}
                 </h3>
-                <div className="chatbot-session-picker chatbot-session-picker--mobile" title="Select a chat session">
-                  <select
-                    className="chatbot-session-picker-select"
-                    value={selectedChatSessionId || activeChatSessionId || ""}
-                    onChange={(event) => {
-                      void handleOpenChatSession(event.target.value);
-                    }}
-                    aria-label="Select a chat session"
-                    disabled={chatSessionSummaries.length === 0}
-                  >
-                    {chatSessionSummaries.map((session) => (
-                      <option key={session.id} value={session.id}>
-                        {session.title}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronRight
-                    width={ICON_SIZE.compact}
-                    height={ICON_SIZE.compact}
-                    className="chatbot-session-picker-icon"
-                  />
-                </div>
               </div>
             </div>
 
