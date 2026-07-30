@@ -1,10 +1,10 @@
 [package]
 name = "Airis"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+version = "0.22.0"
+description = "AIRIS desktop app for the privacy-first AI coding workspace"
+authors = ["osimuka"]
+license = "UNLICENSED"
+repository = "https://github.com/osimuka/iris"
 edition = "2021"
 rust-version = "1.77.2"
 
@@ -52,3 +52,4 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSURL"], default-
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
