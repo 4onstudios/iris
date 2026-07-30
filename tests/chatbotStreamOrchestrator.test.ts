@@ -150,4 +150,53 @@ describe("orchestrateAgentSseStream", () => {
       window.cancelAnimationFrame = originalCancelRaf;
     }
   });
+
+  it("does not infer partial recovery when stream ends without recoverable data", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: done\ndata: {"success":false,"error":"Stream ended before final payload","streamEndedWithoutDone":true}\n\n',
+    ]);
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+    });
+
+    expect(payload).toMatchObject({
+      success: false,
+      error: "Stream ended before final payload",
+      streamEndedWithoutDone: true,
+    });
+    expect(payload.streamRecovery).toBeUndefined();
+  });
+
+  it("infers partial recovery when stream ends without done but recoverable tool data exists", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: done\ndata: {"success":true,"streamEndedWithoutDone":true,"toolCalls":[{"name":"grep_search","args":{"query":"foo"},"status":"pending"}],"executedToolResults":[]}\n\n',
+    ]);
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+    });
+
+    expect(payload).toMatchObject({
+      success: true,
+      streamEndedWithoutDone: true,
+      streamRecovery: "partial-recovered",
+    });
+  });
 });

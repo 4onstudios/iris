@@ -1,10 +1,10 @@
 [package]
-name = "app"
-version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
-license = ""
-repository = ""
+name = "Airis"
+version = "0.22.0"
+description = "AIRIS desktop app for the privacy-first AI coding workspace"
+authors = ["osimuka"]
+license = "UNLICENSED"
+repository = "https://github.com/osimuka/iris"
 edition = "2021"
 rust-version = "1.77.2"
 
@@ -37,6 +37,19 @@ tauri-plugin-fs = "2"
 tauri-plugin-http = "2"
 tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 tauri-plugin-cli = "2"
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSDockTile",
+    "NSMenu",
+    "NSMenuItem",
+    "NSDocumentController",
+], default-features = false }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL"], default-features = false }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+

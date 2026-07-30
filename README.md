@@ -161,6 +161,14 @@ APP_STRIPE_PK=pk_test_your_dev_key
 
 This enables developers to set local values without affecting production `.env` or committing secrets.
 
+## Attribution
+
+AIRIS is open source and distributed under the ISC license.
+
+Please retain attribution to **4ON STUDIOS LTD (Company No. 11623192)** in source distributions and derivative project documentation where reasonably practical.
+
+See [COPYRIGHT.md](COPYRIGHT.md) for the full attribution notice.
+
 ## 🏗️ Architecture
 
 ### Event Bus System

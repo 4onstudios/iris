@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { isTauri } from "../../library/tauri";
 import { consumeAgentChatSse } from "../utils/chatSseStream";
 import type { SseResponseLike } from "../utils/chatSseStream";
 import {
@@ -16,6 +17,42 @@ type StreamRenderableMessage = {
 type OrchestrateAgentSseStreamParams<T extends StreamRenderableMessage> = {
   agentResponse: Response;
   setMessages: Dispatch<SetStateAction<T[]>>;
+};
+
+const hasRecoverableStreamData = (responseData: AnyRecord | null, streamState: AnyRecord): boolean => {
+  const responseText =
+    typeof responseData?.response === "string"
+      ? responseData.response
+      : typeof streamState?.answerText === "string"
+        ? streamState.answerText
+        : "";
+  const hasResponseText = responseText.trim().length > 0;
+
+  const hasThoughtSteps = Array.isArray(responseData?.thoughtSteps)
+    ? responseData.thoughtSteps.some(
+        (step: unknown) => typeof step === "string" && step.trim().length > 0,
+      )
+    : false;
+  const hasStreamThought =
+    typeof streamState?.thoughtText === "string" && streamState.thoughtText.trim().length > 0;
+
+  const hasToolCalls = Array.isArray(responseData?.toolCalls) && responseData.toolCalls.length > 0;
+  const hasExecutedToolResults =
+    Array.isArray(responseData?.executedToolResults) && responseData.executedToolResults.length > 0;
+  const hasSuspendedTools =
+    Array.isArray(responseData?.suspendedTools) && responseData.suspendedTools.length > 0;
+  const hasStreamToolResults =
+    Array.isArray(streamState?.streamedToolResults) && streamState.streamedToolResults.length > 0;
+
+  return (
+    hasResponseText ||
+    hasThoughtSteps ||
+    hasStreamThought ||
+    hasToolCalls ||
+    hasExecutedToolResults ||
+    hasSuspendedTools ||
+    hasStreamToolResults
+  );
 };
 
 const resolvePendingConfirmationStatus = (payload: AnyRecord): string => {
@@ -152,6 +189,10 @@ export const orchestrateAgentSseStream = async <
     scheduleStreamRender();
   };
 
+  const SSE_READ_TIMEOUT_DESKTOP_MS = 180_000;
+  const SSE_READ_TIMEOUT_WEB_MS = 45_000;
+  const SSE_MAX_TOTAL_DURATION_MS = 900_000;
+
   const responseData = (await consumeAgentChatSse(agentResponse as SseResponseLike, {
     onThoughtDelta: async (delta: string) => {
       await streamDeltaChunk(delta, true);
@@ -194,6 +235,9 @@ export const orchestrateAgentSseStream = async <
         };
       }
     },
+  }, {
+    readTimeoutMs: isTauri() ? SSE_READ_TIMEOUT_DESKTOP_MS : SSE_READ_TIMEOUT_WEB_MS,
+    maxTotalDurationMs: SSE_MAX_TOTAL_DURATION_MS,
   })) as AnyRecord;
 
   if (Array.isArray(responseData?.executedToolResults)) {
@@ -203,6 +247,20 @@ export const orchestrateAgentSseStream = async <
         status: toToolStatus(tool?.status || COMPLETED_TOOL_STATUS),
       }),
     );
+  }
+
+  if (
+    responseData?.streamRecovery !== "timeout-recovered" &&
+    responseData?.streamRecovery !== "partial-recovered"
+  ) {
+    if (responseData?.streamTimeout === true) {
+      responseData.streamRecovery = "timeout-recovered";
+    } else if (
+      responseData?.streamEndedWithoutDone === true &&
+      hasRecoverableStreamData(responseData, streamState)
+    ) {
+      responseData.streamRecovery = "partial-recovered";
+    }
   }
 
   flushStreamRender();

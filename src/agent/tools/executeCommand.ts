@@ -87,7 +87,7 @@ export async function executeCommand({
   command,
   cwd = process.cwd(),
   workspaceRoot,
-  timeout = 30000,
+  timeout = 120000,
   env = {},
   runInBackground = false,
   description,
@@ -191,7 +191,10 @@ export async function executeCommand({
     const parts = command.trim().split(/\s+/);
     const execCommand = parts[0];
     const args = parts.slice(1);
-    const needsShell = /[`$();|&<>]/.test(command);
+    // Package managers (conda, pip, etc.) commonly use >= / <= version specs.
+    // Those are not shell operators, so strip them before checking for real
+    // shell metacharacters like pipes, command substitution, and redirections.
+    const needsShell = /[`$();|&<>]/.test(command.replace(/[<>]=/g, ""));
 
     try {
       let stdout = "";
@@ -273,7 +276,7 @@ export const executeCommandTool = {
       .describe(
         "Workspace root path for security validation - ensures paths stay within this boundary",
       ),
-    timeout: z.number().default(30000).describe("Timeout in milliseconds"),
+    timeout: z.number().default(120000).describe("Timeout in milliseconds"),
     env: z
       .record(z.string())
       .optional()

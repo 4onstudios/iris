@@ -18,6 +18,7 @@ export { default as Folder } from "./Folder";
 export { default as FolderOpen } from "./FolderOpen";
 export { default as ChevronRight } from "./ChevronRight";
 export { default as Activity } from "./Activity";
+export { default as Star } from "./Star";
 export { default as Terminal } from "./Terminal";
 export { default as Warning } from "./Warning";
 export { default as Code } from "./Code";

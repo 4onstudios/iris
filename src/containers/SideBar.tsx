@@ -341,6 +341,13 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
 
   const unstagedFiles = filteredSourceFiles.filter((file) => Boolean(file.isUnstaged) || Boolean(file.isNew));
   const stagedFiles = filteredSourceFiles.filter((file) => Boolean(file.isStaged));
+  const sourceChangeCount = useMemo(
+    () =>
+      sourceFiles.filter(
+        (file) => Boolean(file.isUnstaged) || Boolean(file.isNew) || Boolean(file.isStaged),
+      ).length,
+    [sourceFiles],
+  );
   const sourceFilesByPath = useMemo(() => {
     const map: Record<string, SourceControlFile> = {};
     filteredSourceFiles.forEach((file) => {
@@ -670,7 +677,7 @@ const Sidebar = ({ isExpanded: parentExpanded, onExpandedChange }: SidebarProps)
         const Icon = tab.icon;
         const isActive = activeTab === tab.id;
         const changeCount =
-          tab.id === "source" ? sourceFiles.length : 0;
+          tab.id === "source" ? sourceChangeCount : 0;
         const badgeLabel = changeCount > 99 ? "99+" : String(changeCount);
 
         return (

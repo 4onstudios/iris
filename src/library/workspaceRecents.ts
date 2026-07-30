@@ -1,5 +1,6 @@
 import Database from "@tauri-apps/plugin-sql";
 import { isTauri, fileSystem as tauriFs } from "./tauri";
+import { tauriImport } from "./tauriImport";
 
 const WORKSPACES_DB_URL = "sqlite:iris_workspaces.db";
 const WORKSPACES_TABLE_SQL = `CREATE TABLE IF NOT EXISTS workspaces (
@@ -112,5 +113,30 @@ export const removeRecentWorkspace = async (workspacePath: string): Promise<void
     await db.execute("DELETE FROM workspaces WHERE path = $1", [normalizedPath]);
   } catch (error) {
     console.warn("Failed to remove recent workspace:", error);
+  }
+};
+
+/**
+ * Register a workspace with the desktop's native recent-documents list so it
+ * appears in the macOS Dock menu (like VS Code's recent workspaces).
+ *
+ * This is a no-op in web mode or if the Tauri invoke bridge is unavailable.
+ */
+export const noteRecentWorkspaceOnDesktop = async (
+  workspacePath: string,
+): Promise<void> => {
+  const normalizedPath = workspacePath.trim();
+  if (!normalizedPath || !isTauri() || !hasDesktopInvokeBridge()) {
+    return;
+  }
+
+  try {
+    const { invoke } = await tauriImport("@tauri-apps/api/tauri");
+    const typedInvoke = invoke as (_cmd: string, _args?: unknown) => Promise<boolean>;
+    await typedInvoke("note_recent_workspace", {
+      workspacePath: normalizedPath,
+    });
+  } catch (error) {
+    console.warn("Failed to note recent workspace on desktop:", error);
   }
 };

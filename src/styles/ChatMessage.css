@@ -447,6 +447,31 @@
     line-height: 1;
 }
 
+.chat-completion-safety-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px 0;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border) 60%);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-text-secondary);
+    width: fit-content;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    line-height: 1;
+}
+
+.chat-completion-safety-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 25%, transparent);
+}
+
 .thinking-text {
     font-size: var(--app-chat-terminal-font-size);
     color: var(--color-text-secondary);
@@ -753,6 +778,34 @@
     color: inherit;
     background: transparent;
     border: 0;
+}
+
+.chat-streaming-sentence-list {
+    display: inline;
+}
+
+.chat-streaming-sentence {
+    display: inline;
+}
+
+.chat-streaming-sentence.settled {
+    animation: chat-sentence-reveal 0.24s ease-out both;
+}
+
+.chat-streaming-sentence.tail {
+    opacity: 0.94;
+}
+
+@keyframes chat-sentence-reveal {
+    from {
+        opacity: 0.28;
+        filter: blur(0.6px);
+    }
+
+    to {
+        opacity: 1;
+        filter: blur(0);
+    }
 }
 
 .shiki-show-line-numbers .line {

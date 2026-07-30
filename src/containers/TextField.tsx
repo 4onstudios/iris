@@ -34,6 +34,7 @@ type TextFieldProps = {
   onDragLeave?: React.DragEventHandler<HTMLDivElement>;
   onDrop?: React.DragEventHandler<HTMLDivElement>;
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean | void;
+  onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   composerContextData?: Record<string, ComposerContextValue | null | undefined>;
   composerContextActions?: ComposerContextActionMap;
 };
@@ -56,6 +57,7 @@ const TextField = ({
   onDragLeave,
   onDrop,
   onKeyDown: onCustomKeyDown,
+  onPaste,
   composerContextData,
   composerContextActions,
 }: TextFieldProps) => {
@@ -293,6 +295,7 @@ const TextField = ({
           textareaRef={textareaRef}
           onValueChange={setCurrentValue}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
           composerContextItems={composerContextItems}
           composerContextActions={composerContextActions}
           composerContextSummary={composerContextSummary}

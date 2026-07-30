@@ -37,7 +37,7 @@
   },
   "productName": "AIRIS",
   "mainBinaryName": "AIRIS",
-  "version": "0.21.1",
+  "version": "0.22.0",
   "identifier": "com.airis.dev",
   "plugins": {
     "cli": {
@@ -55,6 +55,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
+        "title": "AIRIS",
         "fullscreen": false,
         "resizable": true,
         "titleBarStyle": "Overlay",

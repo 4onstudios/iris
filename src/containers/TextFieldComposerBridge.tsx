@@ -40,6 +40,7 @@ type TextFieldComposerBridgeProps = {
   textareaRef: React.MutableRefObject<HTMLTextAreaElement | null>;
   onValueChange?: (value: string) => void;
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  onPaste?: React.ClipboardEventHandler<HTMLTextAreaElement>;
   composerContextItems?: ComposerContextItem[];
   composerContextActions?: ComposerContextActionMap;
   composerContextSummary?: string;
@@ -55,6 +56,7 @@ const TextFieldComposerBridge = ({
   textareaRef,
   onValueChange,
   onKeyDown,
+  onPaste,
   composerContextItems,
   composerContextActions,
   composerContextSummary,
@@ -201,6 +203,7 @@ const TextFieldComposerBridge = ({
           submitMode="none"
           onChange={handleChange}
           onKeyDown={onKeyDown}
+          onPaste={onPaste}
         />
       </ComposerPrimitive.Root>
     </ThreadPrimitive.ViewportProvider>
