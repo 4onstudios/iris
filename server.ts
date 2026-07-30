@@ -283,6 +283,97 @@ const parseGdScriptLintOutput = (output: string): GdScriptLintDiagnostic[] => {
     .filter((diagnostic): diagnostic is GdScriptLintDiagnostic => diagnostic !== null);
 };
 
+const AIRIS_DIR_NAME = ".airis";
+const AIRIS_SETTINGS_FILE_NAME = "settings.json";
+
+const getAirisPaths = (workspaceRoot: string) => {
+  const airisPath = path.join(workspaceRoot, AIRIS_DIR_NAME);
+  return {
+    airisPath,
+    settingsPath: path.join(airisPath, AIRIS_SETTINGS_FILE_NAME),
+  };
+};
+
+const readWorkspaceAirisConfig = async (workspaceRoot: string): Promise<Record<string, unknown> | null> => {
+  const { airisPath, settingsPath } = getAirisPaths(workspaceRoot);
+
+  let airisStat: fsNative.Stats | null = null;
+  try {
+    airisStat = await fs.stat(airisPath);
+  } catch (error) {
+    const fsError = error as NodeJS.ErrnoException;
+    if (!fsError || fsError.code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  let raw = "";
+  if (airisStat?.isDirectory()) {
+    raw = await fs.readFile(settingsPath, "utf8").catch((error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "ENOENT") {
+        return "";
+      }
+      throw error;
+    });
+  } else if (airisStat?.isFile()) {
+    // Backward compatibility: old installs used a single .airis JSON file.
+    raw = await fs.readFile(airisPath, "utf8");
+  } else {
+    return null;
+  }
+
+  if (!raw) {
+    return null;
+  }
+
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== "object") {
+    return null;
+  }
+
+  return parsed;
+};
+
+const writeWorkspaceAirisConfig = async (
+  workspaceRoot: string,
+  config: Record<string, unknown>,
+): Promise<void> => {
+  const { airisPath, settingsPath } = getAirisPaths(workspaceRoot);
+
+  let airisStat: fsNative.Stats | null = null;
+  try {
+    airisStat = await fs.stat(airisPath);
+  } catch (error) {
+    const fsError = error as NodeJS.ErrnoException;
+    if (!fsError || fsError.code !== "ENOENT") {
+      throw error;
+    }
+  }
+
+  if (airisStat?.isFile()) {
+    // Migrate legacy .airis file to .airis/settings.json and keep a backup.
+    const backupPath = path.join(workspaceRoot, ".airis.legacy.json");
+    await fs.rename(airisPath, backupPath).catch(async (error) => {
+      const fsError = error as NodeJS.ErrnoException;
+      if (fsError && fsError.code === "EEXIST") {
+        await fs.unlink(backupPath);
+        await fs.rename(airisPath, backupPath);
+        return;
+      }
+      throw error;
+    });
+    airisStat = null;
+  }
+
+  if (!airisStat) {
+    await fs.mkdir(airisPath, { recursive: true });
+  }
+
+  const serialized = `${JSON.stringify(config, null, 2)}\n`;
+  await fs.writeFile(settingsPath, serialized, "utf8");
+};
+
 const runGdScriptLint = async (filePath: string | undefined, code: string) => {
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "iris-gdlint-"));
   const requestedBaseName = filePath ? path.basename(filePath) : "snippet.gd";
@@ -761,28 +852,15 @@ app.get("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
       resolvedWorkspaceRoot = path.resolve(workspaceRoot);
     }
 
-    const configPath = path.join(resolvedWorkspaceRoot, ".airis");
-    const raw = await fs.readFile(configPath, "utf8").catch((error) => {
-      const fsError = error as NodeJS.ErrnoException;
-      if (fsError && fsError.code === "ENOENT") {
-        return "";
-      }
-      throw error;
-    });
-
-    if (!raw) {
-      return res.json({ config: null });
-    }
-
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== "object") {
+    const parsed = await readWorkspaceAirisConfig(resolvedWorkspaceRoot);
+    if (!parsed) {
       return res.json({ config: null });
     }
 
     return res.json({ config: parsed });
   } catch (error) {
     const err = error as Error;
-    return res.status(400).json({ error: err.message || "Failed to read .airis config" });
+    return res.status(400).json({ error: err.message || "Failed to read AIRIS config" });
   }
 });
 
@@ -813,19 +891,7 @@ app.put("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
       resolvedWorkspaceRoot = path.resolve(workspaceRoot);
     }
 
-    const configPath = path.join(resolvedWorkspaceRoot, ".airis");
-
-    const existingRaw = await fs.readFile(configPath, "utf8").catch((error) => {
-      const fsError = error as NodeJS.ErrnoException;
-      if (fsError && fsError.code === "ENOENT") {
-        return "";
-      }
-      throw error;
-    });
-
-    const existingConfig = existingRaw
-      ? ((JSON.parse(existingRaw) as Record<string, unknown>) || {})
-      : {};
+    const existingConfig = (await readWorkspaceAirisConfig(resolvedWorkspaceRoot)) || {};
 
     const existingChatSessions =
       existingConfig.chatSessions && typeof existingConfig.chatSessions === "object"
@@ -854,13 +920,12 @@ app.put("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
         : existingChatSessions,
     };
 
-    const serialized = `${JSON.stringify(merged, null, 2)}\n`;
-    await fs.writeFile(configPath, serialized, "utf8");
+    await writeWorkspaceAirisConfig(resolvedWorkspaceRoot, merged);
 
     return res.json({ config: merged });
   } catch (error) {
     const err = error as Error;
-    return res.status(400).json({ error: err.message || "Failed to write .airis config" });
+    return res.status(400).json({ error: err.message || "Failed to write AIRIS config" });
   }
 });
 
