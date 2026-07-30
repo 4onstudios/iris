@@ -52,6 +52,13 @@ type OpenResult = {
   timelineState?: TimelineState;
 };
 
+type DeleteResult = {
+  activeSessionId: string | null;
+  sessions: ChatSessionSummary[];
+  messages: StoredChatMessage[];
+  timelineState?: TimelineState;
+};
+
 type PersistResult = {
   sessions: ChatSessionSummary[];
 };
@@ -79,7 +86,7 @@ export type ChatSessionStore = {
     messages: StoredChatMessage[],
     options?: { timelineState?: TimelineState },
   ) => Promise<PersistResult>;
-  deleteSession: (sessionId: string) => Promise<OpenResult>;
+  deleteSession: (sessionId: string) => Promise<DeleteResult>;
   clearAllLocal: () => void;
 };
 
@@ -318,6 +325,10 @@ const readActiveSessionId = (storageScope: ChatSessionStorageScope) => {
     getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope),
   );
   return sessionId && sessionId.length > 0 ? sessionId : null;
+};
+
+const clearActiveSessionId = (storageScope: ChatSessionStorageScope) => {
+  removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope));
 };
 
 const toSessionPayload = (doc: ChatSessionDocument): ChatSessionRemotePayload => ({
@@ -595,15 +606,12 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         return this.openSession(nextActiveSessionId, { preferRemote: true });
       }
 
-      const doc = createEmptySessionDocument();
-  saveSessionDocument(doc, storageScope);
-  const sessions = upsertSummary([], buildSummaryFromDocument(doc), storageScope);
-  writeActiveSessionId(doc.id, storageScope);
-
+      clearActiveSessionId(storageScope);
       return {
-        activeSessionId: doc.id,
-        sessions,
+        activeSessionId: null,
+        sessions: [],
         messages: [],
+        timelineState: undefined,
       };
     },
 

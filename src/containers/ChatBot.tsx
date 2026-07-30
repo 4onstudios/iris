@@ -117,6 +117,12 @@ import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
 
+const getSessionContextFilesStorageKey = (sessionId: string) =>
+  `iris_chat_session_context_files_v1:${sessionId}`;
+
+const getSessionContextStoreStorageKey = (sessionId: string) =>
+  `iris_chat_session_context_store_v1:${sessionId}`;
+
 function formatRelativeTime(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
   const minute = 60;
@@ -903,6 +909,30 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
   const [isSessionListView, setIsSessionListView] = useState(true);
 
+  const loadSessionContextFiles = useCallback((sessionId: string | null): AnyRecord[] => {
+    if (!sessionId || typeof window === "undefined") {
+      return [];
+    }
+
+    try {
+      const raw = window.localStorage.getItem(
+        getSessionContextFilesStorageKey(sessionId),
+      );
+      if (!raw) {
+        return [];
+      }
+
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+
+      return parsed.filter((entry) => !isExcludedContextEntry(entry));
+    } catch {
+      return [];
+    }
+  }, []);
+
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
   const [terminalContextEnabled, setTerminalContextEnabled] = useState(true);
@@ -1220,6 +1250,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         setSelectedChatSessionId(boot.activeSessionId);
         setChatSessionSummaries(boot.sessions);
         setIsSessionListView(true);
+        setFilesInContext(loadSessionContextFiles(boot.activeSessionId));
         if (Array.isArray(boot.messages) && boot.messages.length > 0) {
           requestScrollToLatest();
         }
@@ -1240,7 +1271,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       disposed = true;
     };
-  }, [requestScrollToLatest, restoreTimelineState, workspaceRoot]);
+  }, [
+    loadSessionContextFiles,
+    requestScrollToLatest,
+    restoreTimelineState,
+    workspaceRoot,
+  ]);
 
   useEffect(() => {
     return registerChatTimelineEditorActions({
@@ -1485,34 +1521,65 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (!contextStoreRef.current) {
       contextStoreRef.current = new ContextStore();
       console.log("📦 ContextStore initialized");
-
-      // Try to restore from localStorage
-      try {
-        const savedContext = localStorage.getItem("iris_context_store");
-        if (savedContext) {
-          const parsed = JSON.parse(savedContext);
-          contextStoreRef.current.import(parsed);
-          console.log(
-            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`,
-          );
-        }
-      } catch (error) {
-        console.error("Failed to restore context store:", error);
-      }
     }
   }, []);
 
-  // Save context store to localStorage whenever messages change
+  // Restore per-session context store whenever the active session changes.
   useEffect(() => {
-    if (contextStoreRef.current && contextStoreRef.current.size() > 0) {
+    if (!isChatSessionReady || !activeChatSessionId) {
+      return;
+    }
+
+    contextStoreRef.current = new ContextStore();
+
+    try {
+      const savedContext = localStorage.getItem(
+        getSessionContextStoreStorageKey(activeChatSessionId),
+      );
+      if (savedContext) {
+        const parsed = JSON.parse(savedContext);
+        contextStoreRef.current.import(parsed);
+      }
+    } catch (error) {
+      console.error("Failed to restore session context store:", error);
+    }
+  }, [activeChatSessionId, isChatSessionReady]);
+
+  // Save context store to per-session localStorage whenever messages change.
+  useEffect(() => {
+    if (!activeChatSessionId || !contextStoreRef.current) {
+      return;
+    }
+
+    if (contextStoreRef.current.size() > 0) {
       try {
         const exported = contextStoreRef.current.export();
-        localStorage.setItem("iris_context_store", JSON.stringify(exported));
+        localStorage.setItem(
+          getSessionContextStoreStorageKey(activeChatSessionId),
+          JSON.stringify(exported),
+        );
       } catch (error) {
-        console.error("Failed to save context store:", error);
+        console.error("Failed to save session context store:", error);
       }
     }
-  }, [messages]);
+  }, [activeChatSessionId, messages]);
+
+  // Persist per-session context files so each chat session keeps independent context.
+  useEffect(() => {
+    if (!isChatSessionReady || !activeChatSessionId) {
+      return;
+    }
+
+    try {
+      const filtered = filesInContext.filter((entry) => !isExcludedContextEntry(entry));
+      localStorage.setItem(
+        getSessionContextFilesStorageKey(activeChatSessionId),
+        JSON.stringify(filtered),
+      );
+    } catch (error) {
+      console.error("Failed to persist session context files:", error);
+    }
+  }, [activeChatSessionId, filesInContext, isChatSessionReady]);
 
   useEffect(() => {
     setFilesInContext((prev) => {
@@ -1848,12 +1915,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             restoreTimelineState,
             resetChatEditingUi,
           });
+          setFilesInContext(loadSessionContextFiles(result.activeSessionId));
         },
       });
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
-  }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
+  }, [
+    loadSessionContextFiles,
+    requestScrollToLatest,
+    resetChatEditingUi,
+    restoreTimelineState,
+  ]);
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
@@ -1868,6 +1941,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
           setMessages([]);
+          setFilesInContext([]);
           restoreTimelineState(undefined);
           resetChatEditingUi();
         },
@@ -1877,9 +1951,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
-  const handleDeleteChatSession = useCallback(async () => {
+  const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
-    const targetSessionId = selectedChatSessionId || activeChatSessionId;
 
     try {
       await deleteChatSessionAction({
@@ -1903,17 +1976,26 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             restoreTimelineState,
             resetChatEditingUi,
           });
+          setFilesInContext(loadSessionContextFiles(result.activeSessionId));
         },
       });
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }
   }, [
-    activeChatSessionId,
     chatSessionSummaries,
+    loadSessionContextFiles,
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
+  ]);
+
+  const handleDeleteChatSession = useCallback(async () => {
+    const targetSessionId = selectedChatSessionId || activeChatSessionId;
+    await handleDeleteChatSessionById(targetSessionId);
+  }, [
+    activeChatSessionId,
+    handleDeleteChatSessionById,
     selectedChatSessionId,
   ]);
 
@@ -3254,6 +3336,22 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               role="listbox"
               aria-label="Chat sessions"
             >
+              {chatSessionSummaries.length === 0 ? (
+                <li className="chatbot-session-list-empty" role="status" aria-live="polite">
+                  <p className="chatbot-session-list-empty-text">No chat sessions yet.</p>
+                  <button
+                    type="button"
+                    className="chatbot-session-list-empty-button"
+                    onClick={() => {
+                      void handleCreateChatSessionFromList();
+                    }}
+                    title="Create your first chat session"
+                    aria-label="Create your first chat session"
+                  >
+                    New Chat
+                  </button>
+                </li>
+              ) : null}
               {chatSessionSummaries.map((session) => {
                 const isActiveSession =
                   session.id === (selectedChatSessionId || activeChatSessionId);
@@ -3270,8 +3368,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     }}
                     title={session.title}
                   >
-                    <span className="chatbot-session-list-title">
-                      {session.title}
+                    <span className="chatbot-session-list-row">
+                      <span className="chatbot-session-list-title">
+                        {session.title}
+                      </span>
+                      <button
+                        type="button"
+                        className="chatbot-session-list-delete-button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void handleDeleteChatSessionById(session.id);
+                        }}
+                        title={`Delete ${session.title}`}
+                        aria-label={`Delete ${session.title}`}
+                      >
+                        <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      </button>
                     </span>
                     <span className="chatbot-session-list-time">
                       {formatRelativeTime(session.updatedAt)}
@@ -3285,6 +3398,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           <div className={`chatbot-main ${isSessionListView ? "chatbot-view-hidden" : ""}`}>
             <div className="chatbot-header">
               <div className="chatbot-header-top">
+                <span className="chatbot-header-channel">CHAT</span>
                 <div className="chatbot-header-actions">
                   <button
                     type="button"
