@@ -126,7 +126,7 @@ export const noteRecentWorkspaceOnDesktop = async (
   workspacePath: string,
 ): Promise<void> => {
   const normalizedPath = workspacePath.trim();
-  if (!normalizedPath || !isTauri()) {
+  if (!normalizedPath || !isTauri() || !hasDesktopInvokeBridge()) {
     return;
   }
 

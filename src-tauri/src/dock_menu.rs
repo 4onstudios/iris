@@ -22,7 +22,7 @@ mod macos {
     const MAX_RECENTS: usize = 10;
     static RECENTS: Mutex<VecDeque<(String, String)>> = Mutex::new(VecDeque::new());
 
-    /// Format a dock-menu title like VS Code: "dock_menu.rs — iris"
+    /// Format a dock-menu title as "name — parentFolder".
     fn format_name_title(name: &str, path: &str) -> String {
         let path_ref = std::path::Path::new(path);
         if let Some(parent_name) = path_ref
@@ -332,7 +332,6 @@ pub fn note_recent_workspace(
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = name;
         let _ = trimmed_path;
     }
 
