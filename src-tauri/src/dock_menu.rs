@@ -249,26 +249,31 @@ mod macos {
 /// Start the background thread that handles dock-menu workspace clicks and
 /// install the macOS delegate-based dock menu callback.
 pub fn start_dock_menu_handler<R: Runtime>(app_handle: &AppHandle<R>) {
-    let (tx, rx) = std::sync::mpsc::channel::<String>();
-    let _ = DOCK_MENU_CLICK_TX.set(Mutex::new(tx));
-
-    let app_handle = app_handle.clone();
-    std::thread::spawn(move || {
-        while let Ok(workspace_path) = rx.recv() {
-            println!(
-                "[dock-menu] Clicked workspace from dock menu: {}",
-                workspace_path
-            );
-            if let Err(err) = open_workspace_window_or_focus(&app_handle, &workspace_path) {
-                eprintln!("[dock-menu] Failed to open workspace: {}", err);
-            }
-        }
-    });
-
     #[cfg(target_os = "macos")]
     {
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let _ = DOCK_MENU_CLICK_TX.set(Mutex::new(tx));
+
+        let app_handle = app_handle.clone();
+        std::thread::spawn(move || {
+            while let Ok(workspace_path) = rx.recv() {
+                println!(
+                    "[dock-menu] Clicked workspace from dock menu: {}",
+                    workspace_path
+                );
+                if let Err(err) = open_workspace_window_or_focus(&app_handle, &workspace_path) {
+                    eprintln!("[dock-menu] Failed to open workspace: {}", err);
+                }
+            }
+        });
+
         macos::install_dock_menu_delegate_methods();
         macos::sync_recent_documents();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app_handle;
     }
 }
 
