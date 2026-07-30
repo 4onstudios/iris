@@ -3363,8 +3363,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     }`}
                     role="option"
                     aria-selected={isActiveSession}
+                    tabIndex={0}
                     onClick={() => {
                       void handleOpenChatSessionFromList(session.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void handleOpenChatSessionFromList(session.id);
+                      }
                     }}
                     title={session.title}
                   >

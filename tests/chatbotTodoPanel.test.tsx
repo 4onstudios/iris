@@ -3,8 +3,8 @@
  */
 
 import React from "react";
-import ReactDOM from "react-dom";
-import { act } from "react-dom/test-utils";
+import { createRoot, type Root } from "react-dom/client";
+import { act } from "react";
 
 jest.mock("../src/styles/ChatBot.css", () => ({}), { virtual: true });
 jest.mock("../src/styles/ModelSelector.css", () => ({}), { virtual: true });
@@ -124,6 +124,20 @@ jest.mock("../src/library/desktopWorkspace", () => ({
   getDesktopWorkspacePath: () => null,
 }));
 
+jest.mock("../src/library/workspaceIdentity", () => ({
+  __esModule: true,
+  getWorkspaceRoot: () => "/workspace/iris",
+  getWorkspaceTree: () => null,
+  getWorkspaceDisplayName: () => "iris",
+}));
+
+jest.mock("../src/library/airisConfig", () => ({
+  __esModule: true,
+  resolveChatSessionStorageScope: jest.fn(async () => "global"),
+  loadWorkspaceAirisConfig: jest.fn(async () => null),
+  saveWorkspaceAirisConfig: jest.fn(async () => null),
+}));
+
 jest.mock("../src/library/agentApi", () => ({
   __esModule: true,
   resolveApiUrl: (path: string) => path,
@@ -185,6 +199,7 @@ import {
   CHAT_SESSION_INDEX_KEY,
   CHAT_SESSION_ITEM_PREFIX,
 } from "../src/library/chatSessionStore";
+import * as chatSessionStoreModule from "../src/library/chatSessionStore";
 
 type FetchJson = {
   ok: boolean;
@@ -211,8 +226,25 @@ const flush = async (times = 4) => {
   }
 };
 
+const waitForSelector = async (
+  rootElement: ParentNode,
+  selector: string,
+  attempts = 20,
+): Promise<Element | null> => {
+  for (let i = 0; i < attempts; i++) {
+    const found = rootElement.querySelector(selector);
+    if (found) {
+      return found;
+    }
+    await flush(1);
+  }
+
+  return null;
+};
+
 describe("ChatBot todo panel", () => {
   let container: HTMLDivElement;
+  let root: Root;
   let fetchMock: jest.Mock;
   let originalScrollIntoView: typeof Element.prototype.scrollIntoView;
 
@@ -229,13 +261,14 @@ describe("ChatBot todo panel", () => {
     localStorage.clear();
     container = document.createElement("div");
     document.body.appendChild(container);
+    root = createRoot(container);
 
     fetchMock = jest.fn();
     (global as any).fetch = fetchMock;
   });
 
   afterEach(() => {
-    ReactDOM.unmountComponentAtNode(container);
+    root.unmount();
     container.remove();
     jest.clearAllMocks();
   });
@@ -243,6 +276,7 @@ describe("ChatBot todo panel", () => {
   it("renders todo panel from todoManager results and prefills composer on todo click", async () => {
     const now = Date.now();
     const sessionId = "session-todo-panel";
+    (window as any).workspaceRoot = "/workspace/iris";
     const sessionMessages = [
       {
         id: "assistant-todos-1",
@@ -297,39 +331,104 @@ describe("ChatBot todo panel", () => {
       },
     ];
 
-    localStorage.setItem(
-      CHAT_SESSION_INDEX_KEY,
-      JSON.stringify({
-        version: 1,
-        sessions: [
-          {
-            id: sessionId,
-            title: "Todo Session",
-            createdAt: now,
-            updatedAt: now,
-            messageCount: sessionMessages.length,
-          },
-        ],
-      }),
-    );
-    localStorage.setItem(CHAT_SESSION_ACTIVE_KEY, sessionId);
-    localStorage.setItem(
-      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}`,
-      JSON.stringify({
-        version: 1,
+    const sessions = [
+      {
         id: sessionId,
         title: "Todo Session",
         createdAt: now,
         updatedAt: now,
-        messages: sessionMessages,
-      }),
-    );
+        messageCount: sessionMessages.length,
+      },
+    ];
+
+    jest
+      .spyOn(chatSessionStoreModule, "createChatSessionStore")
+      .mockReturnValue({
+        bootstrap: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: sessionMessages,
+          timelineState: undefined,
+        }),
+        createSession: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: [],
+          timelineState: undefined,
+        }),
+        openSession: async () => ({
+          activeSessionId: sessionId,
+          sessions,
+          messages: sessionMessages,
+          timelineState: undefined,
+        }),
+        persistSession: async () => ({ sessions }),
+        deleteSession: async () => ({
+          activeSessionId: null,
+          sessions: [],
+          messages: [],
+          timelineState: undefined,
+        }),
+        clearAllLocal: () => {},
+      } as any);
+
+    const sessionIndexPayload = JSON.stringify({
+      version: 1,
+      sessions: [
+        {
+          id: sessionId,
+          title: "Todo Session",
+          createdAt: now,
+          updatedAt: now,
+          messageCount: sessionMessages.length,
+        },
+      ],
+    });
+    const sessionItemPayload = JSON.stringify({
+      version: 1,
+      id: sessionId,
+      title: "Todo Session",
+      createdAt: now,
+      updatedAt: now,
+      messages: sessionMessages,
+    });
+
+    // Seed common key variants so bootstrap can find fixtures regardless of
+    // workspace key normalization in test environment.
+    const indexKeys = [
+      CHAT_SESSION_INDEX_KEY,
+      `${CHAT_SESSION_INDEX_KEY}:default`,
+      `${CHAT_SESSION_INDEX_KEY}:workspace-iris`,
+    ];
+    const activeKeys = [
+      CHAT_SESSION_ACTIVE_KEY,
+      `${CHAT_SESSION_ACTIVE_KEY}:default`,
+      `${CHAT_SESSION_ACTIVE_KEY}:workspace-iris`,
+    ];
+    const itemKeys = [
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}`,
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}:default`,
+      `${CHAT_SESSION_ITEM_PREFIX}${sessionId}:workspace-iris`,
+    ];
+
+    indexKeys.forEach((key) => localStorage.setItem(key, sessionIndexPayload));
+    activeKeys.forEach((key) => localStorage.setItem(key, sessionId));
+    itemKeys.forEach((key) => localStorage.setItem(key, sessionItemPayload));
 
     fetchMock.mockImplementation(async (url: string, init?: Record<string, unknown>) => {
       const requestUrl = String(url);
       const method = String(init?.method || "GET").toUpperCase();
 
       if (requestUrl.includes("/api/agent/chat-sessions")) {
+        if (method === "GET") {
+          return makeJsonResponse({
+            id: sessionId,
+            title: "Todo Session",
+            createdAt: now,
+            updatedAt: now,
+            messages: sessionMessages,
+          });
+        }
         return makeJsonResponse({ success: true, syncedAt: now });
       }
 
@@ -341,15 +440,32 @@ describe("ChatBot todo panel", () => {
     });
 
     await act(async () => {
-      ReactDOM.render(
+      root.render(
         <ChatBot auth={{ isAuthenticated: true }} isExpanded={true} />,
-        container,
       );
     });
     await flush(6);
 
-    const panel = container.querySelector('section[aria-label="Task todos"]') as HTMLElement;
+    const firstSessionOption = (await waitForSelector(
+      container,
+      ".chatbot-session-list-item",
+      25,
+    )) as HTMLElement | null;
+    expect(firstSessionOption).toBeTruthy();
+    await act(async () => {
+      firstSessionOption?.click();
+    });
+    await flush(6);
+
+    const panel = (await waitForSelector(
+      container,
+      'section[aria-label="Task todos"]',
+      25,
+    )) as HTMLElement | null;
     expect(panel).toBeTruthy();
+    if (!panel) {
+      throw new Error("Task todos panel should be rendered");
+    }
     expect(panel.textContent).toContain("Todos (1/3)");
     expect(panel.textContent).toContain("1 in progress · 1 pending");
 
