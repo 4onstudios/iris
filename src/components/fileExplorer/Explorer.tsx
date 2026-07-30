@@ -39,6 +39,7 @@ import {
 import {
   saveRecentWorkspace,
   getRecentWorkspaces,
+  noteRecentWorkspaceOnDesktop,
   workspacePathExists,
 } from "../../library/workspaceRecents";
 import { tauriPath } from "../../library/tauri";
@@ -663,6 +664,7 @@ const Explorer = () => {
 
         setDesktopWorkspacePath(folderPath);
         await saveRecentWorkspace(folderPath);
+        await noteRecentWorkspaceOnDesktop(folderPath);
         window.dispatchEvent(
           new CustomEvent("workspaceChanged", {
             detail: { path: folderPath },
@@ -799,6 +801,7 @@ const Explorer = () => {
 
       setDesktopWorkspacePath(folderPath);
       await saveRecentWorkspace(folderPath);
+      await noteRecentWorkspaceOnDesktop(folderPath);
 
       // Dispatch custom event for same-tab components (more efficient than polling)
       window.dispatchEvent(
