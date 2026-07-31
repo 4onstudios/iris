@@ -67,6 +67,12 @@ import {
   parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
+import {
+  DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+  loadTerminalAllowOutsideWorkspaceLinks,
+  parseTerminalAllowOutsideWorkspaceLinks,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
+} from "../src/library/terminalLinkSettings";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {
@@ -150,6 +156,24 @@ describe("parseCwdSignalFromTerminalOutput", () => {
       terminalOutputChunk: "repo/web\u0007prompt",
     });
     expect(completed.cwd).toBe("/Users/uka/repo/web");
+  });
+});
+
+describe("terminalLinkSettings", () => {
+  it("defaults to allowing outside-workspace links", () => {
+    expect(parseTerminalAllowOutsideWorkspaceLinks(undefined)).toBe(
+      DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+    );
+  });
+
+  it("loads an explicit false value from storage", () => {
+    const storage = {
+      getItem: (key: string) =>
+        key === TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY
+          ? "false"
+          : null,
+    };
+    expect(loadTerminalAllowOutsideWorkspaceLinks(storage)).toBe(false);
   });
 });
 

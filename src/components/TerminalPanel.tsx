@@ -17,6 +17,11 @@ import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
 import { recordValidationEvidence } from "../library/validationEvidence";
+import {
+  loadTerminalAllowOutsideWorkspaceLinks,
+  parseTerminalAllowOutsideWorkspaceLinks,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID,
+} from "../library/terminalLinkSettings";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
@@ -396,6 +401,9 @@ const TerminalPanel = forwardRef(
   const [workingDir, setWorkingDir] = useState<string | null>(null);
   const workingDirRef = useRef<string | null>(workingDir);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [allowOutsideWorkspaceLinks, setAllowOutsideWorkspaceLinks] = useState(
+    () => loadTerminalAllowOutsideWorkspaceLinks(),
+  );
   const workspacePathRequestIdRef = useRef(0);
   const [securityWarningDismissed, setSecurityWarningDismissed] = useState(
     () => {
@@ -431,6 +439,50 @@ const TerminalPanel = forwardRef(
   const terminalCwdRef = useRef<string | null>(workingDir);
   const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
+
+  useEffect(() => {
+    const handleSettingsChanged = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        key?: string;
+        value?: unknown;
+        settings?: Record<string, unknown>;
+      }>;
+      const detail = customEvent?.detail;
+      if (!detail) {
+        return;
+      }
+
+      if (detail.key === TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID) {
+        const rawValue =
+          typeof detail.value === "boolean"
+            ? JSON.stringify(detail.value)
+            : typeof detail.value === "string"
+            ? detail.value
+            : undefined;
+        setAllowOutsideWorkspaceLinks(
+          parseTerminalAllowOutsideWorkspaceLinks(rawValue),
+        );
+        return;
+      }
+
+      if (
+        detail.settings &&
+        Object.prototype.hasOwnProperty.call(
+          detail.settings,
+          TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID,
+        )
+      ) {
+        const settingsValue = detail.settings[
+          TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_SETTING_ID
+        ];
+        setAllowOutsideWorkspaceLinks(Boolean(settingsValue));
+      }
+    };
+
+    window.addEventListener("settingsChanged", handleSettingsChanged);
+    return () =>
+      window.removeEventListener("settingsChanged", handleSettingsChanged);
+  }, []);
 
   const cleanupTrackedTasks = useCallback(() => {
     const tasks = terminalCommandTasksRef.current;
@@ -1420,7 +1472,7 @@ const TerminalPanel = forwardRef(
                 );
                 eventBus.emit(Events.OPEN_FILE_BY_PATH, {
                   path: absolutePath,
-                  allowOutsideWorkspace: true,
+                  allowOutsideWorkspace: allowOutsideWorkspaceLinks,
                 });
                 recordValidationEvidence(
                   {

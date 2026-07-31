@@ -50,6 +50,48 @@ const normalizeWorkspaceRoot = (workspaceRoot?: string): string =>
 export const getValidationEvidenceStorageKey = (workspaceRoot: string): string =>
   `${VALIDATION_EVIDENCE_KEY_PREFIX}:${encodeURIComponent(workspaceRoot)}`;
 
+const VALIDATION_EVIDENCE_KINDS: Set<ValidationEvidenceKind> = new Set([
+  "action_decision",
+  "file_link_opened",
+  "provider_event",
+  "workflow_event",
+  "workflow_outcome",
+]);
+
+const isObjectRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const isValidationEvidenceRecordForWorkspace = (
+  value: unknown,
+  workspaceRoot: string,
+): value is ValidationEvidenceRecord => {
+  if (!isObjectRecord(value)) {
+    return false;
+  }
+
+  const workflowId = value.workflowId;
+  const entityType = value.entityType;
+  const entityId = value.entityId;
+
+  return (
+    value.schemaVersion === VALIDATION_EVIDENCE_SCHEMA_VERSION &&
+    typeof value.id === "string" &&
+    value.id.trim().length > 0 &&
+    typeof value.workspaceRoot === "string" &&
+    value.workspaceRoot === workspaceRoot &&
+    typeof value.kind === "string" &&
+    VALIDATION_EVIDENCE_KINDS.has(value.kind as ValidationEvidenceKind) &&
+    typeof value.source === "string" &&
+    value.source.trim().length > 0 &&
+    typeof value.occurredAt === "number" &&
+    Number.isFinite(value.occurredAt) &&
+    isObjectRecord(value.metadata) &&
+    (workflowId === undefined || typeof workflowId === "string") &&
+    (entityType === undefined || typeof entityType === "string") &&
+    (entityId === undefined || typeof entityId === "string")
+  );
+};
+
 const readRecords = (
   storage: Storage | null,
   workspaceRoot: string,
@@ -64,10 +106,7 @@ const readRecords = (
 
     return parsed.filter(
       (record): record is ValidationEvidenceRecord =>
-        record?.schemaVersion === VALIDATION_EVIDENCE_SCHEMA_VERSION &&
-        typeof record.id === "string" &&
-        typeof record.kind === "string" &&
-        typeof record.occurredAt === "number",
+        isValidationEvidenceRecordForWorkspace(record, workspaceRoot),
     );
   } catch {
     return [];

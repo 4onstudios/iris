@@ -62,6 +62,48 @@ describe("validationEvidence", () => {
     expect(records[records.length - 1].id).toBe(`event-${MAX_VALIDATION_EVIDENCE_RECORDS}`);
   });
 
+  it("ignores tampered records missing required fields or mismatched workspace root", () => {
+    const storage = createStorage();
+    const workspaceRoot = "/workspace/one";
+
+    const validRecord = {
+      id: "valid-1",
+      schemaVersion: 1,
+      workspaceRoot,
+      kind: "workflow_event",
+      source: "test",
+      occurredAt: 123,
+      metadata: { ok: true },
+    };
+
+    const missingRequiredFields = {
+      id: "invalid-1",
+      schemaVersion: 1,
+      workspaceRoot,
+      kind: "workflow_event",
+      occurredAt: 124,
+    };
+
+    const mismatchedWorkspaceRoot = {
+      id: "invalid-2",
+      schemaVersion: 1,
+      workspaceRoot: "/workspace/other",
+      kind: "workflow_event",
+      source: "test",
+      occurredAt: 125,
+      metadata: { ok: false },
+    };
+
+    storage.setItem(
+      getValidationEvidenceStorageKey(workspaceRoot),
+      JSON.stringify([validRecord, missingRequiredFields, mismatchedWorkspaceRoot]),
+    );
+
+    const records = listValidationEvidence({ storage, workspaceRoot });
+    expect(records).toHaveLength(1);
+    expect(records[0].id).toBe("valid-1");
+  });
+
   it("collects lifecycle metadata without storing provider response content", () => {
     const listeners = new Map<string, (payload?: unknown) => void>();
     const bus = {

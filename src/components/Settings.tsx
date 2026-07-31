@@ -39,6 +39,12 @@ import {
   parseTerminalAutoApproveRulesJson,
   TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
 } from "../library/terminalAutoApproveSettings";
+import {
+  DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+  loadTerminalAllowOutsideWorkspaceLinks,
+  parseTerminalAllowOutsideWorkspaceLinks,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
+} from "../library/terminalLinkSettings";
 import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
 
@@ -57,6 +63,7 @@ type AppSettings = {
   observationalActivateAfterIdle: number;
   observationalActivateOnProviderChange: boolean;
   terminalAutoApproveRulesJson: string;
+  terminalAllowOutsideWorkspaceLinks: boolean;
   composerTabSize: number;
   composerInsertSpaces: boolean;
   diffCollapseUnchangedRegions: boolean;
@@ -123,6 +130,8 @@ const SETTINGS_KEYS = {
   OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE:
     "settings.observationalActivateOnProviderChange",
   TERMINAL_AUTO_APPROVE_RULES_JSON: TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS:
+    TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
   DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
@@ -387,6 +396,8 @@ const DEFAULT_SETTINGS = {
   observationalActivateAfterIdle: 0,
   observationalActivateOnProviderChange: true,
   terminalAutoApproveRulesJson: "",
+  terminalAllowOutsideWorkspaceLinks:
+    DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
   composerTabSize: 2,
   composerInsertSpaces: true,
   diffCollapseUnchangedRegions: false,
@@ -429,6 +440,9 @@ const loadSettings = () => {
     );
     const terminalAutoApproveRulesJson = localStorage.getItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
+    );
+    const terminalAllowOutsideWorkspaceLinks = localStorage.getItem(
+      SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
     );
     const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
     const composerInsertSpaces = localStorage.getItem(
@@ -499,6 +513,12 @@ const loadSettings = () => {
         terminalAutoApproveRulesJson !== null
           ? terminalAutoApproveRulesJson
           : DEFAULT_SETTINGS.terminalAutoApproveRulesJson,
+      terminalAllowOutsideWorkspaceLinks:
+        terminalAllowOutsideWorkspaceLinks !== null
+          ? parseTerminalAllowOutsideWorkspaceLinks(
+              terminalAllowOutsideWorkspaceLinks,
+            )
+          : loadTerminalAllowOutsideWorkspaceLinks(localStorage),
       composerTabSize:
         parseStoredInteger(composerTabSize, DEFAULT_SETTINGS.composerTabSize),
       composerInsertSpaces:
@@ -577,6 +597,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
       settings.terminalAutoApproveRulesJson,
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+      JSON.stringify(settings.terminalAllowOutsideWorkspaceLinks),
     );
     localStorage.setItem(
       SETTINGS_KEYS.COMPOSER_TAB_SIZE,
@@ -1305,6 +1329,7 @@ const Settings = ({
         SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_AFTER_IDLE,
         SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
         SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
+        SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
         SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
@@ -1476,6 +1501,14 @@ const Settings = ({
           "Allow /command input in the composer to run as terminal commands.",
         type: "toggle",
         value: settings.enableSlashCommands,
+      },
+      {
+        id: "terminalAllowOutsideWorkspaceLinks",
+        label: "Terminal Links: Allow Outside Workspace",
+        description:
+          "Allow Cmd/Ctrl+click file links from terminal output to open files outside the active workspace. When enabled, terminal output links can open any absolute path you click.",
+        type: "toggle",
+        value: settings.terminalAllowOutsideWorkspaceLinks,
       },
       {
         id: "useMastraObservationalMemory",

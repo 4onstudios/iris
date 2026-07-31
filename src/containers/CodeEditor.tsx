@@ -2064,9 +2064,16 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const editor = editorRef.current;
     if (!editor) return;
 
+    const getEditorNode = () => {
+      if (typeof (editor as any).getDomNode !== "function") {
+        return null;
+      }
+      return editor.getDomNode();
+    };
+
     const clearFrozenRightEdgePosition = () => {
       const container = editorContainerRef.current;
-      const editorNode = editor.getDomNode();
+      const editorNode = getEditorNode();
       const rightEdgeElements = editorNode?.querySelectorAll<HTMLElement>(
         ".minimap, .decorationsOverviewRuler, .monaco-scrollable-element > .scrollbar.vertical",
       );
@@ -2079,7 +2086,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
       const previousSize = lastEditorLayoutSizeRef.current;
       if (!container || !previousSize) return;
 
-      const editorNode = editor.getDomNode();
+      const editorNode = getEditorNode();
       const overflowGuard = editorNode?.querySelector<HTMLElement>(".overflow-guard");
       if (!editorNode || !overflowGuard) return;
 
