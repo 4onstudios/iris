@@ -599,6 +599,49 @@ describe("Header – search input (Tauri desktop mode)", () => {
     expect(input.selectionStart).toBe(input.selectionEnd);
   });
 
+  test("desktop search input still allows mousedown events", async () => {
+    render(container);
+    const input = getSearchInput(container);
+
+    await act(async () => {
+      input.focus();
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const mouseDown = new MouseEvent("mousedown", {
+      bubbles: true,
+      cancelable: true,
+      detail: 2,
+    });
+
+    const prevented = !input.dispatchEvent(mouseDown);
+
+    expect(mouseDown.defaultPrevented || prevented).toBe(false);
+    expect(document.activeElement).toBe(input);
+  });
+
+  test("desktop search input prevents native selection start", async () => {
+    render(container);
+    const input = getSearchInput(container);
+
+    await act(async () => {
+      input.focus();
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const selectStart = new Event("selectstart", {
+      bubbles: true,
+      cancelable: true,
+    });
+    const prevented = !input.dispatchEvent(selectStart);
+
+    expect(selectStart.defaultPrevented || prevented).toBe(true);
+  });
+
   test("typing in the quick open input does not refetch workspace files", async () => {
     render(container);
     const input = getSearchInput(container);

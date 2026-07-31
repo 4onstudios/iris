@@ -179,6 +179,20 @@
   font-weight: 500;
   letter-spacing: 0.01em;
   color: var(--color-titlebar-search-text);
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.header-desktop .header-search-input:focus {
+  background: transparent;
+  outline: none;
+}
+
+.header-desktop .header-search-input::selection,
+.header-desktop .header-search-input::-moz-selection {
+  background: transparent !important;
+  color: inherit !important;
 }
 
 .header-desktop .header-search-icon {
@@ -509,9 +523,9 @@
   flex: 0 0 14px;
 }
 
-.header-search:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 24%, transparent);
+.header-desktop .header-search:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px transparent;
 }
 
 .header-search-icon {
