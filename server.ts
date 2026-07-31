@@ -194,6 +194,30 @@ const resolveWebGitRepoRoot = async (targetPath: string) => {
   };
 };
 
+const resolveWorkspaceRootForAirisConfig = async (workspaceRoot: string) => {
+  const normalizedInput = workspaceRoot.trim();
+  if (!normalizedInput) {
+    throw new Error("Invalid workspace root");
+  }
+
+  if (!process.env.TAURI_BUNDLED) {
+    const { targetPath } = await resolveWebGitRepoRoot(normalizedInput);
+    return targetPath;
+  }
+
+  // In bundled mode, accept any real workspace path as long as it stays
+  // under the configured/derived allowed root.
+  const allowedRoot = await getAllowedGitRoot();
+  const resolvedPath = path.resolve(normalizedInput);
+  const realResolvedPath = await fs.realpath(resolvedPath).catch(() => resolvedPath);
+
+  if (!isPathInsideOrEqualRoot(allowedRoot, realResolvedPath)) {
+    throw new Error("Path is outside allowed workspace root");
+  }
+
+  return realResolvedPath;
+};
+
 const toStatusEntryFromMatrix = (repoRoot: string, row: [string, number, number, number]): GitStatusEntry => {
   const [relativePath, head, workdir, stage] = row;
   const absolutePath = path.resolve(repoRoot, relativePath);
@@ -838,19 +862,12 @@ app.get("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
   const workspaceRoot =
     typeof req.query.workspaceRoot === "string" ? req.query.workspaceRoot.trim() : "";
 
-  if (!workspaceRoot || workspaceRoot.startsWith("/workspace/")) {
+  if (!workspaceRoot) {
     return res.json({ config: null });
   }
 
   try {
-    let resolvedWorkspaceRoot = workspaceRoot;
-
-    if (!process.env.TAURI_BUNDLED) {
-      const { targetPath } = await resolveWebGitRepoRoot(workspaceRoot);
-      resolvedWorkspaceRoot = targetPath;
-    } else {
-      resolvedWorkspaceRoot = path.resolve(workspaceRoot);
-    }
+    const resolvedWorkspaceRoot = await resolveWorkspaceRootForAirisConfig(workspaceRoot);
 
     const parsed = await readWorkspaceAirisConfig(resolvedWorkspaceRoot);
     if (!parsed) {
@@ -868,7 +885,7 @@ app.put("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
   const workspaceRoot =
     typeof req.query.workspaceRoot === "string" ? req.query.workspaceRoot.trim() : "";
 
-  if (!workspaceRoot || workspaceRoot.startsWith("/workspace/")) {
+  if (!workspaceRoot) {
     return res.status(400).json({ error: "Invalid workspace root" });
   }
 
@@ -882,14 +899,7 @@ app.put("/api/workspace/airis-config", requireDesktopAuthIfBundled, async (req: 
   }
 
   try {
-    let resolvedWorkspaceRoot = workspaceRoot;
-
-    if (!process.env.TAURI_BUNDLED) {
-      const { targetPath } = await resolveWebGitRepoRoot(workspaceRoot);
-      resolvedWorkspaceRoot = targetPath;
-    } else {
-      resolvedWorkspaceRoot = path.resolve(workspaceRoot);
-    }
+    const resolvedWorkspaceRoot = await resolveWorkspaceRootForAirisConfig(workspaceRoot);
 
     const existingConfig = (await readWorkspaceAirisConfig(resolvedWorkspaceRoot)) || {};
 
