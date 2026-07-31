@@ -64,6 +64,7 @@ import {
   getCommandTaskStatusForCompletion,
   mergeCommandTask,
   parseCompletionSignalFromTerminalOutput,
+  parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
 
@@ -133,6 +134,22 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
     });
     expect(completed.completed).toBe(true);
     expect(completed.exitCode).toBe(-3);
+  });
+});
+
+describe("parseCwdSignalFromTerminalOutput", () => {
+  it("parses a cwd signal split across terminal output chunks", () => {
+    const partial = parseCwdSignalFromTerminalOutput({
+      cwdSignalBuffer: "",
+      terminalOutputChunk: "\u001b]633;P;Cwd=/Users/uka/",
+    });
+    expect(partial.cwd).toBeUndefined();
+
+    const completed = parseCwdSignalFromTerminalOutput({
+      cwdSignalBuffer: partial.cwdSignalBuffer,
+      terminalOutputChunk: "repo/web\u0007prompt",
+    });
+    expect(completed.cwd).toBe("/Users/uka/repo/web");
   });
 });
 

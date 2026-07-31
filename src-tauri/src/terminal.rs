@@ -169,6 +169,7 @@ fi
 __iris_emit_completion_signal() {
     local exit_code=$?
     printf '\033]633;D;%d\007' "$exit_code"
+    printf '\033]633;P;Cwd=%s\007' "$PWD"
 }
 
 if [ -n "${PROMPT_COMMAND:-}" ]; then
@@ -190,6 +191,7 @@ fi
 __iris_emit_completion_signal() {
     local exit_code=$?
     printf '\033]633;D;%d\007' "$exit_code"
+    printf '\033]633;P;Cwd=%s\007' "$PWD"
 }
 
 typeset -ga precmd_functions
@@ -204,6 +206,7 @@ fn build_powershell_integration_script() -> String {
 function global:prompt {
     $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
     [Console]::Write("`e]633;D;$exitCode`a")
+    [Console]::Write("`e]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)`a")
     return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
 }
 "#
@@ -214,7 +217,8 @@ function global:prompt {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_powershell_integration_script, cleanup_shell_integration_dir_at,
+        build_posix_integration_script, build_powershell_integration_script,
+        build_zsh_integration_script, cleanup_shell_integration_dir_at,
         shell_integration_dir_for_terminal, shell_integration_parent_dir,
     };
     use std::fs;
@@ -236,6 +240,13 @@ mod tests {
 
         assert!(script.contains("function global:prompt"));
         assert!(script.contains("[Console]::Write(\"`e]633;D;$exitCode`a\")"));
+        assert!(script.contains("633;P;Cwd="));
+    }
+
+    #[test]
+    fn posix_and_zsh_integration_scripts_emit_live_cwd() {
+        assert!(build_posix_integration_script().contains("633;P;Cwd=%s"));
+        assert!(build_zsh_integration_script().contains("633;P;Cwd=%s"));
     }
 
     #[test]

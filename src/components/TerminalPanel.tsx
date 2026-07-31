@@ -16,6 +16,7 @@ import { useTheme } from "../contexts/ThemeContext";
 import { getTheme, normalizeThemeMode } from "../library/theme";
 import { fileSystem, isTauri } from "../library/tauri";
 import { getWorkspaceRoot } from "../library/workspaceIdentity";
+import { recordValidationEvidence } from "../library/validationEvidence";
 import { uiZoomLevelToScale } from "../library/appZoom";
 import { ICON_SIZE } from "../library/iconSizes";
 import { eventBus, Events } from "../library/eventBus";
@@ -102,6 +103,42 @@ const isColorDark = (color: string): boolean => {
   return true;
 };
 
+const isMacPlatform = (): boolean => {
+  const platformInfo =
+    (navigator as any)?.userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent ||
+    "";
+  return /mac|iphone|ipad|ipod/i.test(platformInfo);
+};
+
+const shouldActivateTerminalLink = (event: MouseEvent): boolean => {
+  if (event.button !== 0) {
+    return false;
+  }
+
+  return isMacPlatform() ? event.metaKey : event.ctrlKey;
+};
+
+const resolvePathAgainstCwd = (cwd: string | null, filePath: string): string => {
+  const normalized = filePath.trim();
+  if (!normalized) return normalized;
+
+  if (
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:[\\/]/.test(normalized) ||
+    normalized.startsWith("\\\\")
+  ) {
+    return normalized;
+  }
+
+  if (!cwd) return normalized;
+
+  const separator = cwd.includes("\\") ? "\\" : "/";
+  const base = cwd.endsWith("/") || cwd.endsWith("\\") ? cwd.slice(0, -1) : cwd;
+  return `${base}${separator}${normalized}`;
+};
+
 const getTerminalFontFamily = () => {
   const rootStyles = window.getComputedStyle(document.documentElement);
   const fontFamily = rootStyles.getPropertyValue("--app-mono-font-family").trim();
@@ -118,6 +155,7 @@ const MAX_TERMINAL_CAPTURE_CHARS = 12000;
 const MAX_TRACKED_COMMAND_TASKS = 200;
 const COMPLETION_SIGNAL_BUFFER_MAX_CHARS = 4096;
 const COMPLETION_SIGNAL_REGEX = /\u001b\]633;D;(-?\d+)(?:\u0007|\u001b\\)/;
+const CWD_SIGNAL_REGEX = /\u001b\]633;P;Cwd=([^\u0007]*?)(?:\u0007|\u001b\\)/;
 
 type TerminalCommandTask = CommandTaskInfo;
 
@@ -250,6 +288,37 @@ export const parseCompletionSignalFromTerminalOutput = ({
   };
 };
 
+type CwdSignalParseResult = {
+  cwdSignalBuffer: string;
+  cwd?: string;
+};
+
+export const parseCwdSignalFromTerminalOutput = ({
+  cwdSignalBuffer,
+  terminalOutputChunk,
+}: {
+  cwdSignalBuffer: string;
+  terminalOutputChunk: string;
+}): CwdSignalParseResult => {
+  let buffer = cwdSignalBuffer + terminalOutputChunk;
+  let cwd: string | undefined;
+  let match = buffer.match(CWD_SIGNAL_REGEX);
+
+  while (match) {
+    const parsedCwd = match[1].trim();
+    if (parsedCwd) {
+      cwd = parsedCwd;
+    }
+    buffer = buffer.slice((match.index || 0) + match[0].length);
+    match = buffer.match(CWD_SIGNAL_REGEX);
+  }
+
+  return {
+    cwdSignalBuffer: buffer.slice(-COMPLETION_SIGNAL_BUFFER_MAX_CHARS),
+    cwd,
+  };
+};
+
 export const getCommandTaskStatusForCompletion = (
   exitCode: number | undefined,
 ): CommandTaskStatus => {
@@ -359,6 +428,8 @@ const TerminalPanel = forwardRef(
   >([]);
   const nextTerminalOutputChunkIdRef = useRef(1);
   const lastExecutedCommandRef = useRef<string | null>(null);
+  const terminalCwdRef = useRef<string | null>(workingDir);
+  const terminalCwdSignalBufferRef = useRef<string>("");
   const terminalCommandTasksRef = useRef<Map<string, TerminalCommandTask>>(new Map());
 
   const cleanupTrackedTasks = useCallback(() => {
@@ -419,6 +490,19 @@ const TerminalPanel = forwardRef(
     if (chunks.length > MAX_TERMINAL_OUTPUT_CHUNKS) {
       const overflow = chunks.length - MAX_TERMINAL_OUTPUT_CHUNKS;
       chunks.splice(0, overflow);
+    }
+  }, []);
+
+  const updateTerminalCwdFromOutput = useCallback((outputChunk: string) => {
+    const result = parseCwdSignalFromTerminalOutput({
+      cwdSignalBuffer: terminalCwdSignalBufferRef.current,
+      terminalOutputChunk: outputChunk,
+    });
+    terminalCwdSignalBufferRef.current = result.cwdSignalBuffer;
+
+    if (result.cwd) {
+      terminalCwdRef.current = result.cwd;
+      setCurrentDir(result.cwd);
     }
   }, []);
 
@@ -543,6 +627,8 @@ const TerminalPanel = forwardRef(
       // All validations passed
       setWorkingDir(normalizedPath);
       workingDirRef.current = normalizedPath;
+      terminalCwdRef.current = normalizedPath;
+      terminalCwdSignalBufferRef.current = "";
       setCurrentDir(normalizedPath);
       setWorkspaceError(null);
       return true;
@@ -963,6 +1049,7 @@ const TerminalPanel = forwardRef(
 
         // Listen for terminal output from Rust
         unlisten = await listen<string>(`terminal-output-${id}`, (event) => {
+          updateTerminalCwdFromOutput(event.payload);
           appendTerminalOutputChunk(event.payload, "terminal", id ?? undefined);
           term.write(event.payload);
         });
@@ -1116,7 +1203,7 @@ const TerminalPanel = forwardRef(
         return null;
       }
     },
-    [addOutput, appendTerminalOutputChunk, getScopedSessionKey],
+    [addOutput, appendTerminalOutputChunk, getScopedSessionKey, updateTerminalCwdFromOutput],
   ); // workingDirRef.current is accessed directly, no need in deps
 
   // Helper function to cleanup terminal session
@@ -1322,9 +1409,34 @@ const TerminalPanel = forwardRef(
                 end: { x: endX, y: lineNumber }
               },
               text: fullPath,
-              activate: () => {
-                const absolutePath = toAbsolutePath(workingDirRef.current, fullPath);
-                eventBus.emit(Events.OPEN_FILE_BY_PATH, { path: absolutePath });
+              activate: (event: MouseEvent) => {
+                if (!shouldActivateTerminalLink(event)) {
+                  return;
+                }
+
+                const absolutePath = resolvePathAgainstCwd(
+                  terminalCwdRef.current || workingDirRef.current,
+                  fullPath,
+                );
+                eventBus.emit(Events.OPEN_FILE_BY_PATH, {
+                  path: absolutePath,
+                  allowOutsideWorkspace: true,
+                });
+                recordValidationEvidence(
+                  {
+                    kind: "file_link_opened",
+                    source: "terminal",
+                    entityType: "file",
+                    entityId: absolutePath,
+                    metadata: {
+                      path: absolutePath,
+                      cwd: terminalCwdRef.current || workingDirRef.current,
+                      line: lineNum,
+                      column: colNum,
+                    },
+                  },
+                  { workspaceRoot: workingDirRef.current || undefined },
+                );
 
                 if (lineNum && lineNum > 0) {
                   window.setTimeout(() => {
