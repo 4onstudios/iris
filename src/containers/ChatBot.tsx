@@ -123,6 +123,15 @@ const getSessionContextFilesStorageKey = (sessionId: string) =>
 const getSessionContextStoreStorageKey = (sessionId: string) =>
   `iris_chat_session_context_store_v1:${sessionId}`;
 
+const clearSessionContextStorage = (sessionId: string | null) => {
+  if (!sessionId || typeof window === "undefined") {
+    return;
+  }
+
+  window.localStorage.removeItem(getSessionContextFilesStorageKey(sessionId));
+  window.localStorage.removeItem(getSessionContextStoreStorageKey(sessionId));
+};
+
 function formatRelativeTime(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
   const minute = 60;
@@ -1979,6 +1988,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           setFilesInContext(loadSessionContextFiles(result.activeSessionId));
         },
       });
+
+      clearSessionContextStorage(targetSessionId);
+      if (targetSessionId) {
+        setTimeout(() => {
+          clearSessionContextStorage(targetSessionId);
+        }, 0);
+      }
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }

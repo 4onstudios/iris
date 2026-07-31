@@ -7,7 +7,11 @@
     }
 
     .chatbot-session-sidebar {
-        display: none;
+        display: flex;
+    }
+
+    .chatbot-session-sidebar.chatbot-view-hidden {
+        display: none !important;
     }
 
     .chatbot-main {

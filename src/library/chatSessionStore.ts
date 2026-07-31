@@ -339,13 +339,16 @@ const toSessionPayload = (doc: ChatSessionDocument): ChatSessionRemotePayload =>
   messages: doc.messages,
 });
 
-export const clearLocalChatSessionStorage = (
-  storageScope: ChatSessionStorageScope = "workspace",
-) => {
-  const sessions = loadIndex(storageScope);
-  sessions.forEach((session) => removeLocalStorageItem(getSessionStorageKey(session.id, storageScope)));
-  removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, storageScope));
-  removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope));
+export const clearLocalChatSessionStorage = (storageScope?: ChatSessionStorageScope) => {
+  const storageScopes: ChatSessionStorageScope[] = storageScope ? [storageScope] : ["workspace", "global"];
+
+  storageScopes.forEach((scope) => {
+    const sessions = loadIndex(scope);
+    sessions.forEach((session) => removeLocalStorageItem(getSessionStorageKey(session.id, scope)));
+    removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, scope));
+    removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, scope));
+  });
+
   removeLocalStorageItem(LEGACY_CHAT_HISTORY_KEY);
 };
 

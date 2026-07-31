@@ -3,6 +3,7 @@ import {
   CHAT_SESSION_ACTIVE_KEY,
   CHAT_SESSION_INDEX_KEY,
   CHAT_SESSION_ITEM_PREFIX,
+  clearLocalChatSessionStorage,
 } from "../src/library/chatSessionStore";
 import { createChatEditingTimeline } from "../src/library/chatEditingTimeline";
 
@@ -92,5 +93,47 @@ describe("chatSessionStore timeline persistence", () => {
     const bootstrapped = await store.bootstrap();
     expect(bootstrapped.activeSessionId).toBe(created.activeSessionId);
     expect(bootstrapped.timelineState).toBeDefined();
+  });
+
+  it("clears both workspace and global chat session storage when called without a scope", () => {
+    const workspaceSessionId = "workspace-session";
+    const globalSessionId = "global-session";
+
+    (window as any).workspaceRoot = "/workspace/iris";
+
+    localStorage.setItem(
+      CHAT_SESSION_INDEX_KEY,
+      JSON.stringify({
+        version: 1,
+        sessions: [{ id: globalSessionId, title: "Global", createdAt: 1, updatedAt: 1, messageCount: 1 }],
+      }),
+    );
+    localStorage.setItem(CHAT_SESSION_ACTIVE_KEY, globalSessionId);
+    localStorage.setItem(
+      `${CHAT_SESSION_ITEM_PREFIX}${globalSessionId}`,
+      JSON.stringify({ version: 1, id: globalSessionId, title: "Global", createdAt: 1, updatedAt: 1, messages: [] }),
+    );
+
+    localStorage.setItem(
+      `${CHAT_SESSION_INDEX_KEY}:workspace-iris`,
+      JSON.stringify({
+        version: 1,
+        sessions: [{ id: workspaceSessionId, title: "Workspace", createdAt: 2, updatedAt: 2, messageCount: 1 }],
+      }),
+    );
+    localStorage.setItem(`${CHAT_SESSION_ACTIVE_KEY}:workspace-iris`, workspaceSessionId);
+    localStorage.setItem(
+      `${CHAT_SESSION_ITEM_PREFIX}${workspaceSessionId}:workspace-iris`,
+      JSON.stringify({ version: 1, id: workspaceSessionId, title: "Workspace", createdAt: 2, updatedAt: 2, messages: [] }),
+    );
+
+    clearLocalChatSessionStorage();
+
+    expect(localStorage.getItem(CHAT_SESSION_INDEX_KEY)).toBeNull();
+    expect(localStorage.getItem(CHAT_SESSION_ACTIVE_KEY)).toBeNull();
+    expect(localStorage.getItem(`${CHAT_SESSION_ITEM_PREFIX}${globalSessionId}`)).toBeNull();
+    expect(localStorage.getItem(`${CHAT_SESSION_INDEX_KEY}:workspace-iris`)).toBeNull();
+    expect(localStorage.getItem(`${CHAT_SESSION_ACTIVE_KEY}:workspace-iris`)).toBeNull();
+    expect(localStorage.getItem(`${CHAT_SESSION_ITEM_PREFIX}${workspaceSessionId}:workspace-iris`)).toBeNull();
   });
 });
