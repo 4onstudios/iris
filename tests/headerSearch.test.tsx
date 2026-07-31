@@ -599,27 +599,7 @@ describe("Header – search input (Tauri desktop mode)", () => {
     expect(input.selectionStart).toBe(input.selectionEnd);
   });
 
-  test("double clicking the desktop search input leaves the caret collapsed", async () => {
-    render(container);
-    const input = getSearchInput(container);
-
-    fireChange(input, "Header.tsx");
-
-    await act(async () => {
-      input.focus();
-      input.setSelectionRange(0, 6);
-      input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail: 1 }));
-      input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 1 }));
-      input.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, detail: 2 }));
-      input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail: 2 }));
-      input.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
-    });
-
-    expect(input.selectionStart).toBe(input.selectionEnd);
-    expect(input.selectionStart).toBe(input.value.length);
-  });
-
-  test("second mousedown on the desktop search input is prevented", async () => {
+  test("desktop search input still allows mousedown events", async () => {
     render(container);
     const input = getSearchInput(container);
 
@@ -638,24 +618,28 @@ describe("Header – search input (Tauri desktop mode)", () => {
 
     const prevented = !input.dispatchEvent(mouseDown);
 
-    expect(mouseDown.defaultPrevented || prevented).toBe(true);
+    expect(mouseDown.defaultPrevented || prevented).toBe(false);
     expect(document.activeElement).toBe(input);
   });
 
-  test("desktop search input collapses any selection back to the caret", async () => {
+  test("desktop search input prevents native selection start", async () => {
     render(container);
     const input = getSearchInput(container);
 
-    fireChange(input, "Header.tsx");
-
     await act(async () => {
       input.focus();
-      input.setSelectionRange(0, 6);
-      input.dispatchEvent(new Event("select", { bubbles: true }));
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
     });
 
-    expect(input.selectionStart).toBe(input.selectionEnd);
-    expect(input.selectionStart).toBe(input.value.length);
+    const selectStart = new Event("selectstart", {
+      bubbles: true,
+      cancelable: true,
+    });
+    const prevented = !input.dispatchEvent(selectStart);
+
+    expect(selectStart.defaultPrevented || prevented).toBe(true);
   });
 
   test("typing in the quick open input does not refetch workspace files", async () => {

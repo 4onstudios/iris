@@ -494,13 +494,6 @@ const Header = ({
     };
   }, [isDesktopShell]);
 
-  const collapseQuickOpenSelection = (input: HTMLInputElement) => {
-    const caretPosition = input.value.length;
-    if (input.selectionStart !== caretPosition || input.selectionEnd !== caretPosition) {
-      input.setSelectionRange(caretPosition, caretPosition);
-    }
-  };
-
   const handleQuickOpenKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
