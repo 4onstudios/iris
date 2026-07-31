@@ -657,6 +657,12 @@ body > .context-view {
   z-index: 12 !important;
 }
 
+#codeMirrorContainer .editor-resize-frozen .minimap,
+#codeMirrorContainer .editor-resize-frozen .decorationsOverviewRuler,
+#codeMirrorContainer .editor-resize-frozen .monaco-scrollable-element > .scrollbar.vertical {
+  transition: none !important;
+}
+
 .monaco-editor-host .monaco-scrollable-element > .scrollbar {
   background: transparent !important;
 }

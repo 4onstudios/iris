@@ -847,6 +847,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
   const diffUIUpdateDebounceRef = useRef<number | null>(null);
+  const [editorMountVersion, setEditorMountVersion] = useState(0);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -2063,6 +2064,36 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const editor = editorRef.current;
     if (!editor) return;
 
+    const clearFrozenRightEdgePosition = () => {
+      const container = editorContainerRef.current;
+      const editorNode = editor.getDomNode();
+      const rightEdgeElements = editorNode?.querySelectorAll<HTMLElement>(
+        ".minimap, .decorationsOverviewRuler, .monaco-scrollable-element > .scrollbar.vertical",
+      );
+      rightEdgeElements?.forEach((element) => element.style.removeProperty("transform"));
+      container?.classList.remove("editor-resize-frozen");
+    };
+
+    const moveFrozenRightEdge = (width: number) => {
+      const container = editorContainerRef.current;
+      const previousSize = lastEditorLayoutSizeRef.current;
+      if (!container || !previousSize) return;
+
+      const editorNode = editor.getDomNode();
+      const overflowGuard = editorNode?.querySelector<HTMLElement>(".overflow-guard");
+      if (!editorNode || !overflowGuard) return;
+
+      editorNode.style.width = `${width}px`;
+      overflowGuard.style.width = `${width}px`;
+      const transform = `translateX(${width - previousSize.width}px)`;
+      editorNode.querySelectorAll<HTMLElement>(
+        ".minimap, .decorationsOverviewRuler, .monaco-scrollable-element > .scrollbar.vertical",
+      ).forEach((element) => {
+        element.style.transform = transform;
+      });
+      container.classList.add("editor-resize-frozen");
+    };
+
     const scheduleLayout = () => {
       if (resizeLayoutFrameRef.current !== null) {
         return;
@@ -2090,35 +2121,48 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         }
 
         lastEditorLayoutSizeRef.current = nextSize;
-        editor.layout();
+        editor.layout(nextSize);
+        clearFrozenRightEdgePosition();
         updateDiffUI();
       });
     };
 
-    const resizeObserver = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (document.body.classList.contains("resizing")) {
+        const width = Math.round(entries[0]?.contentRect.width ?? 0);
+        if (width > 0) moveFrozenRightEdge(width);
+        return;
+      }
       scheduleLayout();
     });
     if (editorContainerRef.current) resizeObserver.observe(editorContainerRef.current);
     const onResize = () => {
       scheduleLayout();
     };
+    const onPanelResizeEnd = () => {
+      scheduleLayout();
+    };
     window.addEventListener("resize", onResize);
+    window.addEventListener("iris-panel-resize-end", onPanelResizeEnd);
     scheduleLayout();
 
     return () => {
       resizeObserver.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("iris-panel-resize-end", onPanelResizeEnd);
       if (resizeLayoutFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeLayoutFrameRef.current);
         resizeLayoutFrameRef.current = null;
       }
+      clearFrozenRightEdgePosition();
       lastEditorLayoutSizeRef.current = null;
     };
-  }, [updateDiffUI]);
+  }, [editorMountVersion, updateDiffUI]);
 
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
+    setEditorMountVersion((version) => version + 1);
 
     const dismissOverlayMessage = () => {
       dismissEditorOverlayMessage(editorContainerRef.current);
@@ -2748,7 +2792,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
 
   const editorOptions: any = useMemo(() => ({
     ...getSharedMonacoEditorOptions(editorZoom ?? 0),
-    automaticLayout: true,
+    automaticLayout: false,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },

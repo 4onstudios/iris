@@ -136,6 +136,7 @@ const ResizablePanel = ({
       document.body.classList.remove("resizing");
       document.body.style.cursor = previousBodyCursor;
       document.body.style.userSelect = previousBodyUserSelect;
+      window.dispatchEvent(new Event("iris-panel-resize-end"));
     };
 
     const handleMouseUp = () => {
