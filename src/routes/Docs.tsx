@@ -52,6 +52,7 @@ import TerminalCommandsDoc from "../docs/14.terminal-and-commands.mdx";
 import SettingsReferenceDoc from "../docs/15.settings-reference.mdx";
 import ExtensionsDoc from "../docs/16.extensions.mdx";
 import FaqDoc from "../docs/17.faq.mdx";
+import ReleaseNotesDoc from "../docs/18.release-notes.mdx";
 
 import "../styles/Docs.css";
 
@@ -98,7 +99,13 @@ const docsCards: DocsCard[] = [
 ];
 
 const docsGroups: DocsNavGroup[] = [
-  { label: "OVERVIEW", items: [{ id: "overview", label: "Overview" }] },
+  {
+    label: "OVERVIEW",
+    items: [
+      { id: "overview", label: "Overview" },
+      { id: "release-notes", label: "Release notes" },
+    ],
+  },
   {
     label: "GET STARTED",
     items: [
@@ -146,6 +153,15 @@ function h2(text: string): TocEntry { return { id: toId(text), text, level: 2 };
 function h3(text: string): TocEntry { return { id: toId(text), text, level: 3 }; }
 
 const PAGE_HEADINGS: Record<string, TocEntry[]> = {
+  "release-notes": [
+    h2("AIRIS 0.22.0"),
+    h3("Workspace switching on macOS"),
+    h3("Clearer agent progress"),
+    h3("Better composer and context handling"),
+    h3("More accurate source-control counts"),
+    h3("Flexible workspace layouts"),
+    h2("Upgrade guidance"),
+  ],
   "about-airis": [
     h2("What AIRIS is for"),
     h2("How the workflow works"),
@@ -179,6 +195,7 @@ const PAGE_HEADINGS: Record<string, TocEntry[]> = {
     h2("Workspace boundaries"),
     h2("Large projects"),
     h2("Re-indexing and external changes"),
+    h2("Recent workspaces on macOS"),
   ],
   "plans-and-review": [
     h2("The review loop"),
@@ -263,6 +280,12 @@ const docsSections: DocsSection[] = [
     label: "Overview",
     component: OverViewDoc,
     meta: getDocMeta(OverViewDoc, { title: "AIRIS Documentation", description: "Learn what AIRIS is and how to get started." }),
+  },
+  {
+    id: "release-notes",
+    label: "Release notes",
+    component: ReleaseNotesDoc,
+    meta: getDocMeta(ReleaseNotesDoc, { title: "Release notes", description: "A concise record of notable AIRIS product updates." }),
   },
   {
     id: "about-airis",
