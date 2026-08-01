@@ -343,6 +343,11 @@ const toolDiffStat = (
   return { diffAdded: added ?? 0, diffRemoved: removed ?? 0 };
 };
 
+// Cache timeline events per toolResults array identity so AgentTimeline
+// (already React.memo'd) stays stable during text-only streaming updates.
+const timelineEventsCache = new WeakMap<object, ChatTimelineEvent[]>();
+const EMPTY_TIMELINE_EVENTS: readonly ChatTimelineEvent[] = [];
+
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -357,8 +362,15 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
     messagePayload.status,
   );
 
-  const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
-    (toolResult, index) => {
+  const timelineEvents: ChatTimelineEvent[] = (() => {
+    const toolResults = messagePayload.toolResults;
+    if (!toolResults || toolResults.length === 0) {
+      return EMPTY_TIMELINE_EVENTS as ChatTimelineEvent[];
+    }
+    const cached = timelineEventsCache.get(toolResults);
+    if (cached) return cached;
+    const built = toolResults.map(
+      (toolResult, index) => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
       const timelineMeta = toToolTimelinePresentation(toolName);
       const kind = timelineMeta.kind;
@@ -374,8 +386,10 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           state === "streaming",
         ),
       };
-    },
-  );
+    });
+    timelineEventsCache.set(toolResults, built);
+    return built;
+  })();
 
   return {
     id:
@@ -1124,6 +1138,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     assistantThreadCacheRef.current = nextCache;
     return mapped;
   }, [messages]);
+  // Track message count via ref so virtuosoComponents can read it without depending on it.
+  const assistantThreadMessageCountRef = useRef(0);
+  assistantThreadMessageCountRef.current = assistantThreadMessages.length;
   const assistantUiAui = useAui({
     thread: ExternalThread({
       messages: assistantThreadMessages,
@@ -2284,13 +2301,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return element;
   }, [onRegenerateResponse, handleFileClick]);
 
-  const assistantUiMessageIndexById = useMemo(() => {
-    const next = new Map<string, number>();
-    assistantThreadMessages.forEach((assistantMessage, index) => {
-      next.set(assistantMessage.id, index);
-    });
-    return next;
-  }, [assistantThreadMessages]);
+  // Keep the id→index map in a ref so renderChatMessageByAssistantUiId stays stable
+  // across streaming updates (only the last message changes; the map content is the same
+  // for all other entries).
+  const assistantUiMessageIndexByIdRef = useRef(new Map<string, number>());
+  const nextIndexMap = new Map<string, number>();
+  assistantThreadMessages.forEach((assistantMessage, index) => {
+    nextIndexMap.set(assistantMessage.id, index);
+  });
+  assistantUiMessageIndexByIdRef.current = nextIndexMap;
 
   const assistantUiMessageIds = useMemo(
     () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
@@ -2298,13 +2317,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
 
   const renderChatMessageByAssistantUiId = useCallback((assistantMessageId: string): React.ReactNode => {
-    const index = assistantUiMessageIndexById.get(assistantMessageId);
+    const index = assistantUiMessageIndexByIdRef.current.get(assistantMessageId);
     if (typeof index !== "number") {
       return null;
     }
 
     return renderChatMessageAtIndex(index);
-  }, [assistantUiMessageIndexById, renderChatMessageAtIndex]);
+  }, [renderChatMessageAtIndex]);
 
   const handleVirtuosoAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
@@ -2368,7 +2387,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 if (
                   node &&
                   pendingScrollToLatestRef.current &&
-                  assistantThreadMessages.length > 0
+                  assistantThreadMessageCountRef.current > 0
                 ) {
                   requestAnimationFrame(() => {
                     if (!pendingScrollToLatestRef.current) {
@@ -2436,7 +2455,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         },
       ),
     };
-  }, [assistantThreadMessages.length, handleMessagesScroll, scrollToBottom]);
+  }, [handleMessagesScroll, scrollToBottom]);
 
   const revokeTrackedBlobUrl = useCallback((path: unknown) => {
     if (typeof path !== "string" || !path.startsWith("blob:")) {
