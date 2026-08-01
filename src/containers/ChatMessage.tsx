@@ -597,11 +597,11 @@ const AssistantChainOfThought = () => {
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
 
-  // Keep the latest thought visible by pinning scroll to bottom after each update.
+  // Pin scroll to bottom only when the list is visible and thought content changes.
   useEffect(() => {
     const el = listRef.current;
     if (el && !isCollapsed) el.scrollTop = el.scrollHeight;
-  });
+  }, [thoughtParts, isCollapsed]);
 
   useEffect(() => {
     if (didInitializeCollapsedRef.current) {

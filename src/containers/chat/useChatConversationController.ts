@@ -14,7 +14,7 @@ import { normalizeAndDedupeToolResults } from "./finalResultProcessor";
 import type { AnyRecord, ChatToolResult } from "./core";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 import type { TerminalContext } from "../../agent/chat/terminalContext";
-import type { ChatMessagePayload, ContentPart } from "./chatMessagePayload";
+import type { ChatMessagePayload } from "./chatMessagePayload";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 const TERMINAL_REF_TIMEOUT = 6000;
@@ -342,7 +342,7 @@ export const buildPendingMessages = ({
               {
                 id: createMessageId("user"),
                 message: normalizedMessage,
-                content: [{ kind: "text" as const, content: normalizedMessage }] as ContentPart[],
+                content: [{ kind: "text" as const, content: normalizedMessage }],
                 isUserSubmitted: true,
                 isComplete: false,
               },
@@ -351,7 +351,7 @@ export const buildPendingMessages = ({
         {
           id: createMessageId("assistant"),
           message: "",
-          content: [] as ContentPart[],
+          content: [],
           modelId: selectedModel,
           isUserSubmitted: false,
           isComplete: false,

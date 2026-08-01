@@ -43,20 +43,20 @@ export const createInitialStreamReducerState = (): StreamReducerState => ({
 const memoizedThoughtSteps = new WeakMap<StreamReducerState, string[]>();
 
 // Same ChatToolResult object → same ToolCallContentPart object (stable reference across text tokens).
-const toolResultToContentPart = new WeakMap<object, ToolCallContentPart>();
+const toolResultToContentPart = new WeakMap<ChatToolResult, ToolCallContentPart>();
 
 const toCachedToolCallPart = (tr: ChatToolResult): ToolCallContentPart => {
-  const existing = toolResultToContentPart.get(tr as object);
+  const existing = toolResultToContentPart.get(tr);
   if (existing) return existing;
   const part: ToolCallContentPart = {
     kind: "tool_call",
     tool: normalizeToolName(tr.tool ?? tr.name),
     name: tr.name,
     args: (tr.args ?? {}) as Record<string, unknown>,
-    status: tr.status ?? "",
+    status: toToolStatus(tr.status),
     result: (tr.result ?? null) as Record<string, unknown> | null,
   };
-  toolResultToContentPart.set(tr as object, part);
+  toolResultToContentPart.set(tr, part);
   return part;
 };
 

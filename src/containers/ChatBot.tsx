@@ -2306,11 +2306,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   // across streaming updates (only the last message changes; the map content is the same
   // for all other entries).
   const assistantUiMessageIndexByIdRef = useRef(new Map<string, number>());
-  const nextIndexMap = new Map<string, number>();
+  const indexMap = assistantUiMessageIndexByIdRef.current;
+  indexMap.clear();
   assistantThreadMessages.forEach((assistantMessage, index) => {
-    nextIndexMap.set(assistantMessage.id, index);
+    indexMap.set(assistantMessage.id, index);
   });
-  assistantUiMessageIndexByIdRef.current = nextIndexMap;
 
   const assistantUiMessageIds = useMemo(
     () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
