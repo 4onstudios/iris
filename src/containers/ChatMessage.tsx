@@ -574,6 +574,12 @@ const COPY_BUTTON_SUCCESS_LABEL = "Copied!";
 const COPY_BUTTON_ERROR_LABEL = "Copy failed";
 const CHAIN_OF_THOUGHT_STORAGE_KEY = "chat.reasoning.collapsed";
 
+// Passes isActivelyStreaming into AssistantChainOfThought without prop-drilling through assistant-ui.
+const ThoughtStreamingContext = React.createContext(false);
+
+// Number of thought rows visible in the streaming viewport before fade-and-scroll kicks in.
+const THOUGHT_STREAMING_ROWS = 5;
+
 const formatThoughtToolLabel = (toolName?: string): string => {
   if (!toolName) {
     return "Tool step";
@@ -593,8 +599,26 @@ const AssistantChainOfThought = () => {
   const aui = useAui();
   const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
   const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
+  const isStreaming = React.useContext(ThoughtStreamingContext);
+  const [isManuallyExpanded, setIsManuallyExpanded] = React.useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
+
+  // Scroll to bottom of the streaming viewport on every new thought.
+  useEffect(() => {
+    if (!isStreaming || isManuallyExpanded || isCollapsed) return;
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+
+  // Reset manual-expand when streaming finishes.
+  useEffect(() => {
+    if (!isStreaming) setIsManuallyExpanded(false);
+  }, [isStreaming]);
+
+  const showViewport = isStreaming && !isManuallyExpanded && !isCollapsed;
+  const hasOverflow = showViewport && thoughtParts.length > THOUGHT_STREAMING_ROWS;
 
   useEffect(() => {
     if (didInitializeCollapsedRef.current) {
@@ -634,8 +658,13 @@ const AssistantChainOfThought = () => {
   }, [isCollapsed]);
 
   const handleToggle = useCallback(() => {
-    aui.chainOfThought().setCollapsed(!isCollapsed);
-  }, [aui, isCollapsed]);
+    if (isStreaming && !isCollapsed) {
+      // During streaming: toggle between the bounded viewport and the full list.
+      setIsManuallyExpanded((prev) => !prev);
+    } else {
+      aui.chainOfThought().setCollapsed(!isCollapsed);
+    }
+  }, [aui, isCollapsed, isStreaming]);
 
   return (
     <div className="assistant-thoughts">
@@ -647,8 +676,21 @@ const AssistantChainOfThought = () => {
         onClick={handleToggle}
       >
         <span>Reasoning</span>
+        {isStreaming && !isCollapsed && (
+          <span className="assistant-thoughts-expand-hint">
+            {isManuallyExpanded ? "Show less" : `${thoughtParts.length} steps`}
+          </span>
+        )}
       </button>
-      <div className="assistant-thoughts-list" hidden={isCollapsed}>
+      <div
+        ref={listRef}
+        className={[
+          "assistant-thoughts-list",
+          showViewport ? "assistant-thoughts-list--viewport" : "",
+        ].filter(Boolean).join(" ")}
+        hidden={isCollapsed}
+        data-overflow={hasOverflow ? "true" : undefined}
+      >
         {thoughtParts.map((part, index) => {
             if (part.type === "reasoning") {
               return <div key={`thought-${index}`} className="assistant-thoughts-item">{part.text}</div>;
@@ -1694,7 +1736,11 @@ const ChatMessageContent = ({
         {renderTimeline()}
         <MessagePrimitive.Root className="assistant-ui-message-root">
           <div className={`assistant-response-body${isActivelyStreaming ? " is-streaming" : ""}`}>
-            {hasNativeReasoning ? <AssistantNativeReasoning /> : null}
+            {hasNativeReasoning ? (
+              <ThoughtStreamingContext.Provider value={isActivelyStreaming}>
+                <AssistantNativeReasoning />
+              </ThoughtStreamingContext.Provider>
+            ) : null}
             {renderMessage()}
             {renderMessageActions()}
           </div>
