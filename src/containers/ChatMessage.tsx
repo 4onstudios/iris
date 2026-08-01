@@ -593,8 +593,15 @@ const AssistantChainOfThought = () => {
   const aui = useAui();
   const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
   const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
+  const listRef = useRef<HTMLDivElement>(null);
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
+
+  // Keep the latest thought visible by pinning scroll to bottom after each update.
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && !isCollapsed) el.scrollTop = el.scrollHeight;
+  });
 
   useEffect(() => {
     if (didInitializeCollapsedRef.current) {
@@ -648,7 +655,7 @@ const AssistantChainOfThought = () => {
       >
         <span>Reasoning</span>
       </button>
-      <div className="assistant-thoughts-list" hidden={isCollapsed}>
+      <div ref={listRef} className="assistant-thoughts-list" hidden={isCollapsed}>
         {thoughtParts.map((part, index) => {
             if (part.type === "reasoning") {
               return <div key={`thought-${index}`} className="assistant-thoughts-item">{part.text}</div>;
