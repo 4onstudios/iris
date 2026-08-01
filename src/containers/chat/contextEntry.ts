@@ -28,7 +28,7 @@ export const getContextEntryKind = (
   }
 
   const mimeType = String(file.type || "").toLowerCase();
-  if (mimeType.startsWith("image/")) {
+  if (mimeType === "image" || mimeType.startsWith("image/")) {
     return "image";
   }
 

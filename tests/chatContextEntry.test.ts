@@ -8,6 +8,7 @@ import {
 describe("chat context entry helpers", () => {
   it("detects folder, image, and file entries", () => {
     expect(getContextEntryKind({ type: "folder" })).toBe("folder");
+    expect(getContextEntryKind({ type: "image" })).toBe("image");
     expect(getContextEntryKind({ type: "image/png" })).toBe("image");
     expect(getContextEntryKind({ type: "text/plain" })).toBe("file");
   });
