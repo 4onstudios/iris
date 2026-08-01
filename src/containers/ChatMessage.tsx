@@ -593,8 +593,15 @@ const AssistantChainOfThought = () => {
   const aui = useAui();
   const isCollapsed = useAuiState((s) => s.chainOfThought.collapsed);
   const thoughtParts = useAuiState((s) => s.chainOfThought.parts);
+  const listRef = useRef<HTMLDivElement>(null);
   const didInitializeCollapsedRef = useRef(false);
   const hasRestoredPreferenceRef = useRef(false);
+
+  // Pin scroll to bottom only when the list is visible and thought content changes.
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && !isCollapsed) el.scrollTop = el.scrollHeight;
+  }, [thoughtParts, isCollapsed]);
 
   useEffect(() => {
     if (didInitializeCollapsedRef.current) {
@@ -648,7 +655,7 @@ const AssistantChainOfThought = () => {
       >
         <span>Reasoning</span>
       </button>
-      <div className="assistant-thoughts-list" hidden={isCollapsed}>
+      <div ref={listRef} className="assistant-thoughts-list" hidden={isCollapsed}>
         {thoughtParts.map((part, index) => {
             if (part.type === "reasoning") {
               return <div key={`thought-${index}`} className="assistant-thoughts-item">{part.text}</div>;
@@ -1663,22 +1670,21 @@ const ChatMessageContent = ({
   const memoizedTurn = useMemo(() => turn ?? null, [turn]);
 
   const renderTimeline = () => {
-    if (memoizedTurn?.timeline) {
-      const events = memoizedTurn.timeline.events;
-      if (events.length === 0) {
-        return null;
-      }
-
-      const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
-        events,
-        isStreaming: memoizedTurn.state === "streaming",
-        isComplete: memoizedTurn.state === "complete" || memoizedTurn.state === "failed" || memoizedTurn.state === "aborted",
-      };
-
-      return <AgentTimeline {...timelineProps} />;
+    if (!memoizedTurn?.timeline) return null;
+    const { events, thinking } = memoizedTurn.timeline;
+    const hasThinking = Array.isArray(thinking) && thinking.length > 0;
+    if (events.length === 0 && !hasThinking) {
+      return null;
     }
 
-    return null;
+    const timelineProps: React.ComponentProps<typeof AgentTimeline> = {
+      events,
+      isStreaming: memoizedTurn.state === "streaming",
+      isComplete: memoizedTurn.state === "complete" || memoizedTurn.state === "failed" || memoizedTurn.state === "aborted",
+      thinking: memoizedTurn.timeline?.thinking,
+    };
+
+    return <AgentTimeline {...timelineProps} />;
   };
 
   /* Lifecycle Methods */

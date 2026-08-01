@@ -342,6 +342,7 @@ export const buildPendingMessages = ({
               {
                 id: createMessageId("user"),
                 message: normalizedMessage,
+                content: [{ kind: "text" as const, content: normalizedMessage }],
                 isUserSubmitted: true,
                 isComplete: false,
               },
@@ -350,6 +351,7 @@ export const buildPendingMessages = ({
         {
           id: createMessageId("assistant"),
           message: "",
+          content: [],
           modelId: selectedModel,
           isUserSubmitted: false,
           isComplete: false,

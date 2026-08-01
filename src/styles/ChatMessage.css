@@ -226,9 +226,7 @@
 
 .assistant-thoughts {
     margin: 0 0 10px 0;
-    border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--color-overlay-subtle) 72%, transparent);
+    border-radius: 6px;
     overflow: hidden;
 }
 
@@ -277,6 +275,17 @@
     font-size: var(--app-chat-terminal-font-size);
     line-height: 1.45;
     color: color-mix(in srgb, var(--color-text-primary) 72%, var(--color-text-secondary) 28%);
+    max-height: 130px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+    /* subtle fade at top signals older content is scrolled above */
+    mask-image: linear-gradient(to bottom, transparent 0%, black 12px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 12px);
+}
+
+.assistant-thoughts-list::-webkit-scrollbar {
+    display: none;
 }
 
 .assistant-thoughts-list[hidden] {
