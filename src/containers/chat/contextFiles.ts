@@ -156,6 +156,7 @@ export const buildContextFilePayload = async (
       return {
         ...contextFile,
         content: null,
+        previewUrl: imageDataUrl,
         imageDataUrl,
       };
     } catch {
