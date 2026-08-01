@@ -86,6 +86,12 @@ import {
   isExcludedContextEntry,
 } from "./chat/contextFiles";
 import {
+  estimateContextEntryTokens,
+  getContextEntryKind,
+  getContextPreviewSource,
+  stripContextPreviewFields,
+} from "./chat/contextEntry";
+import {
   applySessionResultToView,
   openChatSessionAction,
   createChatSessionAction,
@@ -951,7 +957,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return [];
       }
 
-      return parsed.filter((entry) => !isExcludedContextEntry(entry));
+      return parsed
+        .filter((entry) => !isExcludedContextEntry(entry))
+        .map((entry) => stripContextPreviewFields(entry));
     } catch {
       return [];
     }
@@ -968,8 +976,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
     let usedTokens = estimateConversationTokens(messages);
     for (const file of filesInContext) {
-      const content = typeof file?.content === "string" ? file.content : "";
-      usedTokens += Math.ceil(content.length / 4);
+      usedTokens += estimateContextEntryTokens(file);
     }
     return Math.min(usedTokens / totalTokens, 1);
   }, [messages, filesInContext, selectedModelContextWindow]);
@@ -991,6 +998,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
     new Map(),
   );
+  const filesInContextRef = useRef(filesInContext);
   const previousMessageCountRef = useRef(0);
   const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
   const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
@@ -1012,6 +1020,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const requestScrollToLatest = useCallback(() => {
     pendingScrollToLatestRef.current = true;
   }, []);
+
+  const revokeTrackedBlobUrl = useCallback((value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith("blob:")) {
+      return;
+    }
+
+    URL.revokeObjectURL(value);
+
+    if (typeof window !== "undefined" && window.blobUrls) {
+      window.blobUrls.delete(value);
+    }
+  }, []);
+
+  const revokeTrackedContextEntryUrls = useCallback(
+    (entry: AnyRecord | null | undefined) => {
+      revokeTrackedBlobUrl(entry?.path);
+      revokeTrackedBlobUrl(entry?.previewUrl);
+    },
+    [revokeTrackedBlobUrl],
+  );
+
+  const stripPreviewOnlyFieldsFromContextFiles = useCallback(
+    (entries: AnyRecord[]) => entries.map((entry) => stripContextPreviewFields(entry)),
+    [],
+  );
 
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -1598,7 +1631,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     try {
-      const filtered = filesInContext.filter((entry) => !isExcludedContextEntry(entry));
+      const filtered = stripPreviewOnlyFieldsFromContextFiles(
+        filesInContext.filter((entry) => !isExcludedContextEntry(entry)),
+      );
       localStorage.setItem(
         getSessionContextFilesStorageKey(activeChatSessionId),
         JSON.stringify(filtered),
@@ -1606,7 +1641,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     } catch (error) {
       console.error("Failed to persist session context files:", error);
     }
-  }, [activeChatSessionId, filesInContext, isChatSessionReady]);
+  }, [activeChatSessionId, filesInContext, isChatSessionReady, stripPreviewOnlyFieldsFromContextFiles]);
 
   useEffect(() => {
     setFilesInContext((prev) => {
@@ -1614,6 +1649,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return filtered.length === prev.length ? prev : filtered;
     });
   }, [filesInContext]);
+
+  useEffect(() => {
+    const previousEntries = new Map(
+      filesInContextRef.current.map((entry) => [getContextFileId(entry), entry]),
+    );
+    const currentIds = new Set(filesInContext.map((entry) => getContextFileId(entry)));
+
+    for (const [entryId, entry] of previousEntries.entries()) {
+      if (!currentIds.has(entryId)) {
+        revokeTrackedContextEntryUrls(entry);
+      }
+    }
+
+    filesInContextRef.current = filesInContext;
+  }, [filesInContext, revokeTrackedContextEntryUrls]);
 
   // Auto-add current file to context when the file path changes.
   // Cursor position updates are handled separately via a ref to avoid
@@ -2458,27 +2508,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     };
   }, [handleMessagesScroll, scrollToBottom]);
 
-  const revokeTrackedBlobUrl = useCallback((path: unknown) => {
-    if (typeof path !== "string" || !path.startsWith("blob:")) {
-      return;
-    }
-
-    URL.revokeObjectURL(path);
-
-    if (typeof window !== "undefined" && window.blobUrls) {
-      window.blobUrls.delete(path);
-    }
-  }, []);
-
   const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
-      revokeTrackedBlobUrl(fileToRemove?.path);
+      revokeTrackedContextEntryUrls(fileToRemove);
 
       return prev.filter((_, i) => i !== index);
     });
-  }, [revokeTrackedBlobUrl]);
+  }, [revokeTrackedContextEntryUrls]);
 
   const handleAddFile = useCallback((file: AnyRecord | null | undefined) => {
     if (!file?.path || !file?.name) {
@@ -2515,13 +2553,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // If we created a temporary object URL for this incoming entry,
         // release it when de-duplicating to avoid leaking blob URLs.
-        revokeTrackedBlobUrl(incoming.path);
+        revokeTrackedContextEntryUrls(incoming);
         return prev;
       }
 
       return [...prev, incoming];
     });
-  }, [revokeTrackedBlobUrl]);
+  }, [revokeTrackedContextEntryUrls]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.ADD_FILE_TO_CHAT, (payload) => {
@@ -2580,6 +2618,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         filesToAdd = await Promise.all(
           selectedFiles.map(async (selectedFile) => {
+            const previewUrl = selectedFile.type.startsWith("image/")
+              ? URL.createObjectURL(selectedFile)
+              : null;
+            if (previewUrl) {
+              if (!window.blobUrls) {
+                window.blobUrls = new Set();
+              }
+              window.blobUrls.add(previewUrl);
+            }
+
             const entry: AnyRecord = {
               id: null,
               name: selectedFile.name,
@@ -2588,6 +2636,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               size: selectedFile.size,
               lastModified: selectedFile.lastModified,
               type: selectedFile.type,
+              previewUrl: previewUrl || undefined,
             };
             entry.id = getContextFileId(entry);
             return entry;
@@ -2656,6 +2705,123 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return [...prev, { ...file, id: targetId }];
     });
   }, [handlePickFiles]);
+
+  const renderedContextEntries = useMemo(() => {
+    if (filesInContext.length === 0) {
+      return [];
+    }
+
+    return filesInContext.map((file, index) => {
+      const isCurrentFile =
+        currentFile &&
+        getContextFileId(file) === getContextFileId(currentFile);
+      const kind = getContextEntryKind(file);
+      const previewSource = getContextPreviewSource(file);
+      const ext = file.name
+        ? file.name.split(".").pop()?.toLowerCase() ?? ""
+        : "";
+      const extBadge =
+        ext === "css"
+          ? "#"
+          : ext === "tsx" || ext === "ts"
+          ? "TS"
+          : ext === "jsx" || ext === "js"
+          ? "JS"
+          : ext === "json"
+          ? "{}"
+          : ext === "md"
+          ? "MD"
+          : ext === "html"
+          ? "HTML"
+          : ext === "py"
+          ? "PY"
+          : ext
+          ? ext.slice(0, 3).toUpperCase()
+          : kind === "image"
+          ? "IMG"
+          : "FILE";
+
+      if (kind === "folder") {
+        return (
+          <div
+            key={file.id || getContextFileId(file) || `ctx-${index}`}
+            className="chatbot-inline-context-chip folder"
+            title={file.path}
+          >
+            <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
+            <span className="chatbot-inline-context-name">{file.name}</span>
+            <button
+              className="chatbot-inline-context-remove"
+              onClick={() => handleRemoveFile(index)}
+              type="button"
+              title="Remove from context"
+              aria-label="Remove from context"
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        );
+      }
+
+      if (kind === "image") {
+        return (
+          <div
+            key={file.id || getContextFileId(file) || `ctx-${index}`}
+            className="chatbot-inline-context-chip image"
+            title={file.path}
+          >
+            {previewSource ? (
+              <img
+                src={previewSource}
+                alt=""
+                className="chatbot-inline-context-thumbnail"
+              />
+            ) : (
+              <span className="chatbot-inline-context-ext image">IMG</span>
+            )}
+            <span className="chatbot-inline-context-name">{file.name}</span>
+            <button
+              className="chatbot-inline-context-remove"
+              onClick={() => handleRemoveFile(index)}
+              type="button"
+              title="Remove from context"
+              aria-label="Remove from context"
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          key={file.id || getContextFileId(file) || `ctx-${index}`}
+          className={`chatbot-inline-context-chip ${isCurrentFile ? "current" : ""}`.trim()}
+          title={file.path}
+        >
+          <span className={`chatbot-inline-context-ext ${isCurrentFile ? "current" : ""}`.trim()}>
+            {extBadge}
+          </span>
+          <span className="chatbot-inline-context-name">{file.name}</span>
+          <button
+            className="chatbot-inline-context-remove"
+            onClick={() => handleRemoveFile(index)}
+            type="button"
+            title="Remove from context"
+            aria-label="Remove from context"
+          >
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+      );
+    });
+  }, [currentFile, filesInContext, handleRemoveFile]);
 
   const handleComposerChangeClick = useCallback((file: AnyRecord) => {
     const currentFile = currentFileRef.current;
@@ -3819,143 +3985,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </div>
               ) : null}
 
-              {filesInContext.length > 0 ? (
-                <div className="chatbot-inline-context-list">
-                  {filesInContext.map((file, index) => {
-                    const isCurrentFile =
-                      currentFile &&
-                      getContextFileId(file) === getContextFileId(currentFile);
-                    const isImage = file.type === "image";
-                    const isFolder = file.type === "folder";
-                    const ext = file.name
-                      ? file.name.split(".").pop()?.toLowerCase() ?? ""
-                      : "";
-                    const extBadge =
-                      ext === "css"
-                        ? "#"
-                        : ext === "tsx" || ext === "ts"
-                        ? "TS"
-                        : ext === "jsx" || ext === "js"
-                        ? "JS"
-                        : ext === "json"
-                        ? "{}"
-                        : ext === "md"
-                        ? "MD"
-                        : ext === "html"
-                        ? "HTML"
-                        : ext === "py"
-                        ? "PY"
-                        : ext
-                        ? ext.slice(0, 3).toUpperCase()
-                        : "FILE";
-
-                    return isFolder ? (
-                      <div
-                        key={file.id || getContextFileId(file) || `ctx-${index}`}
-                        className="chatbot-inline-context-chip folder"
-                        title={file.path}
-                      >
-                        <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
-                        <span className="chatbot-inline-context-name">{file.name}</span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                          </svg>
-                        </button>
-                      </div>
-                    ) : isImage ? (
-                      <div
-                        key={
-                          file.id || getContextFileId(file) || `ctx-${index}`
-                        }
-                        className="chatbot-inline-context-chip image"
-                        title={file.path}
-                      >
-                        {file.path && (
-                          <img
-                            src={file.path}
-                            alt=""
-                            className="chatbot-inline-context-thumbnail"
-                          />
-                        )}
-                        <span className="chatbot-inline-context-name">
-                          {file.name}
-                        </span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                          >
-                            <path
-                              d="M12 4L4 12M4 4L12 12"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    ) : (
-                      <div
-                        key={
-                          file.id || getContextFileId(file) || `ctx-${index}`
-                        }
-                        className={`chatbot-inline-context-chip ${
-                          isCurrentFile ? "current" : ""
-                        }`.trim()}
-                        title={file.path}
-                      >
-                        <span
-                          className={`chatbot-inline-context-ext ${
-                            isCurrentFile ? "current" : ""
-                          }`.trim()}
-                        >
-                          {extBadge}
-                        </span>
-                        <span className="chatbot-inline-context-name">
-                          {file.name}
-                        </span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                          >
-                            <path
-                              d="M12 4L4 12M4 4L12 12"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+              {renderedContextEntries.length > 0 ? (
+                <div className="chatbot-inline-context-list">{renderedContextEntries}</div>
               ) : null}
             </div>
           }
