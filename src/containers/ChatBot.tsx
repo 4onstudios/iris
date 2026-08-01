@@ -414,9 +414,10 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           }
         : undefined,
     timeline:
-      timelineEvents.length > 0
+      timelineEvents.length > 0 || (messagePayload.thoughtSteps && messagePayload.thoughtSteps.length > 0)
         ? {
             events: timelineEvents,
+            thinking: Array.isArray(messagePayload.thoughtSteps) ? messagePayload.thoughtSteps : [],
           }
         : undefined,
   };

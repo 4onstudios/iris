@@ -279,37 +279,6 @@
     color: color-mix(in srgb, var(--color-text-primary) 72%, var(--color-text-secondary) 28%);
 }
 
-/* Streaming viewport: fixed height, scrollable, newest thought visible at bottom. */
-.assistant-thoughts-list--viewport {
-    max-height: 130px;
-    overflow-y: auto;
-    overflow-x: hidden;
-    scrollbar-width: none;
-    scroll-behavior: smooth;
-}
-
-.assistant-thoughts-list--viewport::-webkit-scrollbar {
-    display: none;
-}
-
-/* Fade gradient at the top of the viewport when older thoughts are hidden above. */
-.assistant-thoughts-list--viewport[data-overflow]::before {
-    content: "";
-    display: block;
-    position: sticky;
-    top: 0;
-    height: 28px;
-    margin-bottom: -28px;
-    flex-shrink: 0;
-    background: linear-gradient(
-        to bottom,
-        color-mix(in srgb, var(--color-overlay-subtle) 92%, transparent),
-        transparent
-    );
-    pointer-events: none;
-    z-index: 1;
-}
-
 .assistant-thoughts-list[hidden] {
     display: none !important;
 }
@@ -339,13 +308,6 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--color-bg-primary) 48%, transparent);
     color: color-mix(in srgb, var(--color-text-primary) 58%, var(--color-text-secondary) 42%);
-}
-
-.assistant-thoughts-expand-hint {
-    margin-left: auto;
-    font-size: 11px;
-    font-weight: 400;
-    opacity: 0.58;
 }
 
 .assistant-autofix-meta {
@@ -1288,9 +1250,5 @@
         gap: 4px;
         font-size: 11px;
         line-height: 1.4;
-    }
-
-    .assistant-thoughts-list--viewport {
-        max-height: 110px;
     }
 }
