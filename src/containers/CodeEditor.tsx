@@ -1726,11 +1726,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         setEditorMouseWheelZoom(Boolean(value));
       }
 
-      if (key === "editorBaseFontSize") {
-        const fontSize = getCodeEditorFontSizePx(editorZoom);
-        editorRef.current?.updateOptions({ fontSize });
-      }
-
       // Handle tab size changes (shared with composer)
       if (key === "composerTabSize") {
         const parsed = parseInt(String(value), 10);

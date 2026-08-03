@@ -26,22 +26,6 @@ import Docs from "./routes/Docs";
 import Landing from "./routes/Landing";
 import { Navigate } from "react-router-dom";
 
-const DEFAULT_EDITOR_BASE_FONT_SIZE_PX = 10;
-
-const applyInitialEditorBaseFontSizeCssVariable = () => {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  // Keep code font baseline fixed so editor typography stays aligned across users.
-  const clamped = DEFAULT_EDITOR_BASE_FONT_SIZE_PX;
-
-  document.documentElement.style.setProperty(
-    "--app-code-font-size-base",
-    String(clamped),
-  );
-};
-
 interface ErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
@@ -226,9 +210,8 @@ installValidationEvidenceCollectors();
 // This must happen synchronously before React renders to avoid flickering
 try {
   applyInitialZoomCssVariables(window.localStorage, document.documentElement.style);
-  applyInitialEditorBaseFontSizeCssVariable();
 } catch (error) {
-  console.warn("Failed to apply initial zoom or editor base font size:", error);
+  console.warn("Failed to apply initial zoom:", error);
 }
 
 const root = createRoot(rootElement);
