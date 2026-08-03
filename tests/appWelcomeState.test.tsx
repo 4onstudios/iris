@@ -192,6 +192,7 @@ jest.mock("../src/library/appZoom", () => ({
   editorZoomLevelToScale: () => 1,
   getStoredEditorZoomLevel: () => 14,
   getStoredUiZoom: () => 0,
+  markZoomTransitionActive: jest.fn(),
   isZoomInShortcut: () => false,
   isZoomOutShortcut: () => false,
   isZoomResetShortcut: () => false,
