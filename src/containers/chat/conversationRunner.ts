@@ -66,6 +66,7 @@ const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
 const KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS = 600;
 const KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT = 4;
 const DESKTOP_CHAT_RETRY_DELAY_MS = 300;
+const MAX_STREAM_RECOVERY_CONTINUATIONS = 1;
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -336,6 +337,7 @@ export async function runConversationLoop<T extends AnyRecord>({
   const maxIterations = 10;
   let toolResultIterations = 0;
   let emptyPostToolResponseRetries = 0;
+  let streamRecoveryContinuationAttempts = 0;
   let lastAIResponse = "";
   let latestUsage: AnyRecord | undefined;
   const allExecutedToolResults: ChatToolResult[] = [];
@@ -829,6 +831,11 @@ export async function runConversationLoop<T extends AnyRecord>({
         stepsUsed,
         maxStepsLimit,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
+      const streamRecovery =
+        response.data?.streamRecovery === "timeout-recovered" ||
+        response.data?.streamRecovery === "partial-recovered"
+          ? (response.data.streamRecovery as "timeout-recovered" | "partial-recovered")
+          : undefined;
 
       if (usage && typeof usage === "object") {
         latestUsage = usage;
@@ -1067,6 +1074,52 @@ export async function runConversationLoop<T extends AnyRecord>({
         userWantsToAct,
       );
 
+      // If a streamed response was partially recovered (timeout or interrupted done frame),
+      // issue one guarded continuation turn so long-running tasks can finish naturally.
+      if (
+        streamRecovery &&
+        streamRecoveryContinuationAttempts < MAX_STREAM_RECOVERY_CONTINUATIONS &&
+        !askingForChoice &&
+        (!suspendedTools || suspendedTools.length === 0) &&
+        (!toolCalls || toolCalls.length === 0) &&
+        !maxStepsReached
+      ) {
+        streamRecoveryContinuationAttempts += 1;
+
+        conversationMessages.push({
+          role: "assistant",
+          content: aiResponse,
+          toolCalls: [],
+        });
+
+        conversationMessages.push({
+          role: "user",
+          content:
+            "The previous response stream was interrupted. Continue exactly where you left off and finish the task. Do not repeat content already provided unless required.",
+        });
+
+        setMessages((prev) => {
+          const updated = [...prev];
+          const lastIdx = updated.length - 1;
+          if (lastIdx < 0 || updated[lastIdx].isUserSubmitted) {
+            return prev;
+          }
+          updated[lastIdx] = {
+            ...updated[lastIdx],
+            isComplete: false,
+            isLoading: true,
+            isStreaming: false,
+          };
+          return updated;
+        });
+
+        console.warn(
+          `⚠️ Stream recovery (${streamRecovery}) detected. Triggering automatic continuation attempt ${streamRecoveryContinuationAttempts}/${MAX_STREAM_RECOVERY_CONTINUATIONS}.`,
+        );
+
+        continue;
+      }
+
       if (!toolCalls || toolCalls.length === 0) {
         const hasAnyAiText = typeof aiResponse === "string" && aiResponse.trim().length > 0;
 
@@ -1132,6 +1185,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           waitingForUserInput: needsUserClarification,
           completionReport: finalReport,
           toolResults: allExecutedToolResults,
+          ...(streamRecovery ? { streamRecovery } : {}),
         };
       }
 
@@ -1154,6 +1208,7 @@ export async function runConversationLoop<T extends AnyRecord>({
           usage: latestUsage,
           waitingForUserInput: true,
           toolResults: extractToolResultsFromConversation(conversationMessages),
+          ...(streamRecovery ? { streamRecovery } : {}),
         };
       }
 
