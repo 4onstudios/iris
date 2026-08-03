@@ -2,7 +2,12 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { flushSync } from "react-dom";
 import type { ContextStore, CompletionTracker } from "../../agent/utils/contextStore";
 import { eventBus, Events } from "../../library/eventBus";
-import { agentHeaders, initDesktopConnection, resolveApiUrl } from "../../library/agentApi";
+import {
+  agentHeaders,
+  initDesktopConnection,
+  refreshDesktopConnection,
+  resolveApiUrl,
+} from "../../library/agentApi";
 import { getEnabledMcpServersFromStorage } from "../../library/mcpSettings";
 import { knowledgeGraph } from "../../library/knowledgeGraph";
 import { isTauri } from "../../library/tauri";
@@ -60,6 +65,21 @@ const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
 const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
 const KG_CONTEXT_COMPRESSION_MIN_FILE_TOKENS = 600;
 const KG_CONTEXT_COMPRESSION_SUMMARY_LIMIT = 4;
+const DESKTOP_CHAT_RETRY_DELAY_MS = 300;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const shouldRetryDesktopChatStatus = (status: number): boolean =>
+  status === 401 || status === 403 || status === 408 || status === 429 || status === 502 || status === 503 || status === 504;
+
+const shouldRetryDesktopChatError = (error: unknown): boolean => {
+  const message =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return /failed to fetch|networkerror|network request failed|econnrefused|ecconnreset|socket|timeout/i.test(
+    message,
+  );
+};
 
 const parseContextWindowTokens = (label: string): number => {
   const normalized = (label || "").trim().toUpperCase();
@@ -532,43 +552,88 @@ export async function runConversationLoop<T extends AnyRecord>({
         console.warn("Could not load agentMaxSteps setting:", err);
       }
 
-      const _agentRes = await fetch(apiUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...agentHeaders() },
-        body: JSON.stringify({
-          message: conversationMessages[conversationMessages.length - 1].content,
-          conversationHistory: conversationMessages,
-          modelId,
-          filesInContext: compressedFilesInContext,
-          workspaceRoot,
-          workspaceStructure,
-          isTauri: isTauri(),
-          contextSummary,
-          terminalContext: terminalContext
-            ? buildTerminalContextAttachment(terminalContext)
-            : null,
-          maxSteps,
-          enableSlashCommands,
-          useMastraObservationalMemory,
-          observationalMemorySettings: {
-            model: observationalModel,
-            scope: observationalScope,
-            observationMessageTokens,
-            reflectionObservationTokens,
-            observationPreviousTokens,
-            activateAfterIdle:
-              observationalActivateAfterIdleSeconds > 0
-                ? `${observationalActivateAfterIdleSeconds}s`
-                : "",
-            activateOnProviderChange: observationalActivateOnProviderChange,
-          },
-          enabledSkills: enabledSkillIds,
-          mcpServers: getEnabledMcpServersFromStorage(),
-          terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
-          stream: true,
-        }),
-        signal: abortSignal,
-      });
+      const requestPayload = {
+        message: conversationMessages[conversationMessages.length - 1].content,
+        conversationHistory: conversationMessages,
+        modelId,
+        filesInContext: compressedFilesInContext,
+        workspaceRoot,
+        workspaceStructure,
+        isTauri: isTauri(),
+        contextSummary,
+        terminalContext: terminalContext
+          ? buildTerminalContextAttachment(terminalContext)
+          : null,
+        maxSteps,
+        enableSlashCommands,
+        useMastraObservationalMemory,
+        observationalMemorySettings: {
+          model: observationalModel,
+          scope: observationalScope,
+          observationMessageTokens,
+          reflectionObservationTokens,
+          observationPreviousTokens,
+          activateAfterIdle:
+            observationalActivateAfterIdleSeconds > 0
+              ? `${observationalActivateAfterIdleSeconds}s`
+              : "",
+          activateOnProviderChange: observationalActivateOnProviderChange,
+        },
+        enabledSkills: enabledSkillIds,
+        mcpServers: getEnabledMcpServersFromStorage(),
+        terminalAutoApproveRules: getStoredTerminalAutoApproveRules(),
+        stream: true,
+      };
+
+      const fetchChatResponse = async (): Promise<Response> => {
+        const isDesktop = isTauri();
+        const maxAttempts = isDesktop ? 2 : 1;
+        let lastError: unknown;
+
+        for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+          if (abortSignal.aborted) {
+            throw new Error("Request aborted");
+          }
+
+          try {
+            const response = await fetch(apiUrl, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", ...agentHeaders() },
+              body: JSON.stringify(requestPayload),
+              signal: abortSignal,
+            });
+
+            if (
+              isDesktop &&
+              attempt < maxAttempts &&
+              shouldRetryDesktopChatStatus(response.status)
+            ) {
+              await refreshDesktopConnection();
+              await sleep(DESKTOP_CHAT_RETRY_DELAY_MS * attempt);
+              continue;
+            }
+
+            return response;
+          } catch (error) {
+            lastError = error;
+            if (
+              !isDesktop ||
+              attempt >= maxAttempts ||
+              !shouldRetryDesktopChatError(error)
+            ) {
+              throw error;
+            }
+            await refreshDesktopConnection();
+            await sleep(DESKTOP_CHAT_RETRY_DELAY_MS * attempt);
+          }
+        }
+
+        throw lastError instanceof Error
+          ? lastError
+          : new Error("Chat request failed");
+      };
+
+      const _agentRes = await fetchChatResponse();
 
       const contentType = _agentRes.headers.get("content-type") || "";
       const isSse = contentType.includes("text/event-stream");
