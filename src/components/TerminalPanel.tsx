@@ -221,7 +221,8 @@ const getTerminalFontSizeBasePx = () => {
 };
 
 const getTerminalFontSize = (uiZoom = 0) => {
-  const fontSize = Math.round(getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom));
+  const rawSize = getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom);
+  const fontSize = Number(rawSize.toFixed(2));
   return Number.isFinite(fontSize) ? fontSize : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
 };
 

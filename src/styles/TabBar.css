@@ -30,7 +30,7 @@
   border: none;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   padding: 7px 10px;
   border-radius: 4px;
   cursor: pointer;

@@ -178,9 +178,9 @@
       height: 16px;
       padding: 0 4px;
       border-radius: 999px;
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       font-weight: 700;
-      line-height: 16px;
+      line-height: calc(16px * var(--app-ui-zoom));
       background: var(--color-primary);
       color: #ffffff;
       text-align: center;
@@ -224,7 +224,7 @@
       background: transparent;
       color: var(--color-text-tertiary);
       border-radius: 6px;
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       padding: 5px 10px;
       cursor: pointer;
     }
@@ -266,7 +266,7 @@
       background: var(--color-bg-secondary);
       color: var(--color-text-primary);
       padding: 7px 10px;
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       outline: none;
       box-sizing: border-box;
     }
@@ -288,7 +288,7 @@
       background: var(--color-bg-secondary);
       color: var(--color-text-primary);
       padding: 7px 10px;
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       outline: none;
     }
 
@@ -307,7 +307,7 @@
       color: #7fb5ff;
       border-radius: 6px;
       padding: 7px 12px;
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       cursor: pointer;
       white-space: nowrap;
     }
@@ -320,7 +320,7 @@
     .source-toast {
       border: 1px solid var(--color-border);
       border-radius: 6px;
-      font-size: 11px;
+      font-size: var(--app-ui-small-font-size);
       padding: 6px 9px;
       margin-bottom: 10px;
       color: var(--color-text-secondary);
@@ -343,7 +343,7 @@
       justify-content: space-between;
       padding: 8px 10px;
       border-bottom: 1px solid var(--color-border);
-      font-size: 11px;
+      font-size: var(--app-ui-small-font-size);
       font-weight: 700;
       letter-spacing: 0.5px;
       color: var(--color-text-tertiary);
@@ -374,7 +374,7 @@
   color: #7fb5ff;
   border-radius: 6px;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   cursor: pointer;
   text-align: left;
 }
@@ -399,7 +399,7 @@
       line-height: 20px;
       border-radius: 999px;
       text-align: center;
-      font-size: 11px;
+      font-size: var(--app-ui-small-font-size);
       font-weight: 700;
       color: var(--color-text-primary);
       background: var(--color-bg-tertiary);
@@ -417,7 +417,7 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       font-weight: 600;
       text-transform: none;
       letter-spacing: 0;
@@ -428,7 +428,7 @@
     .source-refresh-inline::before {
       content: "↻";
       display: inline-block;
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       line-height: 1;
       animation: source-refresh-spin 0.9s linear infinite;
       transform-origin: 50% 50%;
@@ -467,7 +467,7 @@
     }
 
     .source-subsection-header {
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.45px;
@@ -494,7 +494,7 @@
       background: var(--color-bg-secondary);
       color: var(--color-text-secondary);
       border-radius: 4px;
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       font-weight: 600;
       padding: 2px 7px;
       text-transform: none;
@@ -519,7 +519,7 @@
     .source-status-chip {
       min-width: 34px;
       text-align: center;
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       line-height: 1;
       padding: 4px 6px;
       border-radius: 999px;
@@ -547,7 +547,7 @@
     }
 
     .source-path {
-      font-size: 13px;
+      font-size: var(--app-ui-medium-font-size);
       color: var(--color-text-primary);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -573,7 +573,7 @@
     }
 
     .source-file-name {
-      font-size: 12.5px;
+      font-size: calc(12.5px * var(--app-ui-zoom));
       color: var(--color-text-primary);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -582,7 +582,7 @@
     }
 
     .source-file-folder {
-      font-size: 10px;
+      font-size: var(--app-chat-font-size);
       color: var(--color-text-tertiary);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -590,7 +590,7 @@
     }
 
     .source-status-marker {
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       font-weight: 700;
       letter-spacing: 0.3px;
       min-width: 12px;
@@ -637,7 +637,7 @@
       background: var(--color-bg-primary);
       color: var(--color-text-secondary);
       border-radius: 4px;
-      font-size: 13px;
+      font-size: var(--app-ui-medium-font-size);
       font-weight: 600;
       padding: 0;
       width: 22px;
@@ -666,14 +666,14 @@
 
     .source-empty-filter {
       padding: 10px;
-      font-size: 12px;
+      font-size: var(--app-ui-body-font-size);
       color: var(--color-text-tertiary);
     }
 
     .source-inline-error {
       margin: 8px 10px 0;
       padding: 6px 8px;
-      font-size: 11px;
+      font-size: var(--app-ui-small-font-size);
       border-radius: 6px;
       color: #fca5a5;
       border: 1px solid rgba(220, 38, 38, 0.35);

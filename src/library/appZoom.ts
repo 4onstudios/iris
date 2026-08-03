@@ -9,13 +9,14 @@ export const APP_ZOOM_STORAGE_KEYS = {
 export const APP_UI_ZOOM_CONFIG = {
   step: 0.1,
   commandStep: 1,
-  min: -8,
-  max: 8,
+  min: -4,
+  max: 4,
   defaultValue: 0,
 };
 
 export const APP_EDITOR_ZOOM_CONFIG = {
-  step: 1,
+  step: 0.1,
+  commandStep: 1,
   min: -5,
   max: 20,
   defaultValue: 0,
@@ -26,6 +27,9 @@ type ZoomShortcutKeyboardEvent = {
   code?: string;
   shiftKey?: boolean;
 };
+
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+type StyleTargetLike = Pick<CSSStyleDeclaration, "setProperty">;
 
 export const isZoomInShortcut = (event: ZoomShortcutKeyboardEvent) =>
   event.key === "+" ||
@@ -45,23 +49,24 @@ export const isZoomResetShortcut = (event: ZoomShortcutKeyboardEvent) =>
     event.code === "Digit0" ||
     event.code === "Numpad0");
 
-export const uiZoomLevelToScale = (value) =>
+export const uiZoomLevelToScale = (value: number): number =>
   Number((1.2 ** clampUiZoomLevel(value)).toFixed(4));
 
-const uiScaleToLevel = (value) =>
+const uiScaleToLevel = (value: number): number =>
   clampUiZoomLevel(
     Number((Math.log(clampLegacyUiScale(value)) / Math.log(1.2)).toFixed(2)),
   );
 
-export const editorZoomLevelToScale = (value) =>
-  Number((1 + clampEditorZoomLevel(value) * 0.1).toFixed(2));
+export const editorZoomLevelToScale = (value: number): number =>
+  Number((1 + 0.1 * clampEditorZoomLevel(value)).toFixed(4));
 
-const editorScaleToLevel = (value) =>
-  clampEditorZoomLevel(Math.round((clampLegacyUiScale(value) - 1) / 0.1));
+const editorScaleToLevel = (value: number): number =>
+  clampEditorZoomLevel(Number(((value - 1) / 0.1).toFixed(2)));
 
-const clampLegacyUiScale = (value) => Math.min(1.6, Math.max(0.7, value));
+const clampLegacyUiScale = (value: number): number =>
+  Math.min(1.6, Math.max(0.7, value));
 
-const parseStoredUiZoomLevel = (rawValue) => {
+const parseStoredUiZoomLevel = (rawValue: string | null): number | null => {
   if (rawValue === null) {
     return null;
   }
@@ -74,7 +79,7 @@ const parseStoredUiZoomLevel = (rawValue) => {
   return clampUiZoomLevel(parsedValue);
 };
 
-const parseStoredLegacyUiScale = (rawValue) => {
+const parseStoredLegacyUiScale = (rawValue: string | null): number | null => {
   if (rawValue === null) {
     return null;
   }
@@ -87,7 +92,7 @@ const parseStoredLegacyUiScale = (rawValue) => {
   return clampLegacyUiScale(parsedValue);
 };
 
-const parseStoredEditorZoomLevel = (rawValue) => {
+const parseStoredEditorZoomLevel = (rawValue: string | null): number | null => {
   if (rawValue === null) {
     return null;
   }
@@ -100,22 +105,24 @@ const parseStoredEditorZoomLevel = (rawValue) => {
   return clampEditorZoomLevel(parsedValue);
 };
 
-export const clampUiZoomLevel = (value) =>
+export const clampUiZoomLevel = (value: number): number =>
   Math.min(APP_UI_ZOOM_CONFIG.max, Math.max(APP_UI_ZOOM_CONFIG.min, value));
 
-export const clampEditorZoomLevel = (value) =>
-  Math.min(
-    APP_EDITOR_ZOOM_CONFIG.max,
-    Math.max(APP_EDITOR_ZOOM_CONFIG.min, Math.trunc(value)),
+export const clampEditorZoomLevel = (value: number): number =>
+  Number(
+    Math.min(
+      APP_EDITOR_ZOOM_CONFIG.max,
+      Math.max(APP_EDITOR_ZOOM_CONFIG.min, value),
+    ).toFixed(2),
   );
 
-export const stepUiZoomLevel = (value, delta) =>
+export const stepUiZoomLevel = (value: number, delta: number): number =>
   clampUiZoomLevel(Number((value + delta).toFixed(2)));
 
-export const stepEditorZoomLevel = (value, delta) =>
-  clampEditorZoomLevel(value + delta);
+export const stepEditorZoomLevel = (value: number, delta: number): number =>
+  clampEditorZoomLevel(Number((value + delta).toFixed(2)));
 
-const readStoredUiZoom = (storage) => {
+const readStoredUiZoom = (storage: StorageLike | null): number => {
   if (!storage) {
     return APP_UI_ZOOM_CONFIG.defaultValue;
   }
@@ -154,7 +161,7 @@ const readStoredUiZoom = (storage) => {
   return APP_UI_ZOOM_CONFIG.defaultValue;
 };
 
-const readStoredEditorZoomLevel = (storage) => {
+const readStoredEditorZoomLevel = (storage: StorageLike | null): number => {
   if (!storage) {
     return APP_EDITOR_ZOOM_CONFIG.defaultValue;
   }
@@ -193,7 +200,32 @@ const readStoredEditorZoomLevel = (storage) => {
   return APP_EDITOR_ZOOM_CONFIG.defaultValue;
 };
 
-export const applyInitialZoomCssVariables = (storage, styleTarget) => {
+let zoomSuppressTimeout: ReturnType<typeof setTimeout> | null = null;
+
+// Briefly flag the document while zoom changes so global CSS can disable
+// transitions/animations, making all sections resize together with no lag.
+export const markZoomTransitionActive = (): void => {
+  if (typeof document === "undefined") {
+    return;
+  }
+
+  const root = document.documentElement;
+  root.setAttribute("data-app-zooming", "");
+
+  if (zoomSuppressTimeout !== null) {
+    clearTimeout(zoomSuppressTimeout);
+  }
+
+  zoomSuppressTimeout = setTimeout(() => {
+    root.removeAttribute("data-app-zooming");
+    zoomSuppressTimeout = null;
+  }, 120);
+};
+
+export const applyInitialZoomCssVariables = (
+  storage: StorageLike | null,
+  styleTarget: StyleTargetLike | null,
+): void => {
   if (!styleTarget) {
     return;
   }
@@ -208,7 +240,9 @@ export const applyInitialZoomCssVariables = (storage, styleTarget) => {
   );
 };
 
-export const migrateLegacyZoomStorage = (storage) => {
+export const migrateLegacyZoomStorage = (
+  storage: StorageLike | null,
+): number | null => {
   const resolvedStorage =
     storage ?? (typeof window !== "undefined" ? window.localStorage : null);
 
@@ -293,10 +327,13 @@ export const getStoredEditorZoomLevel = () => {
   return readStoredEditorZoomLevel(window.localStorage);
 };
 
-const serializeFunction = (name, fn) => `const ${name} = ${fn.toString()};`;
+const serializeFunction = (
+  name: string,
+  fn: (...args: any[]) => unknown,
+): string => `const ${name} = ${fn.toString()};`;
 
 export const createAppZoomBootstrapScript = () => {
-  const serializedHelpers = [
+  const helpers: Array<[string, (...args: any[]) => unknown]> = [
     ["clampLegacyUiScale", clampLegacyUiScale],
     ["clampUiZoomLevel", clampUiZoomLevel],
     ["clampEditorZoomLevel", clampEditorZoomLevel],
@@ -311,7 +348,8 @@ export const createAppZoomBootstrapScript = () => {
     ["readStoredUiZoom", readStoredUiZoom],
     ["readStoredEditorZoomLevel", readStoredEditorZoomLevel],
     ["applyInitialZoomCssVariables", applyInitialZoomCssVariables],
-  ]
+  ];
+  const serializedHelpers = helpers
     .map(([name, fn]) => serializeFunction(name, fn))
     .join("\n");
 

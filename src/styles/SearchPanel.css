@@ -17,7 +17,7 @@
 }
 
 .search-title {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   letter-spacing: 0.5px;
   color: var(--text-secondary);
@@ -47,7 +47,7 @@
   border: 1px solid var(--border-color);
   border-radius: 4px;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-family: inherit;
 }
 
@@ -72,7 +72,7 @@
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 3px;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 500;
 }
 
@@ -102,7 +102,7 @@
   padding: 16px;
   text-align: center;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
 }
 
 .search-error {
@@ -110,7 +110,7 @@
   background-color: rgba(255, 0, 0, 0.1);
   color: var(--status-error, #ff6b6b);
   border-bottom: 1px solid var(--status-error, #ff6b6b);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -118,7 +118,7 @@
 
 .search-summary {
   padding: 8px 16px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-color);
 }
@@ -132,7 +132,7 @@
   align-items: center;
   padding: 6px 16px;
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   gap: 6px;
 }
 
@@ -148,7 +148,7 @@
 
 .search-file-icon {
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--app-chat-font-size);
   width: 12px;
 }
 
@@ -162,7 +162,7 @@
 
 .search-file-count {
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   background: var(--background-secondary);
   padding: 2px 6px;
   border-radius: 10px;
@@ -176,7 +176,7 @@
   display: flex;
   padding: 4px 16px 4px 34px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-family: var(--app-mono-font-family);
   gap: 8px;
 }

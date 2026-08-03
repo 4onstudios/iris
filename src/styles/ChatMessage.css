@@ -311,7 +311,7 @@
 
 .assistant-thoughts-tool-status {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1;
     padding: 3px 6px;
     border-radius: 999px;
@@ -328,7 +328,7 @@
     border: 1px solid var(--color-border);
     background: var(--color-overlay-subtle);
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1;
@@ -359,7 +359,7 @@
 .assistant-gitsafety-summary::after {
     content: "▾";
     margin-left: 8px;
-    font-size: 10px;
+    font-size: var(--app-ui-title-font-size);
     opacity: 0.8;
     transition: transform 0.15s ease;
 }
@@ -375,7 +375,7 @@
     flex-direction: column;
     gap: 4px;
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1.35;
 }
 
@@ -450,7 +450,7 @@
 }
 
 .chat-warning-label {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1;
@@ -467,7 +467,7 @@
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
     color: var(--color-text-secondary);
     width: fit-content;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 600;
     letter-spacing: 0.01em;
     line-height: 1;
@@ -557,7 +557,7 @@
     flex-direction: row;
     align-items: center;
     font-weight: 600;
-    font-size: 14px;
+    font-size: var(--app-ui-emphasis-font-size);
     justify-content: center;
     background-color: var(--color-primary);
     height: 35px;
@@ -595,7 +595,7 @@
 .chat-message-model-used {
     margin-left: auto;
     color: var(--color-text-secondary);
-    font-size: 10px;
+    font-size: var(--app-ui-title-font-size);
     line-height: 1;
     display: inline-flex;
     align-items: center;
@@ -622,7 +622,7 @@
     border: 1px solid var(--color-border-light);
     background: var(--color-overlay-muted);
     color: var(--color-text-secondary);
-    font-size: 9px;
+    font-size: var(--app-ui-micro-font-size);
     line-height: 1;
     flex-shrink: 0;
 }
@@ -636,7 +636,7 @@
     border: 1px solid var(--color-border-light);
     background: var(--color-bg-selected);
     color: var(--color-text-secondary);
-    font-size: 9px;
+    font-size: var(--app-ui-micro-font-size);
     line-height: 1;
     flex-shrink: 0;
 }
@@ -1023,7 +1023,7 @@
     display: inline-flex;
     align-items: center;
     padding: 0;
-    font-size: 10px;
+    font-size: var(--app-ui-title-font-size);
     color: var(--vscode-foreground, var(--color-text-secondary));
     font-weight: 400;
     letter-spacing: 0.04em;
@@ -1038,7 +1038,7 @@
     border: 0;
     background: transparent;
     font-family: var(--app-mono-font-family);
-    font-size: 10px;
+    font-size: var(--app-ui-title-font-size);
     color: var(--vscode-foreground, var(--color-primary-light));
     cursor: pointer;
     display: flex;
@@ -1070,7 +1070,7 @@
 .code-file-line,
 .code-block-header-detail {
     color: var(--vscode-foreground, var(--color-text-secondary));
-    font-size: 9px;
+    font-size: var(--app-ui-micro-font-size);
     letter-spacing: 0.03em;
     text-transform: uppercase;
     white-space: nowrap;
@@ -1090,7 +1090,7 @@
     padding: 1px 6px;
     min-height: 18px;
     border-radius: 4px;
-    font-size: 9px;
+    font-size: var(--app-ui-micro-font-size);
     font-weight: 600;
     cursor: pointer;
     letter-spacing: 0.02em;
@@ -1131,7 +1131,7 @@
     justify-content: center;
     width: 14px;
     height: 14px;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1;
 }
 
@@ -1173,7 +1173,7 @@
     border: 1px solid var(--color-border);
     border-radius: 3px;
     font-family: var(--app-mono-font-family);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-primary-light);
     cursor: pointer;
     transition: all 0.15s ease;
@@ -1191,7 +1191,7 @@
 }
 
 .file-reference-badge .file-icon {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
 }
 
 /* Simple file edit reference - clickable link to diff */
@@ -1207,7 +1207,7 @@
     cursor: pointer;
     transition: all 0.15s ease;
     font-family: var(--app-mono-font-family);
-    font-size: 13px;
+    font-size: var(--app-ui-medium-font-size);
 }
 
 .file-edit-reference:hover {
@@ -1216,7 +1216,7 @@
 }
 
 .file-edit-reference .file-edit-icon {
-    font-size: 14px;
+    font-size: var(--app-ui-emphasis-font-size);
 }
 
 .file-edit-reference .file-edit-name {
@@ -1247,7 +1247,7 @@
 
     .assistant-thoughts-summary {
         padding: 6px 9px;
-        font-size: 11px;
+        font-size: var(--app-ui-small-font-size);
     }
 
     .assistant-thoughts-summary::before {
@@ -1257,7 +1257,7 @@
     .assistant-thoughts-list {
         padding: 0 12px 8px 24px;
         gap: 4px;
-        font-size: 11px;
+        font-size: var(--app-ui-small-font-size);
         line-height: 1.4;
     }
 }
