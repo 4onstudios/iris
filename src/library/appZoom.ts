@@ -142,7 +142,6 @@ const readStoredUiZoom = (storage: StorageLike | null): number => {
   if (legacyUiValue !== null) {
     const migratedLevel = uiScaleToLevel(legacyUiValue);
     storage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(migratedLevel));
-    storage.removeItem(APP_ZOOM_STORAGE_KEYS.uiLegacy);
     return migratedLevel;
   }
 
@@ -181,7 +180,6 @@ const readStoredEditorZoomLevel = (storage: StorageLike | null): number => {
   if (legacyEditorValue !== null) {
     const migratedLevel = editorScaleToLevel(legacyEditorValue);
     storage.setItem(APP_ZOOM_STORAGE_KEYS.editor, String(migratedLevel));
-    storage.removeItem(APP_ZOOM_STORAGE_KEYS.editorLegacy);
     return migratedLevel;
   }
 
@@ -272,7 +270,6 @@ export const migrateLegacyZoomStorage = (
         APP_ZOOM_STORAGE_KEYS.ui,
         String(uiScaleToLevel(parsedLegacyUiZoom)),
       );
-      resolvedStorage.removeItem(APP_ZOOM_STORAGE_KEYS.uiLegacy);
     }
   }
 
@@ -285,7 +282,6 @@ export const migrateLegacyZoomStorage = (
         APP_ZOOM_STORAGE_KEYS.editor,
         String(editorScaleToLevel(parsedLegacyEditorZoom)),
       );
-      resolvedStorage.removeItem(APP_ZOOM_STORAGE_KEYS.editorLegacy);
     }
   }
 
@@ -307,7 +303,6 @@ export const migrateLegacyZoomStorage = (
     );
   }
 
-  resolvedStorage.removeItem(APP_ZOOM_STORAGE_KEYS.legacy);
   return parsedLegacyZoom;
 };
 

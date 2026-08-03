@@ -26,7 +26,6 @@ import Docs from "./routes/Docs";
 import Landing from "./routes/Landing";
 import { Navigate } from "react-router-dom";
 
-const EDITOR_BASE_FONT_SIZE_STORAGE_KEY = "settings.editorBaseFontSize";
 const DEFAULT_EDITOR_BASE_FONT_SIZE_PX = 10;
 
 const applyInitialEditorBaseFontSizeCssVariable = () => {
@@ -34,11 +33,8 @@ const applyInitialEditorBaseFontSizeCssVariable = () => {
     return;
   }
 
-  const raw = window.localStorage.getItem(EDITOR_BASE_FONT_SIZE_STORAGE_KEY);
-  const parsed = raw !== null ? Number.parseInt(raw, 10) : NaN;
-  const clamped = Number.isFinite(parsed)
-    ? Math.min(100, Math.max(6, parsed))
-    : DEFAULT_EDITOR_BASE_FONT_SIZE_PX;
+  // Keep code font baseline fixed so editor typography stays aligned across users.
+  const clamped = DEFAULT_EDITOR_BASE_FONT_SIZE_PX;
 
   document.documentElement.style.setProperty(
     "--app-code-font-size-base",
