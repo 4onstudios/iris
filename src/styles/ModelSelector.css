@@ -68,14 +68,14 @@
 }
 
 .model-selector-name {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   color: var(--color-text-primary);
   text-align: left;
 }
 
 .model-selector.compact .model-selector-name {
-  font-size: 8px;
+  font-size: calc(8px * var(--app-ui-zoom));
   line-height: 1.05;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -84,7 +84,7 @@
 }
 
 .model-selector-tier {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 400;
   color: var(--color-text-secondary);
   white-space: nowrap;
@@ -92,14 +92,14 @@
 }
 
 .model-selector.compact .model-selector-tier {
-  font-size: 8px;
+  font-size: calc(8px * var(--app-ui-zoom));
   padding: 1px 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--color-overlay-subtle) 80%, transparent);
 }
 
 .model-selector-context-window {
-  font-size: 8px;
+  font-size: calc(8px * var(--app-ui-zoom));
   font-weight: 600;
   color: var(--color-text-secondary);
   white-space: nowrap;
@@ -188,7 +188,7 @@
   background: color-mix(in srgb, var(--color-bg-secondary) 88%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: var(--app-ui-micro-font-size);
   line-height: 1.2;
 }
 
@@ -217,7 +217,7 @@
 }
 
 .model-selector.compact .model-selector-search-input {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .model-selector.compact .model-selector-option {
@@ -226,18 +226,18 @@
 }
 
 .model-selector.compact .model-option-name {
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
 }
 
 .model-selector.compact .model-option-description {
-  font-size: 9px;
+  font-size: var(--app-ui-micro-font-size);
   line-height: 1.35;
 }
 
 .model-selector.compact .model-option-provider,
 .model-selector.compact .model-option-context-window,
 .model-selector.compact .model-selector-empty {
-  font-size: 8px;
+  font-size: calc(8px * var(--app-ui-zoom));
 }
 
 /* Quick search box pinned to the top of the dropdown */
@@ -271,7 +271,7 @@
   outline: none;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-family: var(--app-mono-font-family);
 }
 
@@ -281,13 +281,13 @@
 
 .model-selector-search-input::placeholder {
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 .model-selector-empty {
   padding: 18px 16px;
   text-align: center;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-secondary);
 }
 
@@ -401,7 +401,7 @@
 }
 
 .model-option-name {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 700;
   color: var(--color-text-primary);
 }
@@ -419,7 +419,7 @@
 }
 
 .model-option-description {
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   color: var(--color-text-primary);
   line-height: 1.35;
 }
@@ -430,7 +430,7 @@
 }
 
 .model-option-provider {
-  font-size: 9px;
+  font-size: var(--app-ui-micro-font-size);
   color: var(--color-text-secondary);
   font-style: italic;
 }
@@ -443,14 +443,14 @@
 }
 
 .model-option-context-window {
-  font-size: 9px;
+  font-size: var(--app-ui-micro-font-size);
   color: var(--color-text-secondary);
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .model-option-origin {
-  font-size: 9px;
+  font-size: var(--app-ui-micro-font-size);
   color: var(--color-text-secondary);
   white-space: nowrap;
 }

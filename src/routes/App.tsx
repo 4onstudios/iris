@@ -90,6 +90,7 @@ import {
   editorZoomLevelToScale,
   getStoredEditorZoomLevel,
   getStoredUiZoom,
+  markZoomTransitionActive,
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import {
@@ -814,6 +815,7 @@ const App = (props: any) => {
     // Keep workbench/UI sizing separate from editor font sizing so the editor
     // can scale through font metrics instead of DOM zoom, avoiding caret
     // hit-testing issues.
+    markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-ui-zoom",
       String(uiZoomLevelToScale(uiZoom)),
@@ -832,6 +834,7 @@ const App = (props: any) => {
       APP_ZOOM_STORAGE_KEYS.editor,
       String(editorZoom),
     );
+    markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-editor-zoom",
       String(editorZoomLevelToScale(editorZoom)),

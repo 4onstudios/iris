@@ -9,28 +9,44 @@
   --app-chat-terminal-font-family: var(--app-mono-font-family);
   --app-ui-font-size: calc(12px * var(--app-ui-zoom));
   --app-ui-title-font-size: calc(10px * var(--app-ui-zoom));
+  --app-ui-micro-font-size: calc(9px * var(--app-ui-zoom));
   --app-ui-small-font-size: calc(11px * var(--app-ui-zoom));
   --app-ui-body-font-size: calc(12px * var(--app-ui-zoom));
   --app-ui-medium-font-size: calc(13px * var(--app-ui-zoom));
+  --app-ui-emphasis-font-size: calc(14px * var(--app-ui-zoom));
   --app-ui-large-font-size: calc(17px * var(--app-ui-zoom));
+  --app-ui-xlarge-font-size: calc(18px * var(--app-ui-zoom));
+  --app-ui-xxlarge-font-size: calc(20px * var(--app-ui-zoom));
+  --app-ui-display-font-size: calc(24px * var(--app-ui-zoom));
   --app-tab-name-font-size: var(--app-ui-medium-font-size);
   --app-tab-diff-icon-font-size: calc(14px * var(--app-ui-zoom));
   --app-tab-badge-font-size: var(--app-chat-font-size);
   --app-sidebar-title-font-size: var(--app-ui-title-font-size);
-  --app-chat-font-size: calc(10px * var(--app-ui-zoom));
-  --app-chat-terminal-font-size-base: 10;
+  --app-chat-font-size: calc(12px * var(--app-ui-zoom));
+  --app-chat-terminal-font-size-base: 12;
   --app-chat-terminal-font-size: calc(var(--app-chat-terminal-font-size-base) * 1px * var(--app-ui-zoom));
   --app-sidebar-font-size: var(--app-ui-body-font-size);
-  --app-code-font-size-base: 11;
+  --app-code-font-size-base: 10;
   --app-code-font-size: calc(var(--app-code-font-size-base) * 1px * var(--app-editor-zoom));
   --app-code-large-font-size: calc(15px * var(--app-editor-zoom));
   --app-code-small-font-size: calc(10px * var(--app-editor-zoom));
   --app-input-padding-y: calc(14px * var(--app-ui-zoom));
 }
 
+/* While zoom is actively changing, suppress transitions/animations so every
+   section resizes at once with no per-element easing lag. */
+html[data-app-zooming] *,
+html[data-app-zooming] *::before,
+html[data-app-zooming] *::after {
+  transition: none !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}
+
 body {
   margin: 0;
   font-family: var(--app-ui-font-family);
+  font-size: calc(10px * var(--app-ui-zoom));
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* Prevent WKWebView (Tauri desktop) from auto-scaling text sizes */

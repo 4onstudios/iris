@@ -69,7 +69,7 @@
     border: 1px solid var(--color-border-light);
     background: var(--color-bg-secondary);
     color: var(--color-text-secondary);
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1.35;
     white-space: nowrap;
     cursor: default;
@@ -79,7 +79,7 @@
     min-height: 22px;
     gap: 5px;
     padding: 1px 8px 1px 7px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     letter-spacing: 0.01em;
     border-color: color-mix(in srgb, var(--color-border-light) 88%, transparent);
     background: color-mix(in srgb, var(--color-bg-secondary) 92%, transparent);
@@ -110,7 +110,7 @@
 }
 
 .composer-context-chip-hint {
-    font-size: 10px;
+    font-size: var(--app-chat-font-size);
     letter-spacing: 0.01em;
     color: color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
     white-space: nowrap;
@@ -149,7 +149,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
+    font-size: calc(9px * var(--app-ui-zoom));
     line-height: 1;
     font-weight: 700;
     font-variant-numeric: tabular-nums;

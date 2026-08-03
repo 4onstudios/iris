@@ -33,7 +33,7 @@
 
 .diff-file-path {
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -49,13 +49,13 @@
 .stat-added {
   color: var(--color-git-added);
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .stat-removed {
   color: var(--color-git-deleted);
   font-weight: 600;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .breadcrumb-diff-stats {
@@ -67,7 +67,7 @@
 
 .breadcrumb-diff-stats .stat-added,
 .breadcrumb-diff-stats .stat-removed {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 .diff-viewer:focus {
@@ -129,7 +129,7 @@
   padding: 3px;
   min-width: 22px;
   min-height: 22px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   cursor: pointer;
   line-height: 1;
@@ -184,7 +184,7 @@
   padding: 3px;
   min-width: 22px;
   color: var(--color-text-tertiary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
 }
 
 .diff-hunk-float-btn.more:hover {
@@ -284,7 +284,7 @@
 
 .diff-float-badge {
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 600;
   letter-spacing: 0.01em;
   white-space: nowrap;
@@ -296,7 +296,7 @@
   padding: 1px 6px;
   border-radius: 5px;
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 500;
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
@@ -311,7 +311,7 @@
   min-width: 26px;
   text-align: center;
   color: var(--color-text-tertiary);
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 600;
 }
 
@@ -327,7 +327,7 @@
   padding: 2px 6px;
   border-radius: 5px;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   cursor: pointer;
   transition: background 0.12s, color 0.12s;
 }
@@ -350,7 +350,7 @@
 .diff-float-btn {
   padding: 2px 6px;
   border-radius: 6px;
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 500;
   cursor: pointer;
   border: none;
@@ -397,7 +397,7 @@
   align-items: center;
   gap: 4px;
   color: var(--color-git-added);
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 600;
 }
 
@@ -447,7 +447,7 @@
 .gutter-line {
   display: flex;
   height: 18px;
-  line-height: 18px;
+  line-height: calc(18px * var(--app-ui-zoom));
 }
 
 .gutter-line .line-number {
@@ -455,7 +455,7 @@
   padding: 0 8px;
   text-align: right;
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 .gutter-line .line-number.old {
@@ -482,7 +482,7 @@
 .gutter-line.collapsed .line-number {
   background-color: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 .diff-lines {
@@ -493,7 +493,7 @@
 .diff-line {
   display: flex;
   height: 18px;
-  line-height: 18px;
+  line-height: calc(18px * var(--app-ui-zoom));
   padding-right: 16px;
 }
 
@@ -535,7 +535,7 @@
 
 .line-content {
   white-space: pre;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-primary);
 }
 
@@ -558,7 +558,7 @@
   border: none;
   background: transparent;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -571,7 +571,7 @@
 
 .collapsed-context-label {
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   white-space: nowrap;
 }
 
@@ -611,7 +611,7 @@
   padding: 8px 16px;
   background-color: var(--color-bg-tertiary);
   border-bottom: 1px solid var(--color-border);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   color: var(--color-text-secondary);
   text-transform: uppercase;
@@ -634,7 +634,7 @@
 .split-line {
   display: flex;
   height: 18px;
-  line-height: 18px;
+  line-height: calc(18px * var(--app-ui-zoom));
 }
 
 .split-line.added {
@@ -656,7 +656,7 @@
   padding: 0 8px;
   text-align: right;
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   background-color: var(--color-bg-secondary);
   flex-shrink: 0;
 }
@@ -676,7 +676,7 @@
   padding: 0 8px;
   white-space: pre;
   overflow-x: auto;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-primary);
 }
 

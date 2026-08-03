@@ -79,7 +79,7 @@ describe("getTerminalFontSize", () => {
     cssVars["--app-chat-terminal-font-size-base"] = "13";
 
     expect(getTerminalFontSize(0)).toBe(13);
-    expect(getTerminalFontSize(2)).toBe(19);
+    expect(getTerminalFontSize(2)).toBe(18.72);
   });
 
   it("falls back to default base size when CSS value is invalid", () => {

@@ -221,8 +221,10 @@ const getTerminalFontSizeBasePx = () => {
 };
 
 const getTerminalFontSize = (uiZoom = 0) => {
-  const fontSize = Math.round(getTerminalFontSizeBasePx() * uiZoomLevelToScale(uiZoom));
-  return Number.isFinite(fontSize) ? fontSize : DEFAULT_TERMINAL_FONT_SIZE_BASE_PX;
+  const baseSize = getTerminalFontSizeBasePx();
+  const rawSize = baseSize * uiZoomLevelToScale(uiZoom);
+  const fontSize = Number(rawSize.toFixed(2));
+  return Number.isFinite(fontSize) ? fontSize : baseSize;
 };
 
 const isTerminalInitTimeoutError = (error: unknown) => {

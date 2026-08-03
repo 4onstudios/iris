@@ -64,7 +64,7 @@
 }
 
 .context-panel-title {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   color: var(--color-text-secondary);
   flex: 1;
@@ -192,7 +192,7 @@
 }
 
 .drop-overlay span {
-  font-size: 16px;
+  font-size: var(--app-ui-large-font-size);
   font-weight: 600;
   color: var(--color-accent);
   font-family: var(--app-mono-font-family);
@@ -218,13 +218,13 @@
 
 .context-empty p {
   margin: 0 0 4px 0;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-text-secondary);
   font-family: var(--app-mono-font-family);
 }
 
 .context-hint {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-tertiary);
   font-family: var(--app-mono-font-family);
   line-height: 1.4;
@@ -263,13 +263,13 @@
 }
 
 .current-file-indicator {
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   flex-shrink: 0;
   animation: pulse 2s ease-in-out infinite;
 }
 
 .file-line-info {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-accent);
   font-family: var(--app-mono-font-family);
   font-weight: 600;
@@ -294,7 +294,7 @@
 }
 
 .file-name {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-primary);
   flex: 1;
   overflow: hidden;
@@ -336,7 +336,7 @@
   border: 1px solid var(--color-border);
   border-radius: 6px;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   color: var(--color-text-secondary);
   display: flex;

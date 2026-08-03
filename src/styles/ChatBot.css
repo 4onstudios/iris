@@ -45,6 +45,7 @@
     overflow: hidden;
     position: relative;
     background-color: var(--color-bg-primary);
+    font-size: var(--app-ui-font-size);
 }
 
 [data-theme="light"] .chatBot,
@@ -102,7 +103,7 @@
 
 .chatbot-session-list-header {
     padding: 10px 12px 6px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 700;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -132,7 +133,7 @@
 
 .chatbot-session-list-empty-text {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     color: var(--color-text-secondary);
 }
 
@@ -142,7 +143,7 @@
     border-radius: 6px;
     background: color-mix(in srgb, var(--color-accent, #0078d4) 16%, transparent);
     color: var(--color-text-primary);
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 600;
     padding: 4px 10px;
     cursor: pointer;
@@ -196,7 +197,7 @@
 }
 
 .chatbot-session-list-title {
-    font-size: 13px;
+    font-size: var(--app-ui-medium-font-size);
     font-weight: 500;
     color: var(--color-text-primary);
     overflow: hidden;
@@ -210,7 +211,7 @@
 }
 
 .chatbot-session-list-time {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
 }
 
@@ -303,7 +304,7 @@
 }
 
 .chatbot-header-channel {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -362,14 +363,14 @@
 }
 
 .chatbot-todo-panel-title {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
     letter-spacing: 0.01em;
 }
 
 .chatbot-todo-panel-meta {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     white-space: nowrap;
     overflow: hidden;
@@ -535,7 +536,7 @@
 }
 
 .chatbot-todo-title {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     color: var(--color-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -549,7 +550,7 @@
 }
 
 .chatbot-todo-description {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -558,7 +559,7 @@
 
 .chatbot-todo-more {
     margin-top: 4px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
 }
 
@@ -570,7 +571,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--color-text-primary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
     letter-spacing: 0;
     text-transform: uppercase;
@@ -1022,13 +1023,13 @@
 }
 
 .chatbot-slash-suggestion-name {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
 }
 
 .chatbot-slash-suggestion-aliases {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
     color: var(--color-text-secondary);
     white-space: nowrap;
@@ -1036,7 +1037,7 @@
 
 .chatbot-slash-suggestion-description {
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1075,7 +1076,7 @@
     border: none;
     background: transparent;
     color: var(--color-text-primary);
-    font-size: 13px;
+    font-size: var(--app-ui-medium-font-size);
     line-height: 1.25;
     font-weight: 500;
     cursor: pointer;
@@ -1117,7 +1118,7 @@
     align-items: center;
     gap: 4px;
     margin-left: 6px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
 }
 
@@ -1149,7 +1150,7 @@
     padding: 0 4px;
     border-radius: 2px;
     border: 1px solid transparent;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 16px;
     font-weight: 400;
     cursor: pointer;
@@ -1229,7 +1230,7 @@
     color: var(--color-text-secondary);
     cursor: pointer;
     text-align: left;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     flex: 1 1 auto;
 }
 
@@ -1243,7 +1244,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
 }
 
 .chatbot-edit-session-file-stats {
@@ -1251,7 +1252,7 @@
     align-items: center;
     gap: 4px;
     flex: 0 0 auto;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
 }
 
 .chatbot-edit-session-file-undo {
@@ -1259,7 +1260,7 @@
     border-radius: 4px;
     background: transparent;
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1;
     padding: 4px 8px;
     cursor: pointer;
@@ -1291,7 +1292,7 @@
     border: 1px solid var(--color-border);
     background: var(--color-bg-secondary);
     color: var(--color-text-primary);
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1;
     cursor: default;
     transition: border-color 0.1s ease;
@@ -1312,7 +1313,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
+    font-size: calc(9px * var(--app-ui-zoom));
     font-weight: 700;
     letter-spacing: 0.03em;
     color: var(--color-primary, #007acc);
@@ -1335,7 +1336,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1;
     flex: 1 1 0;
     min-width: 0;
@@ -1439,7 +1440,7 @@
     justify-content: space-between;
     gap: 8px;
     min-height: 22px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1.2;
     color: var(--color-text-secondary);
     width: calc(100% + 24px);
@@ -1484,7 +1485,7 @@
     padding: 0;
     margin: 0;
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
 }
 
@@ -1518,7 +1519,7 @@
     text-align: left;
     border-radius: 6px;
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     cursor: pointer;
 }
 
@@ -1548,7 +1549,7 @@
 
 .chatbot-context-approvals-action-subtitle {
     width: 100%;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-tertiary);
     white-space: nowrap;
     overflow: hidden;
@@ -1766,7 +1767,7 @@
 }
 
 .chatbot-queued-prompts-count {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
@@ -1816,14 +1817,14 @@
 }
 
 .chatbot-queued-prompts-preview-title {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
     white-space: nowrap;
 }
 
 .chatbot-queued-prompts-shortcuts {
-    font-size: 10px;
+    font-size: var(--app-chat-font-size);
     line-height: 1.3;
     color: var(--color-text-secondary);
     text-align: right;
@@ -1859,7 +1860,7 @@
     color: var(--color-text-primary);
     text-align: left;
     width: 100%;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1.35;
     padding: 5px 8px;
     white-space: nowrap;
@@ -1895,7 +1896,7 @@
 }
 
 .chatbot-queued-prompts-more {
-    font-size: 10px;
+    font-size: var(--app-chat-font-size);
     color: var(--color-text-secondary);
     padding-left: 8px;
 }

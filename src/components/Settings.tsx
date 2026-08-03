@@ -5,6 +5,7 @@ import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
+  editorZoomLevelToScale,
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
@@ -51,6 +52,8 @@ import "../styles/Settings.css";
 type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
+  editorBaseFontSize: number;
+  editorMouseWheelZoom: boolean;
   agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
@@ -117,6 +120,8 @@ type McpInspectState = {
 const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
+  EDITOR_BASE_FONT_SIZE: "settings.editorBaseFontSize",
+  EDITOR_MOUSE_WHEEL_ZOOM: "settings.editorMouseWheelZoom",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
@@ -380,10 +385,26 @@ const parseStoredInteger = (value: string | null, fallback: number): number => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+const clampEditorBaseFontSize = (value: number): number =>
+  Math.min(100, Math.max(6, value));
+
+const applyEditorBaseFontSizeCssVar = (fontSize: number) => {
+  if (typeof document === "undefined") {
+    return;
+  }
+
+  document.documentElement.style.setProperty(
+    "--app-code-font-size-base",
+    String(clampEditorBaseFontSize(fontSize)),
+  );
+};
+
 // Default settings
 const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
+  editorBaseFontSize: 10,
+  editorMouseWheelZoom: false,
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
   enableSlashCommands: true,
@@ -409,6 +430,12 @@ const loadSettings = () => {
   try {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
+    const editorBaseFontSize = localStorage.getItem(
+      SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
+    );
+    const editorMouseWheelZoom = localStorage.getItem(
+      SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
+    );
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
@@ -460,6 +487,17 @@ const loadSettings = () => {
         autoSave !== null ? JSON.parse(autoSave) : DEFAULT_SETTINGS.autoSave,
       autoSaveDelay:
         parseStoredInteger(autoSaveDelay, DEFAULT_SETTINGS.autoSaveDelay),
+      editorBaseFontSize:
+        clampEditorBaseFontSize(
+          parseStoredInteger(
+            editorBaseFontSize,
+            DEFAULT_SETTINGS.editorBaseFontSize,
+          ),
+        ),
+      editorMouseWheelZoom:
+        editorMouseWheelZoom !== null
+          ? JSON.parse(editorMouseWheelZoom)
+          : DEFAULT_SETTINGS.editorMouseWheelZoom,
       agentMaxSteps:
         parseStoredInteger(agentMaxSteps, DEFAULT_SETTINGS.agentMaxSteps),
       preferredAgentId:
@@ -549,6 +587,14 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE_DELAY,
       settings.autoSaveDelay.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
+      clampEditorBaseFontSize(settings.editorBaseFontSize).toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
+      JSON.stringify(settings.editorMouseWheelZoom),
     );
     localStorage.setItem(
       SETTINGS_KEYS.AGENT_MAX_STEPS,
@@ -901,7 +947,7 @@ const Settings = ({
   const { skills, toggleSkill, enableAll, disableAll } = useSkillsPreferences();
   const enabledSkillsCount = skills.filter((skill) => skill.enabled).length;
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [activeTab, setActiveTab] = useState("editor");
+  const [activeTab, setActiveTab] = useState("ide");
   const [searchQuery, setSearchQuery] = useState("");
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
   const [keyVisibility, setKeyVisibility] = useState<Record<string, boolean>>({});
@@ -982,6 +1028,7 @@ const Settings = ({
     if (isOpen) {
       const loaded = loadSettings();
       setSettings(loaded);
+      applyEditorBaseFontSizeCssVar(loaded.editorBaseFontSize);
       if (isTauri()) {
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
@@ -1260,6 +1307,27 @@ const Settings = ({
       return;
     }
 
+    if (key === "editorBaseFontSize") {
+      const parsed = Number.parseInt(String(value), 10);
+      const normalized = clampEditorBaseFontSize(
+        Number.isFinite(parsed) ? parsed : DEFAULT_SETTINGS.editorBaseFontSize,
+      );
+      const newSettings = { ...settings, editorBaseFontSize: normalized };
+      setSettings(newSettings);
+      saveSettings(newSettings);
+      applyEditorBaseFontSizeCssVar(normalized);
+      window.dispatchEvent(
+        new CustomEvent("settingsChanged", {
+          detail: {
+            key,
+            value: normalized,
+            settings: newSettings,
+          },
+        }),
+      );
+      return;
+    }
+
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -1275,9 +1343,38 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
+    applyEditorBaseFontSizeCssVar(DEFAULT_SETTINGS.editorBaseFontSize);
     setMode(THEME_MODES.dark);
     onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
     onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: {
+          key: "editorBaseFontSize",
+          value: DEFAULT_SETTINGS.editorBaseFontSize,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: {
+          key: "editorMouseWheelZoom",
+          value: DEFAULT_SETTINGS.editorMouseWheelZoom,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
+      }),
+    );
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
@@ -1317,6 +1414,8 @@ const Settings = ({
         LOCAL_RUNTIME_LAST_TESTED_KEY,
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
+        SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
+        SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
@@ -1376,7 +1475,11 @@ const Settings = ({
   if (!isOpen) return null;
 
   const tabs = [
-    { id: "editor", label: "Editor", icon: <Edit width={ICON_SIZE.control} height={ICON_SIZE.control} /> },
+    {
+      id: "ide",
+      label: "IDE Config",
+      icon: <Edit width={ICON_SIZE.control} height={ICON_SIZE.control} />,
+    },
     {
       id: "agent",
       label: "AI Agent",
@@ -1406,7 +1509,7 @@ const Settings = ({
   ];
 
   const filteredSettings: Record<string, SettingItem[]> = {
-    editor: [
+    ide: [
       {
         id: "colorTheme",
         label: "Color Theme",
@@ -1415,29 +1518,6 @@ const Settings = ({
         type: "select",
         value: mode,
         options: COLOR_THEME_OPTIONS,
-      },
-      {
-        id: "uiZoom",
-        label: "Window Zoom Level",
-        description: `Adjust the overall app zoom level. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
-          uiZoomLevelToScale(uiZoom) * 100,
-        )}%.`,
-        type: "number",
-        value: Number(uiZoom.toFixed(2)),
-        min: APP_UI_ZOOM_CONFIG.min,
-        max: APP_UI_ZOOM_CONFIG.max,
-        step: APP_UI_ZOOM_CONFIG.step,
-      },
-      {
-        id: "editorZoom",
-        label: "Editor Zoom Level",
-        description:
-          "Adjust the editor text zoom level. Each step changes editor text sizing by about 10%.",
-        type: "number",
-        value: editorZoom,
-        min: APP_EDITOR_ZOOM_CONFIG.min,
-        max: APP_EDITOR_ZOOM_CONFIG.max,
-        step: APP_EDITOR_ZOOM_CONFIG.step,
       },
       {
         id: "autoSave",
@@ -1456,6 +1536,50 @@ const Settings = ({
         max: 10000,
         step: 500,
         disabled: !settings.autoSave,
+      },
+      {
+        id: "uiZoom",
+        label: "Window Zoom Level",
+        description:
+          `Adjust overall app/workbench zoom. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
+            uiZoomLevelToScale(uiZoom) * 100,
+          )}%. Range: ${APP_UI_ZOOM_CONFIG.min} to ${APP_UI_ZOOM_CONFIG.max}.`,
+        type: "number",
+        value: Number(uiZoom.toFixed(2)),
+        min: APP_UI_ZOOM_CONFIG.min,
+        max: APP_UI_ZOOM_CONFIG.max,
+        step: APP_UI_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorZoom",
+        label: "Editor Zoom Level",
+        description: `Adjust editor text zoom. Each level changes font metrics by 10%. Current scale: ${Math.round(
+          editorZoomLevelToScale(editorZoom) * 100,
+        )}%. Editor zoom supports decimal values for fine-grained control. Range: ${APP_EDITOR_ZOOM_CONFIG.min} to ${APP_EDITOR_ZOOM_CONFIG.max}.`,
+        type: "number",
+        value: editorZoom,
+        min: APP_EDITOR_ZOOM_CONFIG.min,
+        max: APP_EDITOR_ZOOM_CONFIG.max,
+        step: APP_EDITOR_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorBaseFontSize",
+        label: "Editor Base Font Size",
+        description:
+          "Set Monaco base font size in px before editor zoom is applied. This underpins code font uniformity.",
+        type: "number",
+        value: settings.editorBaseFontSize,
+        min: 6,
+        max: 100,
+        step: 1,
+      },
+      {
+        id: "editorMouseWheelZoom",
+        label: "Editor Mouse Wheel Zoom",
+        description:
+          "Enable IDE-style editor zoom with Cmd+wheel on macOS or Ctrl+wheel on Windows/Linux. Affects editor text only.",
+        type: "toggle",
+        value: settings.editorMouseWheelZoom,
       },
       {
         id: "diffCollapseUnchangedRegions",
@@ -2371,10 +2495,11 @@ const Settings = ({
               <h2 className="section-title">
                 {tabs.find((t) => t.id === activeTab)?.label}
               </h2>
-              {activeTab === "editor" && (
+              {activeTab === "ide" && (
                 <p className="settings-shortcut-hint">
-                  Use Cmd/Ctrl + +/-/0 for UI + editor zoom, or Cmd/Ctrl + Alt +
-                  +/-/0 for editor-only zoom.
+                  Use Cmd/Ctrl + +/-/0 for app + editor zoom, and Cmd/Ctrl + Alt +
+                  +/-/0 for editor-only zoom. Window zoom uses the app/workbench
+                  scale curve; editor zoom adjusts code text by 10% per level.
                 </p>
               )}
 

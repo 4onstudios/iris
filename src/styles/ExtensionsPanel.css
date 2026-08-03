@@ -20,7 +20,7 @@
   border: 1px solid var(--color-border);
   border-radius: 6px;
   padding: 8px 10px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-primary);
   outline: none;
 }
@@ -30,7 +30,7 @@
 }
 
 .extensions-filter-input::placeholder {
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   letter-spacing: 0.1px;
   color: var(--color-text-tertiary);
 }
@@ -46,7 +46,7 @@
   color: var(--color-text-secondary);
   border-radius: 999px;
   padding: 3px 9px;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   cursor: pointer;
 }
 
@@ -90,12 +90,12 @@
 }
 
 .extension-item-title {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 600;
 }
 
 .extension-status {
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   border-radius: 999px;
   padding: 2px 8px;
   border: 1px solid var(--color-border);
@@ -112,14 +112,14 @@
 }
 
 .extension-item-publisher {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-tertiary);
   margin-top: 4px;
 }
 
 .extension-item-description {
   margin-top: 7px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-secondary);
   line-height: 1.4;
 }
@@ -139,7 +139,7 @@
   color: var(--color-text-secondary);
   border-radius: 7px;
   padding: 5px 9px;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   cursor: pointer;
 }
 
@@ -156,7 +156,7 @@
 .extension-item-docs {
   display: inline-flex;
   align-items: center;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-primary);
   text-decoration: none;
   margin-left: auto;
@@ -167,7 +167,7 @@
 }
 
 .extensions-footnote {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-tertiary);
 }
 
@@ -175,7 +175,7 @@
   border: 1px dashed var(--color-border);
   border-radius: 8px;
   padding: 10px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-tertiary);
   text-align: center;
 }

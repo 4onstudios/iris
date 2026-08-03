@@ -32,7 +32,7 @@
 }
 
 .code-reference-icon {
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   color: var(--color-text-secondary);
   flex-shrink: 0;
   width: 12px;
@@ -40,7 +40,7 @@
 
 .code-reference-path {
   font-family: var(--app-mono-font-family);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-primary-light);
   text-decoration: none;
   white-space: nowrap;
@@ -63,25 +63,25 @@
 
 .code-reference-inline-stats .lines-added {
   color: var(--color-git-added, #3fb950);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
 }
 
 .code-reference-inline-stats .lines-removed {
   color: var(--color-git-deleted, #f85149);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
 }
 
 .code-reference-lines {
   font-family: var(--app-mono-font-family);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-tertiary);
   flex-shrink: 0;
 }
 
 .code-reference-language {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-secondary);
   text-transform: uppercase;
   background-color: rgba(255, 255, 255, 0.1);
@@ -98,7 +98,7 @@
   border-radius: 4px;
   color: var(--color-text-secondary);
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   transition: all 0.2s;
   flex-shrink: 0;
 }
@@ -111,7 +111,7 @@
 
 .code-reference-description {
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-text-secondary);
   background-color: var(--color-bg-secondary);
   border-bottom: 1px solid var(--color-border);
@@ -133,7 +133,7 @@
 }
 
 .code-reference-group-title {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   color: var(--color-text-secondary);
   text-transform: uppercase;
@@ -165,7 +165,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   font-family: var(--app-mono-font-family);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-primary-light);
   cursor: pointer;
   transition: all 0.15s ease;
@@ -178,7 +178,7 @@
 }
 
 .file-reference-badge .file-icon {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 /* Symbol reference (function, class, variable mentions) */
@@ -232,7 +232,7 @@
 
 .code-reference-diff-stats .lines-added {
   color: var(--color-git-added, #3fb950);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   padding: 2px 6px;
   background-color: var(--color-diff-addedBg, rgba(63, 185, 80, 0.15));
@@ -241,7 +241,7 @@
 
 .code-reference-diff-stats .lines-removed {
   color: var(--color-git-deleted, #f85149);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   padding: 2px 6px;
   background-color: var(--color-diff-removedBg, rgba(248, 81, 73, 0.15));
@@ -259,7 +259,7 @@
 
 .code-reference-view-toggle .toggle-btn {
   padding: 4px 12px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   border: 1px solid var(--color-border);
   background-color: var(--color-bg-tertiary);
   color: var(--color-text-secondary);
@@ -281,7 +281,7 @@
 /* Diff content display */
 .code-reference-diff {
   font-family: var(--app-mono-font-family);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   line-height: 1.5;
   overflow-x: auto;
 }
@@ -323,7 +323,7 @@
 .code-reference-actions .accept-btn,
 .code-reference-actions .reject-btn {
   padding: 6px 16px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   border-radius: 4px;
   cursor: pointer;
@@ -365,13 +365,13 @@
 }
 
 .code-reference-group-stats .files-count {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-secondary);
 }
 
 .code-reference-group-stats .lines-added {
   color: var(--color-git-added, #3fb950);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   padding: 2px 6px;
   background-color: var(--color-diff-addedBg, rgba(63, 185, 80, 0.15));
@@ -380,7 +380,7 @@
 
 .code-reference-group-stats .lines-removed {
   color: var(--color-git-deleted, #f85149);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   padding: 2px 6px;
   background-color: var(--color-diff-removedBg, rgba(248, 81, 73, 0.15));
@@ -400,7 +400,7 @@
 .code-reference-group-actions .reject-all-btn {
   flex: 1;
   padding: 10px 16px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   border-radius: 6px;
   cursor: pointer;

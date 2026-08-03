@@ -412,7 +412,7 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
+const DEFAULT_CODE_FONT_SIZE_BASE_PX = 10;
 
 const getCodeFontSizeBasePx = (): number => {
   const raw = getComputedStyle(document.documentElement)
@@ -593,9 +593,13 @@ export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
  * GitDiffEditor so font, scrollbar, padding, and rendering features are
  * visually consistent everywhere.
  */
-export const getSharedMonacoEditorOptions = (editorZoom = 0): Record<string, unknown> => ({
+export const getSharedMonacoEditorOptions = (
+  editorZoom = 0,
+  options?: { mouseWheelZoom?: boolean },
+): Record<string, unknown> => ({
   fontFamily: "monospace",
   fontSize: getCodeEditorFontSizePx(editorZoom),
+  mouseWheelZoom: options?.mouseWheelZoom ?? false,
   scrollbar: {
     vertical: "auto",
     horizontal: "auto",
@@ -778,6 +782,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [formatOnSave, setFormatOnSave] = useState(false);
   const [autoSave, setAutoSave] = useState(() => {
     try { return Boolean(getSettings().autoSave); } catch { return false; }
+  });
+  const [editorMouseWheelZoom, setEditorMouseWheelZoom] = useState(() => {
+    try { return Boolean(getSettings().editorMouseWheelZoom); } catch { return false; }
   });
   const [columnSelection, setColumnSelection] = useState(false);
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
@@ -1678,6 +1685,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => { editorRef.current?.updateOptions({ wordWrap }); }, [wordWrap]);
   useEffect(() => { editorRef.current?.updateOptions({ renderWhitespace }); }, [renderWhitespace]);
   useEffect(() => { editorRef.current?.updateOptions({ columnSelection }); }, [columnSelection]);
+  useEffect(() => { editorRef.current?.updateOptions({ mouseWheelZoom: editorMouseWheelZoom }); }, [editorMouseWheelZoom]);
   useEffect(() => { editorRef.current?.updateOptions({ cursorStyle: overtypeMode ? "block" : "line" }); }, [overtypeMode]);
   useEffect(() => {
     if (editorZoom === undefined) return;
@@ -1714,6 +1722,15 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         setAutoSave(Boolean(value));
       }
 
+      if (key === "editorMouseWheelZoom") {
+        setEditorMouseWheelZoom(Boolean(value));
+      }
+
+      if (key === "editorBaseFontSize") {
+        const fontSize = getCodeEditorFontSizePx(editorZoom);
+        editorRef.current?.updateOptions({ fontSize });
+      }
+
       // Handle tab size changes (shared with composer)
       if (key === "composerTabSize") {
         const parsed = parseInt(String(value), 10);
@@ -1737,7 +1754,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, [appThemeMode]);
+  }, [appThemeMode, editorZoom]);
 
   // Sync footer state to parent (App)
   useEffect(() => { onCursorPositionChange?.(cursorPosition); }, [cursorPosition, onCursorPositionChange]);
@@ -2798,7 +2815,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const overflowWidgetOptions = useMemo(() => getMonacoOverflowWidgetOptions(), []);
 
   const editorOptions: any = useMemo(() => ({
-    ...getSharedMonacoEditorOptions(editorZoom ?? 0),
+    ...getSharedMonacoEditorOptions(editorZoom ?? 0, {
+      mouseWheelZoom: editorMouseWheelZoom,
+    }),
     automaticLayout: false,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
@@ -2830,7 +2849,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     cursorStyle: overtypeMode ? "block" : "line",
     tabSize,
     insertSpaces,
-  }), [editorZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
+  }), [editorZoom, editorMouseWheelZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
 
   const previewSrc =
     currentFile?.content ||
