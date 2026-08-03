@@ -232,7 +232,7 @@ try {
   applyInitialZoomCssVariables(window.localStorage, document.documentElement.style);
   applyInitialEditorBaseFontSizeCssVariable();
 } catch (error) {
-  console.warn("Failed to apply initial zoom:", error);
+  console.warn("Failed to apply initial zoom or editor base font size:", error);
 }
 
 const root = createRoot(rootElement);

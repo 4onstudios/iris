@@ -1350,6 +1350,34 @@ const Settings = ({
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
+          key: "editorBaseFontSize",
+          value: DEFAULT_SETTINGS.editorBaseFontSize,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: {
+          key: "editorMouseWheelZoom",
+          value: DEFAULT_SETTINGS.editorMouseWheelZoom,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: {
           settings: {
             ...DEFAULT_SETTINGS,
             colorTheme: THEME_MODES.dark,

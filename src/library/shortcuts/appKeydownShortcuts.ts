@@ -36,6 +36,27 @@ export const createAppKeydownHandler = ({
 }: AppKeydownHandlerOptions) => {
   return (event: KeyboardEvent) => {
     const isModifierPressed = event.metaKey || event.ctrlKey;
+    const activeImageControls = getActiveImageControls();
+
+    if (isModifierPressed && activeImageControls && !event.altKey) {
+      if (isZoomInShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.zoomIn();
+        return;
+      }
+
+      if (isZoomOutShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.zoomOut();
+        return;
+      }
+
+      if (isZoomResetShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.resetTransform();
+        return;
+      }
+    }
 
     if (isModifierPressed) {
       const isEditorOnlyZoom = event.altKey;
@@ -106,30 +127,6 @@ export const createAppKeydownHandler = ({
     // (Cmd/Ctrl+Z, X, C, V, A, arrow navigation, etc.)
     if (isEditableTarget(event.target)) {
       return;
-    }
-
-    const activeImageControls = getActiveImageControls();
-
-    if (isModifierPressed) {
-      if (activeImageControls && !event.altKey) {
-        if (isZoomInShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.zoomIn();
-          return;
-        }
-
-        if (isZoomOutShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.zoomOut();
-          return;
-        }
-
-        if (isZoomResetShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.resetTransform();
-          return;
-        }
-      }
     }
 
     if ((event.metaKey || event.ctrlKey) && event.key === "b") {
