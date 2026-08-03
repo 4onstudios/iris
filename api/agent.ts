@@ -1618,6 +1618,35 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       res.setHeader("Cache-Control", "no-cache, no-transform");
       res.setHeader("Connection", "keep-alive");
 
+      // Prevent idle intermediaries (and strict clients) from closing long-running
+      // streams while tools execute without emitting deltas.
+      const STREAM_KEEPALIVE_MS = 15_000;
+      let keepAliveTimer: NodeJS.Timeout | null = null;
+      const stopKeepAlive = () => {
+        if (keepAliveTimer) {
+          clearInterval(keepAliveTimer);
+          keepAliveTimer = null;
+        }
+      };
+
+      const startKeepAlive = () => {
+        stopKeepAlive();
+        keepAliveTimer = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            stopKeepAlive();
+            return;
+          }
+          try {
+            res.write(`: keepalive ${Date.now()}\n\n`);
+          } catch {
+            stopKeepAlive();
+          }
+        }, STREAM_KEEPALIVE_MS);
+      };
+
+      res.on("close", stopKeepAlive);
+      startKeepAlive();
+
       const writeEvent = (event: string, data: unknown) => {
         res.write(`event: ${event}\n`);
         res.write(`data: ${JSON.stringify(data)}\n\n`);
@@ -1864,6 +1893,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               }
             : {}),
         });
+        stopKeepAlive();
         res.end();
         return;
       } catch (streamError) {
@@ -1879,6 +1909,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           success: false,
           error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
         });
+        stopKeepAlive();
         res.end();
         return;
       }

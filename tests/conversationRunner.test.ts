@@ -295,4 +295,56 @@ describe("runConversationLoop", () => {
       ]),
     );
   });
+
+  it("auto-continues once when stream recovery is reported", async () => {
+    (global.fetch as jest.Mock)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Partial answer from interrupted stream.",
+          toolCalls: [],
+          executedToolResults: [],
+          streamRecovery: "partial-recovered",
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: {
+          get: jest.fn(() => "application/json"),
+        },
+        json: jest.fn().mockResolvedValue({
+          success: true,
+          response: "Final completed answer after continuation.",
+          toolCalls: [],
+          executedToolResults: [],
+        }),
+      });
+
+    const { params } = createParams();
+    const result = await runConversationLoop(params as any);
+
+    expect(global.fetch).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({
+      success: true,
+      response: "Final completed answer after continuation.",
+      waitingForUserInput: false,
+    });
+
+    const secondCall = (global.fetch as jest.Mock).mock.calls[1];
+    const secondBody = JSON.parse(String(secondCall?.[1]?.body || "{}"));
+    expect(secondBody.conversationHistory).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "user",
+          content: expect.stringContaining("previous response stream was interrupted"),
+        }),
+      ]),
+    );
+  });
 });
