@@ -30,6 +30,10 @@ import {
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
+import {
+  isFileMutationDiffPayload,
+  type ChatEditingModifiedDocumentEntry,
+} from "../library/chatEditingModifiedDocumentEntry";
 
 import {
   Refresh,
@@ -248,88 +252,8 @@ const hashString = (str: string): string => {
 
 const isDiffPayloadResult = (
   result: ToolResultValue,
-): result is ToolResultValue & { diff: string } => {
-  if (!result || typeof result !== "object") {
-    return false;
-  }
-
-  if (result.success === false || result.is_error === true) {
-    return false;
-  }
-
-  if (typeof result.error === "string" && result.error.trim().length > 0) {
-    return false;
-  }
-
-  return (
-    typeof result.diff === "string" &&
-    result.diff.length > 0
-  );
-};
-
-const normalizeText = (value: unknown): string => {
-  if (typeof value !== "string") {
-    return "";
-  }
-  return value.replace(/\r\n/g, "\n");
-};
-
-const prefixedDiffLines = (value: string, prefix: string): string => {
-  const lines = value.split("\n");
-  return lines.map((line) => `${prefix}${line}`).join("\n");
-};
-
-const buildSyntheticDiff = (
-  filePath: string,
-  oldContent: string,
-  newContent: string,
-): string => {
-  return [
-    `--- a/${filePath}`,
-    `+++ b/${filePath}`,
-    "@@",
-    prefixedDiffLines(oldContent, "-"),
-    prefixedDiffLines(newContent, "+"),
-  ].join("\n");
-};
-
-const getFallbackEditFromArgs = (
-  toolResult: ToolResultItem,
-): {
-  filePath: string;
-  oldContent: string;
-  newContent: string;
-  diff: string;
-  fileExisted: boolean;
-} | null => {
-  const args = (toolResult.args || {}) as Record<string, unknown>;
-  const filePath =
-    (typeof args.filePath === "string" && args.filePath) ||
-    (typeof args.path === "string" && args.path) ||
-    "";
-
-  if (!filePath) {
-    return null;
-  }
-
-  const oldContent = normalizeText(args.old_string ?? args.oldContent);
-  const newContent = normalizeText(args.new_string ?? args.newContent);
-
-  if (!oldContent && !newContent) {
-    return null;
-  }
-
-  if (oldContent === newContent) {
-    return null;
-  }
-
-  return {
-    filePath,
-    oldContent,
-    newContent,
-    diff: buildSyntheticDiff(filePath, oldContent, newContent),
-    fileExisted: true,
-  };
+): result is ToolResultValue & ChatEditingModifiedDocumentEntry => {
+  return isFileMutationDiffPayload(result);
 };
 
 type LanguageInferencePreference = "typescript" | "javascript";
@@ -1052,8 +976,7 @@ const ChatMessageContent = ({
 
       if (isDiffPayloadResult(result)) {
         const diffContent = result.diff;
-        const filePath =
-          result.filePath || toolResult.args?.filePath || "unknown";
+        const filePath = result.filePath;
 
         const existing = perFileChanges.get(filePath);
         perFileChanges.set(filePath, {
@@ -1063,36 +986,16 @@ const ChatMessageContent = ({
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
-              : result.oldContent ?? "",
-          newContent: result.newContent ?? result.content ?? "",
+                : result.oldContent,
+              newContent: result.newContent,
           diff: diffContent,
-          linesAdded: (diffContent.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved: (diffContent.match(/^-(?!-)/gm) || []).length,
+              linesAdded: result.linesAdded,
+              linesRemoved: result.linesRemoved,
           // If any step indicates a newly created file, keep that flag.
           fileExisted:
             existing?.fileExisted === false
               ? false
               : result.fileExisted !== false,
-        });
-      } else {
-        const fallback = getFallbackEditFromArgs(toolResult);
-        if (!fallback) {
-          return;
-        }
-
-        const existing = perFileChanges.get(fallback.filePath);
-        perFileChanges.set(fallback.filePath, {
-          filePath: fallback.filePath,
-          oldContent:
-            existing?.oldContent !== undefined
-              ? existing.oldContent
-              : fallback.oldContent,
-          newContent: fallback.newContent,
-          diff: fallback.diff,
-          linesAdded: (fallback.diff.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved: (fallback.diff.match(/^-(?!-)/gm) || []).length,
-          fileExisted:
-            existing?.fileExisted === false ? false : fallback.fileExisted,
         });
       }
     });

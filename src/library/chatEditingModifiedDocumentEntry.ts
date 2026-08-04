@@ -7,6 +7,28 @@ export type ChatEditingModifiedDocumentEntry = PendingFileChange & {
   linesRemoved: number;
 };
 
+export const isFileMutationDiffPayload = (
+  value: unknown,
+): value is ChatEditingModifiedDocumentEntry & { success?: true } => {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+
+  const payload = value as Record<string, unknown>;
+  return (
+    payload.success === true &&
+    typeof payload.filePath === "string" &&
+    payload.filePath.length > 0 &&
+    typeof payload.fileExisted === "boolean" &&
+    typeof payload.oldContent === "string" &&
+    typeof payload.newContent === "string" &&
+    typeof payload.diff === "string" &&
+    payload.diff.length > 0 &&
+    typeof payload.linesAdded === "number" &&
+    typeof payload.linesRemoved === "number"
+  );
+};
+
 const prefixedDiffLines = (content: string, prefix: string): string => {
   if (!content) {
     return `${prefix}`;

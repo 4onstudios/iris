@@ -107,6 +107,7 @@ describe("ChatMessage diff auto-open", () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     globalOpenedDiffs.clear();
+    (openDiffTab as jest.Mock).mockClear();
   });
 
   afterEach(() => {
@@ -129,8 +130,11 @@ describe("ChatMessage diff auto-open", () => {
             result: {
               success: true,
               filePath: "src/example.ts",
+              fileExisted: true,
               oldContent: "const a = 1;\n",
               newContent: "const a = 2;\n",
+              linesAdded: 1,
+              linesRemoved: 1,
               diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
             },
           },
@@ -162,8 +166,11 @@ describe("ChatMessage diff auto-open", () => {
             result: {
               success: true,
               filePath: "src/example.ts",
+              fileExisted: true,
               oldContent: "const a = 1;\n",
               newContent: "const a = 2;\n",
+              linesAdded: 1,
+              linesRemoved: 1,
               diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n",
             },
           },
@@ -183,8 +190,11 @@ describe("ChatMessage diff auto-open", () => {
             result: {
               success: true,
               filePath: "src/example.ts",
+              fileExisted: true,
               oldContent: "const a = 2;\n",
               newContent: "const a = 3;\n",
+              linesAdded: 1,
+              linesRemoved: 1,
               diff: "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 2;\n+const a = 3;\n",
             },
           },
@@ -194,10 +204,10 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    expect(openDiffTabSpy).toHaveBeenCalledTimes(3);
+    expect(openDiffTabSpy).toHaveBeenCalledTimes(2);
   });
 
-  it("emits OPEN_DIFF_TAB when diff payload omits success flag", async () => {
+  it("does not emit OPEN_DIFF_TAB when the mutation payload is incomplete", async () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
 
     await act(async () => {
@@ -220,15 +230,12 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
-    expect(openDiffTabSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        filePath: "src/example.ts",
-      }),
-    );
+    expect(openDiffTabSpy).not.toHaveBeenCalled();
   });
 
-  it("emits OPEN_DIFF_TAB for string-only edit_file results using args fallback", async () => {
+  it("does not reconstruct a diff from edit tool arguments", async () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
+    openDiffTabSpy.mockClear();
 
     await act(async () => {
       renderChatMessage(container, {
@@ -253,11 +260,47 @@ describe("ChatMessage diff auto-open", () => {
       await Promise.resolve();
     });
 
+    expect(openDiffTabSpy).not.toHaveBeenCalled();
+  });
+
+  it("emits OPEN_DIFF_TAB when create_file returns an explicit diff", async () => {
+    const openDiffTabSpy = openDiffTab as jest.Mock;
+
+    await act(async () => {
+      renderChatMessage(container, {
+        children: "Created file",
+        toolResults: [
+          {
+            name: "create_file",
+            args: {
+              filePath: "notes/todo.md",
+              content: "- one\n- two\n",
+            },
+            result: {
+              value: {
+                success: true,
+                filePath: "notes/todo.md",
+                fileExisted: false,
+                oldContent: "",
+                newContent: "- one\n- two\n",
+                linesAdded: 2,
+                linesRemoved: 0,
+                diff: "--- a/notes/todo.md\n+++ b/notes/todo.md\n@@ -0,0 +1,2 @@\n+- one\n+- two\n",
+              },
+            },
+          },
+        ],
+      });
+
+      await Promise.resolve();
+    });
+
     expect(openDiffTabSpy).toHaveBeenCalledWith(
       expect.objectContaining({
-        filePath: "README.md",
-        originalContent: "old section\n",
-        modifiedContent: "new section\n",
+        filePath: "notes/todo.md",
+        originalContent: "",
+        modifiedContent: "- one\n- two\n",
+        fileExisted: false,
       }),
     );
   });

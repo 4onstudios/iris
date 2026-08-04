@@ -60,7 +60,7 @@ import {
   type ChatEditingComposerState,
 } from "../library/chatEditingSession";
 import {
-  buildSyntheticDiff,
+  isFileMutationDiffPayload,
   type ChatEditingModifiedDocumentEntry,
 } from "../library/chatEditingModifiedDocumentEntry";
 import {
@@ -787,13 +787,6 @@ const hashString = (str: string): string => {
   return Math.abs(hash).toString(36);
 };
 
-const normalizeText = (value: unknown): string => {
-  if (typeof value !== "string") {
-    return "";
-  }
-  return value.replace(/\r\n/g, "\n");
-};
-
 // Parse a context-window label like "400K" or "1M" into an absolute token count.
 const parseContextWindowTokens = (label: string): number => {
   const match = /([\d.]+)\s*([KMkm]?)/.exec((label ?? "").trim());
@@ -1473,49 +1466,23 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       lastMessage?.toolResults
     ) {
       const fileChangesMap = new Map<string, FileChange>();
-      lastMessage.toolResults.forEach(({ args, result }: AnyRecord) => {
+      lastMessage.toolResults.forEach(({ result }: AnyRecord) => {
         const resolvedResult = getToolResultValue(result);
-        const filePath =
-          resolvedResult?.filePath ||
-          resolvedResult?.path ||
-          args?.filePath ||
-          args?.path;
-
-        if (!filePath) {
+        if (!isFileMutationDiffPayload(resolvedResult)) {
           return;
         }
 
-        const hasDirectDiff =
-          typeof resolvedResult?.diff === "string" &&
-          resolvedResult.diff.length > 0;
-
-        const fallbackOld = normalizeText(args?.old_string ?? args?.oldContent);
-        const fallbackNew = normalizeText(args?.new_string ?? args?.newContent);
-        const hasFallbackDiff = fallbackOld.length > 0 || fallbackNew.length > 0;
-
-        if (!hasDirectDiff && !hasFallbackDiff) {
-          return;
-        }
-
-        const diff = hasDirectDiff
-          ? resolvedResult.diff
-          : buildSyntheticDiff(filePath, fallbackOld, fallbackNew);
-
-        const oldContent = hasDirectDiff
-          ? resolvedResult.oldContent
-          : fallbackOld;
-        const newContent = hasDirectDiff
-          ? resolvedResult.newContent ?? resolvedResult.content ?? ""
-          : fallbackNew;
+        const filePath = resolvedResult.filePath;
+        const diff = resolvedResult.diff;
+        const oldContent = resolvedResult.oldContent;
+        const newContent = resolvedResult.newContent;
 
         const existing = fileChangesMap.get(filePath);
         fileChangesMap.set(filePath, {
           filePath,
           diff,
-          linesAdded:
-            resolvedResult.linesAdded ?? (diff.match(/^\+(?!\+)/gm) || []).length,
-          linesRemoved:
-            resolvedResult.linesRemoved ?? (diff.match(/^-(?!-)/gm) || []).length,
+          linesAdded: resolvedResult.linesAdded,
+          linesRemoved: resolvedResult.linesRemoved,
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
