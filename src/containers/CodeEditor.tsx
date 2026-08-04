@@ -412,7 +412,7 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const DEFAULT_CODE_FONT_SIZE_BASE_PX = 11;
+const DEFAULT_CODE_FONT_SIZE_BASE_PX = 10;
 
 const getCodeFontSizeBasePx = (): number => {
   const raw = getComputedStyle(document.documentElement)
@@ -593,9 +593,13 @@ export { detectLanguageFromFilename, LANGUAGES, getCodeEditorFontSizePx };
  * GitDiffEditor so font, scrollbar, padding, and rendering features are
  * visually consistent everywhere.
  */
-export const getSharedMonacoEditorOptions = (editorZoom = 0): Record<string, unknown> => ({
+export const getSharedMonacoEditorOptions = (
+  editorZoom = 0,
+  options?: { mouseWheelZoom?: boolean },
+): Record<string, unknown> => ({
   fontFamily: "monospace",
   fontSize: getCodeEditorFontSizePx(editorZoom),
+  mouseWheelZoom: options?.mouseWheelZoom ?? false,
   scrollbar: {
     vertical: "auto",
     horizontal: "auto",
@@ -779,6 +783,9 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const [autoSave, setAutoSave] = useState(() => {
     try { return Boolean(getSettings().autoSave); } catch { return false; }
   });
+  const [editorMouseWheelZoom, setEditorMouseWheelZoom] = useState(() => {
+    try { return Boolean(getSettings().editorMouseWheelZoom); } catch { return false; }
+  });
   const [columnSelection, setColumnSelection] = useState(false);
   const [showTabSizeDropdown, setShowTabSizeDropdown] = useState(false);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
@@ -847,6 +854,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const resizeLayoutFrameRef = useRef<number | null>(null);
   const lastEditorLayoutSizeRef = useRef<{ width: number; height: number } | null>(null);
   const diffUIUpdateDebounceRef = useRef<number | null>(null);
+  const [editorMountVersion, setEditorMountVersion] = useState(0);
 
   // Memoize derived strings so they aren't recomputed on every render.
   // These are used by effects and JSX below; computing them once per content
@@ -1677,6 +1685,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   useEffect(() => { editorRef.current?.updateOptions({ wordWrap }); }, [wordWrap]);
   useEffect(() => { editorRef.current?.updateOptions({ renderWhitespace }); }, [renderWhitespace]);
   useEffect(() => { editorRef.current?.updateOptions({ columnSelection }); }, [columnSelection]);
+  useEffect(() => { editorRef.current?.updateOptions({ mouseWheelZoom: editorMouseWheelZoom }); }, [editorMouseWheelZoom]);
   useEffect(() => { editorRef.current?.updateOptions({ cursorStyle: overtypeMode ? "block" : "line" }); }, [overtypeMode]);
   useEffect(() => {
     if (editorZoom === undefined) return;
@@ -1713,6 +1722,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         setAutoSave(Boolean(value));
       }
 
+      if (key === "editorMouseWheelZoom") {
+        setEditorMouseWheelZoom(Boolean(value));
+      }
+
       // Handle tab size changes (shared with composer)
       if (key === "composerTabSize") {
         const parsed = parseInt(String(value), 10);
@@ -1736,7 +1749,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     };
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, [appThemeMode]);
+  }, [appThemeMode, editorZoom]);
 
   // Sync footer state to parent (App)
   useEffect(() => { onCursorPositionChange?.(cursorPosition); }, [cursorPosition, onCursorPositionChange]);
@@ -2063,6 +2076,43 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     const editor = editorRef.current;
     if (!editor) return;
 
+    const getEditorNode = () => {
+      if (typeof (editor as any).getDomNode !== "function") {
+        return null;
+      }
+      return editor.getDomNode();
+    };
+
+    const clearFrozenRightEdgePosition = () => {
+      const container = editorContainerRef.current;
+      const editorNode = getEditorNode();
+      const rightEdgeElements = editorNode?.querySelectorAll<HTMLElement>(
+        ".minimap, .decorationsOverviewRuler, .monaco-scrollable-element > .scrollbar.vertical",
+      );
+      rightEdgeElements?.forEach((element) => element.style.removeProperty("transform"));
+      container?.classList.remove("editor-resize-frozen");
+    };
+
+    const moveFrozenRightEdge = (width: number) => {
+      const container = editorContainerRef.current;
+      const previousSize = lastEditorLayoutSizeRef.current;
+      if (!container || !previousSize) return;
+
+      const editorNode = getEditorNode();
+      const overflowGuard = editorNode?.querySelector<HTMLElement>(".overflow-guard");
+      if (!editorNode || !overflowGuard) return;
+
+      editorNode.style.width = `${width}px`;
+      overflowGuard.style.width = `${width}px`;
+      const transform = `translateX(${width - previousSize.width}px)`;
+      editorNode.querySelectorAll<HTMLElement>(
+        ".minimap, .decorationsOverviewRuler, .monaco-scrollable-element > .scrollbar.vertical",
+      ).forEach((element) => {
+        element.style.transform = transform;
+      });
+      container.classList.add("editor-resize-frozen");
+    };
+
     const scheduleLayout = () => {
       if (resizeLayoutFrameRef.current !== null) {
         return;
@@ -2090,35 +2140,48 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
         }
 
         lastEditorLayoutSizeRef.current = nextSize;
-        editor.layout();
+        editor.layout(nextSize);
+        clearFrozenRightEdgePosition();
         updateDiffUI();
       });
     };
 
-    const resizeObserver = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (document.body.classList.contains("resizing")) {
+        const width = Math.round(entries[0]?.contentRect.width ?? 0);
+        if (width > 0) moveFrozenRightEdge(width);
+        return;
+      }
       scheduleLayout();
     });
     if (editorContainerRef.current) resizeObserver.observe(editorContainerRef.current);
     const onResize = () => {
       scheduleLayout();
     };
+    const onPanelResizeEnd = () => {
+      scheduleLayout();
+    };
     window.addEventListener("resize", onResize);
+    window.addEventListener("iris-panel-resize-end", onPanelResizeEnd);
     scheduleLayout();
 
     return () => {
       resizeObserver.disconnect();
       window.removeEventListener("resize", onResize);
+      window.removeEventListener("iris-panel-resize-end", onPanelResizeEnd);
       if (resizeLayoutFrameRef.current !== null) {
         window.cancelAnimationFrame(resizeLayoutFrameRef.current);
         resizeLayoutFrameRef.current = null;
       }
+      clearFrozenRightEdgePosition();
       lastEditorLayoutSizeRef.current = null;
     };
-  }, [updateDiffUI]);
+  }, [editorMountVersion, updateDiffUI]);
 
   const handleEditorMount = (editor: MonacoType.editor.IStandaloneCodeEditor, monacoNs: Monaco) => {
     editorRef.current = editor;
     monacoRef.current = monacoNs;
+    setEditorMountVersion((version) => version + 1);
 
     const dismissOverlayMessage = () => {
       dismissEditorOverlayMessage(editorContainerRef.current);
@@ -2747,8 +2810,10 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
   const overflowWidgetOptions = useMemo(() => getMonacoOverflowWidgetOptions(), []);
 
   const editorOptions: any = useMemo(() => ({
-    ...getSharedMonacoEditorOptions(editorZoom ?? 0),
-    automaticLayout: true,
+    ...getSharedMonacoEditorOptions(editorZoom ?? 0, {
+      mouseWheelZoom: editorMouseWheelZoom,
+    }),
+    automaticLayout: false,
     lineNumbers: "on",
     lineDecorationsWidth: 5,
     minimap: { enabled: true, renderCharacters: false, showSlider: "mouseover", size: "proportional" },
@@ -2779,7 +2844,7 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
     cursorStyle: overtypeMode ? "block" : "line",
     tabSize,
     insertSpaces,
-  }), [editorZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
+  }), [editorZoom, editorMouseWheelZoom, wordWrap, showRuler, isRateLimited, currentFile?.readOnly, overflowWidgetOptions, columnSelection, renderWhitespace, overtypeMode, tabSize, insertSpaces]);
 
   const previewSrc =
     currentFile?.content ||

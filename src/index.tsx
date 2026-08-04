@@ -20,6 +20,7 @@ import {
 } from "./library/desktopWorkspace";
 import { applyInitialZoomCssVariables } from "./library/appZoom";
 import { preloadTauriImports } from "./library/tauriImport";
+import { installValidationEvidenceCollectors } from "./library/validationEvidence";
 import App from "./routes/App";
 import Docs from "./routes/Docs";
 import Landing from "./routes/Landing";
@@ -203,6 +204,7 @@ if (!rootElement) {
 
 primeDesktopWorkspaceFromLaunch();
 void primeDesktopWorkspaceFromOsLaunch();
+installValidationEvidenceCollectors();
 
 // Apply app zoom CSS variables before mounting React to prevent layout shift
 // This must happen synchronously before React renders to avoid flickering

@@ -63,7 +63,7 @@
 }
 
 .settings-title {
-  font-size: 20px;
+  font-size: var(--app-ui-xxlarge-font-size);
   font-weight: 600;
   color: var(--color-text-primary);
   margin: 0;
@@ -73,7 +73,7 @@
   background: transparent;
   border: none;
   color: var(--color-text-secondary);
-  font-size: 24px;
+  font-size: var(--app-ui-display-font-size);
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 4px;
@@ -100,7 +100,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   outline: none;
   transition: border-color 0.2s;
 }
@@ -141,7 +141,7 @@
   border: none;
   border-left: 3px solid transparent;
   color: var(--color-text-secondary);
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   cursor: pointer;
   transition: all 0.2s;
   text-align: left;
@@ -160,7 +160,7 @@
 }
 
 .tab-icon {
-  font-size: 18px;
+  font-size: var(--app-ui-xlarge-font-size);
 }
 
 .tab-label {
@@ -180,7 +180,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -198,7 +198,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -228,7 +228,7 @@
 }
 
 .section-title {
-  font-size: 18px;
+  font-size: var(--app-ui-xlarge-font-size);
   font-weight: 600;
   color: var(--color-text-primary);
   margin: 0 0 20px 0;
@@ -281,7 +281,7 @@
 }
 
 .setting-label {
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   font-weight: 500;
   color: var(--color-text-primary);
   display: block;
@@ -289,7 +289,7 @@
 }
 
 .setting-description {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-text-secondary);
   margin: 0;
   line-height: 1.4;
@@ -368,7 +368,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   text-align: center;
   outline: none;
   transition: border-color 0.2s;
@@ -390,7 +390,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-primary);
-  font-size: 14px;
+  font-size: var(--app-ui-emphasis-font-size);
   outline: none;
   transition: border-color 0.2s;
 }
@@ -414,7 +414,7 @@
   border: 1px solid var(--color-border);
   border-radius: 4px;
   color: var(--color-text-primary);
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-family: var(--app-code-font-family, monospace);
   line-height: 1.5;
   outline: none;
@@ -432,7 +432,7 @@
 
 .setting-validation {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .setting-validation--ok {
@@ -444,7 +444,7 @@
 }
 
 .setting-unit {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-text-secondary);
 }
 
@@ -456,7 +456,7 @@
 }
 
 .info-text {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   color: var(--color-text-secondary);
   margin: 0;
 }
@@ -525,7 +525,7 @@
 .setting-text-input {
   flex: 1;
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-family: var(--app-mono-font-family);
   letter-spacing: 0.5px;
   background: var(--color-bg-tertiary, var(--color-bg-secondary));
@@ -551,7 +551,7 @@
   border-radius: 4px;
   color: var(--color-text-secondary);
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   cursor: pointer;
   white-space: nowrap;
   transition: all 0.2s;
@@ -564,7 +564,7 @@
 
 .api-key-status {
   display: inline-block;
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 3px;
@@ -587,7 +587,7 @@
 .api-key-sync-inline-btn {
   margin-left: 8px;
   padding: 2px 8px;
-  font-size: 10px;
+  font-size: var(--app-ui-title-font-size);
   font-weight: 600;
   border: 1px solid rgba(255, 193, 7, 0.4);
   border-radius: 3px;
@@ -625,7 +625,7 @@
   align-items: center;
   padding: 3px 8px;
   border-radius: 4px;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   background: rgba(255, 193, 7, 0.12);
   color: #e0a800;
@@ -635,7 +635,7 @@
 
 .api-keys-test-btn {
   padding: 8px 14px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   border: 1px solid var(--color-border);
   border-radius: 4px;
@@ -666,7 +666,7 @@
 
 .api-keys-save-btn {
   padding: 8px 20px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   border: none;
   border-radius: 4px;
@@ -696,7 +696,7 @@
 
 .api-runtime-status-message {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   line-height: 1.4;
 }
 
@@ -714,13 +714,13 @@
 
 .api-runtime-last-tested {
   margin: 4px 0 0;
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-secondary);
 }
 
 .api-runtime-unsaved-warning {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: #ff9800;
   font-weight: 500;
 }
@@ -728,7 +728,7 @@
 /* Skills Settings */
 .settings-skills-status {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-secondary);
 }
 
@@ -742,7 +742,7 @@
 
 .settings-skills-btn {
   padding: 8px 16px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   border: 1px solid var(--color-border);
   border-radius: 4px;
@@ -793,7 +793,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-bg-secondary);
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -857,7 +857,7 @@
 
 .mcp-tools-title {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   color: var(--color-text-secondary);
   text-transform: uppercase;
@@ -870,7 +870,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-bg-primary);
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -885,7 +885,7 @@
 
 .mcp-tool-item {
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   line-height: 1.45;
 }
 
@@ -922,7 +922,7 @@
 
 .mcp-dialog-title {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--app-ui-large-font-size);
   color: var(--color-text-primary);
 }
 

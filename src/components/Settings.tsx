@@ -5,6 +5,7 @@ import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
   APP_ZOOM_STORAGE_KEYS,
+  editorZoomLevelToScale,
   uiZoomLevelToScale,
 } from "../library/appZoom";
 import { EDITOR_THEME_STORAGE_KEY } from "../library/editorTheme";
@@ -39,12 +40,54 @@ import {
   parseTerminalAutoApproveRulesJson,
   TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
 } from "../library/terminalAutoApproveSettings";
+import {
+  DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+  loadTerminalAllowOutsideWorkspaceLinks,
+  parseTerminalAllowOutsideWorkspaceLinks,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
+} from "../library/terminalLinkSettings";
 import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
+
+type SettingsProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  uiZoom?: number;
+  editorZoom?: number;
+  onUiZoomChange?: (_value: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onEditorZoomChange?: (_value: number) => void;
+};
+
+type ThemeOption = {
+  value: string;
+  label: string;
+};
+
+type ThemeGroup = {
+  group: string;
+  options: ThemeOption[];
+};
+
+type SettingItem = {
+  id: string;
+  label: string;
+  description: string;
+  type: "toggle" | "number" | "text" | "textarea" | "select";
+  value: string | number | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  placeholder?: string;
+  rows?: number;
+  options?: Array<ThemeGroup | ThemeOption>;
+};
 
 type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
+  editorMouseWheelZoom: boolean;
   agentMaxSteps: number;
   preferredAgentId: string;
   enableSlashCommands: boolean;
@@ -57,37 +100,11 @@ type AppSettings = {
   observationalActivateAfterIdle: number;
   observationalActivateOnProviderChange: boolean;
   terminalAutoApproveRulesJson: string;
+  terminalAllowOutsideWorkspaceLinks: boolean;
   composerTabSize: number;
   composerInsertSpaces: boolean;
   diffCollapseUnchangedRegions: boolean;
   diffShowMovedBlocks: boolean;
-};
-
-type ThemeOption = { value: string; label: string };
-type ThemeGroup = { group: string; options: ThemeOption[] };
-
-type SettingItem = {
-  id: string;
-  label: string;
-  description: string;
-  type: "toggle" | "number" | "select" | "text" | "textarea";
-  value: unknown;
-  options?: Array<ThemeGroup | ThemeOption>;
-  min?: number;
-  max?: number;
-  step?: number;
-  disabled?: boolean;
-};
-
-type SettingsProps = {
-  isOpen: boolean;
-  onClose: () => void;
-  uiZoom?: number;
-  editorZoom?: number;
-  // eslint-disable-next-line no-unused-vars
-  onUiZoomChange?: (_value: number) => void;
-  // eslint-disable-next-line no-unused-vars
-  onEditorZoomChange?: (_value: number) => void;
 };
 
 type ProviderConfigField = {
@@ -110,6 +127,7 @@ type McpInspectState = {
 const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
+  EDITOR_MOUSE_WHEEL_ZOOM: "settings.editorMouseWheelZoom",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
   ENABLE_SLASH_COMMANDS: "settings.enableSlashCommands",
@@ -123,6 +141,8 @@ const SETTINGS_KEYS = {
   OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE:
     "settings.observationalActivateOnProviderChange",
   TERMINAL_AUTO_APPROVE_RULES_JSON: TERMINAL_AUTO_APPROVE_RULES_STORAGE_KEY,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS:
+    TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
   COMPOSER_TAB_SIZE: "settings.composerTabSize",
   COMPOSER_INSERT_SPACES: "settings.composerInsertSpaces",
   DIFF_COLLAPSE_UNCHANGED_REGIONS: "settings.diffCollapseUnchangedRegions",
@@ -375,6 +395,7 @@ const parseStoredInteger = (value: string | null, fallback: number): number => {
 const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
+  editorMouseWheelZoom: false,
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
   enableSlashCommands: true,
@@ -387,6 +408,8 @@ const DEFAULT_SETTINGS = {
   observationalActivateAfterIdle: 0,
   observationalActivateOnProviderChange: true,
   terminalAutoApproveRulesJson: "",
+  terminalAllowOutsideWorkspaceLinks:
+    DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
   composerTabSize: 2,
   composerInsertSpaces: true,
   diffCollapseUnchangedRegions: false,
@@ -398,6 +421,9 @@ const loadSettings = () => {
   try {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
+    const editorMouseWheelZoom = localStorage.getItem(
+      SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
+    );
     const agentMaxSteps = localStorage.getItem(SETTINGS_KEYS.AGENT_MAX_STEPS);
     const preferredAgentId = localStorage.getItem(SETTINGS_KEYS.PREFERRED_AGENT_ID);
     const enableSlashCommands = localStorage.getItem(
@@ -430,6 +456,9 @@ const loadSettings = () => {
     const terminalAutoApproveRulesJson = localStorage.getItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
     );
+    const terminalAllowOutsideWorkspaceLinks = localStorage.getItem(
+      SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+    );
     const composerTabSize = localStorage.getItem(SETTINGS_KEYS.COMPOSER_TAB_SIZE);
     const composerInsertSpaces = localStorage.getItem(
       SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
@@ -446,6 +475,10 @@ const loadSettings = () => {
         autoSave !== null ? JSON.parse(autoSave) : DEFAULT_SETTINGS.autoSave,
       autoSaveDelay:
         parseStoredInteger(autoSaveDelay, DEFAULT_SETTINGS.autoSaveDelay),
+      editorMouseWheelZoom:
+        editorMouseWheelZoom !== null
+          ? JSON.parse(editorMouseWheelZoom)
+          : DEFAULT_SETTINGS.editorMouseWheelZoom,
       agentMaxSteps:
         parseStoredInteger(agentMaxSteps, DEFAULT_SETTINGS.agentMaxSteps),
       preferredAgentId:
@@ -499,6 +532,12 @@ const loadSettings = () => {
         terminalAutoApproveRulesJson !== null
           ? terminalAutoApproveRulesJson
           : DEFAULT_SETTINGS.terminalAutoApproveRulesJson,
+      terminalAllowOutsideWorkspaceLinks:
+        terminalAllowOutsideWorkspaceLinks !== null
+          ? parseTerminalAllowOutsideWorkspaceLinks(
+              terminalAllowOutsideWorkspaceLinks,
+            )
+          : loadTerminalAllowOutsideWorkspaceLinks(localStorage),
       composerTabSize:
         parseStoredInteger(composerTabSize, DEFAULT_SETTINGS.composerTabSize),
       composerInsertSpaces:
@@ -529,6 +568,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE_DELAY,
       settings.autoSaveDelay.toString(),
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
+      JSON.stringify(settings.editorMouseWheelZoom),
     );
     localStorage.setItem(
       SETTINGS_KEYS.AGENT_MAX_STEPS,
@@ -577,6 +620,10 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
       settings.terminalAutoApproveRulesJson,
+    );
+    localStorage.setItem(
+      SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+      JSON.stringify(settings.terminalAllowOutsideWorkspaceLinks),
     );
     localStorage.setItem(
       SETTINGS_KEYS.COMPOSER_TAB_SIZE,
@@ -877,7 +924,7 @@ const Settings = ({
   const { skills, toggleSkill, enableAll, disableAll } = useSkillsPreferences();
   const enabledSkillsCount = skills.filter((skill) => skill.enabled).length;
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
-  const [activeTab, setActiveTab] = useState("editor");
+  const [activeTab, setActiveTab] = useState("ide");
   const [searchQuery, setSearchQuery] = useState("");
   const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
   const [keyVisibility, setKeyVisibility] = useState<Record<string, boolean>>({});
@@ -1257,6 +1304,20 @@ const Settings = ({
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
+          key: "editorMouseWheelZoom",
+          value: DEFAULT_SETTINGS.editorMouseWheelZoom,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            colorTheme: THEME_MODES.dark,
+            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
+            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
+          },
+        },
+      }),
+    );
+    window.dispatchEvent(
+      new CustomEvent("settingsChanged", {
+        detail: {
           settings: {
             ...DEFAULT_SETTINGS,
             colorTheme: THEME_MODES.dark,
@@ -1293,6 +1354,7 @@ const Settings = ({
         LOCAL_RUNTIME_LAST_TESTED_KEY,
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
+        SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
         SETTINGS_KEYS.ENABLE_SLASH_COMMANDS,
@@ -1305,6 +1367,7 @@ const Settings = ({
         SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_AFTER_IDLE,
         SETTINGS_KEYS.OBSERVATIONAL_ACTIVATE_ON_PROVIDER_CHANGE,
         SETTINGS_KEYS.TERMINAL_AUTO_APPROVE_RULES_JSON,
+        SETTINGS_KEYS.TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
         SETTINGS_KEYS.COMPOSER_TAB_SIZE,
         SETTINGS_KEYS.COMPOSER_INSERT_SPACES,
         SETTINGS_KEYS.DIFF_COLLAPSE_UNCHANGED_REGIONS,
@@ -1351,7 +1414,11 @@ const Settings = ({
   if (!isOpen) return null;
 
   const tabs = [
-    { id: "editor", label: "Editor", icon: <Edit width={ICON_SIZE.control} height={ICON_SIZE.control} /> },
+    {
+      id: "ide",
+      label: "IDE Config",
+      icon: <Edit width={ICON_SIZE.control} height={ICON_SIZE.control} />,
+    },
     {
       id: "agent",
       label: "AI Agent",
@@ -1381,7 +1448,7 @@ const Settings = ({
   ];
 
   const filteredSettings: Record<string, SettingItem[]> = {
-    editor: [
+    ide: [
       {
         id: "colorTheme",
         label: "Color Theme",
@@ -1390,29 +1457,6 @@ const Settings = ({
         type: "select",
         value: mode,
         options: COLOR_THEME_OPTIONS,
-      },
-      {
-        id: "uiZoom",
-        label: "Window Zoom Level",
-        description: `Adjust the overall app zoom level. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
-          uiZoomLevelToScale(uiZoom) * 100,
-        )}%.`,
-        type: "number",
-        value: Number(uiZoom.toFixed(2)),
-        min: APP_UI_ZOOM_CONFIG.min,
-        max: APP_UI_ZOOM_CONFIG.max,
-        step: APP_UI_ZOOM_CONFIG.step,
-      },
-      {
-        id: "editorZoom",
-        label: "Editor Zoom Level",
-        description:
-          "Adjust the editor text zoom level. Each step changes editor text sizing by about 10%.",
-        type: "number",
-        value: editorZoom,
-        min: APP_EDITOR_ZOOM_CONFIG.min,
-        max: APP_EDITOR_ZOOM_CONFIG.max,
-        step: APP_EDITOR_ZOOM_CONFIG.step,
       },
       {
         id: "autoSave",
@@ -1431,6 +1475,39 @@ const Settings = ({
         max: 10000,
         step: 500,
         disabled: !settings.autoSave,
+      },
+      {
+        id: "uiZoom",
+        label: "Window Zoom Level",
+        description:
+          `Adjust overall app/workbench zoom. 0 = 100%, 1 = 120%, -1 = 83%. Current scale: ${Math.round(
+            uiZoomLevelToScale(uiZoom) * 100,
+          )}%. Range: ${APP_UI_ZOOM_CONFIG.min} to ${APP_UI_ZOOM_CONFIG.max}.`,
+        type: "number",
+        value: Number(uiZoom.toFixed(2)),
+        min: APP_UI_ZOOM_CONFIG.min,
+        max: APP_UI_ZOOM_CONFIG.max,
+        step: APP_UI_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorZoom",
+        label: "Editor Zoom Level",
+        description: `Adjust editor text zoom. Each level changes font metrics by 10%. Current scale: ${Math.round(
+          editorZoomLevelToScale(editorZoom) * 100,
+        )}%. Editor zoom supports decimal values for fine-grained control. Range: ${APP_EDITOR_ZOOM_CONFIG.min} to ${APP_EDITOR_ZOOM_CONFIG.max}.`,
+        type: "number",
+        value: editorZoom,
+        min: APP_EDITOR_ZOOM_CONFIG.min,
+        max: APP_EDITOR_ZOOM_CONFIG.max,
+        step: APP_EDITOR_ZOOM_CONFIG.step,
+      },
+      {
+        id: "editorMouseWheelZoom",
+        label: "Editor Mouse Wheel Zoom",
+        description:
+          "Enable IDE-style editor zoom with Cmd+wheel on macOS or Ctrl+wheel on Windows/Linux. Affects editor text only.",
+        type: "toggle",
+        value: settings.editorMouseWheelZoom,
       },
       {
         id: "diffCollapseUnchangedRegions",
@@ -1476,6 +1553,14 @@ const Settings = ({
           "Allow /command input in the composer to run as terminal commands.",
         type: "toggle",
         value: settings.enableSlashCommands,
+      },
+      {
+        id: "terminalAllowOutsideWorkspaceLinks",
+        label: "Terminal Links: Allow Outside Workspace",
+        description:
+          "Allow Cmd/Ctrl+click file links from terminal output to open files outside the active workspace. When enabled, terminal output links can open any absolute path you click.",
+        type: "toggle",
+        value: settings.terminalAllowOutsideWorkspaceLinks,
       },
       {
         id: "useMastraObservationalMemory",
@@ -2338,10 +2423,11 @@ const Settings = ({
               <h2 className="section-title">
                 {tabs.find((t) => t.id === activeTab)?.label}
               </h2>
-              {activeTab === "editor" && (
+              {activeTab === "ide" && (
                 <p className="settings-shortcut-hint">
-                  Use Cmd/Ctrl + +/-/0 for UI + editor zoom, or Cmd/Ctrl + Alt +
-                  +/-/0 for editor-only zoom.
+                  Use Cmd/Ctrl + +/-/0 for app + editor zoom, and Cmd/Ctrl + Alt +
+                  +/-/0 for editor-only zoom. Window zoom uses the app/workbench
+                  scale curve; editor zoom adjusts code text by 10% per level.
                 </p>
               )}
 

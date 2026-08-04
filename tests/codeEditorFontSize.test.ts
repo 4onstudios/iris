@@ -33,7 +33,7 @@ jest.mock("../src/containers/RateLimitMessage", () => () => null);
 
 const cssVars: Record<string, string> = {
   "--search-highlight-duration": "2000",
-  "--app-code-font-size-base": "11",
+  "--app-code-font-size-base": "12",
 };
 
 Object.defineProperty(window, "getComputedStyle", {
@@ -45,6 +45,7 @@ Object.defineProperty(window, "getComputedStyle", {
 import {
   getActiveLineIndicatorColor,
   getCodeEditorFontSizePx,
+  getSharedMonacoEditorOptions,
   getMonacoOverflowWidgetOptions,
   getScrollThumbLine,
 } from "../src/containers/CodeEditor";
@@ -61,13 +62,27 @@ describe("getCodeEditorFontSizePx", () => {
   it("falls back to default base size when CSS value is invalid", () => {
     cssVars["--app-code-font-size-base"] = "not-a-number";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(11);
+    expect(getCodeEditorFontSizePx(0)).toBe(10);
   });
 
   it("falls back to default base size when CSS value is non-positive", () => {
     cssVars["--app-code-font-size-base"] = "0";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(11);
+    expect(getCodeEditorFontSizePx(0)).toBe(10);
+  });
+});
+
+describe("getSharedMonacoEditorOptions", () => {
+  it("disables editor mouse wheel zoom by default", () => {
+    const options = getSharedMonacoEditorOptions(0) as { mouseWheelZoom?: boolean };
+    expect(options.mouseWheelZoom).toBe(false);
+  });
+
+  it("enables editor mouse wheel zoom when explicitly configured", () => {
+    const options = getSharedMonacoEditorOptions(0, { mouseWheelZoom: true }) as {
+      mouseWheelZoom?: boolean;
+    };
+    expect(options.mouseWheelZoom).toBe(true);
   });
 });
 

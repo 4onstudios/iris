@@ -72,13 +72,18 @@ export const handleChatFileResolvedPayload = <T extends PendingFileChange>({
   const skipDiffCloseDispatch = payload.skipDiffCloseDispatch === true;
 
   if (skipDiffCloseDispatch) {
-    setFileEntryStates((prev) => ({
-      ...prev,
-      [filePath]: isAccept ? "accepted" : "rejected",
-    }));
+    setFileEntryStates((prev) => {
+      const next = isAccept ? "accepted" : "rejected";
+      return prev[filePath] === next ? prev : { ...prev, [filePath]: next };
+    });
 
     setCurrentFileChanges((prev) => {
       const nextChanges = prev.filter((change) => !isSameFilePath(change.filePath, filePath));
+
+      // Entry already removed (e.g. last-hunk CHAT_HUNK_RESOLVED handler settled the UI).
+      if (nextChanges.length === prev.length) {
+        return prev;
+      }
 
       revealNextPendingChatEdit({
         session,

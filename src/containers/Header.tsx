@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import useAuth from "../auth/useAuth";
@@ -476,6 +476,23 @@ const Header = ({
     setIsQuickOpenVisible(true);
     setHighlightedResultIndex(0);
   };
+
+  useEffect(() => {
+    const input = quickOpenInputRef.current;
+    if (!isDesktopShell || !input) {
+      return;
+    }
+
+    const handleSelectStart = (event: Event) => {
+      event.preventDefault();
+    };
+
+    input.addEventListener("selectstart", handleSelectStart, true);
+
+    return () => {
+      input.removeEventListener("selectstart", handleSelectStart, true);
+    };
+  }, [isDesktopShell]);
 
   const handleQuickOpenKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {

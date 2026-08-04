@@ -1,4 +1,5 @@
 import type { TimelineState } from "./chatEditingTimeline";
+import { getWorkspaceRoot } from "./workspaceIdentity";
 
 export const LEGACY_CHAT_HISTORY_KEY = "iris_conversation_history";
 export const CHAT_SESSION_INDEX_KEY = "iris_chat_sessions_index_v1";
@@ -7,6 +8,8 @@ export const CHAT_SESSION_ITEM_PREFIX = "iris_chat_session_v1:";
 
 const CHAT_SESSION_SCHEMA_VERSION = 1;
 const MAX_SESSION_TITLE_LENGTH = 72;
+
+export type ChatSessionStorageScope = "workspace" | "global";
 
 export type StoredChatMessage = Record<string, unknown>;
 
@@ -49,6 +52,13 @@ type OpenResult = {
   timelineState?: TimelineState;
 };
 
+type DeleteResult = {
+  activeSessionId: string | null;
+  sessions: ChatSessionSummary[];
+  messages: StoredChatMessage[];
+  timelineState?: TimelineState;
+};
+
 type PersistResult = {
   sessions: ChatSessionSummary[];
 };
@@ -76,16 +86,43 @@ export type ChatSessionStore = {
     messages: StoredChatMessage[],
     options?: { timelineState?: TimelineState },
   ) => Promise<PersistResult>;
-  deleteSession: (sessionId: string) => Promise<OpenResult>;
+  deleteSession: (sessionId: string) => Promise<DeleteResult>;
   clearAllLocal: () => void;
 };
 
 type StoreOptions = {
   remoteAdapter?: ChatSessionRemoteAdapter;
   disableRemoteSync?: boolean;
+  storageScope?: ChatSessionStorageScope;
 };
 
 const now = () => Date.now();
+
+const normalizeWorkspaceKeySegment = (value: string | null | undefined) => {
+  if (!value) {
+    return "default";
+  }
+
+  const normalized = String(value).trim();
+  if (!normalized) {
+    return "default";
+  }
+
+  return normalized
+    .replace(/\\/g, "/")
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "") || "workspace";
+};
+
+const getWorkspaceScopedStorageKey = (key: string) => {
+  const workspaceRoot = getWorkspaceRoot({ preferDesktopRoot: true, allowVirtualRoot: true });
+  const workspaceSegment = normalizeWorkspaceKeySegment(workspaceRoot);
+  return `${key}:${workspaceSegment}`;
+};
+
+const getStorageKeyForScope = (key: string, storageScope: ChatSessionStorageScope) =>
+  storageScope === "global" ? key : getWorkspaceScopedStorageKey(key);
 
 const makeSessionId = () => {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -95,7 +132,19 @@ const makeSessionId = () => {
   return `session-${now()}-${Math.random().toString(16).slice(2, 10)}`;
 };
 
-const getSessionStorageKey = (sessionId: string) => `${CHAT_SESSION_ITEM_PREFIX}${sessionId}`;
+const getSessionStorageKey = (
+  sessionId: string,
+  storageScope: ChatSessionStorageScope,
+) => {
+  if (storageScope === "global") {
+    return `${CHAT_SESSION_ITEM_PREFIX}${sessionId}`;
+  }
+
+  const workspaceKey = normalizeWorkspaceKeySegment(
+    getWorkspaceRoot({ preferDesktopRoot: true, allowVirtualRoot: true }),
+  );
+  return `${CHAT_SESSION_ITEM_PREFIX}${sessionId}:${workspaceKey}`;
+};
 
 const firstNonEmptyString = (value: unknown): string | null => {
   if (typeof value !== "string") {
@@ -182,8 +231,8 @@ const normalizeIndex = (index: ChatSessionIndex): ChatSessionSummary[] => {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 };
 
-const loadIndex = () => {
-  const index = readJson<ChatSessionIndex>(CHAT_SESSION_INDEX_KEY, {
+const loadIndex = (storageScope: ChatSessionStorageScope) => {
+  const index = readJson<ChatSessionIndex>(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, storageScope), {
     version: CHAT_SESSION_SCHEMA_VERSION,
     sessions: [],
   });
@@ -191,15 +240,21 @@ const loadIndex = () => {
   return normalizeIndex(index);
 };
 
-const saveIndex = (sessions: ChatSessionSummary[]) => {
-  writeJson(CHAT_SESSION_INDEX_KEY, {
+const saveIndex = (sessions: ChatSessionSummary[], storageScope: ChatSessionStorageScope) => {
+  writeJson(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, storageScope), {
     version: CHAT_SESSION_SCHEMA_VERSION,
     sessions: sessions.sort((a, b) => b.updatedAt - a.updatedAt),
   } satisfies ChatSessionIndex);
 };
 
-const loadSessionDocument = (sessionId: string): ChatSessionDocument | null => {
-  const doc = readJson<ChatSessionDocument | null>(getSessionStorageKey(sessionId), null);
+const loadSessionDocument = (
+  sessionId: string,
+  storageScope: ChatSessionStorageScope,
+): ChatSessionDocument | null => {
+  const doc = readJson<ChatSessionDocument | null>(
+    getSessionStorageKey(sessionId, storageScope),
+    null,
+  );
 
   if (!doc || doc.version !== CHAT_SESSION_SCHEMA_VERSION) {
     return null;
@@ -217,8 +272,8 @@ const loadSessionDocument = (sessionId: string): ChatSessionDocument | null => {
   };
 };
 
-const saveSessionDocument = (doc: ChatSessionDocument) => {
-  writeJson(getSessionStorageKey(doc.id), doc);
+const saveSessionDocument = (doc: ChatSessionDocument, storageScope: ChatSessionStorageScope) => {
+  writeJson(getSessionStorageKey(doc.id, storageScope), doc);
 };
 
 const buildSummaryFromDocument = (doc: ChatSessionDocument): ChatSessionSummary => ({
@@ -230,10 +285,14 @@ const buildSummaryFromDocument = (doc: ChatSessionDocument): ChatSessionSummary 
   remoteSyncedAt: doc.remoteSyncedAt,
 });
 
-const upsertSummary = (sessions: ChatSessionSummary[], summary: ChatSessionSummary) => {
+const upsertSummary = (
+  sessions: ChatSessionSummary[],
+  summary: ChatSessionSummary,
+  storageScope: ChatSessionStorageScope,
+) => {
   const remaining = sessions.filter((session) => session.id !== summary.id);
   const next = [summary, ...remaining].sort((a, b) => b.updatedAt - a.updatedAt);
-  saveIndex(next);
+  saveIndex(next, storageScope);
   return next;
 };
 
@@ -249,21 +308,27 @@ const createEmptySessionDocument = (): ChatSessionDocument => {
   };
 };
 
-const writeActiveSessionId = (sessionId: string) => {
+const writeActiveSessionId = (sessionId: string, storageScope: ChatSessionStorageScope) => {
   if (typeof window === "undefined") {
     return;
   }
 
-  window.localStorage.setItem(CHAT_SESSION_ACTIVE_KEY, sessionId);
+  window.localStorage.setItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope), sessionId);
 };
 
-const readActiveSessionId = () => {
+const readActiveSessionId = (storageScope: ChatSessionStorageScope) => {
   if (typeof window === "undefined") {
     return null;
   }
 
-  const sessionId = window.localStorage.getItem(CHAT_SESSION_ACTIVE_KEY);
+  const sessionId = window.localStorage.getItem(
+    getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope),
+  );
   return sessionId && sessionId.length > 0 ? sessionId : null;
+};
+
+const clearActiveSessionId = (storageScope: ChatSessionStorageScope) => {
+  removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, storageScope));
 };
 
 const toSessionPayload = (doc: ChatSessionDocument): ChatSessionRemotePayload => ({
@@ -274,11 +339,16 @@ const toSessionPayload = (doc: ChatSessionDocument): ChatSessionRemotePayload =>
   messages: doc.messages,
 });
 
-export const clearLocalChatSessionStorage = () => {
-  const sessions = loadIndex();
-  sessions.forEach((session) => removeLocalStorageItem(getSessionStorageKey(session.id)));
-  removeLocalStorageItem(CHAT_SESSION_INDEX_KEY);
-  removeLocalStorageItem(CHAT_SESSION_ACTIVE_KEY);
+export const clearLocalChatSessionStorage = (storageScope?: ChatSessionStorageScope) => {
+  const storageScopes: ChatSessionStorageScope[] = storageScope ? [storageScope] : ["workspace", "global"];
+
+  storageScopes.forEach((scope) => {
+    const sessions = loadIndex(scope);
+    sessions.forEach((session) => removeLocalStorageItem(getSessionStorageKey(session.id, scope)));
+    removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, scope));
+    removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, scope));
+  });
+
   removeLocalStorageItem(LEGACY_CHAT_HISTORY_KEY);
 };
 
@@ -351,20 +421,24 @@ export const createHttpChatSessionRemoteAdapter = (options: {
 };
 
 export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionStore => {
-  const { remoteAdapter, disableRemoteSync = false } = options;
+  const { remoteAdapter, disableRemoteSync = false, storageScope = "workspace" } = options;
 
   const canUseRemote = !disableRemoteSync && !!remoteAdapter;
 
   const persistDocument = async (doc: ChatSessionDocument) => {
-    saveSessionDocument(doc);
-    let sessions = upsertSummary(loadIndex(), buildSummaryFromDocument(doc));
+    saveSessionDocument(doc, storageScope);
+    let sessions = upsertSummary(loadIndex(storageScope), buildSummaryFromDocument(doc), storageScope);
 
     if (canUseRemote && remoteAdapter) {
       const sync = await remoteAdapter.saveSession(toSessionPayload(doc));
       if (sync?.syncedAt) {
         const syncedDoc = { ...doc, remoteSyncedAt: sync.syncedAt };
-        saveSessionDocument(syncedDoc);
-        sessions = upsertSummary(loadIndex(), buildSummaryFromDocument(syncedDoc));
+        saveSessionDocument(syncedDoc, storageScope);
+        sessions = upsertSummary(
+          loadIndex(storageScope),
+          buildSummaryFromDocument(syncedDoc),
+          storageScope,
+        );
       }
     }
 
@@ -372,7 +446,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
   };
 
   const migrateLegacyHistoryIfNeeded = async () => {
-    const existingSessions = loadIndex();
+    const existingSessions = loadIndex(storageScope);
     if (existingSessions.length > 0) {
       return existingSessions;
     }
@@ -388,13 +462,13 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
     migrated.updatedAt = now();
 
     await persistDocument(migrated);
-    writeActiveSessionId(migrated.id);
+    writeActiveSessionId(migrated.id, storageScope);
     removeLocalStorageItem(LEGACY_CHAT_HISTORY_KEY);
-    return loadIndex();
+    return loadIndex(storageScope);
   };
 
   const openLocalDocument = async (sessionId: string): Promise<ChatSessionDocument | null> => {
-    const existing = loadSessionDocument(sessionId);
+    const existing = loadSessionDocument(sessionId, storageScope);
     if (existing) {
       return existing;
     }
@@ -409,13 +483,13 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         ? sessionsAfterMigration
         : (() => {
             const initial = createEmptySessionDocument();
-            saveSessionDocument(initial);
-            const nextSessions = upsertSummary([], buildSummaryFromDocument(initial));
-            writeActiveSessionId(initial.id);
+            saveSessionDocument(initial, storageScope);
+            const nextSessions = upsertSummary([], buildSummaryFromDocument(initial), storageScope);
+            writeActiveSessionId(initial.id, storageScope);
             return nextSessions;
           })();
 
-      const preferredActive = readActiveSessionId();
+      const preferredActive = readActiveSessionId(storageScope);
       const activeSessionId =
         preferredActive && sessions.some((session) => session.id === preferredActive)
           ? preferredActive
@@ -427,9 +501,13 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
 
     async createSession() {
       const doc = createEmptySessionDocument();
-      saveSessionDocument(doc);
-      const sessions = upsertSummary(loadIndex(), buildSummaryFromDocument(doc));
-      writeActiveSessionId(doc.id);
+      saveSessionDocument(doc, storageScope);
+      const sessions = upsertSummary(
+        loadIndex(storageScope),
+        buildSummaryFromDocument(doc),
+        storageScope,
+      );
+      writeActiveSessionId(doc.id, storageScope);
 
       return {
         activeSessionId: doc.id,
@@ -461,7 +539,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
               updatedAt: remoteUpdatedAt,
               messages: remoteDoc.messages,
             };
-            saveSessionDocument(merged);
+            saveSessionDocument(merged, storageScope);
             localDoc = merged;
           }
         }
@@ -470,11 +548,15 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
       if (!localDoc) {
         localDoc = createEmptySessionDocument();
         localDoc.id = sessionId;
-        saveSessionDocument(localDoc);
+        saveSessionDocument(localDoc, storageScope);
       }
 
-      writeActiveSessionId(localDoc.id);
-      const sessions = upsertSummary(loadIndex(), buildSummaryFromDocument(localDoc));
+      writeActiveSessionId(localDoc.id, storageScope);
+      const sessions = upsertSummary(
+        loadIndex(storageScope),
+        buildSummaryFromDocument(localDoc),
+        storageScope,
+      );
 
       return {
         activeSessionId: localDoc.id,
@@ -485,7 +567,7 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
     },
 
     async persistSession(sessionId, messages, options) {
-      const existing = loadSessionDocument(sessionId);
+      const existing = loadSessionDocument(sessionId, storageScope);
       const current = existing || {
         ...createEmptySessionDocument(),
         id: sessionId,
@@ -508,16 +590,16 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
     },
 
     async deleteSession(sessionId) {
-      removeLocalStorageItem(getSessionStorageKey(sessionId));
+      removeLocalStorageItem(getSessionStorageKey(sessionId, storageScope));
 
-      const remainingSessions = loadIndex().filter((session) => session.id !== sessionId);
-      saveIndex(remainingSessions);
+      const remainingSessions = loadIndex(storageScope).filter((session) => session.id !== sessionId);
+      saveIndex(remainingSessions, storageScope);
 
       if (canUseRemote && remoteAdapter) {
         void remoteAdapter.deleteSession(sessionId);
       }
 
-      const preferredActive = readActiveSessionId();
+      const preferredActive = readActiveSessionId(storageScope);
       const nextActiveSessionId =
         preferredActive && preferredActive !== sessionId
           ? preferredActive
@@ -527,20 +609,17 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
         return this.openSession(nextActiveSessionId, { preferRemote: true });
       }
 
-      const doc = createEmptySessionDocument();
-      saveSessionDocument(doc);
-      const sessions = upsertSummary([], buildSummaryFromDocument(doc));
-      writeActiveSessionId(doc.id);
-
+      clearActiveSessionId(storageScope);
       return {
-        activeSessionId: doc.id,
-        sessions,
+        activeSessionId: null,
+        sessions: [],
         messages: [],
+        timelineState: undefined,
       };
     },
 
     clearAllLocal() {
-      clearLocalChatSessionStorage();
+      clearLocalChatSessionStorage(storageScope);
     },
   };
 };

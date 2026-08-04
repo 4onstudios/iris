@@ -68,7 +68,11 @@ class LSPClient extends EventEmitter {
     this.process.on("error", (error) => {
       console.error(`LSP ${this.languageId} process error:`, error);
       this.rejectAllPendingRequests(error);
-      this.emit("error", error);
+      // Only emit the reserved EventEmitter "error" event when a listener exists,
+      // otherwise Node treats it as an unhandled exception and crashes the process.
+      if (this.listenerCount("error") > 0) {
+        this.emit("error", error);
+      }
     });
   }
 

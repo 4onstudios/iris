@@ -189,20 +189,20 @@
 
 .breadcrumb-dir {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   cursor: default;
 }
 
 .breadcrumb-sep {
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   padding: 0 3px;
   opacity: 0.6;
 }
 
 .breadcrumb-file {
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 500;
   display: flex;
   align-items: center;
@@ -211,7 +211,7 @@
 
 .breadcrumb-dot {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: calc(9px * var(--app-ui-zoom));
   line-height: 1;
 }
 
@@ -229,10 +229,10 @@
   padding: 1px 5px;
   border-radius: 4px;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 500;
   cursor: pointer;
-  line-height: 18px;
+  line-height: calc(18px * var(--app-ui-zoom));
   min-width: 20px;
   display: inline-flex;
   align-items: center;
@@ -290,7 +290,7 @@
   align-items: center;
   gap: 4px;
   color: var(--color-git-added);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   padding: 0 4px;
 }
@@ -299,7 +299,7 @@
   min-width: 0;
   text-align: center;
   color: var(--color-text-tertiary);
-  font-size: 10px;
+  font-size: var(--app-chat-font-size);
   font-weight: 600;
   padding: 0 1px;
   white-space: nowrap;
@@ -552,7 +552,7 @@ body > .context-view {
   background: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
   background-color: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
   border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent) !important;
-  font-size: 11.5px !important;
+  font-size: calc(11.5px * var(--app-editor-zoom)) !important;
   min-width: 340px;
 }
 
@@ -655,6 +655,12 @@ body > .context-view {
 .monaco-editor .minimap,
 .monaco-editor .decorationsOverviewRuler {
   z-index: 12 !important;
+}
+
+#codeMirrorContainer .editor-resize-frozen .minimap,
+#codeMirrorContainer .editor-resize-frozen .decorationsOverviewRuler,
+#codeMirrorContainer .editor-resize-frozen .monaco-scrollable-element > .scrollbar.vertical {
+  transition: none !important;
 }
 
 .monaco-editor-host .monaco-scrollable-element > .scrollbar {
@@ -922,13 +928,13 @@ body {
   border-radius: 999px;
   background-color: rgba(0, 122, 204, 0.14);
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: var(--app-chat-font-size);
   letter-spacing: 0.02em;
 }
 
 .cm-inline-diff-widget:not(.active):not(:hover):not(:focus-within) .cm-inline-diff-range {
   flex: 1;
-  font-size: 10px;
+  font-size: var(--app-chat-font-size);
   opacity: 0.75;
 }
 
@@ -988,7 +994,7 @@ body {
   background: transparent;
   padding: 0;
   color: var(--color-text-secondary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   cursor: pointer;
 }
@@ -999,7 +1005,7 @@ body {
 
 .cm-inline-diff-collapsed-label {
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
 }
 
 .cm-inline-diff-actions {
@@ -1014,7 +1020,7 @@ body {
   min-width: 0;
   min-height: 34px;
   padding: 6px 14px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 600;
   line-height: 1.2;
   cursor: pointer;

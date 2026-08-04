@@ -64,15 +64,22 @@ import {
   getCommandTaskStatusForCompletion,
   mergeCommandTask,
   parseCompletionSignalFromTerminalOutput,
+  parseCwdSignalFromTerminalOutput,
   sanitizeTerminalOutputForDisplay,
 } from "../src/components/TerminalPanel";
+import {
+  DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+  loadTerminalAllowOutsideWorkspaceLinks,
+  parseTerminalAllowOutsideWorkspaceLinks,
+  TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY,
+} from "../src/library/terminalLinkSettings";
 
 describe("getTerminalFontSize", () => {
   it("uses CSS terminal base font-size variable", () => {
     cssVars["--app-chat-terminal-font-size-base"] = "13";
 
     expect(getTerminalFontSize(0)).toBe(13);
-    expect(getTerminalFontSize(2)).toBe(19);
+    expect(getTerminalFontSize(2)).toBe(18.72);
   });
 
   it("falls back to default base size when CSS value is invalid", () => {
@@ -133,6 +140,40 @@ describe("parseCompletionSignalFromTerminalOutput", () => {
     });
     expect(completed.completed).toBe(true);
     expect(completed.exitCode).toBe(-3);
+  });
+});
+
+describe("parseCwdSignalFromTerminalOutput", () => {
+  it("parses a cwd signal split across terminal output chunks", () => {
+    const partial = parseCwdSignalFromTerminalOutput({
+      cwdSignalBuffer: "",
+      terminalOutputChunk: "\u001b]633;P;Cwd=/Users/uka/",
+    });
+    expect(partial.cwd).toBeUndefined();
+
+    const completed = parseCwdSignalFromTerminalOutput({
+      cwdSignalBuffer: partial.cwdSignalBuffer,
+      terminalOutputChunk: "repo/web\u0007prompt",
+    });
+    expect(completed.cwd).toBe("/Users/uka/repo/web");
+  });
+});
+
+describe("terminalLinkSettings", () => {
+  it("defaults to allowing outside-workspace links", () => {
+    expect(parseTerminalAllowOutsideWorkspaceLinks(undefined)).toBe(
+      DEFAULT_TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS,
+    );
+  });
+
+  it("loads an explicit false value from storage", () => {
+    const storage = {
+      getItem: (key: string) =>
+        key === TERMINAL_ALLOW_OUTSIDE_WORKSPACE_LINKS_STORAGE_KEY
+          ? "false"
+          : null,
+    };
+    expect(loadTerminalAllowOutsideWorkspaceLinks(storage)).toBe(false);
   });
 });
 

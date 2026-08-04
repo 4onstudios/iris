@@ -50,6 +50,7 @@ import {
   type ChatSessionSummary,
   type StoredChatMessage,
 } from "../library/chatSessionStore";
+import { resolveChatSessionStorageScope } from "../library/airisConfig";
 import {
   type TimelineState,
 } from "../library/chatEditingTimeline";
@@ -85,6 +86,12 @@ import {
   isExcludedContextEntry,
 } from "./chat/contextFiles";
 import {
+  estimateContextEntryTokens,
+  getContextEntryKind,
+  getContextPreviewSource,
+  stripContextPreviewFields,
+} from "./chat/contextEntry";
+import {
   applySessionResultToView,
   openChatSessionAction,
   createChatSessionAction,
@@ -115,6 +122,57 @@ import { useChatConversationController } from "./chat/useChatConversationControl
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
+
+const getSessionContextFilesStorageKey = (sessionId: string) =>
+  `iris_chat_session_context_files_v1:${sessionId}`;
+
+const getSessionContextStoreStorageKey = (sessionId: string) =>
+  `iris_chat_session_context_store_v1:${sessionId}`;
+
+const clearSessionContextStorage = (sessionId: string | null) => {
+  if (!sessionId || typeof window === "undefined") {
+    return;
+  }
+
+  window.localStorage.removeItem(getSessionContextFilesStorageKey(sessionId));
+  window.localStorage.removeItem(getSessionContextStoreStorageKey(sessionId));
+};
+
+function formatRelativeTime(timestamp: number): string {
+  const seconds = Math.floor((Date.now() - timestamp) / 1000);
+  const minute = 60;
+  const hour = minute * 60;
+  const day = hour * 24;
+  const week = day * 7;
+  const month = day * 30;
+  const year = day * 365;
+
+  if (seconds < minute) {
+    return "just now";
+  }
+  if (seconds < hour) {
+    const value = Math.floor(seconds / minute);
+    return `${value} min${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < day) {
+    const value = Math.floor(seconds / hour);
+    return `${value} hr${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < week) {
+    const value = Math.floor(seconds / day);
+    return `${value} day${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < month) {
+    const value = Math.floor(seconds / week);
+    return `${value} wk${value === 1 ? "" : "s"} ago`;
+  }
+  if (seconds < year) {
+    const value = Math.floor(seconds / month);
+    return `${value} mo${value === 1 ? "" : "s"} ago`;
+  }
+  const value = Math.floor(seconds / year);
+  return `${value} yr${value === 1 ? "" : "s"} ago`;
+}
 
 type FileChange = ChatEditingModifiedDocumentEntry;
 
@@ -291,6 +349,11 @@ const toolDiffStat = (
   return { diffAdded: added ?? 0, diffRemoved: removed ?? 0 };
 };
 
+// Cache timeline events per toolResults array identity so AgentTimeline
+// (already React.memo'd) stays stable during text-only streaming updates.
+const timelineEventsCache = new WeakMap<object, ChatTimelineEvent[]>();
+const EMPTY_TIMELINE_EVENTS: readonly ChatTimelineEvent[] = [];
+
 const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
   const role: ChatTurn["role"] = messagePayload.isUserSubmitted
     ? "user"
@@ -305,8 +368,15 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
     messagePayload.status,
   );
 
-  const timelineEvents: ChatTimelineEvent[] = (messagePayload.toolResults || []).map(
-    (toolResult, index) => {
+  const timelineEvents: ChatTimelineEvent[] = (() => {
+    const toolResults = messagePayload.toolResults;
+    if (!toolResults || toolResults.length === 0) {
+      return EMPTY_TIMELINE_EVENTS as ChatTimelineEvent[];
+    }
+    const cached = timelineEventsCache.get(toolResults);
+    if (cached) return cached;
+    const built = toolResults.map(
+      (toolResult, index) => {
       const toolName = normalizeToolName(toolResult.name || toolResult.tool);
       const timelineMeta = toToolTimelinePresentation(toolName);
       const kind = timelineMeta.kind;
@@ -322,8 +392,10 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           state === "streaming",
         ),
       };
-    },
-  );
+    });
+    timelineEventsCache.set(toolResults, built);
+    return built;
+  })();
 
   return {
     id:
@@ -348,9 +420,10 @@ const buildTurnFromMessage = (messagePayload: ChatMessagePayload): ChatTurn => {
           }
         : undefined,
     timeline:
-      timelineEvents.length > 0
+      timelineEvents.length > 0 || (messagePayload.thoughtSteps && messagePayload.thoughtSteps.length > 0)
         ? {
             events: timelineEvents,
+            thinking: Array.isArray(messagePayload.thoughtSteps) ? messagePayload.thoughtSteps : [],
           }
         : undefined,
   };
@@ -864,6 +937,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     null,
   );
   const [isChatSessionReady, setIsChatSessionReady] = useState(false);
+  const [isSessionListView, setIsSessionListView] = useState(true);
+
+  const loadSessionContextFiles = useCallback((sessionId: string | null): AnyRecord[] => {
+    if (!sessionId || typeof window === "undefined") {
+      return [];
+    }
+
+    try {
+      const raw = window.localStorage.getItem(
+        getSessionContextFilesStorageKey(sessionId),
+      );
+      if (!raw) {
+        return [];
+      }
+
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) {
+        return [];
+      }
+
+      return parsed
+        .filter((entry) => !isExcludedContextEntry(entry))
+        .map((entry) => stripContextPreviewFields(entry));
+    } catch {
+      return [];
+    }
+  }, []);
 
   const [selectedModel, setSelectedModel] = useState("openrouter/openai/gpt-5.3-codex");
   const [filesInContext, setFilesInContext] = useState<AnyRecord[]>([]);
@@ -876,8 +976,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
     let usedTokens = estimateConversationTokens(messages);
     for (const file of filesInContext) {
-      const content = typeof file?.content === "string" ? file.content : "";
-      usedTokens += Math.ceil(content.length / 4);
+      usedTokens += estimateContextEntryTokens(file);
     }
     return Math.min(usedTokens / totalTokens, 1);
   }, [messages, filesInContext, selectedModelContextWindow]);
@@ -899,6 +998,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const renderedMessageCacheRef = useRef<Map<string, RenderedChatMessageCacheEntry>>(
     new Map(),
   );
+  const filesInContextRef = useRef(filesInContext);
   const previousMessageCountRef = useRef(0);
   const shouldUseVirtualizedMessages = process.env.NODE_ENV !== "test";
   const messagesVirtuosoRef = useRef<VirtuosoHandle | null>(null);
@@ -920,6 +1020,31 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const requestScrollToLatest = useCallback(() => {
     pendingScrollToLatestRef.current = true;
   }, []);
+
+  const revokeTrackedBlobUrl = useCallback((value: unknown) => {
+    if (typeof value !== "string" || !value.startsWith("blob:")) {
+      return;
+    }
+
+    URL.revokeObjectURL(value);
+
+    if (typeof window !== "undefined" && window.blobUrls) {
+      window.blobUrls.delete(value);
+    }
+  }, []);
+
+  const revokeTrackedContextEntryUrls = useCallback(
+    (entry: AnyRecord | null | undefined) => {
+      revokeTrackedBlobUrl(entry?.path);
+      revokeTrackedBlobUrl(entry?.previewUrl);
+    },
+    [revokeTrackedBlobUrl],
+  );
+
+  const stripPreviewOnlyFieldsFromContextFiles = useCallback(
+    (entries: AnyRecord[]) => entries.map((entry) => stripContextPreviewFields(entry)),
+    [],
+  );
 
   const activeAlwaysAllowConfirmation = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
@@ -1047,6 +1172,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     assistantThreadCacheRef.current = nextCache;
     return mapped;
   }, [messages]);
+  // Track message count via ref so virtuosoComponents can read it without depending on it.
+  const assistantThreadMessageCountRef = useRef(0);
+  assistantThreadMessageCountRef.current = assistantThreadMessages.length;
   const assistantUiAui = useAui({
     thread: ExternalThread({
       messages: assistantThreadMessages,
@@ -1167,11 +1295,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       getHeaders: () => agentHeaders(),
     });
 
-    const store = createChatSessionStore({ remoteAdapter });
-    chatSessionStoreRef.current = store;
-
     const bootstrapSessions = async () => {
       try {
+        const storageScope = await resolveChatSessionStorageScope(workspaceRoot);
+        const store = createChatSessionStore({ remoteAdapter, storageScope });
+        chatSessionStoreRef.current = store;
+
         const boot = await store.bootstrap();
         if (disposed) {
           return;
@@ -1180,6 +1309,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         setActiveChatSessionId(boot.activeSessionId);
         setSelectedChatSessionId(boot.activeSessionId);
         setChatSessionSummaries(boot.sessions);
+        setIsSessionListView(true);
+        setFilesInContext(loadSessionContextFiles(boot.activeSessionId));
         if (Array.isArray(boot.messages) && boot.messages.length > 0) {
           requestScrollToLatest();
         }
@@ -1200,7 +1331,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       disposed = true;
     };
-  }, [requestScrollToLatest, restoreTimelineState]);
+  }, [
+    loadSessionContextFiles,
+    requestScrollToLatest,
+    restoreTimelineState,
+    workspaceRoot,
+  ]);
 
   useEffect(() => {
     return registerChatTimelineEditorActions({
@@ -1445,34 +1581,67 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     if (!contextStoreRef.current) {
       contextStoreRef.current = new ContextStore();
       console.log("📦 ContextStore initialized");
-
-      // Try to restore from localStorage
-      try {
-        const savedContext = localStorage.getItem("iris_context_store");
-        if (savedContext) {
-          const parsed = JSON.parse(savedContext);
-          contextStoreRef.current.import(parsed);
-          console.log(
-            `📂 Restored ${contextStoreRef.current.size()} contexts from storage`,
-          );
-        }
-      } catch (error) {
-        console.error("Failed to restore context store:", error);
-      }
     }
   }, []);
 
-  // Save context store to localStorage whenever messages change
+  // Restore per-session context store whenever the active session changes.
   useEffect(() => {
-    if (contextStoreRef.current && contextStoreRef.current.size() > 0) {
+    if (!isChatSessionReady || !activeChatSessionId) {
+      return;
+    }
+
+    contextStoreRef.current = new ContextStore();
+
+    try {
+      const savedContext = localStorage.getItem(
+        getSessionContextStoreStorageKey(activeChatSessionId),
+      );
+      if (savedContext) {
+        const parsed = JSON.parse(savedContext);
+        contextStoreRef.current.import(parsed);
+      }
+    } catch (error) {
+      console.error("Failed to restore session context store:", error);
+    }
+  }, [activeChatSessionId, isChatSessionReady]);
+
+  // Save context store to per-session localStorage whenever messages change.
+  useEffect(() => {
+    if (!activeChatSessionId || !contextStoreRef.current) {
+      return;
+    }
+
+    if (contextStoreRef.current.size() > 0) {
       try {
         const exported = contextStoreRef.current.export();
-        localStorage.setItem("iris_context_store", JSON.stringify(exported));
+        localStorage.setItem(
+          getSessionContextStoreStorageKey(activeChatSessionId),
+          JSON.stringify(exported),
+        );
       } catch (error) {
-        console.error("Failed to save context store:", error);
+        console.error("Failed to save session context store:", error);
       }
     }
-  }, [messages]);
+  }, [activeChatSessionId, messages]);
+
+  // Persist per-session context files so each chat session keeps independent context.
+  useEffect(() => {
+    if (!isChatSessionReady || !activeChatSessionId) {
+      return;
+    }
+
+    try {
+      const filtered = stripPreviewOnlyFieldsFromContextFiles(
+        filesInContext.filter((entry) => !isExcludedContextEntry(entry)),
+      );
+      localStorage.setItem(
+        getSessionContextFilesStorageKey(activeChatSessionId),
+        JSON.stringify(filtered),
+      );
+    } catch (error) {
+      console.error("Failed to persist session context files:", error);
+    }
+  }, [activeChatSessionId, filesInContext, isChatSessionReady, stripPreviewOnlyFieldsFromContextFiles]);
 
   useEffect(() => {
     setFilesInContext((prev) => {
@@ -1480,6 +1649,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return filtered.length === prev.length ? prev : filtered;
     });
   }, [filesInContext]);
+
+  useEffect(() => {
+    const previousEntries = new Map(
+      filesInContextRef.current.map((entry) => [getContextFileId(entry), entry]),
+    );
+    const currentIds = new Set(filesInContext.map((entry) => getContextFileId(entry)));
+
+    for (const [entryId, entry] of previousEntries.entries()) {
+      if (!currentIds.has(entryId)) {
+        revokeTrackedContextEntryUrls(entry);
+      }
+    }
+
+    filesInContextRef.current = filesInContext;
+  }, [filesInContext, revokeTrackedContextEntryUrls]);
 
   // Auto-add current file to context when the file path changes.
   // Cursor position updates are handled separately via a ref to avoid
@@ -1808,12 +1992,18 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             restoreTimelineState,
             resetChatEditingUi,
           });
+          setFilesInContext(loadSessionContextFiles(result.activeSessionId));
         },
       });
     } catch (error) {
       console.error("Failed to open chat session:", error);
     }
-  }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
+  }, [
+    loadSessionContextFiles,
+    requestScrollToLatest,
+    resetChatEditingUi,
+    restoreTimelineState,
+  ]);
 
   const handleCreateChatSession = useCallback(async () => {
     const store = chatSessionStoreRef.current;
@@ -1828,6 +2018,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           setSelectedChatSessionId(result.activeSessionId);
           setChatSessionSummaries(result.sessions);
           setMessages([]);
+          setFilesInContext([]);
           restoreTimelineState(undefined);
           resetChatEditingUi();
         },
@@ -1837,9 +2028,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [requestScrollToLatest, resetChatEditingUi, restoreTimelineState]);
 
-  const handleDeleteChatSession = useCallback(async () => {
+  const handleDeleteChatSessionById = useCallback(async (targetSessionId: string | null) => {
     const store = chatSessionStoreRef.current;
-    const targetSessionId = selectedChatSessionId || activeChatSessionId;
 
     try {
       await deleteChatSessionAction({
@@ -1863,19 +2053,48 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
             restoreTimelineState,
             resetChatEditingUi,
           });
+          setFilesInContext(loadSessionContextFiles(result.activeSessionId));
         },
       });
+
+      clearSessionContextStorage(targetSessionId);
+      if (targetSessionId) {
+        setTimeout(() => {
+          clearSessionContextStorage(targetSessionId);
+        }, 0);
+      }
     } catch (error) {
       console.error("Failed to delete chat session:", error);
     }
   }, [
-    activeChatSessionId,
     chatSessionSummaries,
+    loadSessionContextFiles,
     requestScrollToLatest,
     resetChatEditingUi,
     restoreTimelineState,
+  ]);
+
+  const handleDeleteChatSession = useCallback(async () => {
+    const targetSessionId = selectedChatSessionId || activeChatSessionId;
+    await handleDeleteChatSessionById(targetSessionId);
+  }, [
+    activeChatSessionId,
+    handleDeleteChatSessionById,
     selectedChatSessionId,
   ]);
+
+  const handleOpenChatSessionFromList = useCallback(
+    async (sessionId: string) => {
+      await handleOpenChatSession(sessionId);
+      setIsSessionListView(false);
+    },
+    [handleOpenChatSession],
+  );
+
+  const handleCreateChatSessionFromList = useCallback(async () => {
+    await handleCreateChatSession();
+    setIsSessionListView(false);
+  }, [handleCreateChatSession]);
 
   useEffect(() => {
     if (!pendingScrollToLatestRef.current) {
@@ -2133,13 +2352,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return element;
   }, [onRegenerateResponse, handleFileClick]);
 
-  const assistantUiMessageIndexById = useMemo(() => {
-    const next = new Map<string, number>();
-    assistantThreadMessages.forEach((assistantMessage, index) => {
-      next.set(assistantMessage.id, index);
-    });
-    return next;
-  }, [assistantThreadMessages]);
+  // Keep the id→index map in a ref so renderChatMessageByAssistantUiId stays stable
+  // across streaming updates (only the last message changes; the map content is the same
+  // for all other entries).
+  const assistantUiMessageIndexByIdRef = useRef(new Map<string, number>());
+  const indexMap = assistantUiMessageIndexByIdRef.current;
+  indexMap.clear();
+  assistantThreadMessages.forEach((assistantMessage, index) => {
+    indexMap.set(assistantMessage.id, index);
+  });
 
   const assistantUiMessageIds = useMemo(
     () => assistantThreadMessages.map((assistantMessage) => assistantMessage.id),
@@ -2147,13 +2368,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   );
 
   const renderChatMessageByAssistantUiId = useCallback((assistantMessageId: string): React.ReactNode => {
-    const index = assistantUiMessageIndexById.get(assistantMessageId);
+    const index = assistantUiMessageIndexByIdRef.current.get(assistantMessageId);
     if (typeof index !== "number") {
       return null;
     }
 
     return renderChatMessageAtIndex(index);
-  }, [assistantUiMessageIndexById, renderChatMessageAtIndex]);
+  }, [renderChatMessageAtIndex]);
 
   const handleVirtuosoAtBottomStateChange = useCallback((atBottom: boolean) => {
     if (programmaticScrollRef.current || suppressAutoScrollRef.current) {
@@ -2217,7 +2438,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 if (
                   node &&
                   pendingScrollToLatestRef.current &&
-                  assistantThreadMessages.length > 0
+                  assistantThreadMessageCountRef.current > 0
                 ) {
                   requestAnimationFrame(() => {
                     if (!pendingScrollToLatestRef.current) {
@@ -2285,29 +2506,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         },
       ),
     };
-  }, [assistantThreadMessages.length, handleMessagesScroll, scrollToBottom]);
-
-  const revokeTrackedBlobUrl = useCallback((path: unknown) => {
-    if (typeof path !== "string" || !path.startsWith("blob:")) {
-      return;
-    }
-
-    URL.revokeObjectURL(path);
-
-    if (typeof window !== "undefined" && window.blobUrls) {
-      window.blobUrls.delete(path);
-    }
-  }, []);
+  }, [handleMessagesScroll, scrollToBottom]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
       const fileToRemove = prev[index];
 
-      revokeTrackedBlobUrl(fileToRemove?.path);
+      revokeTrackedContextEntryUrls(fileToRemove);
 
       return prev.filter((_, i) => i !== index);
     });
-  }, [revokeTrackedBlobUrl]);
+  }, [revokeTrackedContextEntryUrls]);
 
   const handleAddFile = useCallback((file: AnyRecord | null | undefined) => {
     if (!file?.path || !file?.name) {
@@ -2344,13 +2553,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         // If we created a temporary object URL for this incoming entry,
         // release it when de-duplicating to avoid leaking blob URLs.
-        revokeTrackedBlobUrl(incoming.path);
+        revokeTrackedContextEntryUrls(incoming);
         return prev;
       }
 
       return [...prev, incoming];
     });
-  }, [revokeTrackedBlobUrl]);
+  }, [revokeTrackedContextEntryUrls]);
 
   useEffect(() => {
     const unsubscribe = eventBus.subscribe(Events.ADD_FILE_TO_CHAT, (payload) => {
@@ -2409,6 +2618,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
         filesToAdd = await Promise.all(
           selectedFiles.map(async (selectedFile) => {
+            const previewUrl = selectedFile.type.startsWith("image/")
+              ? URL.createObjectURL(selectedFile)
+              : null;
+            if (previewUrl) {
+              if (!window.blobUrls) {
+                window.blobUrls = new Set();
+              }
+              window.blobUrls.add(previewUrl);
+            }
+
             const entry: AnyRecord = {
               id: null,
               name: selectedFile.name,
@@ -2417,6 +2636,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               size: selectedFile.size,
               lastModified: selectedFile.lastModified,
               type: selectedFile.type,
+              previewUrl: previewUrl || undefined,
             };
             entry.id = getContextFileId(entry);
             return entry;
@@ -2485,6 +2705,123 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return [...prev, { ...file, id: targetId }];
     });
   }, [handlePickFiles]);
+
+  const renderedContextEntries = useMemo(() => {
+    if (filesInContext.length === 0) {
+      return [];
+    }
+
+    return filesInContext.map((file, index) => {
+      const isCurrentFile =
+        currentFile &&
+        getContextFileId(file) === getContextFileId(currentFile);
+      const kind = getContextEntryKind(file);
+      const previewSource = getContextPreviewSource(file);
+      const ext = file.name
+        ? file.name.split(".").pop()?.toLowerCase() ?? ""
+        : "";
+      const extBadge =
+        ext === "css"
+          ? "#"
+          : ext === "tsx" || ext === "ts"
+          ? "TS"
+          : ext === "jsx" || ext === "js"
+          ? "JS"
+          : ext === "json"
+          ? "{}"
+          : ext === "md"
+          ? "MD"
+          : ext === "html"
+          ? "HTML"
+          : ext === "py"
+          ? "PY"
+          : ext
+          ? ext.slice(0, 3).toUpperCase()
+          : kind === "image"
+          ? "IMG"
+          : "FILE";
+
+      if (kind === "folder") {
+        return (
+          <div
+            key={file.id || getContextFileId(file) || `ctx-${index}`}
+            className="chatbot-inline-context-chip folder"
+            title={file.path}
+          >
+            <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
+            <span className="chatbot-inline-context-name">{file.name}</span>
+            <button
+              className="chatbot-inline-context-remove"
+              onClick={() => handleRemoveFile(index)}
+              type="button"
+              title="Remove from context"
+              aria-label="Remove from context"
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        );
+      }
+
+      if (kind === "image") {
+        return (
+          <div
+            key={file.id || getContextFileId(file) || `ctx-${index}`}
+            className="chatbot-inline-context-chip image"
+            title={file.path}
+          >
+            {previewSource ? (
+              <img
+                src={previewSource}
+                alt=""
+                className="chatbot-inline-context-thumbnail"
+              />
+            ) : (
+              <span className="chatbot-inline-context-ext image">IMG</span>
+            )}
+            <span className="chatbot-inline-context-name">{file.name}</span>
+            <button
+              className="chatbot-inline-context-remove"
+              onClick={() => handleRemoveFile(index)}
+              type="button"
+              title="Remove from context"
+              aria-label="Remove from context"
+            >
+              <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+              </svg>
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div
+          key={file.id || getContextFileId(file) || `ctx-${index}`}
+          className={`chatbot-inline-context-chip ${isCurrentFile ? "current" : ""}`.trim()}
+          title={file.path}
+        >
+          <span className={`chatbot-inline-context-ext ${isCurrentFile ? "current" : ""}`.trim()}>
+            {extBadge}
+          </span>
+          <span className="chatbot-inline-context-name">{file.name}</span>
+          <button
+            className="chatbot-inline-context-remove"
+            onClick={() => handleRemoveFile(index)}
+            type="button"
+            title="Remove from context"
+            aria-label="Remove from context"
+          >
+            <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+      );
+    });
+  }, [currentFile, filesInContext, handleRemoveFile]);
 
   const handleComposerChangeClick = useCallback((file: AnyRecord) => {
     const currentFile = currentFileRef.current;
@@ -3166,142 +3503,191 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     <AuiProvider value={assistantUiAui}>
       <ThreadPrimitive.ViewportProvider>
         <div className={`chatBot ${isExpanded ? "expanded" : "collapsed"}`}>
-      <div className="chatbot-header">
-        <div className="chatbot-header-top">
-          <span className="chatbot-header-channel">CHAT</span>
-          <div className="chatbot-header-actions">
-            <button
-              type="button"
-              className="chatbot-new-session-button"
-              onClick={() => {
-                void handleCreateChatSession();
-              }}
-              title="Start a new chat session"
-              aria-label="Start a new chat session"
-            >
-              <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
-            <button
-              type="button"
-              className="chatbot-delete-session-button"
-              onClick={() => {
-                void handleDeleteChatSession();
-              }}
-              title="Delete selected chat session"
-              aria-label="Delete selected chat session"
-              disabled={!selectedChatSessionId && !activeChatSessionId}
-            >
-              <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-            </button>
-            {activeChatSessionId && (
-              <button
-                type="button"
-                className="clear-chat-button"
-                onClick={() => {
-                  void onClearChat();
-                }}
-                title="Clear current session conversation"
-                aria-label="Clear current session conversation"
-              >
-                <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-              </button>
-            )}
-            {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
-            {onHide && (
-              <button
-                type="button"
-                className="chatbot-hide-button"
-                onClick={onHide}
-                title="Hide chat panel"
-                aria-label="Hide chat panel"
-              >
-                <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-              </button>
-            )}
-          </div>
-        </div>
-        <div className="chatbot-session-row">
-          <button
-            type="button"
-            className="chatbot-open-session-button"
-            onClick={() => {
-              const targetSessionId = selectedChatSessionId || activeChatSessionId;
-              if (targetSessionId) {
-                void handleOpenChatSession(targetSessionId);
-              }
-            }}
-            title="Open selected chat session"
-            aria-label="Open selected chat session"
-            disabled={
-              !selectedChatSessionId || selectedChatSessionId === activeChatSessionId
-            }
-          >
-            <ChevronRight
-              width={ICON_SIZE.compact}
-              height={ICON_SIZE.compact}
-              className="chatbot-open-session-icon"
-            />
-          </button>
-
-          <h3 className="chatbot-session-title" title={selectedSessionTitle}>
-            {selectedSessionTitle.toUpperCase()}
-          </h3>
-
-          <div className="chatbot-session-picker" title="Select a chat session">
-            <select
-              className="chatbot-session-picker-select"
-              value={selectedChatSessionId || activeChatSessionId || ""}
-              onChange={(event) => {
-                setSelectedChatSessionId(event.target.value);
-              }}
-              aria-label="Select a chat session"
-              disabled={chatSessionSummaries.length === 0}
-            >
-              {chatSessionSummaries.map((session) => (
-                <option key={session.id} value={session.id}>
-                  {session.title}
-                </option>
-              ))}
-            </select>
-            <ChevronRight
-              width={ICON_SIZE.compact}
-              height={ICON_SIZE.compact}
-              className="chatbot-session-picker-icon"
-            />
-          </div>
-        </div>
-      </div>
-
-      {messages.length === 0 ? (
-        <WelcomeBackdrop />
-      ) : (
-        <div className="chatbot-messages-shell">
-          {shouldUseVirtualizedMessages ? (
-            <AssistantThreadVirtualizedMessages
-              messagesVirtuosoRef={messagesVirtuosoRef}
-              virtuosoComponents={virtuosoComponents}
-              assistantUiMessageIds={assistantUiMessageIds}
-              renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
-              onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
-            />
-          ) : (
-            <div
-              id="messages"
-              ref={messagesScrollContainerRef}
-              onScroll={handleMessagesScroll}
-            >
-              <ThreadPrimitive.Messages>
-                {({ message }) => renderChatMessageByAssistantUiId(message.id)}
-              </ThreadPrimitive.Messages>
+          <div className={`chatbot-session-sidebar ${isSessionListView ? "" : "chatbot-view-hidden"}`}>
+            <div className="chatbot-session-sidebar-header">
+              <span className="chatbot-header-channel">CHAT</span>
+              <div className="chatbot-session-sidebar-actions">
+                <button
+                  type="button"
+                  className="chatbot-new-session-button"
+                  onClick={() => {
+                    void handleCreateChatSessionFromList();
+                  }}
+                  title="Start a new chat session"
+                  aria-label="Start a new chat session"
+                >
+                  <PlusCircle width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
+                <button
+                  type="button"
+                  className="chatbot-delete-session-button"
+                  onClick={() => {
+                    void handleDeleteChatSession();
+                  }}
+                  title="Delete selected chat session"
+                  aria-label="Delete selected chat session"
+                  disabled={!selectedChatSessionId && !activeChatSessionId}
+                >
+                  <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
+              </div>
             </div>
-          )}
-        </div>
-      )}
+            <div className="chatbot-session-list-header">SESSIONS</div>
+            <ul
+              className="chatbot-session-list"
+              role="listbox"
+              aria-label="Chat sessions"
+            >
+              {chatSessionSummaries.length === 0 ? (
+                <li className="chatbot-session-list-empty" role="status" aria-live="polite">
+                  <p className="chatbot-session-list-empty-text">No chat sessions yet.</p>
+                  <button
+                    type="button"
+                    className="chatbot-session-list-empty-button"
+                    onClick={() => {
+                      void handleCreateChatSessionFromList();
+                    }}
+                    title="Create your first chat session"
+                    aria-label="Create your first chat session"
+                  >
+                    New Chat
+                  </button>
+                </li>
+              ) : null}
+              {chatSessionSummaries.map((session) => {
+                const isActiveSession =
+                  session.id === (selectedChatSessionId || activeChatSessionId);
+                return (
+                  <li
+                    key={session.id}
+                    className={`chatbot-session-list-item ${
+                      isActiveSession ? "active" : ""
+                    }`}
+                    role="option"
+                    aria-selected={isActiveSession}
+                    tabIndex={0}
+                    onClick={() => {
+                      void handleOpenChatSessionFromList(session.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void handleOpenChatSessionFromList(session.id);
+                      }
+                    }}
+                    title={session.title}
+                  >
+                    <span className="chatbot-session-list-row">
+                      <span className="chatbot-session-list-title">
+                        {session.title}
+                      </span>
+                      <button
+                        type="button"
+                        className="chatbot-session-list-delete-button"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          void handleDeleteChatSessionById(session.id);
+                        }}
+                        title={`Delete ${session.title}`}
+                        aria-label={`Delete ${session.title}`}
+                      >
+                        <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                      </button>
+                    </span>
+                    <span className="chatbot-session-list-time">
+                      {formatRelativeTime(session.updatedAt)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
 
-      <div
-        className="chatbot-sticky-footer"
-        ref={footerRef}
-      >
+          <div className={`chatbot-main ${isSessionListView ? "chatbot-view-hidden" : ""}`}>
+            <div className="chatbot-header">
+              <div className="chatbot-header-top">
+                <span className="chatbot-header-channel">CHAT</span>
+                <div className="chatbot-header-actions">
+                  <button
+                    type="button"
+                    className="chatbot-open-session-button"
+                    onClick={() => {
+                      setIsSessionListView(true);
+                    }}
+                    title="Back to chat sessions"
+                    aria-label="Back to chat sessions"
+                  >
+                    <ChevronRight
+                      width={ICON_SIZE.compact}
+                      height={ICON_SIZE.compact}
+                      className="chatbot-open-session-icon"
+                    />
+                  </button>
+                  {activeChatSessionId && (
+                    <button
+                      type="button"
+                      className="clear-chat-button"
+                      onClick={() => {
+                        void onClearChat();
+                      }}
+                      title="Clear current session conversation"
+                      aria-label="Clear current session conversation"
+                    >
+                      <Refresh width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  )}
+                  {onHide && <span className="chatbot-header-separator" aria-hidden="true" />}
+                  {onHide && (
+                    <button
+                      type="button"
+                      className="chatbot-hide-button"
+                      onClick={onHide}
+                      title="Hide chat panel"
+                      aria-label="Hide chat panel"
+                    >
+                      <Close width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="chatbot-session-row">
+                <h3 className="chatbot-session-title" title={selectedSessionTitle}>
+                  {selectedSessionTitle.toUpperCase()}
+                </h3>
+              </div>
+            </div>
+
+            {messages.length === 0 ? (
+              <WelcomeBackdrop />
+            ) : (
+              <div className="chatbot-messages-shell">
+                {shouldUseVirtualizedMessages ? (
+                  <AssistantThreadVirtualizedMessages
+                    messagesVirtuosoRef={messagesVirtuosoRef}
+                    virtuosoComponents={virtuosoComponents}
+                    assistantUiMessageIds={assistantUiMessageIds}
+                    renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
+                    onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
+                  />
+                ) : (
+                  <div
+                    id="messages"
+                    ref={messagesScrollContainerRef}
+                    onScroll={handleMessagesScroll}
+                  >
+                    <ThreadPrimitive.Messages>
+                      {({ message }) => renderChatMessageByAssistantUiId(message.id)}
+                    </ThreadPrimitive.Messages>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div
+              className="chatbot-sticky-footer"
+              ref={footerRef}
+            >
         {isTodoPanelVisible && todoPanelState ? (
           <TodoPanel
             stats={{
@@ -3599,143 +3985,8 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                 </div>
               ) : null}
 
-              {filesInContext.length > 0 ? (
-                <div className="chatbot-inline-context-list">
-                  {filesInContext.map((file, index) => {
-                    const isCurrentFile =
-                      currentFile &&
-                      getContextFileId(file) === getContextFileId(currentFile);
-                    const isImage = file.type === "image";
-                    const isFolder = file.type === "folder";
-                    const ext = file.name
-                      ? file.name.split(".").pop()?.toLowerCase() ?? ""
-                      : "";
-                    const extBadge =
-                      ext === "css"
-                        ? "#"
-                        : ext === "tsx" || ext === "ts"
-                        ? "TS"
-                        : ext === "jsx" || ext === "js"
-                        ? "JS"
-                        : ext === "json"
-                        ? "{}"
-                        : ext === "md"
-                        ? "MD"
-                        : ext === "html"
-                        ? "HTML"
-                        : ext === "py"
-                        ? "PY"
-                        : ext
-                        ? ext.slice(0, 3).toUpperCase()
-                        : "FILE";
-
-                    return isFolder ? (
-                      <div
-                        key={file.id || getContextFileId(file) || `ctx-${index}`}
-                        className="chatbot-inline-context-chip folder"
-                        title={file.path}
-                      >
-                        <Folder width={13} height={13} className="chatbot-inline-context-folder-icon" />
-                        <span className="chatbot-inline-context-name">{file.name}</span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M12 4L4 12M4 4L12 12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                          </svg>
-                        </button>
-                      </div>
-                    ) : isImage ? (
-                      <div
-                        key={
-                          file.id || getContextFileId(file) || `ctx-${index}`
-                        }
-                        className="chatbot-inline-context-chip image"
-                        title={file.path}
-                      >
-                        {file.path && (
-                          <img
-                            src={file.path}
-                            alt=""
-                            className="chatbot-inline-context-thumbnail"
-                          />
-                        )}
-                        <span className="chatbot-inline-context-name">
-                          {file.name}
-                        </span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                          >
-                            <path
-                              d="M12 4L4 12M4 4L12 12"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    ) : (
-                      <div
-                        key={
-                          file.id || getContextFileId(file) || `ctx-${index}`
-                        }
-                        className={`chatbot-inline-context-chip ${
-                          isCurrentFile ? "current" : ""
-                        }`.trim()}
-                        title={file.path}
-                      >
-                        <span
-                          className={`chatbot-inline-context-ext ${
-                            isCurrentFile ? "current" : ""
-                          }`.trim()}
-                        >
-                          {extBadge}
-                        </span>
-                        <span className="chatbot-inline-context-name">
-                          {file.name}
-                        </span>
-                        <button
-                          className="chatbot-inline-context-remove"
-                          onClick={() => handleRemoveFile(index)}
-                          type="button"
-                          title="Remove from context"
-                          aria-label="Remove from context"
-                        >
-                          <svg
-                            width="10"
-                            height="10"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                            xmlns="http://www.w3.org/2000/svg"
-                          >
-                            <path
-                              d="M12 4L4 12M4 4L12 12"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              strokeLinecap="round"
-                            />
-                          </svg>
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+              {renderedContextEntries.length > 0 ? (
+                <div className="chatbot-inline-context-list">{renderedContextEntries}</div>
               ) : null}
             </div>
           }
@@ -3950,6 +4201,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
               }
             />
           </div>
+        </div>
         </div>
         </div>
         </div>

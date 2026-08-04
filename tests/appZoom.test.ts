@@ -1,7 +1,14 @@
 import {
+  APP_EDITOR_ZOOM_CONFIG,
+  APP_UI_ZOOM_CONFIG,
+  clampEditorZoomLevel,
+  clampUiZoomLevel,
+  editorZoomLevelToScale,
   isZoomInShortcut,
   isZoomOutShortcut,
   isZoomResetShortcut,
+  stepEditorZoomLevel,
+  stepUiZoomLevel,
 } from "../src/library/appZoom";
 
 describe("zoom shortcuts", () => {
@@ -27,5 +34,28 @@ describe("zoom shortcuts", () => {
     expect(isZoomInShortcut({ key: "-", code: "Minus", shiftKey: false })).toBe(false);
     expect(isZoomOutShortcut({ key: "=", code: "Equal", shiftKey: false })).toBe(false);
     expect(isZoomResetShortcut({ key: "=", code: "Equal", shiftKey: false })).toBe(false);
+  });
+
+  it("supports fractional editor zoom levels", () => {
+    expect(clampEditorZoomLevel(2.35)).toBe(2.35);
+    expect(clampEditorZoomLevel(99)).toBe(APP_EDITOR_ZOOM_CONFIG.max);
+    expect(clampEditorZoomLevel(-99)).toBe(APP_EDITOR_ZOOM_CONFIG.min);
+    expect(stepEditorZoomLevel(1.2, 0.1)).toBe(1.3);
+  });
+
+  it("uses linear 10 percent-per-level editor zoom scaling", () => {
+    expect(editorZoomLevelToScale(0)).toBe(1);
+    expect(editorZoomLevelToScale(1)).toBe(1.1);
+    expect(editorZoomLevelToScale(-1)).toBe(0.9);
+    expect(editorZoomLevelToScale(2.5)).toBe(1.25);
+    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.max)).toBe(3);
+    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.min)).toBe(0.5);
+  });
+
+  it("clamps UI zoom levels to configured limits", () => {
+    expect(clampUiZoomLevel(99)).toBe(APP_UI_ZOOM_CONFIG.max);
+    expect(clampUiZoomLevel(-99)).toBe(APP_UI_ZOOM_CONFIG.min);
+    expect(stepUiZoomLevel(APP_UI_ZOOM_CONFIG.max, 1)).toBe(APP_UI_ZOOM_CONFIG.max);
+    expect(stepUiZoomLevel(APP_UI_ZOOM_CONFIG.min, -1)).toBe(APP_UI_ZOOM_CONFIG.min);
   });
 });

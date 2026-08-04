@@ -9,6 +9,7 @@ import {
   type AnyRecord,
   type ChatToolResult,
 } from "./core";
+import type { ContentPart, ThoughtContentPart, ToolCallContentPart } from "./chatMessagePayload";
 
 export type StreamReducerState = {
   answerText: string;
@@ -40,6 +41,24 @@ export const createInitialStreamReducerState = (): StreamReducerState => ({
 // Memoizes the thought split per reducer state object so repeated renders of
 // the same state (e.g. schedule + flush) never re-split the full text.
 const memoizedThoughtSteps = new WeakMap<StreamReducerState, string[]>();
+
+// Same ChatToolResult object → same ToolCallContentPart object (stable reference across text tokens).
+const toolResultToContentPart = new WeakMap<ChatToolResult, ToolCallContentPart>();
+
+const toCachedToolCallPart = (tr: ChatToolResult): ToolCallContentPart => {
+  const existing = toolResultToContentPart.get(tr);
+  if (existing) return existing;
+  const part: ToolCallContentPart = {
+    kind: "tool_call",
+    tool: normalizeToolName(tr.tool ?? tr.name),
+    name: tr.name,
+    args: (tr.args ?? {}) as Record<string, unknown>,
+    status: toToolStatus(tr.status),
+    result: (tr.result ?? null) as Record<string, unknown> | null,
+  };
+  toolResultToContentPart.set(tr, part);
+  return part;
+};
 
 const getThoughtStepsForState = (state: StreamReducerState): string[] => {
   if (Array.isArray(state.thoughtSteps)) {
@@ -167,8 +186,30 @@ export const applyStreamStateToMessageList = (
     return prev;
   }
 
+  // Build content parts with stable references where possible.
+  // toCachedToolCallPart uses a WeakMap so the same ChatToolResult object always
+  // yields the same ToolCallContentPart object — AgentTimeline's React.memo can
+  // then bail out during text-only streaming updates.
+  const prevContent: ContentPart[] = Array.isArray(previous.content) ? previous.content : [];
+  const prevThoughtPart = prevContent.find((c): c is ThoughtContentPart => c.kind === "thought");
+  const thoughtPart: ThoughtContentPart | undefined =
+    nextThoughtSteps.length === 0
+      ? undefined
+      : prevThoughtPart &&
+          prevThoughtPart.steps.length === nextThoughtSteps.length &&
+          prevThoughtPart.steps.every((s, i) => s === nextThoughtSteps[i])
+        ? prevThoughtPart
+        : { kind: "thought", steps: nextThoughtSteps };
+
+  const nextContent: ContentPart[] = [
+    ...(thoughtPart ? [thoughtPart] : []),
+    ...state.streamedToolResults.map(toCachedToolCallPart),
+    ...(state.answerText ? [{ kind: "text" as const, content: state.answerText }] : []),
+  ];
+
   updated[lastIdx] = {
     ...previous,
+    content: nextContent,
     message: state.answerText,
     thoughtSteps: nextThoughtSteps,
     toolResults: state.streamedToolResults,

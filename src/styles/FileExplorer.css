@@ -36,7 +36,7 @@
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .explorer-file-menu-btn:hover {
@@ -65,7 +65,7 @@
   background: transparent;
   text-align: left;
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   border-radius: 4px;
   padding: 7px 8px;
   cursor: pointer;
@@ -91,7 +91,7 @@
 
 .explorer-file-menu-section-title {
   color: var(--color-text-tertiary);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
@@ -100,7 +100,7 @@
 
 .explorer-file-menu-empty {
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   padding: 6px 8px;
 }
 
@@ -251,7 +251,7 @@
   padding-left: 8px;
   min-width: 12px;
   text-align: right;
-  font-size: 10px;
+  font-size: var(--app-chat-font-size);
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.01em;
@@ -261,7 +261,7 @@
 
 .file-status-badge.dirty {
   color: var(--color-git-modified);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   letter-spacing: 0;
   transform: translateY(-0.5px);
 }
@@ -305,7 +305,7 @@
 
   .folder-item,
   .file-item {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     padding: 3px 6px;
   }
 }
@@ -372,7 +372,7 @@
   padding: 8px 12px;
   cursor: pointer;
   user-select: none;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   white-space: nowrap;
 }
 
@@ -431,7 +431,7 @@
 .empty-folder {
   padding: 0px;
   color: var(--color-text-tertiary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-style: italic;
 }
 
@@ -443,7 +443,7 @@
   width: 75%;
   background-color: transparent;
   color: white;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
 }
 
 .file-explorer-rct ul {

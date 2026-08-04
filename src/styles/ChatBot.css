@@ -5,6 +5,22 @@
         border-right: none !important;
         border-bottom: 2px solid var(--color-border) !important;
     }
+
+    .chatbot-session-sidebar {
+        display: flex;
+    }
+
+    .chatbot-session-sidebar.chatbot-view-hidden {
+        display: none !important;
+    }
+
+    .chatbot-main {
+        width: 100%;
+    }
+
+    .chatbot-session-picker--mobile {
+        display: inline-flex;
+    }
 }
 
 .chatBot {
@@ -17,17 +33,19 @@
     --composer-loading-ribbon-core: color-mix(in srgb, var(--color-primary) 96%, #ffffff 4%);
     --composer-loading-ribbon-end: color-mix(in srgb, var(--color-primary) 52%, transparent);
     --composer-loading-ribbon-glow: color-mix(in srgb, var(--color-primary) 40%, transparent);
+    --chatbot-sidebar-width: 220px;
     width: 100%;
     height: 100%;
     padding-left: 0;
     padding-right: 0;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     justify-content: flex-start;
     min-height: 0;
     overflow: hidden;
     position: relative;
     background-color: var(--color-bg-primary);
+    font-size: var(--app-ui-font-size);
 }
 
 [data-theme="light"] .chatBot,
@@ -44,6 +62,228 @@
 }
 
 .chatBot.collapsed {
+    display: none;
+}
+
+.chatbot-view-hidden {
+    display: none !important;
+}
+
+/* Chat session sidebar */
+.chatbot-session-sidebar {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: 100%;
+    min-height: 0;
+    border-right: none;
+    background-color: var(--color-bg-secondary);
+}
+
+.chatbot-session-sidebar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px 7px;
+    border-bottom: var(--chat-divider-width) solid var(--chat-divider-color);
+}
+
+.chatbot-session-sidebar-header .chatbot-header-channel {
+    padding-bottom: 4px;
+}
+
+.chatbot-session-sidebar-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.chatbot-session-list-header {
+    padding: 10px 12px 6px;
+    font-size: var(--app-ui-small-font-size);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+}
+
+.chatbot-session-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 8px 8px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.chatbot-session-list-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 6px;
+    padding: 10px 8px;
+    border: 1px dashed color-mix(in srgb, var(--color-border) 76%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-bg-primary) 86%, transparent);
+}
+
+.chatbot-session-list-empty-text {
+    margin: 0;
+    font-size: var(--app-ui-body-font-size);
+    color: var(--color-text-secondary);
+}
+
+.chatbot-session-list-empty-button {
+    align-self: flex-start;
+    border: 1px solid color-mix(in srgb, var(--color-accent, #0078d4) 56%, var(--color-border) 44%);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--color-accent, #0078d4) 16%, transparent);
+    color: var(--color-text-primary);
+    font-size: var(--app-ui-body-font-size);
+    font-weight: 600;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+.chatbot-session-list-empty-button:hover,
+.chatbot-session-list-empty-button:focus-visible {
+    background: color-mix(in srgb, var(--color-accent, #0078d4) 22%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent, #0078d4) 64%, var(--color-border) 36%);
+}
+
+.chatbot-session-list-empty-button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent, #0078d4) 62%, var(--color-border) 38%);
+}
+
+.chatbot-session-list-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.chatbot-session-list-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+}
+
+.chatbot-session-list-item:hover {
+    background: color-mix(in srgb, var(--color-bg-hover) 80%, transparent);
+    border-color: color-mix(in srgb, var(--color-border) 68%, transparent);
+}
+
+.chatbot-session-list-item:focus-visible {
+    outline: none;
+    background: color-mix(in srgb, var(--color-bg-hover) 80%, transparent);
+    border-color: color-mix(in srgb, var(--color-accent, #0078d4) 52%, var(--color-border) 48%);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent, #0078d4) 62%, var(--color-border) 38%);
+}
+
+.chatbot-session-list-item.active {
+    background: var(--color-bg-selected, rgba(0, 122, 204, 0.08));
+    border-color: color-mix(in srgb, var(--color-accent, #0078d4) 48%, var(--color-border) 52%);
+}
+
+.chatbot-session-list-title {
+    font-size: var(--app-ui-medium-font-size);
+    font-weight: 500;
+    color: var(--color-text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+}
+
+.chatbot-session-list-item.active .chatbot-session-list-title {
+    color: var(--color-accent, #0078d4);
+}
+
+.chatbot-session-list-time {
+    font-size: var(--app-ui-small-font-size);
+    color: var(--color-text-secondary);
+}
+
+.chatbot-session-list-delete-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    flex: 0 0 auto;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: color-mix(in srgb, var(--color-danger, #e5484d) 80%, var(--color-text-secondary) 20%);
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease, background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.chatbot-session-list-item:hover .chatbot-session-list-delete-button,
+.chatbot-session-list-item:focus-within .chatbot-session-list-delete-button,
+.chatbot-session-list-delete-button:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.chatbot-session-list-delete-button:hover,
+.chatbot-session-list-delete-button:focus-visible {
+    background: color-mix(in srgb, var(--color-danger, #e5484d) 16%, transparent);
+    border-color: color-mix(in srgb, var(--color-danger, #e5484d) 48%, var(--color-border) 52%);
+    color: color-mix(in srgb, var(--color-danger, #e5484d) 92%, var(--color-text-primary) 8%);
+}
+
+.chatbot-session-list-delete-button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger, #e5484d) 62%, var(--color-border) 38%);
+}
+
+.chatbot-session-list-delete-button svg {
+    width: 12px;
+    height: 12px;
+}
+
+.chatbot-session-list::-webkit-scrollbar {
+    width: 8px;
+}
+
+.chatbot-session-list::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.chatbot-session-list::-webkit-scrollbar-thumb {
+    background-color: var(--color-border);
+    border-radius: 4px;
+    border: 2px solid var(--color-bg-secondary);
+}
+
+/* Main chat area */
+.chatbot-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* Mobile session picker fallback (unused in single-view flow) */
+.chatbot-session-picker--mobile {
     display: none;
 }
 
@@ -64,7 +304,7 @@
 }
 
 .chatbot-header-channel {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 600;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -123,14 +363,14 @@
 }
 
 .chatbot-todo-panel-title {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
     letter-spacing: 0.01em;
 }
 
 .chatbot-todo-panel-meta {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     white-space: nowrap;
     overflow: hidden;
@@ -296,7 +536,7 @@
 }
 
 .chatbot-todo-title {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     color: var(--color-text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -310,7 +550,7 @@
 }
 
 .chatbot-todo-description {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -319,7 +559,7 @@
 
 .chatbot-todo-more {
     margin-top: 4px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
 }
 
@@ -331,7 +571,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--color-text-primary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
     letter-spacing: 0;
     text-transform: uppercase;
@@ -783,13 +1023,13 @@
 }
 
 .chatbot-slash-suggestion-name {
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
 }
 
 .chatbot-slash-suggestion-aliases {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
     color: var(--color-text-secondary);
     white-space: nowrap;
@@ -797,7 +1037,7 @@
 
 .chatbot-slash-suggestion-description {
     min-width: 0;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -836,7 +1076,7 @@
     border: none;
     background: transparent;
     color: var(--color-text-primary);
-    font-size: 13px;
+    font-size: var(--app-ui-medium-font-size);
     line-height: 1.25;
     font-weight: 500;
     cursor: pointer;
@@ -878,7 +1118,7 @@
     align-items: center;
     gap: 4px;
     margin-left: 6px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
 }
 
@@ -910,7 +1150,7 @@
     padding: 0 4px;
     border-radius: 2px;
     border: 1px solid transparent;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 16px;
     font-weight: 400;
     cursor: pointer;
@@ -990,7 +1230,7 @@
     color: var(--color-text-secondary);
     cursor: pointer;
     text-align: left;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     flex: 1 1 auto;
 }
 
@@ -1004,7 +1244,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
 }
 
 .chatbot-edit-session-file-stats {
@@ -1012,7 +1252,7 @@
     align-items: center;
     gap: 4px;
     flex: 0 0 auto;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
 }
 
 .chatbot-edit-session-file-undo {
@@ -1020,7 +1260,7 @@
     border-radius: 4px;
     background: transparent;
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1;
     padding: 4px 8px;
     cursor: pointer;
@@ -1052,7 +1292,7 @@
     border: 1px solid var(--color-border);
     background: var(--color-bg-secondary);
     color: var(--color-text-primary);
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1;
     cursor: default;
     transition: border-color 0.1s ease;
@@ -1073,7 +1313,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
+    font-size: calc(9px * var(--app-ui-zoom));
     font-weight: 700;
     letter-spacing: 0.03em;
     color: var(--color-primary, #007acc);
@@ -1096,7 +1336,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1;
     flex: 1 1 0;
     min-width: 0;
@@ -1200,7 +1440,7 @@
     justify-content: space-between;
     gap: 8px;
     min-height: 22px;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     line-height: 1.2;
     color: var(--color-text-secondary);
     width: calc(100% + 24px);
@@ -1245,7 +1485,7 @@
     padding: 0;
     margin: 0;
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 500;
 }
 
@@ -1279,7 +1519,7 @@
     text-align: left;
     border-radius: 6px;
     padding: 6px 8px;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     cursor: pointer;
 }
 
@@ -1309,7 +1549,7 @@
 
 .chatbot-context-approvals-action-subtitle {
     width: 100%;
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     color: var(--color-text-tertiary);
     white-space: nowrap;
     overflow: hidden;
@@ -1527,7 +1767,7 @@
 }
 
 .chatbot-queued-prompts-count {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 600;
     line-height: 1;
     white-space: nowrap;
@@ -1577,14 +1817,14 @@
 }
 
 .chatbot-queued-prompts-preview-title {
-    font-size: 11px;
+    font-size: var(--app-ui-small-font-size);
     font-weight: 700;
     color: var(--color-text-primary);
     white-space: nowrap;
 }
 
 .chatbot-queued-prompts-shortcuts {
-    font-size: 10px;
+    font-size: var(--app-chat-font-size);
     line-height: 1.3;
     color: var(--color-text-secondary);
     text-align: right;
@@ -1620,7 +1860,7 @@
     color: var(--color-text-primary);
     text-align: left;
     width: 100%;
-    font-size: 12px;
+    font-size: var(--app-ui-body-font-size);
     line-height: 1.35;
     padding: 5px 8px;
     white-space: nowrap;
@@ -1656,7 +1896,7 @@
 }
 
 .chatbot-queued-prompts-more {
-    font-size: 10px;
+    font-size: var(--app-chat-font-size);
     color: var(--color-text-secondary);
     padding-left: 8px;
 }

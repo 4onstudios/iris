@@ -11,7 +11,7 @@
   border-top: 3px solid var(--color-primary);
   padding-top: 2px;
   min-height: 55px;
-  font-size: 16px;
+  font-size: calc(16px * var(--app-ui-zoom));
   color: var(--color-text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   flex-shrink: 0;
@@ -175,10 +175,24 @@
 }
 
 .header-desktop .header-search-input {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 500;
   letter-spacing: 0.01em;
   color: var(--color-titlebar-search-text);
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.header-desktop .header-search-input:focus {
+  background: transparent;
+  outline: none;
+}
+
+.header-desktop .header-search-input::selection,
+.header-desktop .header-search-input::-moz-selection {
+  background: transparent !important;
+  color: inherit !important;
 }
 
 .header-desktop .header-search-icon {
@@ -426,7 +440,7 @@
   border: 1px solid var(--color-titlebar-accent-bg);
   background: var(--color-titlebar-accent-bg);
   color: var(--color-titlebar-accent-text);
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   font-weight: 600;
   letter-spacing: 0.01em;
   border-radius: 6px;
@@ -509,9 +523,9 @@
   flex: 0 0 14px;
 }
 
-.header-search:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 24%, transparent);
+.header-desktop .header-search:focus-within {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px transparent;
 }
 
 .header-search-icon {
@@ -530,7 +544,7 @@
   outline: none;
   background: transparent;
   color: var(--color-text-primary);
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .header-search-input::placeholder {
@@ -586,7 +600,7 @@
 }
 
 .header-search-result-name {
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   flex: 0 0 auto;
   max-width: 55%;
@@ -597,11 +611,11 @@
 }
 
 .header-desktop .header-search-result-name {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
 }
 
 .header-search-result-path {
-  font-size: 11px;
+  font-size: var(--app-ui-small-font-size);
   color: var(--color-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -623,7 +637,7 @@
 }
 
 .header-search-empty {
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   color: var(--color-text-secondary);
   padding: 8px;
 }
@@ -653,7 +667,7 @@
   padding: 4px 12px;
   background-color: var(--color-bg-tertiary);
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   color: var(--color-text-secondary);
   border: 1px solid var(--color-border);
@@ -668,7 +682,7 @@
   color: white;
   border: none;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--app-ui-medium-font-size);
   font-weight: 500;
   cursor: pointer;
   transition: all 0.2s ease;
@@ -744,7 +758,7 @@
   color: var(--color-text-inverse);
   border-radius: 7px;
   padding: 6px 12px;
-  font-size: 12px;
+  font-size: var(--app-ui-body-font-size);
   font-weight: 600;
   cursor: pointer;
   line-height: 1;
@@ -882,7 +896,7 @@
   text-decoration: none;
   color: white;
   /* font-family: "Helvetica Neue"; */
-  font-size: 16px;
+  font-size: calc(16px * var(--app-ui-zoom));
   font-weight: 400;
   padding-right: 25px;
   cursor: pointer;
@@ -893,7 +907,7 @@
   text-decoration: none;
   color: white;
   /* font-family: "Helvetica Neue"; */
-  font-size: 16px;
+  font-size: calc(16px * var(--app-ui-zoom));
   font-weight: 500;
 }
 

@@ -10,6 +10,7 @@ jest.mock("@monaco-editor/react", () => ({
 jest.mock("monaco-editor", () => ({}));
 jest.mock("../src/components/icons", () => ({
   CheckMark: "CheckMark",
+  Spinner: "Spinner",
 }));
 jest.mock("../src/library/editorTheme", () => ({
   EDITOR_THEMES: [],

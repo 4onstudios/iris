@@ -35,6 +35,79 @@ export const createAppKeydownHandler = ({
   setEditorZoom,
 }: AppKeydownHandlerOptions) => {
   return (event: KeyboardEvent) => {
+    const isModifierPressed = event.metaKey || event.ctrlKey;
+    const activeImageControls = getActiveImageControls();
+
+    if (isModifierPressed && activeImageControls && !event.altKey) {
+      if (isZoomInShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.zoomIn();
+        return;
+      }
+
+      if (isZoomOutShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.zoomOut();
+        return;
+      }
+
+      if (isZoomResetShortcut(event)) {
+        event.preventDefault();
+        activeImageControls.resetTransform();
+        return;
+      }
+    }
+
+    if (isModifierPressed) {
+      const isEditorOnlyZoom = event.altKey;
+      const editorCommandStep = APP_EDITOR_ZOOM_CONFIG.commandStep ?? 1;
+
+      if (isZoomInShortcut(event)) {
+        event.preventDefault();
+        if (isEditorOnlyZoom) {
+          setEditorZoom((prev) =>
+            stepEditorZoomLevel(prev, editorCommandStep),
+          );
+        } else {
+          setUiZoom((prev) =>
+            stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
+          );
+          setEditorZoom((prev) =>
+            stepEditorZoomLevel(prev, editorCommandStep),
+          );
+        }
+        return;
+      }
+
+      if (isZoomOutShortcut(event)) {
+        event.preventDefault();
+        if (isEditorOnlyZoom) {
+          setEditorZoom((prev) =>
+            stepEditorZoomLevel(prev, -editorCommandStep),
+          );
+        } else {
+          setUiZoom((prev) =>
+            stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
+          );
+          setEditorZoom((prev) =>
+            stepEditorZoomLevel(prev, -editorCommandStep),
+          );
+        }
+        return;
+      }
+
+      if (isZoomResetShortcut(event)) {
+        event.preventDefault();
+        if (isEditorOnlyZoom) {
+          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+        } else {
+          setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
+          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
+        }
+        return;
+      }
+    }
+
     // Always allow terminal toggle globally, even when an editor/input has focus.
     if (isTerminalToggleShortcut(event)) {
       event.preventDefault();
@@ -54,78 +127,6 @@ export const createAppKeydownHandler = ({
     // (Cmd/Ctrl+Z, X, C, V, A, arrow navigation, etc.)
     if (isEditableTarget(event.target)) {
       return;
-    }
-
-    const isModifierPressed = event.metaKey || event.ctrlKey;
-    const activeImageControls = getActiveImageControls();
-
-    if (isModifierPressed) {
-      if (activeImageControls && !event.altKey) {
-        if (isZoomInShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.zoomIn();
-          return;
-        }
-
-        if (isZoomOutShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.zoomOut();
-          return;
-        }
-
-        if (isZoomResetShortcut(event)) {
-          event.preventDefault();
-          activeImageControls.resetTransform();
-          return;
-        }
-      }
-
-      const isEditorOnlyZoom = event.altKey;
-
-      if (isZoomInShortcut(event)) {
-        event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
-          );
-        } else {
-          setUiZoom((prev) =>
-            stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
-          );
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, APP_EDITOR_ZOOM_CONFIG.step),
-          );
-        }
-        return;
-      }
-
-      if (isZoomOutShortcut(event)) {
-        event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
-          );
-        } else {
-          setUiZoom((prev) =>
-            stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
-          );
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, -APP_EDITOR_ZOOM_CONFIG.step),
-          );
-        }
-        return;
-      }
-
-      if (isZoomResetShortcut(event)) {
-        event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-        } else {
-          setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
-          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-        }
-        return;
-      }
     }
 
     if ((event.metaKey || event.ctrlKey) && event.key === "b") {

@@ -103,6 +103,14 @@ AIRIS is built for enterprise teams using a **Bring Your Own Key (BYOK)** model.
 - **Your provider billing** - Usage is billed directly to your OpenAI, Anthropic, or Google account
 - **No shared platform key requirement** - Teams can use existing compliance and key-management workflows
 - **Desktop-safe key sync** - In Tauri desktop mode, saved keys are synced to the local desktop sidecar only
+- **Terminal link safety option** - Terminal file links use Cmd/Ctrl+click and can be restricted to workspace-only paths in Settings
+
+### Terminal File Link Scope
+
+In **Settings -> Agent -> Terminal Links: Allow Outside Workspace**, you can control whether terminal-discovered file links may open files outside the active workspace.
+
+- Enabled: Cmd/Ctrl+click can open any absolute path shown in terminal output.
+- Disabled: file explorer workspace boundary checks are enforced.
 
 ### Configure BYOK in Settings
 

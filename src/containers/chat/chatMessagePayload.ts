@@ -14,8 +14,51 @@ export type TokenUsagePayload = {
   totalTokens?: number;
 };
 
+// ─── Discriminated content parts ───────────────────────
+
+export type TextContentPart = {
+  kind: "text";
+  content: string;
+};
+
+export type ThoughtContentPart = {
+  kind: "thought";
+  steps: string[];
+};
+
+export type ToolCallContentPart = {
+  kind: "tool_call";
+  tool: string;
+  name?: string;
+  args: Record<string, unknown>;
+  status: string;
+  result?: Record<string, unknown> | null;
+};
+
+export type ConfirmationContentPart = {
+  kind: "confirmation";
+  command: string;
+  description?: string;
+  pendingCount?: number;
+  mode?: "command" | "question";
+  onApprove: () => Promise<void> | void;
+  onSkip: () => void;
+  onAlwaysAllow?: () => Promise<void> | void;
+};
+
+export type ContentPart =
+  | TextContentPart
+  | ThoughtContentPart
+  | ToolCallContentPart
+  | ConfirmationContentPart;
+
+// ─────────────────────────────────────────────────────────────────────────────
+
 export type ChatMessagePayload = {
   id?: string;
+  /** Ordered discriminated parts. When present, renderers use this as source of truth. */
+  content?: ContentPart[];
+  // Flat fields kept for backward compat (API serialization, conversation history).
   message?: string;
   modelId?: string;
   usage?: TokenUsagePayload;

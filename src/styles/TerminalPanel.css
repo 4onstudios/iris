@@ -26,7 +26,7 @@
   align-items: center;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
   border-bottom: none;
-  height: 35px;
+  height: calc(35px * var(--app-ui-zoom));
   flex-shrink: 0;
 }
 
@@ -40,14 +40,14 @@
 .terminal-tab {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
+  gap: calc(6px * var(--app-ui-zoom));
+  padding: 0 calc(12px * var(--app-ui-zoom));
   height: 100%;
   background: var(--terminal-header-bg, var(--color-bg-secondary));
   border: none;
   border-right: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   cursor: pointer;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-ui-zoom));
   color: var(--terminal-tab-text);
   border-radius: 0;
   transition: background 0.2s ease;
@@ -64,18 +64,18 @@
 }
 
 .terminal-icon {
-  font-size: 14px;
+  font-size: calc(14px * var(--app-ui-zoom));
   font-weight: bold;
 }
 
 .terminal-tab-name {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-ui-zoom));
 }
 
 .terminal-controls {
   display: flex;
-  gap: 4px;
-  padding-right: 12px;
+  gap: calc(4px * var(--app-ui-zoom));
+  padding-right: calc(12px * var(--app-ui-zoom));
   border-left: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
 }
 
@@ -84,12 +84,12 @@
   border: none;
   color: var(--terminal-tab-text);
   cursor: pointer;
-  padding: 4px 8px;
-  font-size: 14px;
-  border-radius: 4px;
+  padding: calc(4px * var(--app-ui-zoom)) calc(8px * var(--app-ui-zoom));
+  font-size: calc(14px * var(--app-ui-zoom));
+  border-radius: calc(4px * var(--app-ui-zoom));
   transition: background-color 0.15s ease, color 0.15s ease;
-  min-width: 28px;
-  min-height: 28px;
+  min-width: calc(28px * var(--app-ui-zoom));
+  min-height: calc(28px * var(--app-ui-zoom));
 }
 
 .terminal-control-btn:hover {
@@ -112,7 +112,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 10px 12px;
+  padding: calc(10px * var(--app-ui-zoom)) calc(12px * var(--app-ui-zoom));
 }
 
 .terminal-content.real-terminal {
@@ -124,66 +124,66 @@
   overflow-y: auto;
   overflow-x: hidden;
   line-height: 1.55;
-  padding-bottom: 8px;
+  padding-bottom: calc(8px * var(--app-ui-zoom));
   min-height: 0;
 }
 
 .terminal-empty-hint {
-  margin: 2px 0 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
+  margin: calc(2px * var(--app-ui-zoom)) 0 calc(10px * var(--app-ui-zoom));
+  padding: calc(7px * var(--app-ui-zoom)) calc(10px * var(--app-ui-zoom));
+  border-radius: calc(8px * var(--app-ui-zoom));
   border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
   background: color-mix(in srgb, var(--color-bg-secondary) 68%, transparent);
   color: var(--terminal-tab-text);
-  font-size: 12px;
+  font-size: calc(12px * var(--app-ui-zoom));
 }
 
 .terminal-empty-hint code {
   font-family: var(--app-mono-font-family);
-  font-size: 11px;
+  font-size: calc(11px * var(--app-ui-zoom));
   color: var(--terminal-text);
   background: color-mix(in srgb, var(--color-overlay-muted) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 70%, transparent);
-  border-radius: 4px;
-  padding: 1px 4px;
+  border-radius: calc(4px * var(--app-ui-zoom));
+  padding: calc(1px * var(--app-ui-zoom)) calc(4px * var(--app-ui-zoom));
 }
 
 /* Terminal Output Lines */
 .terminal-command {
   color: var(--terminal-command);
   font-weight: 500;
-  margin: 4px 0;
+  margin: calc(4px * var(--app-ui-zoom)) 0;
 }
 
 .terminal-output {
   color: var(--terminal-text);
-  margin: 2px 0;
+  margin: calc(2px * var(--app-ui-zoom)) 0;
 }
 
 .terminal-error {
   color: var(--terminal-error);
-  margin: 2px 0;
+  margin: calc(2px * var(--app-ui-zoom)) 0;
 }
 
 .terminal-success {
   color: var(--terminal-success);
-  margin: 2px 0;
+  margin: calc(2px * var(--app-ui-zoom)) 0;
 }
 
 .terminal-system {
   color: var(--terminal-system);
   font-style: italic;
-  margin: 2px 0;
+  margin: calc(2px * var(--app-ui-zoom)) 0;
 }
 
 /* Terminal Input Line */
 .terminal-input-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: calc(8px * var(--app-ui-zoom));
+  padding: calc(8px * var(--app-ui-zoom)) calc(10px * var(--app-ui-zoom));
   border-top: none;
-  border-radius: 8px;
+  border-radius: calc(8px * var(--app-ui-zoom));
   background: color-mix(in srgb, var(--terminal-header-bg, var(--color-bg-secondary)) 66%, transparent);
   flex-shrink: 0;
 }
@@ -197,7 +197,7 @@
   font-weight: 600;
   white-space: nowrap;
   user-select: none;
-  font-size: 12px;
+  font-size: calc(12px * var(--app-ui-zoom));
   opacity: 0.92;
 }
 
@@ -209,7 +209,7 @@
   color: var(--terminal-text);
   font-family: inherit;
   font-size: inherit;
-  padding: 4px 0;
+  padding: calc(4px * var(--app-ui-zoom)) 0;
   caret-color: var(--terminal-cursor);
 }
 
@@ -220,7 +220,7 @@
 
 /* Scrollbar */
 .terminal-output::-webkit-scrollbar {
-  width: 8px;
+  width: calc(8px * var(--app-ui-zoom));
 }
 
 .terminal-output::-webkit-scrollbar-track {
@@ -229,7 +229,7 @@
 
 .terminal-output::-webkit-scrollbar-thumb {
   background: var(--terminal-scrollbar);
-  border-radius: 4px;
+  border-radius: calc(4px * var(--app-ui-zoom));
 }
 
 .terminal-output::-webkit-scrollbar-thumb:hover {
@@ -258,7 +258,7 @@
 
 .terminal-xterm {
   flex: 1;
-  padding: 10px;
+  padding: calc(10px * var(--app-ui-zoom));
   overflow: hidden;
   min-height: 0;
   background: var(--terminal-bg, var(--color-bg-primary));
@@ -290,8 +290,8 @@
 }
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: calc(8px * var(--app-ui-zoom));
+  height: calc(8px * var(--app-ui-zoom));
   -webkit-appearance: none;
 }
 
@@ -305,7 +305,7 @@
 
 .terminal-xterm .xterm-viewport::-webkit-scrollbar-thumb {
   background: var(--terminal-scrollbar-thumb) !important;
-  border-radius: 5px;
+  border-radius: calc(5px * var(--app-ui-zoom));
   border: 1px solid color-mix(in srgb, var(--terminal-bg, var(--color-bg-primary)) 80%, transparent);
   background-clip: padding-box;
 }
@@ -401,21 +401,21 @@
 }
 
 .workspace-error-message {
-  font-size: 14px;
+  font-size: calc(14px * var(--app-ui-zoom));
   font-weight: 500;
   margin-bottom: 8px;
   color: var(--terminal-warning, #e69500);
 }
 
 .workspace-error-hint {
-  font-size: 12px;
+  font-size: calc(12px * var(--app-ui-zoom));
   opacity: 0.7;
 }
 
 /* Responsive */
 @media (max-width: 768px) {
   .terminal-panel {
-    font-size: 12px;
+    font-size: calc(12px * var(--app-ui-zoom));
   }
 
   .terminal-header {
