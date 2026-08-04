@@ -113,7 +113,7 @@ const IrisDiffEditor = ({
   // Using nullish coalescing avoids falling back to defaultContent when modifiedContent === "".
   const displayedModifiedContent = modifiedContent ?? defaultContent ?? "";
 
-  const [viewMode, setViewMode] = useState<ViewMode>("split");
+  const [viewMode, setViewMode] = useState<ViewMode>("inline");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
   const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
   const [reviewMode, setReviewMode] = useState(false);
