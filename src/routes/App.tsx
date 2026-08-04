@@ -5181,18 +5181,44 @@ const App = (props: any) => {
         linesRemoved: nextSession.linesRemoved,
       });
 
-      // When all hunks are resolved, emit an event so the ChatBot can
-      // update its composer state (currentFileChanges) and close the
-      // edit session. The ChatBot's handler runs the proper keep/undo
-      // flow which calls closeDiffTab with the right onComplete callbacks.
+      // When all hunks are resolved, write the file directly (matching the
+      // Accept All / Undo All toolbar pattern) rather than emitting a raw
+      // CHAT_FILE_RESOLVED which would trigger a second file-write attempt
+      // and redundant UI updates after CHAT_HUNK_RESOLVED already settled the UI.
       if (allResolved) {
-        eventBus.emit(Events.CHAT_FILE_RESOLVED, {
-          filePath: resolvedFilePath,
-          action,
-          newContent: resolvedNewContent,
-          oldContent: resolvedOldContent,
-          fileExisted: resolvedFileExisted,
-        });
+        const onComplete = (result: { success: boolean }) => {
+          if (!result?.success) {
+            return;
+          }
+          eventBus.emit(Events.CHAT_FILE_RESOLVED, {
+            filePath: resolvedFilePath,
+            action,
+            fileExisted: resolvedFileExisted,
+            newContent: resolvedNewContent,
+            oldContent: resolvedOldContent,
+            skipDiffCloseDispatch: true,
+          });
+        };
+
+        if (action === "accept") {
+          void closeDiffTabHandlerRef.current(
+            createAcceptCloseDiffPayload(
+              { filePath: resolvedFilePath, newContent: resolvedNewContent },
+              onComplete,
+            ),
+          );
+        } else {
+          void closeDiffTabHandlerRef.current(
+            createUndoCloseDiffPayload(
+              {
+                filePath: resolvedFilePath,
+                oldContent: resolvedOldContent,
+                fileExisted: resolvedFileExisted,
+              },
+              onComplete,
+            ),
+          );
+        }
       }
     },
     [],
