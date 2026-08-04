@@ -85,6 +85,23 @@ describe("ServerManager", () => {
     }
   });
 
+  it("fails closed in bundled desktop mode when workspace pyright-langserver is missing", async () => {
+    const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "iris-server-manager-"));
+    const serverManager = new ServerManager();
+
+    try {
+      process.env.TAURI_BUNDLED = "1";
+      serverManager.setWorkspaceRoot(workspaceRoot);
+
+      await expect(serverManager.resolveLaunchSpec("python")).rejects.toThrow(
+        "Missing workspace dependency 'pyright-langserver'",
+      );
+    } finally {
+      delete process.env.TAURI_BUNDLED;
+      await fs.rm(workspaceRoot, { recursive: true, force: true });
+    }
+  });
+
   it("resolves system server only when checksum is approved", async () => {
     const workspaceRoot = await fs.mkdtemp(path.join(os.tmpdir(), "iris-server-manager-"));
     const serverManager = new ServerManager();

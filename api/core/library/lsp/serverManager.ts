@@ -69,6 +69,7 @@ type LanguageServerAuditEvent = {
 
 const AUDIT_EVENT_BUS_TOPIC = "audit:language_server";
 const getHomeCacheRoot = (): string => path.join(os.homedir(), ".iris", "language-servers");
+const isBundledDesktopRuntime = (): boolean => process.env.TAURI_BUNDLED === "1";
 
 const getApprovedChecksumMap = (): Record<string, string> => {
   const raw = process.env.IRIS_LSP_APPROVED_SHA256_JSON;
@@ -333,6 +334,25 @@ export class ServerManager {
         args: policy.args,
         cwd: this.getWorkspaceRoot(),
       };
+    }
+
+    if (isBundledDesktopRuntime()) {
+      const details =
+        `Missing workspace binary '${policy.command}' for ${policy.languageId} in bundled desktop mode; ` +
+        "npx fallback is disabled";
+
+      await this.audit("language_server_install_failed", {
+        language: policy.languageId,
+        server_id: policy.id,
+        server_version: policy.version,
+        sha256: "missing-workspace-binary",
+        outcome: "failure",
+        details,
+      });
+
+      throw new Error(
+        `Missing workspace dependency '${policy.command}'. Install '${packageName}@${policy.version}' in this workspace to enable ${policy.languageId} LSP in desktop mode.`,
+      );
     }
 
     await this.audit("language_server_install_requested", {
