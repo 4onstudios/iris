@@ -1,6 +1,6 @@
 [package]
 name = "Airis"
-version = "0.22.0"
+version = "0.23.2"
 description = "AIRIS desktop app for the privacy-first AI coding workspace"
 authors = ["osimuka"]
 license = "UNLICENSED"
@@ -52,4 +52,5 @@ objc2-foundation = { version = "0.3", features = ["NSString", "NSURL"], default-
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
 
