@@ -1017,8 +1017,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const pendingScrollToLatestRef = useRef(false);
   const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
   const userScrollIntentTimeoutRef = useRef<number | null>(null);
+  const [showScrollToLatestButton, setShowScrollToLatestButton] = useState(false);
   const requestScrollToLatest = useCallback(() => {
     pendingScrollToLatestRef.current = true;
+  }, []);
+  const setScrollFollowLocked = useCallback((locked: boolean) => {
+    scrollLockRef.current = locked;
+    setShowScrollToLatestButton((prev) => {
+      const next = !locked;
+      return prev === next ? prev : next;
+    });
   }, []);
 
   const revokeTrackedBlobUrl = useCallback((value: unknown) => {
@@ -1746,7 +1754,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
   }, []);
 
-  const isAtBottom = (container: HTMLDivElement, threshold = 6): boolean => {
+  const isAtBottom = (container: HTMLDivElement, threshold = 12): boolean => {
     return isAtBottomPosition(
       container.scrollTop,
       container.clientHeight,
@@ -1866,6 +1874,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         : requestAnimationFrame(scheduleScroll);
   }, [beginProgrammaticScroll]);
 
+  const handleScrollToLatest = useCallback(() => {
+    userScrollIntentRef.current = "down";
+    setScrollFollowLocked(true);
+    scrollToBottom("smooth");
+  }, [scrollToBottom, setScrollFollowLocked]);
+
   const withPersistedAutoScroll = useCallback((
     fn: () => void,
     behavior: ScrollBehavior = "auto",
@@ -1884,14 +1898,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       !!activeElement && !!footerRef.current?.contains(activeElement);
 
     if ((wasAtBottom || wasScrollLocked) && !isFooterInteraction) {
-      scrollLockRef.current = true;
+      setScrollFollowLocked(true);
       scrollToBottom(behavior);
     }
-  }, [scrollToBottom]);
+  }, [scrollToBottom, setScrollFollowLocked]);
 
   const handleComposerValueChange = useCallback((nextValue: string) => {
     setComposerValue(nextValue);
   }, []);
+
+  const handleComposerSubmit = useCallback((value: string) => {
+    if (userScrollIntentTimeoutRef.current !== null) {
+      window.clearTimeout(userScrollIntentTimeoutRef.current);
+      userScrollIntentTimeoutRef.current = null;
+    }
+    userScrollIntentRef.current = "none";
+    setScrollFollowLocked(true);
+    void onSendMessage(value);
+  }, [onSendMessage, setScrollFollowLocked]);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -1930,7 +1954,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         userScrollIntentRef.current = "none";
         userScrollIntentTimeoutRef.current = null;
       }, 3000);
-      scrollLockRef.current = false;
+      setScrollFollowLocked(false);
       return;
     }
 
@@ -1949,9 +1973,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     })) {
       return;
     }
-    scrollLockRef.current = atBottom;
-    // no-op: we intentionally keep scroll lock internal without a jump button.
-  }, []);
+
+    setScrollFollowLocked(atBottom);
+  }, [setScrollFollowLocked]);
 
   // When generation starts, just relock — the [messages] effect handles
   // the actual scroll-to-bottom via withPersistedAutoScroll.
@@ -1960,10 +1984,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       // Respect explicit user scroll-up intent; don't immediately re-engage
       // follow mode so reading the streaming result stays stable.
       if (userScrollIntentRef.current !== "up") {
-        scrollLockRef.current = true;
+        setScrollFollowLocked(true);
       }
     }
-  }, [isGenerating]);
+  }, [isGenerating, setScrollFollowLocked]);
 
   const resetChatEditingUi = useCallback(() => {
     setCurrentFileChanges([]);
@@ -2110,10 +2134,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    scrollLockRef.current = true;
+    setScrollFollowLocked(true);
     scrollToBottom("auto");
     pendingScrollToLatestRef.current = false;
-  }, [assistantThreadMessages.length, scrollToBottom]);
+  }, [assistantThreadMessages.length, scrollToBottom, setScrollFollowLocked]);
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
@@ -2385,7 +2409,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         cancelAnimationFrame(scrollUnlockRafRef.current);
         scrollUnlockRafRef.current = null;
       }
-      scrollLockRef.current = true;
+      setScrollFollowLocked(true);
       return;
     }
 
@@ -2398,13 +2422,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       scrollUnlockRafRef.current = null;
       const container = messagesScrollContainerRef.current;
       if (!container) {
-        scrollLockRef.current = false;
+        setScrollFollowLocked(false);
         return;
       }
 
       const stillAtBottom = isAtBottom(container);
       if (stillAtBottom) {
-        scrollLockRef.current = true;
+        setScrollFollowLocked(true);
         return;
       }
 
@@ -2420,9 +2444,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         return;
       }
 
-      scrollLockRef.current = false;
+      setScrollFollowLocked(false);
     });
-  }, []);
+  }, [setScrollFollowLocked]);
 
   const virtuosoComponents = useMemo(() => {
     return {
@@ -2444,7 +2468,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     if (!pendingScrollToLatestRef.current) {
                       return;
                     }
-                    scrollLockRef.current = true;
+                    setScrollFollowLocked(true);
                     scrollToBottom("auto");
                     pendingScrollToLatestRef.current = false;
                   });
@@ -2506,7 +2530,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         },
       ),
     };
-  }, [handleMessagesScroll, scrollToBottom]);
+  }, [handleMessagesScroll, scrollToBottom, setScrollFollowLocked]);
 
   const handleRemoveFile = useCallback((index: number) => {
     setFilesInContext((prev) => {
@@ -3003,10 +3027,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
-    // Follow only when a new message arrives or the current assistant turn is
-    // still active. This prevents post-completion UI updates from pulling
-    // the viewport back to the bottom.
-    if (!hasNewMessage && !isActiveAssistantTurn) {
+    // Follow when a new message arrives, while an assistant turn is active,
+    // OR when follow-lock is still enabled. This covers post-completion UI
+    // expansions (warning banners, action rows, model badges) that can grow
+    // the last message after streaming has ended.
+    if (!hasNewMessage && !isActiveAssistantTurn && !scrollLockRef.current) {
       return;
     }
 
@@ -3681,6 +3706,21 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </ThreadPrimitive.Messages>
                   </div>
                 )}
+                {showScrollToLatestButton ? (
+                  <button
+                    type="button"
+                    className="chatbot-scroll-to-latest-button"
+                    onClick={handleScrollToLatest}
+                    title="Scroll to latest message"
+                    aria-label="Scroll to latest message"
+                  >
+                    <ChevronRight
+                      width={ICON_SIZE.compact}
+                      height={ICON_SIZE.compact}
+                      className="chatbot-scroll-to-latest-icon"
+                    />
+                  </button>
+                ) : null}
               </div>
             )}
 
@@ -3706,7 +3746,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
           />
         ) : null}
         <TextField
-          onSubmit={onSendMessage}
+          onSubmit={handleComposerSubmit}
           value={composerValue}
           onValueChange={handleComposerValueChange}
           onKeyDown={handleComposerKeyDown}

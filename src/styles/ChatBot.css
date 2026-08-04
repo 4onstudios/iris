@@ -784,6 +784,48 @@
     overscroll-behavior: contain;
 }
 
+.chatbot-scroll-to-latest-button {
+    position: absolute;
+    right: 20px;
+    bottom: 16px;
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+        border: 1px solid color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
+    color: var(--color-text-primary);
+        background:
+            linear-gradient(
+                180deg,
+                color-mix(in srgb, var(--color-bg-primary) 54%, transparent),
+                color-mix(in srgb, var(--color-bg-primary) 42%, transparent)
+            );
+        box-shadow:
+            0 0 0 1px color-mix(in srgb, var(--color-text-secondary) 30%, transparent),
+            0 8px 20px color-mix(in srgb, var(--color-bg-primary) 52%, transparent);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    cursor: pointer;
+    transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.chatbot-scroll-to-latest-button:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--color-text-primary) 92%, transparent);
+}
+
+.chatbot-scroll-to-latest-button:focus-visible {
+    outline: 2px solid var(--color-text-secondary);
+    outline-offset: 2px;
+}
+
+.chatbot-scroll-to-latest-icon {
+    transform: rotate(90deg);
+}
+
 .chatBot > .welcome-backdrop {
     flex: 1 1 auto;
     min-height: 0;
