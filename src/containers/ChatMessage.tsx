@@ -30,10 +30,7 @@ import {
   pickWorkingLabelWithDwell,
   type WorkingMessageCategory,
 } from "../library/chatWorkingPhrases";
-import {
-  isFileMutationDiffPayload,
-  type ChatEditingModifiedDocumentEntry,
-} from "../library/chatEditingModifiedDocumentEntry";
+import { isFileMutationDiffPayload } from "../library/chatEditingModifiedDocumentEntry";
 
 import {
   Refresh,
@@ -248,12 +245,6 @@ const hashString = (str: string): string => {
     hash |= 0; // Convert to 32-bit integer
   }
   return Math.abs(hash).toString(36);
-};
-
-const isDiffPayloadResult = (
-  result: ToolResultValue,
-): result is ToolResultValue & ChatEditingModifiedDocumentEntry => {
-  return isFileMutationDiffPayload(result);
 };
 
 type LanguageInferencePreference = "typescript" | "javascript";
@@ -945,17 +936,30 @@ const ChatMessageContent = ({
 
     // Create a signature for the current toolResults to detect actual changes
     const currentSignature = JSON.stringify(
-      stableToolResults.map((t: ToolResultItem) => ({
-        name: t.name || t.tool,
-        filePath: t.args?.filePath,
-        hasDiff: !!getToolResultValue(t.result).diff,
-        diffHash: (() => {
-          const diff = getToolResultValue(t.result).diff;
-          return typeof diff === "string" && diff.length > 0
-            ? hashString(diff)
-            : null;
-        })(),
-      })),
+      stableToolResults.map((toolResult: ToolResultItem) => {
+        const result = getToolResultValue(toolResult.result);
+        const diff = typeof result.diff === "string" ? result.diff : "";
+        const isCompleteMutation = isFileMutationDiffPayload(result);
+
+        return {
+          name: toolResult.name || toolResult.tool,
+          argsFilePath: toolResult.args?.filePath,
+          isCompleteMutation,
+          filePath: result.filePath,
+          fileExisted: result.fileExisted,
+          oldContentHash:
+            typeof result.oldContent === "string"
+              ? hashString(result.oldContent)
+              : null,
+          newContentHash:
+            typeof result.newContent === "string"
+              ? hashString(result.newContent)
+              : null,
+          linesAdded: result.linesAdded,
+          linesRemoved: result.linesRemoved,
+          diffHash: diff ? hashString(diff) : null,
+        };
+      }),
     );
 
     // Skip if we've already processed these exact results
@@ -974,7 +978,7 @@ const ChatMessageContent = ({
       // Handle wrapped result format: {type: "json", value: {...}}
       const result = getToolResultValue(rawResult);
 
-      if (isDiffPayloadResult(result)) {
+      if (isFileMutationDiffPayload(result)) {
         const diffContent = result.diff;
         const filePath = result.filePath;
 
@@ -986,11 +990,11 @@ const ChatMessageContent = ({
           oldContent:
             existing?.oldContent !== undefined
               ? existing.oldContent
-                : result.oldContent,
-              newContent: result.newContent,
+              : result.oldContent,
+          newContent: result.newContent,
           diff: diffContent,
-              linesAdded: result.linesAdded,
-              linesRemoved: result.linesRemoved,
+          linesAdded: result.linesAdded,
+          linesRemoved: result.linesRemoved,
           // If any step indicates a newly created file, keep that flag.
           fileExisted:
             existing?.fileExisted === false

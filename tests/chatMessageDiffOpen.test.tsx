@@ -233,6 +233,60 @@ describe("ChatMessage diff auto-open", () => {
     expect(openDiffTabSpy).not.toHaveBeenCalled();
   });
 
+  it("processes a complete payload after a partial result with the same diff", async () => {
+    const openDiffTabSpy = openDiffTab as jest.Mock;
+    const diff = "--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-const a = 1;\n+const a = 2;\n";
+
+    await act(async () => {
+      renderChatMessage(container, {
+        children: "Applying patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              filePath: "src/example.ts",
+              oldContent: "const a = 1;\n",
+              newContent: "const a = 2;\n",
+              diff,
+            },
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(openDiffTabSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      renderChatMessage(container, {
+        children: "Applied patch",
+        toolResults: [
+          {
+            name: "applyDiff",
+            args: { filePath: "src/example.ts" },
+            result: {
+              success: true,
+              filePath: "src/example.ts",
+              fileExisted: true,
+              oldContent: "const a = 1;\n",
+              newContent: "const a = 2;\n",
+              linesAdded: 1,
+              linesRemoved: 1,
+              diff,
+            },
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(openDiffTabSpy).toHaveBeenCalledTimes(1);
+    expect(openDiffTabSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ filePath: "src/example.ts" }),
+    );
+  });
+
   it("does not reconstruct a diff from edit tool arguments", async () => {
     const openDiffTabSpy = openDiffTab as jest.Mock;
     openDiffTabSpy.mockClear();
