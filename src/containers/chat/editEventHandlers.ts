@@ -80,6 +80,11 @@ export const handleChatFileResolvedPayload = <T extends PendingFileChange>({
     setCurrentFileChanges((prev) => {
       const nextChanges = prev.filter((change) => !isSameFilePath(change.filePath, filePath));
 
+      // Entry already removed (e.g. last-hunk CHAT_HUNK_RESOLVED handler settled the UI).
+      if (nextChanges.length === prev.length) {
+        return prev;
+      }
+
       revealNextPendingChatEdit({
         session,
         pendingChanges: nextChanges,
