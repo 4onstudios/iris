@@ -49,10 +49,44 @@ import {
 import { getAvailableModels } from "./ModelSelector";
 import "../styles/Settings.css";
 
+type SettingsProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  uiZoom?: number;
+  editorZoom?: number;
+  onUiZoomChange?: (_value: number) => void;
+  // eslint-disable-next-line no-unused-vars
+  onEditorZoomChange?: (_value: number) => void;
+};
+
+type ThemeOption = {
+  value: string;
+  label: string;
+};
+
+type ThemeGroup = {
+  group: string;
+  options: ThemeOption[];
+};
+
+type SettingItem = {
+  id: string;
+  label: string;
+  description: string;
+  type: "toggle" | "number" | "text" | "textarea" | "select";
+  value: string | number | boolean;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  placeholder?: string;
+  rows?: number;
+  options?: Array<ThemeGroup | ThemeOption>;
+};
+
 type AppSettings = {
   autoSave: boolean;
   autoSaveDelay: number;
-  editorBaseFontSize: number;
   editorMouseWheelZoom: boolean;
   agentMaxSteps: number;
   preferredAgentId: string;
@@ -71,33 +105,6 @@ type AppSettings = {
   composerInsertSpaces: boolean;
   diffCollapseUnchangedRegions: boolean;
   diffShowMovedBlocks: boolean;
-};
-
-type ThemeOption = { value: string; label: string };
-type ThemeGroup = { group: string; options: ThemeOption[] };
-
-type SettingItem = {
-  id: string;
-  label: string;
-  description: string;
-  type: "toggle" | "number" | "select" | "text" | "textarea";
-  value: unknown;
-  options?: Array<ThemeGroup | ThemeOption>;
-  min?: number;
-  max?: number;
-  step?: number;
-  disabled?: boolean;
-};
-
-type SettingsProps = {
-  isOpen: boolean;
-  onClose: () => void;
-  uiZoom?: number;
-  editorZoom?: number;
-  // eslint-disable-next-line no-unused-vars
-  onUiZoomChange?: (_value: number) => void;
-  // eslint-disable-next-line no-unused-vars
-  onEditorZoomChange?: (_value: number) => void;
 };
 
 type ProviderConfigField = {
@@ -120,7 +127,6 @@ type McpInspectState = {
 const SETTINGS_KEYS = {
   AUTO_SAVE: "settings.autoSave",
   AUTO_SAVE_DELAY: "settings.autoSaveDelay",
-  EDITOR_BASE_FONT_SIZE: "settings.editorBaseFontSize",
   EDITOR_MOUSE_WHEEL_ZOOM: "settings.editorMouseWheelZoom",
   AGENT_MAX_STEPS: "settings.agentMaxSteps",
   PREFERRED_AGENT_ID: "settings.preferredAgentId",
@@ -385,25 +391,10 @@ const parseStoredInteger = (value: string | null, fallback: number): number => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
-const clampEditorBaseFontSize = (value: number): number =>
-  Math.min(100, Math.max(6, value));
-
-const applyEditorBaseFontSizeCssVar = (fontSize: number) => {
-  if (typeof document === "undefined") {
-    return;
-  }
-
-  document.documentElement.style.setProperty(
-    "--app-code-font-size-base",
-    String(clampEditorBaseFontSize(fontSize)),
-  );
-};
-
 // Default settings
 const DEFAULT_SETTINGS = {
   autoSave: false,
   autoSaveDelay: 2000, // 2 seconds
-  editorBaseFontSize: 10,
   editorMouseWheelZoom: false,
   agentMaxSteps: 25, // VS Code default
   preferredAgentId: "iris",
@@ -430,9 +421,6 @@ const loadSettings = () => {
   try {
     const autoSave = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE);
     const autoSaveDelay = localStorage.getItem(SETTINGS_KEYS.AUTO_SAVE_DELAY);
-    const editorBaseFontSize = localStorage.getItem(
-      SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
-    );
     const editorMouseWheelZoom = localStorage.getItem(
       SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
     );
@@ -487,13 +475,6 @@ const loadSettings = () => {
         autoSave !== null ? JSON.parse(autoSave) : DEFAULT_SETTINGS.autoSave,
       autoSaveDelay:
         parseStoredInteger(autoSaveDelay, DEFAULT_SETTINGS.autoSaveDelay),
-      editorBaseFontSize:
-        clampEditorBaseFontSize(
-          parseStoredInteger(
-            editorBaseFontSize,
-            DEFAULT_SETTINGS.editorBaseFontSize,
-          ),
-        ),
       editorMouseWheelZoom:
         editorMouseWheelZoom !== null
           ? JSON.parse(editorMouseWheelZoom)
@@ -587,10 +568,6 @@ const saveSettings = (settings: AppSettings) => {
     localStorage.setItem(
       SETTINGS_KEYS.AUTO_SAVE_DELAY,
       settings.autoSaveDelay.toString(),
-    );
-    localStorage.setItem(
-      SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
-      clampEditorBaseFontSize(settings.editorBaseFontSize).toString(),
     );
     localStorage.setItem(
       SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
@@ -1028,7 +1005,6 @@ const Settings = ({
     if (isOpen) {
       const loaded = loadSettings();
       setSettings(loaded);
-      applyEditorBaseFontSizeCssVar(loaded.editorBaseFontSize);
       if (isTauri()) {
         const localKeys = loadApiKeys();
         setApiKeys(localKeys);
@@ -1307,27 +1283,6 @@ const Settings = ({
       return;
     }
 
-    if (key === "editorBaseFontSize") {
-      const parsed = Number.parseInt(String(value), 10);
-      const normalized = clampEditorBaseFontSize(
-        Number.isFinite(parsed) ? parsed : DEFAULT_SETTINGS.editorBaseFontSize,
-      );
-      const newSettings = { ...settings, editorBaseFontSize: normalized };
-      setSettings(newSettings);
-      saveSettings(newSettings);
-      applyEditorBaseFontSizeCssVar(normalized);
-      window.dispatchEvent(
-        new CustomEvent("settingsChanged", {
-          detail: {
-            key,
-            value: normalized,
-            settings: newSettings,
-          },
-        }),
-      );
-      return;
-    }
-
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     saveSettings(newSettings);
@@ -1343,24 +1298,9 @@ const Settings = ({
   const resetToDefaults = () => {
     setSettings(DEFAULT_SETTINGS);
     saveSettings(DEFAULT_SETTINGS);
-    applyEditorBaseFontSizeCssVar(DEFAULT_SETTINGS.editorBaseFontSize);
     setMode(THEME_MODES.dark);
     onUiZoomChange?.(APP_UI_ZOOM_CONFIG.defaultValue);
     onEditorZoomChange?.(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-    window.dispatchEvent(
-      new CustomEvent("settingsChanged", {
-        detail: {
-          key: "editorBaseFontSize",
-          value: DEFAULT_SETTINGS.editorBaseFontSize,
-          settings: {
-            ...DEFAULT_SETTINGS,
-            colorTheme: THEME_MODES.dark,
-            uiZoom: APP_UI_ZOOM_CONFIG.defaultValue,
-            editorZoom: APP_EDITOR_ZOOM_CONFIG.defaultValue,
-          },
-        },
-      }),
-    );
     window.dispatchEvent(
       new CustomEvent("settingsChanged", {
         detail: {
@@ -1414,7 +1354,6 @@ const Settings = ({
         LOCAL_RUNTIME_LAST_TESTED_KEY,
         SETTINGS_KEYS.AUTO_SAVE,
         SETTINGS_KEYS.AUTO_SAVE_DELAY,
-        SETTINGS_KEYS.EDITOR_BASE_FONT_SIZE,
         SETTINGS_KEYS.EDITOR_MOUSE_WHEEL_ZOOM,
         SETTINGS_KEYS.AGENT_MAX_STEPS,
         SETTINGS_KEYS.PREFERRED_AGENT_ID,
@@ -1561,17 +1500,6 @@ const Settings = ({
         min: APP_EDITOR_ZOOM_CONFIG.min,
         max: APP_EDITOR_ZOOM_CONFIG.max,
         step: APP_EDITOR_ZOOM_CONFIG.step,
-      },
-      {
-        id: "editorBaseFontSize",
-        label: "Editor Base Font Size",
-        description:
-          "Set Monaco base font size in px before editor zoom is applied. This underpins code font uniformity.",
-        type: "number",
-        value: settings.editorBaseFontSize,
-        min: 6,
-        max: 100,
-        step: 1,
       },
       {
         id: "editorMouseWheelZoom",
