@@ -69,6 +69,11 @@
     display: none !important;
 }
 
+.chatbot-turn-start-scroll-space {
+    height: max(240px, calc(100vh - 280px));
+    pointer-events: none;
+}
+
 /* Chat session sidebar */
 .chatbot-session-sidebar {
     display: flex;

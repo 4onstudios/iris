@@ -198,6 +198,7 @@ type AssistantThreadVirtualizedMessagesProps = {
   assistantUiMessageIds: readonly string[];
   renderChatMessageByAssistantUiId: (assistantMessageId: string) => React.ReactNode;
   onAtBottomStateChange: (atBottom: boolean) => void;
+  reserveTurnStartSpace: boolean;
 };
 
 const AssistantThreadVirtualizedMessages = ({
@@ -206,13 +207,25 @@ const AssistantThreadVirtualizedMessages = ({
   assistantUiMessageIds,
   renderChatMessageByAssistantUiId,
   onAtBottomStateChange,
+  reserveTurnStartSpace,
 }: AssistantThreadVirtualizedMessagesProps) => {
+  const components = useMemo(
+    () => ({
+      ...virtuosoComponents,
+      Footer: () =>
+        reserveTurnStartSpace ? (
+          <div className="chatbot-turn-start-scroll-space" aria-hidden="true" />
+        ) : null,
+    }),
+    [reserveTurnStartSpace, virtuosoComponents],
+  );
+
   return (
     <Virtuoso
       ref={messagesVirtuosoRef}
       style={{ height: "100%", width: "100%" }}
       totalCount={assistantUiMessageIds.length}
-      components={virtuosoComponents}
+      components={components}
       defaultItemHeight={220}
       increaseViewportBy={{ top: 560, bottom: 860 }}
       computeItemKey={(index) => assistantUiMessageIds[index] || `msg-${index}`}
@@ -1015,10 +1028,33 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const scrollLockRef = useRef(true);
   const isGeneratingRef = useRef(false);
   const pendingScrollToLatestRef = useRef(false);
+  const pendingScrollToLatestBehaviorRef = useRef<ScrollBehavior>("auto");
+  const pendingScrollToLatestAlignRef = useRef<"start" | "end">("end");
+  const pendingScrollToLatestLockRef = useRef(true);
+  const pendingScrollToLatestWaitForAssistantRef = useRef(false);
+  const pendingScrollToLatestTargetRef = useRef<"last" | "last-user">("last");
   const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
   const userScrollIntentTimeoutRef = useRef<number | null>(null);
+  const [reserveTurnStartSpace, setReserveTurnStartSpace] = useState(false);
   const [showScrollToLatestButton, setShowScrollToLatestButton] = useState(false);
-  const requestScrollToLatest = useCallback(() => {
+  const requestScrollToLatest = useCallback((options?: {
+    behavior?: ScrollBehavior;
+    align?: "start" | "end";
+    lock?: boolean;
+    waitForAssistant?: boolean;
+    target?: "last" | "last-user";
+  }) => {
+    const behavior = options?.behavior ?? "auto";
+    const align = options?.align ?? "end";
+    const lock = options?.lock ?? true;
+    const waitForAssistant = options?.waitForAssistant ?? false;
+    const target = options?.target ?? "last";
+
+    pendingScrollToLatestBehaviorRef.current = behavior;
+    pendingScrollToLatestAlignRef.current = align;
+    pendingScrollToLatestLockRef.current = lock;
+    pendingScrollToLatestWaitForAssistantRef.current = waitForAssistant;
+    pendingScrollToLatestTargetRef.current = target;
     pendingScrollToLatestRef.current = true;
   }, []);
   const setScrollFollowLocked = useCallback((locked: boolean) => {
@@ -1812,8 +1848,13 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
   }, [beginProgrammaticScroll]);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
-    if (!scrollLockRef.current) {
+  const scrollToBottom = useCallback((
+    behavior: ScrollBehavior = "auto",
+    align: "start" | "end" = "end",
+    force = false,
+    target: "last" | "last-user" = "last",
+  ) => {
+    if (!force && !scrollLockRef.current) {
       return;
     }
     if (suppressAutoScrollRef.current) {
@@ -1839,26 +1880,45 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       const virtuosoBehavior: "auto" | "smooth" =
         effectiveBehavior === "smooth" ? "smooth" : "auto";
 
-      const messageCount = messagesRef.current.length;
-      if (messagesVirtuosoRef.current && scrollLockRef.current && messageCount > 0) {
+      const messages = messagesRef.current;
+      const messageCount = messages.length;
+      let targetIndex = messageCount - 1;
+      if (target === "last-user") {
+        for (let index = messageCount - 1; index >= 0; index -= 1) {
+          if (messages[index]?.isUserSubmitted === true) {
+            targetIndex = index;
+            break;
+          }
+        }
+      }
+      if (messagesVirtuosoRef.current && (force || scrollLockRef.current) && messageCount > 0) {
         beginProgrammaticScroll();
         messagesVirtuosoRef.current.scrollToIndex({
-          index: messageCount - 1,
-          align: "end",
+          index: Math.max(0, targetIndex),
+          align,
           behavior: virtuosoBehavior,
         });
       } else {
         const container = messagesScrollContainerRef.current;
-        if (container && scrollLockRef.current) {
+        if (container && (force || scrollLockRef.current)) {
           beginProgrammaticScroll();
+          const messageElements = container.querySelectorAll<HTMLElement>(
+            ".assistant-ui-message-root",
+          );
+          const targetElement = messageElements[Math.max(0, targetIndex)];
+          if (targetElement && align === "start") {
+            targetElement.scrollIntoView({ block: "start", behavior: effectiveBehavior });
+            scrollRafRef.current = null;
+            return;
+          }
           const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
           if (typeof container.scrollTo === "function") {
             container.scrollTo({
-              top: maxTop,
+              top: align === "start" ? 0 : maxTop,
               behavior: effectiveBehavior,
             });
           } else {
-            container.scrollTop = maxTop;
+            container.scrollTop = align === "start" ? 0 : maxTop;
           }
         }
       }
@@ -1872,10 +1932,11 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       behavior === "smooth"
         ? requestAnimationFrame(() => requestAnimationFrame(scheduleScroll))
         : requestAnimationFrame(scheduleScroll);
-  }, [beginProgrammaticScroll]);
+  }, [beginProgrammaticScroll, messagesRef]);
 
   const handleScrollToLatest = useCallback(() => {
     userScrollIntentRef.current = "down";
+    setReserveTurnStartSpace(false);
     setScrollFollowLocked(true);
     scrollToBottom("smooth");
   }, [scrollToBottom, setScrollFollowLocked]);
@@ -1913,9 +1974,15 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       userScrollIntentTimeoutRef.current = null;
     }
     userScrollIntentRef.current = "none";
-    setScrollFollowLocked(true);
+    setReserveTurnStartSpace(true);
+    requestScrollToLatest({
+      behavior: "smooth",
+      align: "start",
+      lock: false,
+      target: "last-user",
+    });
     void onSendMessage(value);
-  }, [onSendMessage, setScrollFollowLocked]);
+  }, [onSendMessage, requestScrollToLatest]);
 
   const handleMessagesScroll = useCallback((event?: React.UIEvent<HTMLDivElement>) => {
     if (programmaticScrollRef.current) {
@@ -2130,14 +2197,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    const lastRawMessage = messagesRef.current[messagesRef.current.length - 1] as
+      | ChatMessagePayload
+      | undefined;
+    if (
+      pendingScrollToLatestWaitForAssistantRef.current &&
+      lastRawMessage &&
+      lastRawMessage.isUserSubmitted === true
+    ) {
+      return;
+    }
+
     if (!messagesVirtuosoRef.current && !messagesScrollContainerRef.current) {
       return;
     }
 
-    setScrollFollowLocked(true);
-    scrollToBottom("auto");
+    setScrollFollowLocked(pendingScrollToLatestLockRef.current);
+    scrollToBottom(
+      pendingScrollToLatestBehaviorRef.current,
+      pendingScrollToLatestAlignRef.current,
+      !pendingScrollToLatestLockRef.current,
+      pendingScrollToLatestTargetRef.current,
+    );
     pendingScrollToLatestRef.current = false;
+    pendingScrollToLatestBehaviorRef.current = "auto";
+    pendingScrollToLatestAlignRef.current = "end";
+    pendingScrollToLatestLockRef.current = true;
+    pendingScrollToLatestWaitForAssistantRef.current = false;
+    pendingScrollToLatestTargetRef.current = "last";
   }, [assistantThreadMessages.length, scrollToBottom, setScrollFollowLocked]);
+
+  useEffect(() => {
+    setReserveTurnStartSpace(false);
+  }, [activeChatSessionId]);
 
   const onRegenerateResponse = useCallback(() => {
     const lastQuery = messages[messages.length - 2].message;
@@ -2468,9 +2560,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     if (!pendingScrollToLatestRef.current) {
                       return;
                     }
+                    const latestMessage = messagesRef.current[messagesRef.current.length - 1];
+                    if (
+                      pendingScrollToLatestWaitForAssistantRef.current &&
+                      latestMessage?.isUserSubmitted === true
+                    ) {
+                      return;
+                    }
                     setScrollFollowLocked(true);
                     scrollToBottom("auto");
                     pendingScrollToLatestRef.current = false;
+                    pendingScrollToLatestWaitForAssistantRef.current = false;
                   });
                 }
                 if (typeof ref === "function") {
@@ -3024,6 +3124,17 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     }
 
     if (newCount === prevCount && nextLastSignature === prevLastSignature) {
+      return;
+    }
+
+    const lastRawMessage = messagesRef.current[messagesRef.current.length - 1] as
+      | ChatMessagePayload
+      | undefined;
+    if (
+      pendingScrollToLatestRef.current &&
+      pendingScrollToLatestAlignRef.current === "start" &&
+      lastRawMessage?.isUserSubmitted === true
+    ) {
       return;
     }
 
@@ -3694,6 +3805,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     assistantUiMessageIds={assistantUiMessageIds}
                     renderChatMessageByAssistantUiId={renderChatMessageByAssistantUiId}
                     onAtBottomStateChange={handleVirtuosoAtBottomStateChange}
+                    reserveTurnStartSpace={reserveTurnStartSpace}
                   />
                 ) : (
                   <div
