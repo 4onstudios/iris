@@ -78,7 +78,7 @@
 .assistant-response-shell {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 7px;
     padding: 1px 14px 1px 0;
     border: none;
     border-radius: 16px;
@@ -93,14 +93,14 @@
 .assistant-response-body {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
     padding: 2px 2px 0 0;
     min-width: 0;
     max-width: 100%;
 }
 
 .assistant-response-body.is-streaming {
-    gap: 12px;
+    gap: 9px;
 }
 
 .aiSenderId {
@@ -322,7 +322,7 @@
 .assistant-autofix-meta {
     display: inline-flex;
     align-items: center;
-    margin: 0 0 10px 0;
+    margin: 0 0 8px 0;
     padding: 4px 10px;
     border-radius: 999px;
     border: 1px solid var(--color-border);
@@ -342,7 +342,7 @@
 .assistant-gitsafety {
     display: inline-flex;
     flex-direction: column;
-    margin: 0 0 10px 0;
+    margin: 0 0 8px 0;
 }
 
 .assistant-gitsafety-summary {
@@ -428,7 +428,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin: 0 0 10px 0;
+    margin: 0 0 8px 0;
     padding: 5px 10px;
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, #facc15 68%, var(--color-border) 32%);
@@ -460,7 +460,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin: 0 0 10px 0;
+    margin: 0 0 8px 0;
     padding: 5px 10px;
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border) 60%);
@@ -586,8 +586,8 @@
 .chat-message-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-top: 10px;
+    gap: 6px;
+    margin-top: 8px;
     padding: 0 0 0 2px;
     margin-left: -2px;
 }
@@ -715,7 +715,7 @@
 }
 
 .markdown-body p {
-    margin: 0 0 6px 0;
+    margin: 0 0 5px 0;
     white-space: pre-wrap;
     overflow-wrap: break-word;
     word-break: break-word;

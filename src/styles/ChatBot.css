@@ -901,6 +901,23 @@
     background-color: var(--color-text-tertiary);
 }
 
+/* Keep an even vertical rhythm between assistant content and ATL task block. */
+#messages .assistant-ui-message-root {
+    margin-bottom: 0;
+}
+
+#messages .assistant-ui-message-root + .atl-root {
+    margin-top: 4px;
+}
+
+#messages .assistant-ui-message-root + .atl-root .atl-task-group {
+    margin-top: 0;
+}
+
+#messages .assistant-ui-message-root + .atl-root .atl-task-items {
+    gap: 4px;
+}
+
 
 .chatbot-composer {
     margin-top: 0 !important;
