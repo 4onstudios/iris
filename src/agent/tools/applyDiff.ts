@@ -12,6 +12,7 @@ type ApplyDiffParams = {
 type ApplyDiffSuccessResult = {
   success: true;
   filePath: string;
+  fileExisted: boolean;
   size: number;
   modified: Date;
   linesAdded: number;
@@ -126,6 +127,7 @@ export async function applyDiff({
       return {
         success: true,
         filePath: absolutePath,
+        fileExisted: existedBefore,
         size: 0,
         modified: new Date(),
         linesAdded,
@@ -161,6 +163,7 @@ export async function applyDiff({
     return {
       success: true,
       filePath: absolutePath,
+      fileExisted: existedBefore,
       size: stats.size,
       modified: stats.mtime,
       linesAdded,

@@ -16,6 +16,7 @@ type EditFileParams = {
 type EditFileSuccessResult = {
   success: true;
   filePath: string;
+  fileExisted: true;
   size: number;
   modified: Date;
   linesAdded: number;
@@ -139,6 +140,7 @@ export async function editFile({
     return {
       success: true,
       filePath: absolutePath,
+      fileExisted: true,
       size: stats.size,
       modified: stats.mtime,
       linesAdded,
