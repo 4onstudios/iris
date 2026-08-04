@@ -263,7 +263,7 @@ export const clampStalePendingMessages = (messages: ChatMessagePayload[]): ChatM
       : msg,
   );
 
-  const TURN_START_PAUSE_MS = 140;
+const TURN_START_PAUSE_MS = process.env.NODE_ENV === "test" ? 0 : 140;
 
 export const buildPendingMessages = ({
   baseMessages,

@@ -800,17 +800,17 @@
     width: 38px;
     height: 38px;
     border-radius: 999px;
-        border: 1px solid color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-text-secondary) 88%, transparent);
     color: var(--color-text-primary);
-        background:
-            linear-gradient(
-                180deg,
-                color-mix(in srgb, var(--color-bg-primary) 54%, transparent),
-                color-mix(in srgb, var(--color-bg-primary) 42%, transparent)
-            );
-        box-shadow:
-            0 0 0 1px color-mix(in srgb, var(--color-text-secondary) 30%, transparent),
-            0 8px 20px color-mix(in srgb, var(--color-bg-primary) 52%, transparent);
+    background:
+        linear-gradient(
+            180deg,
+            color-mix(in srgb, var(--color-bg-primary) 54%, transparent),
+            color-mix(in srgb, var(--color-bg-primary) 42%, transparent)
+        );
+    box-shadow:
+        0 0 0 1px color-mix(in srgb, var(--color-text-secondary) 30%, transparent),
+        0 8px 20px color-mix(in srgb, var(--color-bg-primary) 52%, transparent);
     backdrop-filter: blur(6px);
     -webkit-backdrop-filter: blur(6px);
     cursor: pointer;
