@@ -1035,6 +1035,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const pendingScrollToLatestTargetRef = useRef<"last" | "last-user">("last");
   const userScrollIntentRef = useRef<"none" | "up" | "down">("none");
   const userScrollIntentTimeoutRef = useRef<number | null>(null);
+  const pendingTurnStartBottomFollowRef = useRef(false);
   const [reserveTurnStartSpace, setReserveTurnStartSpace] = useState(false);
   const [showScrollToLatestButton, setShowScrollToLatestButton] = useState(false);
   const requestScrollToLatest = useCallback((options?: {
@@ -1974,6 +1975,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       userScrollIntentTimeoutRef.current = null;
     }
     userScrollIntentRef.current = "none";
+    pendingTurnStartBottomFollowRef.current = true;
     setReserveTurnStartSpace(true);
     requestScrollToLatest({
       behavior: "smooth",
@@ -2228,6 +2230,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, [assistantThreadMessages.length, scrollToBottom, setScrollFollowLocked]);
 
   useEffect(() => {
+    pendingTurnStartBottomFollowRef.current = false;
     setReserveTurnStartSpace(false);
   }, [activeChatSessionId]);
 
@@ -3138,6 +3141,41 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       return;
     }
 
+    const hasAssistantOutput =
+      isActiveAssistantTurn &&
+      lastRawMessage?.isUserSubmitted !== true &&
+      ((typeof lastRawMessage?.message === "string" &&
+        lastRawMessage.message.length > 0) ||
+        (Array.isArray(lastRawMessage?.thoughtSteps) &&
+          lastRawMessage.thoughtSteps.length > 0) ||
+        (Array.isArray(lastRawMessage?.toolResults) &&
+          lastRawMessage.toolResults.length > 0));
+
+    if (pendingTurnStartBottomFollowRef.current) {
+      if (!hasAssistantOutput) {
+        return;
+      }
+
+      const container = messagesScrollContainerRef.current;
+      const messageElements = container?.querySelectorAll<HTMLElement>(
+        ".assistant-ui-message-root",
+      );
+      const latestMessageElement = messageElements?.[messageElements.length - 1];
+      if (container && latestMessageElement) {
+        const containerBottom = container.getBoundingClientRect().bottom;
+        const messageBottom = latestMessageElement.getBoundingClientRect().bottom;
+        if (messageBottom <= containerBottom + 1) {
+          return;
+        }
+      }
+
+      pendingTurnStartBottomFollowRef.current = false;
+      setReserveTurnStartSpace(false);
+      setScrollFollowLocked(true);
+      requestAnimationFrame(() => scrollToBottom("auto", "end", true));
+      return;
+    }
+
     // Follow when a new message arrives, while an assistant turn is active,
     // OR when follow-lock is still enabled. This covers post-completion UI
     // expansions (warning banners, action rows, model badges) that can grow
@@ -3154,7 +3192,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     withPersistedAutoScroll(() => {
       // messages changed; preserve follow behavior only if we were already pinned.
     }, followBehavior);
-  }, [messages, withPersistedAutoScroll]);
+  }, [messages, scrollToBottom, setScrollFollowLocked, withPersistedAutoScroll]);
 
   useEffect(() => {
     const footer = footerRef.current;
