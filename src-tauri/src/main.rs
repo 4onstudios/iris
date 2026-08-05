@@ -609,7 +609,8 @@ fn main() {
                 }
             }
 
-            // ── Handle Dock / Finder open requests on macOS ────────
+            // ── Handle Dock / Finder open requests on macOS/iOS/Android ─
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
             if let tauri::RunEvent::Opened { urls } = &event {
                 println!("[dock-menu] Received Opened event with {} URL(s)", urls.len());
                 for url in urls {

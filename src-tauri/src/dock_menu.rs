@@ -298,7 +298,7 @@ pub fn note_recent_workspace(
         return Err(format!("Workspace path does not exist: {}", trimmed_path));
     }
 
-    let name = path_buf
+    let _name = path_buf
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or(trimmed_path)
