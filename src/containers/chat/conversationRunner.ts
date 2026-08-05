@@ -14,6 +14,7 @@ import { isTauri } from "../../library/tauri";
 import { tauriTools, TAURI_LOCAL_TOOLS } from "../../library/tauriTools";
 import { getModelContextWindow } from "../../components/ModelSelector";
 import { buildTerminalContextAttachment, type TerminalContext } from "../../agent/chat/terminalContext";
+import { isAbsoluteWorkspacePath } from "../../components/fileExplorer";
 import {
   getStoredTerminalAutoApproveRules,
   saveTerminalAutoApproveRule,
@@ -74,8 +75,6 @@ const shouldRetryDesktopChatError = (error: unknown): boolean => {
   );
 };
 
-const ABSOLUTE_PATH_REGEX = /^(?:[A-Za-z]:[\\/]|\/)/;
-
 const normalizeMutationPathForWorkspace = (
   path: string | null,
   workspaceRoot: string | null,
@@ -89,7 +88,7 @@ const normalizeMutationPathForWorkspace = (
     return null;
   }
 
-  if (ABSOLUTE_PATH_REGEX.test(trimmedPath) || !workspaceRoot) {
+  if (isAbsoluteWorkspacePath(trimmedPath) || !workspaceRoot) {
     return trimmedPath;
   }
 
