@@ -30,18 +30,37 @@ export type WorkspaceMutation = {
   path: string | null;
 };
 
-const isSuccessfulToolResult = (result: unknown): boolean => {
+const getToolResultPayload = (result: unknown): AnyRecord | null => {
   if (!result || typeof result !== "object") {
+    return null;
+  }
+
+  const record = result as AnyRecord;
+  const nestedValue = record.value;
+  if (nestedValue && typeof nestedValue === "object" && !Array.isArray(nestedValue)) {
+    return nestedValue as AnyRecord;
+  }
+
+  return record;
+};
+
+const isSuccessfulToolResult = (result: unknown): boolean => {
+  const payload = getToolResultPayload(result);
+  if (!payload) {
     return false;
   }
 
-  const typed = result as { success?: unknown; error?: unknown };
-  return typed.success !== false &&
-    !(typeof typed.error === "string" && typed.error.trim().length > 0);
+  return payload.success !== false &&
+    !(typeof payload.error === "string" && payload.error.trim().length > 0);
 };
 
-const getMutationPathFromArgs = (args: AnyRecord): string | null => {
+const getMutationPath = (args: AnyRecord, result: unknown): string | null => {
+  const payload = getToolResultPayload(result);
   const candidates = [args.filePath, args.newPath, args.oldPath, args.dirPath];
+
+  if (payload) {
+    candidates.push(payload.filePath, payload.newPath, payload.oldPath, payload.dirPath, payload.path);
+  }
 
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate.trim().length > 0) {
@@ -69,7 +88,7 @@ export const getSuccessfulWorkspaceMutations = (
 
     mutations.push({
       tool,
-      path: tool === "renameFile" ? null : getMutationPathFromArgs(toolResult.args || {}),
+      path: tool === "renameFile" ? null : getMutationPath(toolResult.args || {}, toolResult.result),
     });
   }
 

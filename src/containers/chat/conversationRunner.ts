@@ -74,6 +74,42 @@ const shouldRetryDesktopChatError = (error: unknown): boolean => {
   );
 };
 
+const ABSOLUTE_PATH_REGEX = /^(?:[A-Za-z]:[\\/]|\/)/;
+
+const normalizeMutationPathForWorkspace = (
+  path: string | null,
+  workspaceRoot: string | null,
+): string | null => {
+  if (typeof path !== "string") {
+    return null;
+  }
+
+  const trimmedPath = path.trim();
+  if (!trimmedPath) {
+    return null;
+  }
+
+  if (ABSOLUTE_PATH_REGEX.test(trimmedPath) || !workspaceRoot) {
+    return trimmedPath;
+  }
+
+  const normalizedRoot = workspaceRoot.replace(/[\\/]+$/, "");
+  const relativePath = trimmedPath.replace(/^\.\//, "").replace(/^\//, "");
+  return `${normalizedRoot}/${relativePath}`;
+};
+
+const emitWorkspaceMutations = (
+  mutations: Array<{ tool: string; path: string | null }>,
+  workspaceRoot: string | null,
+) => {
+  for (const mutation of mutations) {
+    eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
+      ...mutation,
+      path: normalizeMutationPathForWorkspace(mutation.path, workspaceRoot),
+    });
+  }
+};
+
 const parseContextWindowTokens = (label: string): number => {
   const normalized = (label || "").trim().toUpperCase();
   const match = normalized.match(/^(\d+(?:\.\d+)?)\s*([KM]?)$/);
@@ -795,9 +831,10 @@ export async function runConversationLoop<T extends AnyRecord>({
         maxStepsLimit,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
       const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
-      for (const mutation of getSuccessfulWorkspaceMutations(normalizedExecutedToolResults)) {
-        eventBus.emit(Events.WORKSPACE_FILES_CHANGED, mutation);
-      }
+      emitWorkspaceMutations(
+        getSuccessfulWorkspaceMutations(normalizedExecutedToolResults),
+        workspaceRoot,
+      );
       const streamRecovery =
         response.data?.streamRecovery === "timeout-recovered" ||
         response.data?.streamRecovery === "partial-recovered"
@@ -1358,9 +1395,10 @@ export async function runConversationLoop<T extends AnyRecord>({
           status: result?.success === false ? "failed" : "completed",
           result,
         };
-        for (const mutation of getSuccessfulWorkspaceMutations([completedToolResult])) {
-          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, mutation);
-        }
+        emitWorkspaceMutations(
+          getSuccessfulWorkspaceMutations([completedToolResult]),
+          workspaceRoot,
+        );
 
         toolResults.push(completedToolResult);
 

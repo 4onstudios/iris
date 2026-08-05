@@ -94,6 +94,52 @@ describe("finalResultProcessor", () => {
     ]);
   });
 
+  it("treats streamed result.value payloads as successful mutations", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: {},
+          result: {
+            value: {
+              success: true,
+              filePath: "src/streamed.ts",
+            },
+          },
+        },
+        {
+          name: "deleteFile",
+          args: {},
+          result: {
+            value: {
+              success: true,
+              path: "src/streamed-delete.ts",
+            },
+          },
+        },
+      ]),
+    ).toEqual([
+      { tool: "writeFile", path: "src/streamed.ts" },
+      { tool: "deleteFile", path: "src/streamed-delete.ts" },
+    ]);
+  });
+
+  it("ignores streamed result.value failures", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "editFile",
+          args: { filePath: "src/should-not-emit.ts" },
+          result: {
+            value: {
+              success: false,
+            },
+          },
+        },
+      ]),
+    ).toEqual([]);
+  });
+
   it("ignores failed and non-mutating tool results", () => {
     expect(
       getSuccessfulWorkspaceMutations([
