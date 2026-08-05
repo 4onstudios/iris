@@ -64,19 +64,6 @@ const parseStoredUiZoomLevel = (rawValue: string | null): number | null => {
   return clampUiZoomLevel(parsedValue);
 };
 
-const parseStoredEditorZoomLevel = (rawValue: string | null): number | null => {
-  if (rawValue === null) {
-    return null;
-  }
-
-  const parsedValue = Number.parseFloat(rawValue);
-  if (!Number.isFinite(parsedValue)) {
-    return null;
-  }
-
-  return clampEditorZoomLevel(parsedValue);
-};
-
 export const clampUiZoomLevel = (value: number): number =>
   Math.min(APP_UI_ZOOM_CONFIG.max, Math.max(APP_UI_ZOOM_CONFIG.min, value));
 
@@ -107,21 +94,6 @@ const readStoredUiZoom = (storage: StorageLike | null): number => {
   }
 
   return APP_UI_ZOOM_CONFIG.defaultValue;
-};
-
-const readStoredEditorZoomLevel = (storage: StorageLike | null): number => {
-  if (!storage) {
-    return APP_EDITOR_ZOOM_CONFIG.defaultValue;
-  }
-
-  const storedValue = parseStoredEditorZoomLevel(
-    storage.getItem(APP_ZOOM_STORAGE_KEYS.global),
-  );
-  if (storedValue !== null) {
-    return storedValue;
-  }
-
-  return APP_EDITOR_ZOOM_CONFIG.defaultValue;
 };
 
 let zoomSuppressTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -168,14 +140,6 @@ export const getStoredUiZoom = () => {
   return readStoredUiZoom(window.localStorage);
 };
 
-export const getStoredEditorZoomLevel = () => {
-  if (typeof window === "undefined") {
-    return APP_EDITOR_ZOOM_CONFIG.defaultValue;
-  }
-
-  return readStoredEditorZoomLevel(window.localStorage);
-};
-
 const serializeFunction = (
   name: string,
   fn: (...args: any[]) => unknown,
@@ -188,9 +152,7 @@ export const createAppZoomBootstrapScript = () => {
     ["uiZoomLevelToScale", uiZoomLevelToScale],
     ["editorZoomLevelToScale", editorZoomLevelToScale],
     ["parseStoredUiZoomLevel", parseStoredUiZoomLevel],
-    ["parseStoredEditorZoomLevel", parseStoredEditorZoomLevel],
     ["readStoredUiZoom", readStoredUiZoom],
-    ["readStoredEditorZoomLevel", readStoredEditorZoomLevel],
     ["applyInitialZoomCssVariables", applyInitialZoomCssVariables],
   ];
   const serializedHelpers = helpers

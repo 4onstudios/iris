@@ -222,13 +222,13 @@ export default function GitDiffEditor({
       }
 
       // Re-read font size from the CSS variable on every settings change.
-      const nextFontSize = getCodeEditorFontSizePx();
+      const nextFontSize = getCodeEditorFontSizePx(editorZoom);
       setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, []);
+  }, [editorZoom]);
 
   // Push font-size updates to the live editor when settings change.
   useEffect(() => {

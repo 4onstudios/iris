@@ -603,13 +603,13 @@ const IrisDiffEditor = ({
 
       // Re-read font size from the CSS variable on every settings change
       // so fontSize updates immediately when the user changes it in settings.
-      const nextFontSize = getCodeEditorFontSizePx();
+      const nextFontSize = getCodeEditorFontSizePx(editorZoom);
       setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, [appThemeMode]);
+  }, [appThemeMode, editorZoom]);
 
   useEffect(() => {
     persistDiffShowMovedBlocks(showMovedBlocks);
