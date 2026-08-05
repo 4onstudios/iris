@@ -1,9 +1,7 @@
 export const APP_ZOOM_STORAGE_KEYS = {
-  legacy: "iris_app_zoom",
-  ui: "iris_ui_zoom_level",
-  uiLegacy: "iris_ui_zoom",
-  editor: "iris_editor_zoom_level",
-  editorLegacy: "iris_editor_zoom",
+  global: "iris_zoom_level",
+  ui: "iris_zoom_level",
+  editor: "iris_zoom_level",
 };
 
 export const APP_UI_ZOOM_CONFIG = {
@@ -52,21 +50,8 @@ export const isZoomResetShortcut = (event: ZoomShortcutKeyboardEvent) =>
 export const uiZoomLevelToScale = (value: number): number =>
   Number((1.2 ** clampUiZoomLevel(value)).toFixed(4));
 
-const uiScaleToLevel = (value: number): number =>
-  clampUiZoomLevel(
-    Number((Math.log(clampLegacyUiScale(value)) / Math.log(1.2)).toFixed(2)),
-  );
-
 export const editorZoomLevelToScale = (value: number): number =>
   Number((1.2 ** clampEditorZoomLevel(value)).toFixed(4));
-
-const editorScaleToLevel = (value: number): number =>
-  clampEditorZoomLevel(
-    Number((Math.log(clampLegacyUiScale(value)) / Math.log(1.2)).toFixed(2)),
-  );
-
-const clampLegacyUiScale = (value: number): number =>
-  Math.min(1.6, Math.max(0.7, value));
 
 const parseStoredUiZoomLevel = (rawValue: string | null): number | null => {
   if (rawValue === null) {
@@ -79,19 +64,6 @@ const parseStoredUiZoomLevel = (rawValue: string | null): number | null => {
   }
 
   return clampUiZoomLevel(parsedValue);
-};
-
-const parseStoredLegacyUiScale = (rawValue: string | null): number | null => {
-  if (rawValue === null) {
-    return null;
-  }
-
-  const parsedValue = Number.parseFloat(rawValue);
-  if (!Number.isFinite(parsedValue)) {
-    return null;
-  }
-
-  return clampLegacyUiScale(parsedValue);
 };
 
 const parseStoredEditorZoomLevel = (rawValue: string | null): number | null => {
@@ -129,34 +101,11 @@ const readStoredUiZoom = (storage: StorageLike | null): number => {
     return APP_UI_ZOOM_CONFIG.defaultValue;
   }
 
-  migrateLegacyZoomStorage(storage);
-
   const storedValue = parseStoredUiZoomLevel(
-    storage.getItem(APP_ZOOM_STORAGE_KEYS.ui),
+    storage.getItem(APP_ZOOM_STORAGE_KEYS.global),
   );
   if (storedValue !== null) {
     return storedValue;
-  }
-
-  const legacyUiValue = parseStoredLegacyUiScale(
-    storage.getItem(APP_ZOOM_STORAGE_KEYS.uiLegacy),
-  );
-  if (legacyUiValue !== null) {
-    const migratedLevel = uiScaleToLevel(legacyUiValue);
-    storage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(migratedLevel));
-    return migratedLevel;
-  }
-
-  const storedUiZoom = storage.getItem(APP_ZOOM_STORAGE_KEYS.ui);
-  const storedEditorZoom = storage.getItem(APP_ZOOM_STORAGE_KEYS.editor);
-
-  if (storedUiZoom === null && storedEditorZoom === null) {
-    const legacyValue = parseStoredLegacyUiScale(
-      storage.getItem(APP_ZOOM_STORAGE_KEYS.legacy),
-    );
-    if (legacyValue !== null) {
-      return uiScaleToLevel(legacyValue);
-    }
   }
 
   return APP_UI_ZOOM_CONFIG.defaultValue;
@@ -167,34 +116,11 @@ const readStoredEditorZoomLevel = (storage: StorageLike | null): number => {
     return APP_EDITOR_ZOOM_CONFIG.defaultValue;
   }
 
-  migrateLegacyZoomStorage(storage);
-
   const storedValue = parseStoredEditorZoomLevel(
-    storage.getItem(APP_ZOOM_STORAGE_KEYS.editor),
+    storage.getItem(APP_ZOOM_STORAGE_KEYS.global),
   );
   if (storedValue !== null) {
     return storedValue;
-  }
-
-  const legacyEditorValue = parseStoredLegacyUiScale(
-    storage.getItem(APP_ZOOM_STORAGE_KEYS.editorLegacy),
-  );
-  if (legacyEditorValue !== null) {
-    const migratedLevel = editorScaleToLevel(legacyEditorValue);
-    storage.setItem(APP_ZOOM_STORAGE_KEYS.editor, String(migratedLevel));
-    return migratedLevel;
-  }
-
-  const storedUiZoom = storage.getItem(APP_ZOOM_STORAGE_KEYS.ui);
-  const storedEditorZoom = storage.getItem(APP_ZOOM_STORAGE_KEYS.editor);
-
-  if (storedUiZoom === null && storedEditorZoom === null) {
-    const legacyValue = parseStoredLegacyUiScale(
-      storage.getItem(APP_ZOOM_STORAGE_KEYS.legacy),
-    );
-    if (legacyValue !== null) {
-      return editorScaleToLevel(legacyValue);
-    }
   }
 
   return APP_EDITOR_ZOOM_CONFIG.defaultValue;
@@ -236,74 +162,6 @@ export const applyInitialZoomCssVariables = (
   styleTarget.setProperty("--app-editor-zoom", globalZoomScale);
 };
 
-export const migrateLegacyZoomStorage = (
-  storage: StorageLike | null,
-): number | null => {
-  const resolvedStorage =
-    storage ?? (typeof window !== "undefined" ? window.localStorage : null);
-
-  if (!resolvedStorage) {
-    return null;
-  }
-
-  const storedUiZoom = resolvedStorage.getItem(APP_ZOOM_STORAGE_KEYS.ui);
-  const storedLegacyUiZoom = resolvedStorage.getItem(
-    APP_ZOOM_STORAGE_KEYS.uiLegacy,
-  );
-  const storedEditorZoom = resolvedStorage.getItem(
-    APP_ZOOM_STORAGE_KEYS.editor,
-  );
-  const storedLegacyEditorZoom = resolvedStorage.getItem(
-    APP_ZOOM_STORAGE_KEYS.editorLegacy,
-  );
-  const storedLegacyZoom = resolvedStorage.getItem(
-    APP_ZOOM_STORAGE_KEYS.legacy,
-  );
-  const parsedLegacyZoom = parseStoredLegacyUiScale(storedLegacyZoom);
-
-  if (storedUiZoom === null) {
-    const parsedLegacyUiZoom = parseStoredLegacyUiScale(storedLegacyUiZoom);
-    if (parsedLegacyUiZoom !== null) {
-      resolvedStorage.setItem(
-        APP_ZOOM_STORAGE_KEYS.ui,
-        String(uiScaleToLevel(parsedLegacyUiZoom)),
-      );
-    }
-  }
-
-  if (storedEditorZoom === null) {
-    const parsedLegacyEditorZoom = parseStoredLegacyUiScale(
-      storedLegacyEditorZoom,
-    );
-    if (parsedLegacyEditorZoom !== null) {
-      resolvedStorage.setItem(
-        APP_ZOOM_STORAGE_KEYS.editor,
-        String(editorScaleToLevel(parsedLegacyEditorZoom)),
-      );
-    }
-  }
-
-  if (parsedLegacyZoom === null) {
-    return null;
-  }
-
-  if (storedUiZoom === null && storedLegacyUiZoom === null) {
-    resolvedStorage.setItem(
-      APP_ZOOM_STORAGE_KEYS.ui,
-      String(uiScaleToLevel(parsedLegacyZoom)),
-    );
-  }
-
-  if (storedEditorZoom === null && storedLegacyEditorZoom === null) {
-    resolvedStorage.setItem(
-      APP_ZOOM_STORAGE_KEYS.editor,
-      String(editorScaleToLevel(parsedLegacyZoom)),
-    );
-  }
-
-  return parsedLegacyZoom;
-};
-
 export const getStoredUiZoom = () => {
   if (typeof window === "undefined") {
     return APP_UI_ZOOM_CONFIG.defaultValue;
@@ -327,17 +185,12 @@ const serializeFunction = (
 
 export const createAppZoomBootstrapScript = () => {
   const helpers: Array<[string, (...args: any[]) => unknown]> = [
-    ["clampLegacyUiScale", clampLegacyUiScale],
     ["clampUiZoomLevel", clampUiZoomLevel],
     ["clampEditorZoomLevel", clampEditorZoomLevel],
     ["uiZoomLevelToScale", uiZoomLevelToScale],
-    ["uiScaleToLevel", uiScaleToLevel],
     ["editorZoomLevelToScale", editorZoomLevelToScale],
-    ["editorScaleToLevel", editorScaleToLevel],
     ["parseStoredUiZoomLevel", parseStoredUiZoomLevel],
-    ["parseStoredLegacyUiScale", parseStoredLegacyUiScale],
     ["parseStoredEditorZoomLevel", parseStoredEditorZoomLevel],
-    ["migrateLegacyZoomStorage", migrateLegacyZoomStorage],
     ["readStoredUiZoom", readStoredUiZoom],
     ["readStoredEditorZoomLevel", readStoredEditorZoomLevel],
     ["applyInitialZoomCssVariables", applyInitialZoomCssVariables],

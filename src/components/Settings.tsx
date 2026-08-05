@@ -1351,10 +1351,7 @@ const Settings = ({
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
         APP_ZOOM_STORAGE_KEYS.ui,
-        APP_ZOOM_STORAGE_KEYS.uiLegacy,
         APP_ZOOM_STORAGE_KEYS.editor,
-        APP_ZOOM_STORAGE_KEYS.editorLegacy,
-        APP_ZOOM_STORAGE_KEYS.legacy,
         // Skills preferences
         SKILLS_STORAGE_KEY,
         // Chat history and context
