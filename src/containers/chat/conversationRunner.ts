@@ -34,6 +34,7 @@ import {
 } from "./conversationDecisions";
 import {
   extractPendingConfirmationsFromExecutedTools,
+  getSuccessfulWorkspaceMutations,
   normalizeAgentResponsePayload,
   normalizeAndDedupeToolResults,
 } from "./finalResultProcessor";
@@ -51,15 +52,6 @@ import { startSequentialCommandConfirmations } from "./commandConfirmationFlow";
 import type { PendingKeepUndoResumeState } from "./editLifecycleActions";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
-
-const WORKSPACE_MUTATION_TOOLS = new Set([
-  "writeFile",
-  "editFile",
-  "deleteFile",
-  "renameFile",
-  "createDirectory",
-  "applyDiff",
-]);
 
 const KG_CONTEXT_COMPRESSION_TRIGGER_RATIO = 0.72;
 const KG_CONTEXT_COMPRESSION_TARGET_RATIO = 0.58;
@@ -226,35 +218,6 @@ const compressFilesWithKnowledgeGraph = ({
     filesInContext: compressedFiles,
     contextSummaryEntries,
   };
-};
-
-const isSuccessfulToolResult = (result: unknown): boolean => {
-  if (!result || typeof result !== "object") {
-    return false;
-  }
-
-  const typed = result as { success?: unknown; error?: unknown };
-  if (typed.success === false) {
-    return false;
-  }
-
-  if (typeof typed.error === "string" && typed.error.trim().length > 0) {
-    return false;
-  }
-
-  return true;
-};
-
-const getMutationPathFromArgs = (args: AnyRecord): string | null => {
-  const candidates = [args?.filePath, args?.newPath, args?.oldPath, args?.dirPath];
-
-  for (const candidate of candidates) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate;
-    }
-  }
-
-  return null;
 };
 
 type RunConversationLoopParams<T extends AnyRecord> = {
@@ -831,6 +794,10 @@ export async function runConversationLoop<T extends AnyRecord>({
         stepsUsed,
         maxStepsLimit,
       } = normalizeAgentResponsePayload(response.data, maxSteps);
+      const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
+      for (const mutation of getSuccessfulWorkspaceMutations(normalizedExecutedToolResults)) {
+        eventBus.emit(Events.WORKSPACE_FILES_CHANGED, mutation);
+      }
       const streamRecovery =
         response.data?.streamRecovery === "timeout-recovered" ||
         response.data?.streamRecovery === "partial-recovered"
@@ -963,7 +930,6 @@ export async function runConversationLoop<T extends AnyRecord>({
           JSON.stringify(executedToolResults, null, 2),
         );
 
-        const normalizedExecutedToolResults = normalizeAndDedupeToolResults(executedToolResults);
         if (isDevelopment && normalizedExecutedToolResults.length !== executedToolResults.length) {
           console.log("🧪 toolResults normalized during stream", {
             rawCount: executedToolResults.length,
@@ -1385,20 +1351,18 @@ export async function runConversationLoop<T extends AnyRecord>({
           };
         }
 
-        if (WORKSPACE_MUTATION_TOOLS.has(name) && isSuccessfulToolResult(result)) {
-          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, {
-            tool: name,
-            path: getMutationPathFromArgs((args || {}) as AnyRecord),
-          });
-        }
-
-        toolResults.push({
+        const completedToolResult: ChatToolResult = {
           tool: name,
-          name: name,
-          args,
+          name,
+          args: (args || {}) as AnyRecord,
           status: result?.success === false ? "failed" : "completed",
           result,
-        });
+        };
+        for (const mutation of getSuccessfulWorkspaceMutations([completedToolResult])) {
+          eventBus.emit(Events.WORKSPACE_FILES_CHANGED, mutation);
+        }
+
+        toolResults.push(completedToolResult);
 
         flushSync(() => {
           setMessages((prev) => {

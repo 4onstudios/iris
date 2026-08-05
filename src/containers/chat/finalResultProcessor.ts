@@ -16,6 +16,66 @@ export type NormalizedAgentResponsePayload = {
   maxStepsLimit: number;
 };
 
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  "writeFile",
+  "editFile",
+  "deleteFile",
+  "renameFile",
+  "createDirectory",
+  "applyDiff",
+]);
+
+export type WorkspaceMutation = {
+  tool: string;
+  path: string | null;
+};
+
+const isSuccessfulToolResult = (result: unknown): boolean => {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+
+  const typed = result as { success?: unknown; error?: unknown };
+  return typed.success !== false &&
+    !(typeof typed.error === "string" && typed.error.trim().length > 0);
+};
+
+const getMutationPathFromArgs = (args: AnyRecord): string | null => {
+  const candidates = [args.filePath, args.newPath, args.oldPath, args.dirPath];
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+export const getSuccessfulWorkspaceMutations = (
+  toolResults: ChatToolResult[],
+): WorkspaceMutation[] => {
+  const mutations: WorkspaceMutation[] = [];
+
+  for (const toolResult of toolResults) {
+    const tool = toolResult.name || toolResult.tool;
+    if (
+      typeof tool !== "string" ||
+      !WORKSPACE_MUTATION_TOOLS.has(tool) ||
+      !isSuccessfulToolResult(toolResult.result)
+    ) {
+      continue;
+    }
+
+    mutations.push({
+      tool,
+      path: getMutationPathFromArgs(toolResult.args || {}),
+    });
+  }
+
+  return mutations;
+};
+
 export const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
     ? thoughtSteps

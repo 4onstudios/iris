@@ -1,5 +1,6 @@
 import {
   extractPendingConfirmationsFromExecutedTools,
+  getSuccessfulWorkspaceMutations,
   normalizeAgentResponsePayload,
   normalizeAndDedupeToolResults,
 } from "../src/containers/chat/finalResultProcessor";
@@ -59,6 +60,60 @@ describe("finalResultProcessor", () => {
         toolArgs: { command: "git status -sb" },
       },
     ]);
+  });
+
+  it("returns successful workspace mutations for explorer refresh", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: { filePath: "src/new.ts" },
+          result: { success: true },
+        },
+        {
+          name: "editFile",
+          args: { filePath: "src/updated.ts" },
+          result: { success: true },
+        },
+        {
+          name: "deleteFile",
+          args: { filePath: "src/deleted.ts" },
+          result: { success: true },
+        },
+        {
+          name: "renameFile",
+          args: { oldPath: "src/old.ts", newPath: "src/new-name.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([
+      { tool: "writeFile", path: "src/new.ts" },
+      { tool: "editFile", path: "src/updated.ts" },
+      { tool: "deleteFile", path: "src/deleted.ts" },
+      { tool: "renameFile", path: "src/new-name.ts" },
+    ]);
+  });
+
+  it("ignores failed and non-mutating tool results", () => {
+    expect(
+      getSuccessfulWorkspaceMutations([
+        {
+          name: "writeFile",
+          args: { filePath: "src/failed.ts" },
+          result: { success: false },
+        },
+        {
+          name: "deleteFile",
+          args: { filePath: "src/error.ts" },
+          result: { error: "permission denied" },
+        },
+        {
+          name: "readFile",
+          args: { filePath: "src/read.ts" },
+          result: { success: true },
+        },
+      ]),
+    ).toEqual([]);
   });
 
   it("normalizes agent response payload fields", () => {
