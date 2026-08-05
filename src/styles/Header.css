@@ -11,7 +11,7 @@
   border-top: 3px solid var(--color-primary);
   padding-top: 2px;
   min-height: 55px;
-  font-size: calc(16px * var(--app-ui-zoom));
+  font-size: var(--app-ui-large-font-size);
   color: var(--color-text-primary);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   flex-shrink: 0;
@@ -896,7 +896,7 @@
   text-decoration: none;
   color: white;
   /* font-family: "Helvetica Neue"; */
-  font-size: calc(16px * var(--app-ui-zoom));
+  font-size: var(--app-ui-large-font-size);
   font-weight: 400;
   padding-right: 25px;
   cursor: pointer;
@@ -907,7 +907,7 @@
   text-decoration: none;
   color: white;
   /* font-family: "Helvetica Neue"; */
-  font-size: calc(16px * var(--app-ui-zoom));
+  font-size: var(--app-ui-large-font-size);
   font-weight: 500;
 }
 

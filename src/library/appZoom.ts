@@ -17,8 +17,8 @@ export const APP_UI_ZOOM_CONFIG = {
 export const APP_EDITOR_ZOOM_CONFIG = {
   step: 0.1,
   commandStep: 1,
-  min: -5,
-  max: 20,
+  min: -4,
+  max: 4,
   defaultValue: 0,
 };
 
@@ -58,10 +58,12 @@ const uiScaleToLevel = (value: number): number =>
   );
 
 export const editorZoomLevelToScale = (value: number): number =>
-  Number((1 + 0.1 * clampEditorZoomLevel(value)).toFixed(4));
+  Number((1.2 ** clampEditorZoomLevel(value)).toFixed(4));
 
 const editorScaleToLevel = (value: number): number =>
-  clampEditorZoomLevel(Number(((value - 1) / 0.1).toFixed(2)));
+  clampEditorZoomLevel(
+    Number((Math.log(clampLegacyUiScale(value)) / Math.log(1.2)).toFixed(2)),
+  );
 
 const clampLegacyUiScale = (value: number): number =>
   Math.min(1.6, Math.max(0.7, value));
@@ -228,14 +230,10 @@ export const applyInitialZoomCssVariables = (
     return;
   }
 
-  styleTarget.setProperty(
-    "--app-ui-zoom",
-    String(uiZoomLevelToScale(readStoredUiZoom(storage))),
-  );
-  styleTarget.setProperty(
-    "--app-editor-zoom",
-    String(editorZoomLevelToScale(readStoredEditorZoomLevel(storage))),
-  );
+  const globalZoomLevel = readStoredUiZoom(storage);
+  const globalZoomScale = String(uiZoomLevelToScale(globalZoomLevel));
+  styleTarget.setProperty("--app-ui-zoom", globalZoomScale);
+  styleTarget.setProperty("--app-editor-zoom", globalZoomScale);
 };
 
 export const migrateLegacyZoomStorage = (

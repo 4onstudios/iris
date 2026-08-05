@@ -47,7 +47,7 @@
   border: none;
   border-right: var(--terminal-tab-divider-width) solid var(--terminal-tab-divider-color);
   cursor: pointer;
-  font-size: calc(12px * var(--app-ui-zoom));
+  font-size: var(--app-ui-body-font-size);
   color: var(--terminal-tab-text);
   border-radius: 0;
   transition: background 0.2s ease;
@@ -64,12 +64,12 @@
 }
 
 .terminal-icon {
-  font-size: calc(14px * var(--app-ui-zoom));
+  font-size: var(--app-ui-emphasis-font-size);
   font-weight: bold;
 }
 
 .terminal-tab-name {
-  font-size: calc(12px * var(--app-ui-zoom));
+  font-size: var(--app-ui-body-font-size);
 }
 
 .terminal-controls {
@@ -85,7 +85,7 @@
   color: var(--terminal-tab-text);
   cursor: pointer;
   padding: calc(4px * var(--app-ui-zoom)) calc(8px * var(--app-ui-zoom));
-  font-size: calc(14px * var(--app-ui-zoom));
+  font-size: var(--app-ui-emphasis-font-size);
   border-radius: calc(4px * var(--app-ui-zoom));
   transition: background-color 0.15s ease, color 0.15s ease;
   min-width: calc(28px * var(--app-ui-zoom));
@@ -135,12 +135,12 @@
   border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 76%, transparent);
   background: color-mix(in srgb, var(--color-bg-secondary) 68%, transparent);
   color: var(--terminal-tab-text);
-  font-size: calc(12px * var(--app-ui-zoom));
+  font-size: var(--app-ui-body-font-size);
 }
 
 .terminal-empty-hint code {
   font-family: var(--app-mono-font-family);
-  font-size: calc(11px * var(--app-ui-zoom));
+  font-size: var(--app-ui-small-font-size);
   color: var(--terminal-text);
   background: color-mix(in srgb, var(--color-overlay-muted) 82%, transparent);
   border: 1px solid color-mix(in srgb, var(--terminal-border, var(--color-border)) 70%, transparent);
@@ -197,7 +197,7 @@
   font-weight: 600;
   white-space: nowrap;
   user-select: none;
-  font-size: calc(12px * var(--app-ui-zoom));
+  font-size: var(--app-ui-body-font-size);
   opacity: 0.92;
 }
 
@@ -401,21 +401,21 @@
 }
 
 .workspace-error-message {
-  font-size: calc(14px * var(--app-ui-zoom));
+  font-size: var(--app-ui-emphasis-font-size);
   font-weight: 500;
   margin-bottom: 8px;
   color: var(--terminal-warning, #e69500);
 }
 
 .workspace-error-hint {
-  font-size: calc(12px * var(--app-ui-zoom));
+  font-size: var(--app-ui-body-font-size);
   opacity: 0.7;
 }
 
 /* Responsive */
 @media (max-width: 768px) {
   .terminal-panel {
-    font-size: calc(12px * var(--app-ui-zoom));
+    font-size: var(--app-ui-body-font-size);
   }
 
   .terminal-header {

@@ -88,7 +88,6 @@ import { persistUndoToDisk } from "./undoPersistence";
 import {
   APP_ZOOM_STORAGE_KEYS,
   editorZoomLevelToScale,
-  getStoredEditorZoomLevel,
   getStoredUiZoom,
   markZoomTransitionActive,
   uiZoomLevelToScale,
@@ -582,8 +581,12 @@ const App = (props: any) => {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [uiZoom, setUiZoom] = useState(() => getStoredUiZoom());
   const [editorZoom, setEditorZoom] = useState(() =>
-    getStoredEditorZoomLevel(),
+    getStoredUiZoom(),
   );
+  const setGlobalZoom = useCallback<React.Dispatch<React.SetStateAction<number>>>((value) => {
+    setUiZoom(value);
+    setEditorZoom(value);
+  }, []);
   const [lspStatus, setLspStatus] = useState<"off" | "loading" | "ready" | "error">("off");
   const [lspStatusMessage, setLspStatusMessage] = useState("");
   const [lspLanguage, setLspLanguage] = useState("");
@@ -746,11 +749,12 @@ const App = (props: any) => {
         const resolvedWindowId: string = windowId;
         const windowState = loadWindowState(resolvedWindowId);
         if (windowState) {
-          if (typeof windowState.uiZoom === "number") {
-            setUiZoom(windowState.uiZoom);
-          }
-          if (typeof windowState.editorZoom === "number") {
-            setEditorZoom(windowState.editorZoom);
+          const restoredZoom =
+            typeof windowState.uiZoom === "number"
+              ? windowState.uiZoom
+              : windowState.editorZoom;
+          if (typeof restoredZoom === "number") {
+            setGlobalZoom(restoredZoom);
           }
           if (typeof windowState.isTerminalOpen === "boolean") {
             setIsTerminalOpen(windowState.isTerminalOpen);
@@ -773,7 +777,7 @@ const App = (props: any) => {
       // not the one captured at mount. This handles workspace changes during window lifetime.
       unregisterWindowWorkspace();
     };
-  }, []);
+  }, [setGlobalZoom]);
 
   useEffect(() => {
     const workspacePath = contextWorkspaceRoot || getClientWorkspaceRoot();
@@ -812,37 +816,25 @@ const App = (props: any) => {
 
   useEffect(() => {
     window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
-    // Keep workbench/UI sizing separate from editor font sizing so the editor
-    // can scale through font metrics instead of DOM zoom, avoiding caret
-    // hit-testing issues.
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.editor, String(editorZoom));
     markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-ui-zoom",
       String(uiZoomLevelToScale(uiZoom)),
     );
-    return () => {
-      document.documentElement.style.removeProperty("--app-ui-zoom");
-    };
-  }, [uiZoom]);
-
-  useEffect(() => {
-    window.localStorage.setItem("iris.layoutArrangement", layoutArrangement);
-  }, [layoutArrangement]);
-
-  useEffect(() => {
-    window.localStorage.setItem(
-      APP_ZOOM_STORAGE_KEYS.editor,
-      String(editorZoom),
-    );
-    markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-editor-zoom",
       String(editorZoomLevelToScale(editorZoom)),
     );
     return () => {
+      document.documentElement.style.removeProperty("--app-ui-zoom");
       document.documentElement.style.removeProperty("--app-editor-zoom");
     };
-  }, [editorZoom]);
+  }, [editorZoom, uiZoom]);
+
+  useEffect(() => {
+    window.localStorage.setItem("iris.layoutArrangement", layoutArrangement);
+  }, [layoutArrangement]);
 
   // Save window state (zoom, UI settings) for restoration on next app launch (desktop only)
   useEffect(() => {
@@ -5299,8 +5291,7 @@ const App = (props: any) => {
       viewCurrentDiff,
       openSplitView,
       closeSplitView,
-      setUiZoom,
-      setEditorZoom,
+      setUiZoom: setGlobalZoom,
     });
 
     window.addEventListener("keydown", handleKeyDown, { capture: true });
@@ -5796,6 +5787,7 @@ const App = (props: any) => {
                           <GitDiffEditor
                             key={`${activeTab}-readonly`}
                             filePath={diffTabs[activeTab].filePath}
+                            editorZoom={editorZoom}
                             oldCode={
                               diffTabs[activeTab].originalContent ??
                               diffTabs[activeTab].session?.originalContent ??
@@ -5813,6 +5805,7 @@ const App = (props: any) => {
                           <DiffEditor
                             key={`${activeTab}-editable`}
                             filePath={diffTabs[activeTab].filePath}
+                            editorZoom={editorZoom}
                             originalContent={
                               diffTabs[activeTab].originalContent ??
                               diffTabs[activeTab].session?.originalContent ??
@@ -6270,9 +6263,7 @@ const App = (props: any) => {
               isOpen={isSettingsOpen}
               onClose={() => setIsSettingsOpen(false)}
               uiZoom={uiZoom}
-              editorZoom={editorZoom}
-              onUiZoomChange={setUiZoom}
-              onEditorZoomChange={setEditorZoom}
+              onUiZoomChange={setGlobalZoom}
             />
           </Suspense>
         </div>

@@ -68,6 +68,7 @@ type GitDiffEditorProps = {
   newCode?: string;
   language?: string;
   filePath?: string;
+  editorZoom?: number;
   onModifiedCodeChange?: (value: string) => void;
 };
 
@@ -76,12 +77,13 @@ export default function GitDiffEditor({
   newCode = "",
   language,
   filePath,
+  editorZoom = 0,
   onModifiedCodeChange,
 }: GitDiffEditorProps) {
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
-  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx(editorZoom));
   const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
     getStoredDiffCollapseUnchangedRegions(false),
   );
@@ -192,6 +194,10 @@ export default function GitDiffEditor({
     defineMonacoThemes(monaco);
     monaco.editor.setTheme(monacoThemeName);
   }, [monaco, monacoThemeName]);
+
+  useEffect(() => {
+    setFontSize(getCodeEditorFontSizePx(editorZoom));
+  }, [editorZoom]);
 
   useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
@@ -321,7 +327,7 @@ export default function GitDiffEditor({
                 onMount={handleDiffEditorMount}
                 loading={MONACO_LOADING_SPINNER}
                 options={getSharedMonacoDiffEditorOptions(
-                  getSharedMonacoEditorOptions(),
+                  getSharedMonacoEditorOptions(editorZoom),
                   {
                     originalAriaLabel: "Original file content",
                     modifiedAriaLabel: "Modified file content",

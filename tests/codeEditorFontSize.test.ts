@@ -56,19 +56,19 @@ describe("getCodeEditorFontSizePx", () => {
     cssVars["--app-code-font-size-base"] = "13";
 
     expect(getCodeEditorFontSizePx(0)).toBe(13);
-    expect(getCodeEditorFontSizePx(2)).toBe(16);
+    expect(getCodeEditorFontSizePx(2)).toBe(19);
   });
 
   it("falls back to default base size when CSS value is invalid", () => {
     cssVars["--app-code-font-size-base"] = "not-a-number";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(10);
+    expect(getCodeEditorFontSizePx(0)).toBe(12);
   });
 
   it("falls back to default base size when CSS value is non-positive", () => {
     cssVars["--app-code-font-size-base"] = "0";
 
-    expect(getCodeEditorFontSizePx(0)).toBe(10);
+    expect(getCodeEditorFontSizePx(0)).toBe(12);
   });
 });
 

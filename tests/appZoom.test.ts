@@ -1,6 +1,8 @@
 import {
   APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
+  APP_ZOOM_STORAGE_KEYS,
+  applyInitialZoomCssVariables,
   clampEditorZoomLevel,
   clampUiZoomLevel,
   editorZoomLevelToScale,
@@ -43,13 +45,13 @@ describe("zoom shortcuts", () => {
     expect(stepEditorZoomLevel(1.2, 0.1)).toBe(1.3);
   });
 
-  it("uses linear 10 percent-per-level editor zoom scaling", () => {
+  it("uses the same exponential scaling curve for editor and UI zoom", () => {
     expect(editorZoomLevelToScale(0)).toBe(1);
-    expect(editorZoomLevelToScale(1)).toBe(1.1);
-    expect(editorZoomLevelToScale(-1)).toBe(0.9);
-    expect(editorZoomLevelToScale(2.5)).toBe(1.25);
-    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.max)).toBe(3);
-    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.min)).toBe(0.5);
+    expect(editorZoomLevelToScale(1)).toBe(1.2);
+    expect(editorZoomLevelToScale(-1)).toBe(0.8333);
+    expect(editorZoomLevelToScale(2.5)).toBe(1.5774);
+    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.max)).toBe(2.0736);
+    expect(editorZoomLevelToScale(APP_EDITOR_ZOOM_CONFIG.min)).toBe(0.4823);
   });
 
   it("clamps UI zoom levels to configured limits", () => {
@@ -57,5 +59,24 @@ describe("zoom shortcuts", () => {
     expect(clampUiZoomLevel(-99)).toBe(APP_UI_ZOOM_CONFIG.min);
     expect(stepUiZoomLevel(APP_UI_ZOOM_CONFIG.max, 1)).toBe(APP_UI_ZOOM_CONFIG.max);
     expect(stepUiZoomLevel(APP_UI_ZOOM_CONFIG.min, -1)).toBe(APP_UI_ZOOM_CONFIG.min);
+  });
+
+  it("applies one stored zoom scale globally during bootstrap", () => {
+    const values = new Map<string, string>([[APP_ZOOM_STORAGE_KEYS.ui, "2"]]);
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    const appliedStyles = new Map<string, string>();
+
+    applyInitialZoomCssVariables(storage, {
+      setProperty: (name: string, value: string | null) => {
+        appliedStyles.set(name, value ?? "");
+      },
+    });
+
+    expect(appliedStyles.get("--app-ui-zoom")).toBe("1.44");
+    expect(appliedStyles.get("--app-editor-zoom")).toBe("1.44");
   });
 });

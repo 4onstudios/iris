@@ -412,7 +412,7 @@ const SEARCH_HIGHLIGHT_DURATION =
       .trim(),
   ) || 2000;
 
-const DEFAULT_CODE_FONT_SIZE_BASE_PX = 10;
+const DEFAULT_CODE_FONT_SIZE_BASE_PX = 12;
 
 const getCodeFontSizeBasePx = (): number => {
   const raw = getComputedStyle(document.documentElement)

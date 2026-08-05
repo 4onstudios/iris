@@ -39,6 +39,7 @@ type ViewMode = "auto" | "inline" | "split" | "file";
 
 type DiffEditorProps = {
   filePath: string;
+  editorZoom?: number;
   originalContent?: string;
   modifiedContent?: string;
   defaultContent?: string;
@@ -94,6 +95,7 @@ const mapLanguageFromPath = (filePath = "") => {
 
 const IrisDiffEditor = ({
   filePath,
+  editorZoom = 0,
   originalContent = "",
   modifiedContent = "",
   defaultContent = "",
@@ -115,7 +117,7 @@ const IrisDiffEditor = ({
 
   const [viewMode, setViewMode] = useState<ViewMode>("inline");
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
-  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx(editorZoom));
   const [reviewMode, setReviewMode] = useState(false);
   const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
     getStoredDiffCollapseUnchangedRegions(false),
@@ -223,7 +225,7 @@ const IrisDiffEditor = ({
       : viewMode;
 
   const diffEditorOptions: any = getSharedMonacoDiffEditorOptions(
-    getSharedMonacoEditorOptions(),
+    getSharedMonacoEditorOptions(editorZoom),
     {
       renderSideBySide: effectiveViewMode === "split",
       hideUnchangedRegions: {
@@ -237,6 +239,10 @@ const IrisDiffEditor = ({
       },
     },
   );
+
+  useEffect(() => {
+    setFontSize(getCodeEditorFontSizePx(editorZoom));
+  }, [editorZoom]);
 
   const navigateHunks = React.useCallback((direction: number): void => {
     if (!hunks.length) return;
