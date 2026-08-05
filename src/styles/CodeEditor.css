@@ -211,7 +211,7 @@
 
 .breadcrumb-dot {
   color: var(--color-text-tertiary);
-  font-size: calc(9px * var(--app-ui-zoom));
+  font-size: var(--app-ui-micro-font-size);
   line-height: 1;
 }
 
@@ -552,7 +552,7 @@ body > .context-view {
   background: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
   background-color: color-mix(in srgb, var(--color-bg-tertiary) 70%, var(--color-bg-secondary)) !important;
   border-top: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent) !important;
-  font-size: calc(11.5px * var(--app-editor-zoom)) !important;
+  font-size: var(--app-code-font-size) !important;
   min-width: 340px;
 }
 

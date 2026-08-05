@@ -68,6 +68,7 @@ type GitDiffEditorProps = {
   newCode?: string;
   language?: string;
   filePath?: string;
+  editorZoom?: number;
   onModifiedCodeChange?: (value: string) => void;
 };
 
@@ -76,12 +77,13 @@ export default function GitDiffEditor({
   newCode = "",
   language,
   filePath,
+  editorZoom = 0,
   onModifiedCodeChange,
 }: GitDiffEditorProps) {
   const { mode: appThemeMode } = useTheme();
   const monaco = useMonaco();
   const [editorThemeId, setEditorThemeId] = useState<EditorThemeId>(() => getStoredEditorTheme());
-  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx());
+  const [fontSize, setFontSize] = useState(() => getCodeEditorFontSizePx(editorZoom));
   const [hideUnchangedRegions, setHideUnchangedRegions] = useState<boolean>(() =>
     getStoredDiffCollapseUnchangedRegions(false),
   );
@@ -194,6 +196,10 @@ export default function GitDiffEditor({
   }, [monaco, monacoThemeName]);
 
   useEffect(() => {
+    setFontSize(getCodeEditorFontSizePx(editorZoom));
+  }, [editorZoom]);
+
+  useEffect(() => {
     const handleSettingsChanged = (event: Event) => {
       const settingsEvent = event as CustomEvent<{ key?: string; value?: string | boolean }>;
       const nextThemeId =
@@ -216,13 +222,13 @@ export default function GitDiffEditor({
       }
 
       // Re-read font size from the CSS variable on every settings change.
-      const nextFontSize = getCodeEditorFontSizePx();
+      const nextFontSize = getCodeEditorFontSizePx(editorZoom);
       setFontSize(nextFontSize);
     };
 
     window.addEventListener("settingsChanged", handleSettingsChanged);
     return () => window.removeEventListener("settingsChanged", handleSettingsChanged);
-  }, []);
+  }, [editorZoom]);
 
   // Push font-size updates to the live editor when settings change.
   useEffect(() => {
@@ -321,7 +327,7 @@ export default function GitDiffEditor({
                 onMount={handleDiffEditorMount}
                 loading={MONACO_LOADING_SPINNER}
                 options={getSharedMonacoDiffEditorOptions(
-                  getSharedMonacoEditorOptions(),
+                  getSharedMonacoEditorOptions(editorZoom),
                   {
                     originalAriaLabel: "Original file content",
                     modifiedAriaLabel: "Modified file content",

@@ -378,7 +378,7 @@ body.resizing * {
   border: none;
   border-radius: 8px;
   cursor: pointer;
-  font-size: calc(14px * var(--app-ui-zoom));
+  font-size: var(--app-ui-emphasis-font-size);
   font-weight: 600;
   box-shadow: 0 4px 12px var(--color-shadow);
   transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);

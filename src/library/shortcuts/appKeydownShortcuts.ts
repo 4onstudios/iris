@@ -1,10 +1,8 @@
 import {
-  APP_EDITOR_ZOOM_CONFIG,
   APP_UI_ZOOM_CONFIG,
   isZoomInShortcut,
   isZoomOutShortcut,
   isZoomResetShortcut,
-  stepEditorZoomLevel,
   stepUiZoomLevel,
 } from "../appZoom";
 import { isEditableTarget } from "./editableTarget";
@@ -32,7 +30,6 @@ export const createAppKeydownHandler = ({
   openSplitView,
   closeSplitView,
   setUiZoom,
-  setEditorZoom,
 }: AppKeydownHandlerOptions) => {
   return (event: KeyboardEvent) => {
     const isModifierPressed = event.metaKey || event.ctrlKey;
@@ -59,51 +56,25 @@ export const createAppKeydownHandler = ({
     }
 
     if (isModifierPressed) {
-      const isEditorOnlyZoom = event.altKey;
-      const editorCommandStep = APP_EDITOR_ZOOM_CONFIG.commandStep ?? 1;
-
       if (isZoomInShortcut(event)) {
         event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, editorCommandStep),
-          );
-        } else {
-          setUiZoom((prev) =>
-            stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
-          );
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, editorCommandStep),
-          );
-        }
+        setUiZoom((prev) =>
+          stepUiZoomLevel(prev, APP_UI_ZOOM_CONFIG.commandStep),
+        );
         return;
       }
 
       if (isZoomOutShortcut(event)) {
         event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, -editorCommandStep),
-          );
-        } else {
-          setUiZoom((prev) =>
-            stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
-          );
-          setEditorZoom((prev) =>
-            stepEditorZoomLevel(prev, -editorCommandStep),
-          );
-        }
+        setUiZoom((prev) =>
+          stepUiZoomLevel(prev, -APP_UI_ZOOM_CONFIG.commandStep),
+        );
         return;
       }
 
       if (isZoomResetShortcut(event)) {
         event.preventDefault();
-        if (isEditorOnlyZoom) {
-          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-        } else {
-          setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
-          setEditorZoom(APP_EDITOR_ZOOM_CONFIG.defaultValue);
-        }
+        setUiZoom(APP_UI_ZOOM_CONFIG.defaultValue);
         return;
       }
     }

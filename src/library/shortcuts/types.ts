@@ -21,7 +21,6 @@ export type AppKeydownHandlerOptions = {
   openSplitView: () => void;
   closeSplitView: () => void;
   setUiZoom: Dispatch<SetStateAction<number>>;
-  setEditorZoom: Dispatch<SetStateAction<number>>;
 };
 
 export type NavShortcutHandlerOptions = {

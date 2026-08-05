@@ -164,7 +164,7 @@
 }
 
 .tab-name {
-  font-size: calc(var(--app-tab-name-font-size) - 1px);
+  font-size: var(--app-ui-body-font-size);
   font-family: var(--app-mono-font-family);
   color: var(--color-text-secondary);
   overflow: visible;
@@ -314,6 +314,6 @@
   }
 
   .tab-name {
-    font-size: calc(12px * var(--app-ui-zoom));
+    font-size: var(--app-ui-body-font-size);
   }
 }

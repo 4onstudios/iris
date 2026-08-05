@@ -26,7 +26,7 @@
   --app-chat-terminal-font-size-base: 12;
   --app-chat-terminal-font-size: calc(var(--app-chat-terminal-font-size-base) * 1px * var(--app-ui-zoom));
   --app-sidebar-font-size: var(--app-ui-body-font-size);
-  --app-code-font-size-base: 10;
+  --app-code-font-size-base: 12;
   --app-code-font-size: calc(var(--app-code-font-size-base) * 1px * var(--app-editor-zoom));
   --app-code-large-font-size: calc(15px * var(--app-editor-zoom));
   --app-code-small-font-size: calc(10px * var(--app-editor-zoom));

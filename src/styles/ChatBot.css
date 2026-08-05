@@ -1377,7 +1377,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: calc(9px * var(--app-ui-zoom));
+    font-size: var(--app-ui-micro-font-size);
     font-weight: 700;
     letter-spacing: 0.03em;
     color: var(--color-primary, #007acc);
