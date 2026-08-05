@@ -16,6 +16,85 @@ export type NormalizedAgentResponsePayload = {
   maxStepsLimit: number;
 };
 
+const WORKSPACE_MUTATION_TOOLS = new Set([
+  "writeFile",
+  "editFile",
+  "deleteFile",
+  "renameFile",
+  "createDirectory",
+  "applyDiff",
+]);
+
+export type WorkspaceMutation = {
+  tool: string;
+  path: string | null;
+};
+
+const getToolResultPayload = (result: unknown): AnyRecord | null => {
+  if (!result || typeof result !== "object") {
+    return null;
+  }
+
+  const record = result as AnyRecord;
+  const nestedValue = record.value;
+  if (nestedValue && typeof nestedValue === "object" && !Array.isArray(nestedValue)) {
+    return nestedValue as AnyRecord;
+  }
+
+  return record;
+};
+
+const isSuccessfulToolResult = (result: unknown): boolean => {
+  const payload = getToolResultPayload(result);
+  if (!payload) {
+    return false;
+  }
+
+  return payload.success !== false &&
+    !(typeof payload.error === "string" && payload.error.trim().length > 0);
+};
+
+const getMutationPath = (args: AnyRecord, result: unknown): string | null => {
+  const payload = getToolResultPayload(result);
+  const candidates = [args.filePath, args.newPath, args.oldPath, args.dirPath];
+
+  if (payload) {
+    candidates.push(payload.filePath, payload.newPath, payload.oldPath, payload.dirPath, payload.path);
+  }
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+export const getSuccessfulWorkspaceMutations = (
+  toolResults: ChatToolResult[],
+): WorkspaceMutation[] => {
+  const mutations: WorkspaceMutation[] = [];
+
+  for (const toolResult of toolResults) {
+    const tool = toolResult.name || toolResult.tool;
+    if (
+      typeof tool !== "string" ||
+      !WORKSPACE_MUTATION_TOOLS.has(tool) ||
+      !isSuccessfulToolResult(toolResult.result)
+    ) {
+      continue;
+    }
+
+    mutations.push({
+      tool,
+      path: tool === "renameFile" ? null : getMutationPath(toolResult.args || {}, toolResult.result),
+    });
+  }
+
+  return mutations;
+};
+
 export const normalizeThoughtSteps = (thoughtSteps: unknown[] = []): string[] =>
   Array.isArray(thoughtSteps)
     ? thoughtSteps

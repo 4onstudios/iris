@@ -35,6 +35,7 @@ jest.mock("../src/containers/chat/streamOrchestrator", () => ({
 
 import { runConversationLoop } from "../src/containers/chat/conversationRunner";
 import { knowledgeGraph } from "../src/library/knowledgeGraph";
+import { eventBus, Events } from "../src/library/eventBus";
 
 describe("runConversationLoop", () => {
   const abortSignal = new AbortController().signal;
@@ -211,6 +212,40 @@ describe("runConversationLoop", () => {
       message: "Here is the final answer.",
       isLoading: false,
       isStreaming: false,
+    });
+  });
+
+  it("preserves UNC paths in workspace mutation events", async () => {
+    const uncPath = "\\\\server\\share\\project\\src\\updated.ts";
+    const emitSpy = jest.spyOn(eventBus, "emit");
+
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Updated the file.",
+        toolCalls: [],
+        executedToolResults: [
+          {
+            name: "writeFile",
+            args: { filePath: uncPath },
+            status: "completed",
+            result: { value: { success: true } },
+          },
+        ],
+      }),
+    });
+
+    const { params } = createParams({ workspaceRoot: "C:\\project" });
+    await runConversationLoop(params as any);
+
+    expect(emitSpy).toHaveBeenCalledWith(Events.WORKSPACE_FILES_CHANGED, {
+      tool: "writeFile",
+      path: uncPath,
     });
   });
 
