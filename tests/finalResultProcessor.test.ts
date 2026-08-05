@@ -90,7 +90,7 @@ describe("finalResultProcessor", () => {
       { tool: "writeFile", path: "src/new.ts" },
       { tool: "editFile", path: "src/updated.ts" },
       { tool: "deleteFile", path: "src/deleted.ts" },
-      { tool: "renameFile", path: "src/new-name.ts" },
+      { tool: "renameFile", path: null },
     ]);
   });
 

@@ -69,7 +69,7 @@ export const getSuccessfulWorkspaceMutations = (
 
     mutations.push({
       tool,
-      path: getMutationPathFromArgs(toolResult.args || {}),
+      path: tool === "renameFile" ? null : getMutationPathFromArgs(toolResult.args || {}),
     });
   }
 
