@@ -1350,8 +1350,7 @@ const Settings = ({
         SETTINGS_KEYS.DIFF_SHOW_MOVED_BLOCKS,
         // Editor / UI preferences
         EDITOR_THEME_STORAGE_KEY,
-        APP_ZOOM_STORAGE_KEYS.ui,
-        APP_ZOOM_STORAGE_KEYS.editor,
+        APP_ZOOM_STORAGE_KEYS.global,
         // Skills preferences
         SKILLS_STORAGE_KEY,
         // Chat history and context

@@ -1,7 +1,5 @@
 export const APP_ZOOM_STORAGE_KEYS = {
   global: "iris_zoom_level",
-  ui: "iris_zoom_level",
-  editor: "iris_zoom_level",
 };
 
 export const APP_UI_ZOOM_CONFIG = {

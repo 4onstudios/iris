@@ -62,7 +62,7 @@ describe("zoom shortcuts", () => {
   });
 
   it("applies one stored zoom scale globally during bootstrap", () => {
-    const values = new Map<string, string>([[APP_ZOOM_STORAGE_KEYS.ui, "2"]]);
+    const values = new Map<string, string>([[APP_ZOOM_STORAGE_KEYS.global, "2"]]);
     const storage = {
       getItem: (key: string) => values.get(key) ?? null,
       setItem: (key: string, value: string) => values.set(key, value),

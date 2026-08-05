@@ -815,8 +815,7 @@ const App = (props: any) => {
   }, [contextWorkspaceRoot]);
 
   useEffect(() => {
-    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.ui, String(uiZoom));
-    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.editor, String(editorZoom));
+    window.localStorage.setItem(APP_ZOOM_STORAGE_KEYS.global, String(uiZoom));
     markZoomTransitionActive();
     document.documentElement.style.setProperty(
       "--app-ui-zoom",
