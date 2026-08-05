@@ -205,8 +205,12 @@ fn build_powershell_integration_script() -> String {
         r#"
 function global:prompt {
     $exitCode = if ($?) { 0 } elseif ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } else { 1 }
-    [Console]::Write("`e]633;D;$exitCode`a")
-    [Console]::Write("`e]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)`a")
+    # `e is only an escape character in PowerShell 6+. AIRIS launches
+    # Windows PowerShell 5.1 by default, where it is rendered as a literal e.
+    $escape = [char]27
+    $bell = [char]7
+    [Console]::Write("${escape}]633;D;$exitCode${bell}")
+    [Console]::Write("${escape}]633;P;Cwd=$($executionContext.SessionState.Path.CurrentLocation)${bell}")
     return "PS $($executionContext.SessionState.Path.CurrentLocation)> "
 }
 "#
@@ -239,7 +243,8 @@ mod tests {
         let script = build_powershell_integration_script();
 
         assert!(script.contains("function global:prompt"));
-        assert!(script.contains("[Console]::Write(\"`e]633;D;$exitCode`a\")"));
+        assert!(script.contains("$escape = [char]27"));
+        assert!(script.contains("[Console]::Write(\"${escape}]633;D;$exitCode${bell}\")"));
         assert!(script.contains("633;P;Cwd="));
     }
 

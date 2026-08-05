@@ -96,6 +96,7 @@ html {
   display: flex;
   flex-direction: column;
   gap: 0;
+  scrollbar-width: none;
 }
 
 .docs-sidebar-top {
