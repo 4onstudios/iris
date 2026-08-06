@@ -237,6 +237,8 @@ describe("TerminalPanel workspace changes", () => {
       (c: unknown[]) => c[0] === "create_terminal",
     ).length;
     expect(createCallsAfterFirstOpen).toBe(1);
+    expect(terminalInstances).toHaveLength(1);
+    const firstTerminalInstance = terminalInstances[0];
 
     // Close (isOpen = false)
     await act(async () => {
@@ -265,7 +267,8 @@ describe("TerminalPanel workspace changes", () => {
     await flushPromises();
 
     // Keep-mounted behavior should reuse the same xterm/session.
-    expect(terminalInstances.length).toBeGreaterThanOrEqual(1);
+    expect(terminalInstances).toHaveLength(1);
+    expect(terminalInstances[0]).toBe(firstTerminalInstance);
 
     const createCallsAfterReopen = mockFns.invoke.mock.calls.filter(
       (c: unknown[]) => c[0] === "create_terminal",
