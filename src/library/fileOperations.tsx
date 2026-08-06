@@ -78,6 +78,10 @@ const hasCreateWritable = (
   );
 };
 
+const isFileObject = (fileHandle: FileHandleLike): fileHandle is File => {
+  return typeof File !== "undefined" && fileHandle instanceof File;
+};
+
 const getErrorMessage = (err: unknown): string => {
   if (err instanceof Error) {
     return err.message;
@@ -113,6 +117,11 @@ export const readFileContent = async (fileHandle: FileHandleLike): Promise<strin
   if (hasGetFile(fileHandle)) {
     const file = await fileHandle.getFile();
     return await file.text();
+  }
+
+  // File-backed tabs (e.g. dropped/uploaded files)
+  if (isFileObject(fileHandle)) {
+    return await fileHandle.text();
   }
 
   throw new Error("Invalid file handle type");
@@ -230,6 +239,15 @@ export const getFileMetadata = async (fileHandle: FileHandleLike): Promise<FileM
       size: file.size,
       lastModified: file.lastModified,
       isReadOnly: false,
+    };
+  }
+
+  if (isFileObject(fileHandle)) {
+    return {
+      name: fileHandle.name,
+      size: fileHandle.size,
+      lastModified: fileHandle.lastModified,
+      isReadOnly: true,
     };
   }
 
