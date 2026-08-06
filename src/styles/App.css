@@ -34,7 +34,6 @@
   flex-direction: row;
   flex: 1;
   overflow: hidden;
-  transition: height 0.3s ease;
   position: relative;
   /* For proper z-index stacking */
   min-height: 0;
@@ -67,7 +66,6 @@
   position: relative;
   border-top: none;
   background: var(--terminal-bg);
-  transition: height 0.2s ease;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -455,7 +453,6 @@ body.resizing * {
 /* GPU acceleration for smooth animations */
 /* NOTE: Do NOT add transform/will-change to .resizable-panel — that creates
    a GPU compositing layer that paints over Monaco's body-level fixed widgets. */
-.terminal-container,
 .terminal-resize-handle {
   transform: translateZ(0);
   backface-visibility: hidden;

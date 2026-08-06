@@ -13,6 +13,11 @@
   overflow: hidden;
 }
 
+.terminal-panel.is-closed {
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* Terminal Header */
 .terminal-header {
   --terminal-tab-divider-width: 1px;
