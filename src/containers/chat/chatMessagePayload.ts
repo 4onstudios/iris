@@ -58,7 +58,7 @@ export type ChatMessagePayload = {
   id?: string;
   /** Ordered discriminated parts. When present, renderers use this as source of truth. */
   content?: ContentPart[];
-  // Flat fields kept for backward compat (API serialization, conversation history).
+  // Flat fields used by API serialization and conversation history.
   message?: string;
   modelId?: string;
   usage?: TokenUsagePayload;

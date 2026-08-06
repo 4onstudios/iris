@@ -1923,7 +1923,7 @@ const TerminalPanel = forwardRef(
 
       case "make":
         if (args[0] === "build") {
-          addOutput("npm i --legacy-peer-deps", "output");
+          addOutput("npm install", "output");
           addOutput("Installing dependencies...", "output");
         } else if (args[0] === "run") {
           addOutput("npm run local", "output");

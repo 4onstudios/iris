@@ -232,32 +232,7 @@ export const clipboard: ClipboardApi = {
         return true;
       }
     } catch (error) {
-      console.warn("navigator.clipboard.writeText failed, trying legacy fallback", error);
-    }
-
-    // 3) Legacy fallback for restricted browser contexts.
-    if (typeof document !== "undefined") {
-      const textArea = document.createElement("textarea");
-      textArea.value = value;
-      textArea.setAttribute("readonly", "");
-      textArea.style.position = "fixed";
-      textArea.style.top = "-1000px";
-      textArea.style.left = "-1000px";
-      textArea.style.opacity = "0";
-
-      document.body.appendChild(textArea);
-      textArea.focus();
-      textArea.select();
-
-      try {
-        const copied = document.execCommand("copy");
-        document.body.removeChild(textArea);
-        if (copied) {
-          return true;
-        }
-      } catch {
-        document.body.removeChild(textArea);
-      }
+      console.warn("navigator.clipboard.writeText failed", error);
     }
 
     throw new Error("Clipboard write is unavailable in this environment");

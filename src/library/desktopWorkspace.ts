@@ -22,16 +22,7 @@ export const getDesktopWorkspacePath = (): string | null => {
     }
   }
 
-  if (!canUseLocalStorage()) {
-    return null;
-  }
-
-  const legacyPath = window.localStorage.getItem(DESKTOP_WORKSPACE_STORAGE_KEY);
-  if (legacyPath && canUseSessionStorage()) {
-    window.sessionStorage.setItem(DESKTOP_WORKSPACE_STORAGE_KEY, legacyPath);
-  }
-
-  return legacyPath;
+  return null;
 };
 
 export const setDesktopWorkspacePath = (workspacePath: string) => {

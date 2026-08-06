@@ -419,41 +419,6 @@ const getModel = (modelId: string) => {
     ? modelId.slice(0, -"-other".length)
     : modelId;
 
-  const normalizeAnthropicModelId = (id: string): string => {
-    const aliasMap: Record<string, string> = {
-      "claude-haiku-4.5": "claude-haiku-4-5",
-      "claude-haiku-4.5-other": "claude-haiku-4-5",
-      "claude-haiku-4-5-20251001": "claude-haiku-4-5",
-      "claude-sonnet-4": "claude-sonnet-4-6",
-      "claude-sonnet-4.5": "claude-sonnet-4-6",
-      "claude-sonnet-4.6": "claude-sonnet-4-6",
-      "claude-sonnet-4.5-other": "claude-sonnet-4-6",
-      "claude-sonnet-4.6-other": "claude-sonnet-4-6",
-      "claude-opus-4": "claude-opus-4-8",
-      "claude-opus-4.1": "claude-opus-4-8",
-      "claude-opus-4.5": "claude-opus-4-8",
-      "claude-opus-4.6": "claude-opus-4-8",
-      "claude-opus-4.7": "claude-opus-4-8",
-      "claude-opus-4.8": "claude-opus-4-8",
-      "claude-3-5-haiku-latest": "claude-haiku-4-5",
-      "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
-      "claude-3-opus-latest": "claude-opus-4-8",
-      "claude-3-5-haiku-20241022": "claude-haiku-4-5",
-      "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
-      "claude-3-opus-20240229": "claude-opus-4-8",
-    };
-
-    if (aliasMap[id]) {
-      return aliasMap[id];
-    }
-
-    if (/^claude-haiku-/i.test(id)) return "claude-haiku-4-5";
-    if (/^claude-sonnet-/i.test(id)) return "claude-sonnet-4-6";
-    if (/^claude-opus-/i.test(id)) return "claude-opus-4-8";
-
-    return id;
-  };
-
   const localBaseUrl = process.env.OLLAMA_BASE_URL || DEFAULT_LOCAL_RUNTIME_BASE_URL;
   const localApiKey = process.env.OLLAMA_API_KEY || DEFAULT_LOCAL_RUNTIME_API_KEY;
   const localOpenAICompatible = createOpenAI({
@@ -544,9 +509,7 @@ const getModel = (modelId: string) => {
   }
 
   if (normalizedModelId.startsWith("anthropic/")) {
-    const cleanId = normalizeAnthropicModelId(
-      normalizedModelId.slice("anthropic/".length),
-    );
+    const cleanId = normalizedModelId.slice("anthropic/".length);
     if (anthropicBetaHeader) {
       console.warn(
         `[agent] using anthropic-beta header: ${anthropicBetaHeader}`,
@@ -580,21 +543,14 @@ const getModel = (modelId: string) => {
 
   // Anthropic Claude models
   if (normalizedModelId.startsWith("claude")) {
-    const anthropicModelId = normalizeAnthropicModelId(normalizedModelId);
-    if (anthropicModelId !== normalizedModelId) {
-      console.warn(
-        `[agent] mapped Anthropic model alias '${normalizedModelId}' -> '${anthropicModelId}'`,
-      );
-    }
-
     if (anthropicBetaHeader) {
       console.warn(
         `[agent] using anthropic-beta header: ${anthropicBetaHeader}`,
       );
-      return anthropicProvider!(anthropicModelId);
+      return anthropicProvider!(normalizedModelId);
     }
 
-    return anthropic(anthropicModelId);
+    return anthropic(normalizedModelId);
   }
 
   // Google Gemini models
@@ -646,14 +602,6 @@ async function loadAllSkills(): Promise<SkillEntry[]> {
   return skills;
 }
 
-const isImplicitAllSkillsEnabled = (): boolean => {
-  const raw = process.env.IRIS_AGENT_IMPLICIT_ALL_SKILLS;
-  if (!raw) return false;
-
-  const normalized = raw.trim().toLowerCase();
-  return ["1", "true", "yes", "on"].includes(normalized);
-};
-
 const normalizeEnabledSkills = (enabledSkills?: string[]): string[] => {
   if (!Array.isArray(enabledSkills)) {
     return [];
@@ -672,11 +620,6 @@ const resolveAgentSkillPaths = async (
   const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
 
   if (normalizedEnabledSkills.length === 0) {
-    if (enabledSkills === undefined && isImplicitAllSkillsEnabled()) {
-      // Legacy escape hatch: only enabled when explicitly requested via env.
-      return [getSkillsDir()];
-    }
-
     return [];
   }
 
