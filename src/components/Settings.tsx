@@ -1354,7 +1354,6 @@ const Settings = ({
         // Skills preferences
         SKILLS_STORAGE_KEY,
         // Chat history and context
-        "iris_conversation_history",
         "iris_context_store",
         // Workspace / Tauri
         "tauriDirectoryPath",

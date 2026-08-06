@@ -104,19 +104,9 @@ export const tauriImport = (moduleName: string): Promise<any> => {
   };
 
   const loadInvokeModule = async (): Promise<{ invoke: (...args: any[]) => Promise<any> }> => {
-    try {
-      const coreMod = await import("@tauri-apps/api/core");
-      if (typeof coreMod.invoke === "function") {
-        return { invoke: coreMod.invoke };
-      }
-    } catch {
-      // Fall through to legacy top-level api import for mixed dependency trees.
-    }
-
-    const apiMod = await import("@tauri-apps/api");
-    const invoke = (apiMod as { invoke?: (...args: any[]) => Promise<any> }).invoke;
-    if (typeof invoke === "function") {
-      return { invoke };
+    const coreMod = await import("@tauri-apps/api/core");
+    if (typeof coreMod.invoke === "function") {
+      return { invoke: coreMod.invoke };
     }
 
     throw new Error("Tauri invoke API not available");

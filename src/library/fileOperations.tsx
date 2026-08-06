@@ -115,11 +115,6 @@ export const readFileContent = async (fileHandle: FileHandleLike): Promise<strin
     return await file.text();
   }
 
-  // Legacy File object (fallback)
-  if (fileHandle instanceof File) {
-    return await fileHandle.text();
-  }
-
   throw new Error("Invalid file handle type");
 };
 
@@ -185,7 +180,7 @@ export const writeFileContent = async (
     return;
   }
 
-  // Legacy/unsupported mode
+  // Unsupported mode
   throw new Error(
     "File handle does not support writing. Please re-open the folder using \"Open Folder\"."
   );
@@ -461,6 +456,6 @@ export const isFileWritable = async (fileHandle: FileHandleLike): Promise<boolea
     }
   }
 
-  // Legacy File objects can't be written to
+  // Unsupported handles can't be written to
   return false;
 };

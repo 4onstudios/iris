@@ -646,14 +646,6 @@ async function loadAllSkills(): Promise<SkillEntry[]> {
   return skills;
 }
 
-const isImplicitAllSkillsEnabled = (): boolean => {
-  const raw = process.env.IRIS_AGENT_IMPLICIT_ALL_SKILLS;
-  if (!raw) return false;
-
-  const normalized = raw.trim().toLowerCase();
-  return ["1", "true", "yes", "on"].includes(normalized);
-};
-
 const normalizeEnabledSkills = (enabledSkills?: string[]): string[] => {
   if (!Array.isArray(enabledSkills)) {
     return [];
@@ -672,11 +664,6 @@ const resolveAgentSkillPaths = async (
   const normalizedEnabledSkills = normalizeEnabledSkills(enabledSkills);
 
   if (normalizedEnabledSkills.length === 0) {
-    if (enabledSkills === undefined && isImplicitAllSkillsEnabled()) {
-      // Legacy escape hatch: only enabled when explicitly requested via env.
-      return [getSkillsDir()];
-    }
-
     return [];
   }
 

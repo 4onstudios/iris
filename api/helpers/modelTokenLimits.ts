@@ -1,24 +1,3 @@
-const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
-  "openrouter/openai/gpt-latest": "openrouter/openrouter/free",
-  "claude-haiku-4.5": "claude-haiku-4-5",
-  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
-  "claude-sonnet-4": "claude-sonnet-4-6",
-  "claude-sonnet-4.5": "claude-sonnet-4-6",
-  "claude-sonnet-4.6": "claude-sonnet-4-6",
-  "claude-opus-4": "claude-opus-4-8",
-  "claude-opus-4.1": "claude-opus-4-8",
-  "claude-opus-4.5": "claude-opus-4-8",
-  "claude-opus-4.6": "claude-opus-4-8",
-  "claude-opus-4.7": "claude-opus-4-8",
-  "claude-opus-4.8": "claude-opus-4-8",
-  "claude-3-5-haiku-latest": "claude-haiku-4-5",
-  "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
-  "claude-3-opus-latest": "claude-opus-4-8",
-  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
-  "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
-  "claude-3-opus-20240229": "claude-opus-4-8",
-};
-
 const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
   "openrouter/anthropic/claude-sonnet-latest": 1_000_000,
   "openrouter/google/gemini-2.5-pro": 1_000_000,
@@ -68,9 +47,6 @@ const MODEL_INPUT_TOKEN_LIMITS: Record<string, number> = {
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value));
 
-const resolveModelAlias = (modelId: string): string =>
-  LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
-
 const getEnvTokenLimitOverride = (): number | null => {
   const raw = process.env.IRIS_AGENT_INPUT_TOKEN_LIMIT;
   if (!raw) return null;
@@ -102,7 +78,7 @@ export const resolveModelInputTokenLimit = (
   const envOverride = getEnvTokenLimitOverride();
   if (envOverride) return envOverride;
 
-  const normalized = resolveModelAlias((modelId || "").trim());
+  const normalized = (modelId || "").trim();
   if (MODEL_INPUT_TOKEN_LIMITS[normalized]) {
     return MODEL_INPUT_TOKEN_LIMITS[normalized];
   }

@@ -27,30 +27,6 @@ type ModelSelectorProps = {
   className?: string;
 };
 
-const LEGACY_MODEL_ID_ALIASES: Record<string, string> = {
-  "openrouter/openai/gpt-latest": "openrouter/openrouter/free",
-  "claude-haiku-4.5": "claude-haiku-4-5",
-  "claude-haiku-4-5-20251001": "claude-haiku-4-5",
-  "claude-sonnet-4": "claude-sonnet-4-6",
-  "claude-sonnet-4.5": "claude-sonnet-4-6",
-  "claude-sonnet-4.6": "claude-sonnet-4-6",
-  "claude-opus-4": "claude-opus-4-8",
-  "claude-opus-4.1": "claude-opus-4-8",
-  "claude-opus-4.5": "claude-opus-4-8",
-  "claude-opus-4.6": "claude-opus-4-8",
-  "claude-opus-4.7": "claude-opus-4-8",
-  "claude-opus-4.8": "claude-opus-4-8",
-  "claude-3-5-haiku-latest": "claude-haiku-4-5",
-  "claude-3-5-sonnet-latest": "claude-sonnet-4-6",
-  "claude-3-opus-latest": "claude-opus-4-8",
-  "claude-3-5-haiku-20241022": "claude-haiku-4-5",
-  "claude-3-5-sonnet-20241022": "claude-sonnet-4-6",
-  "claude-3-opus-20240229": "claude-opus-4-8",
-};
-
-const resolveModelId = (modelId: string): string =>
-  LEGACY_MODEL_ID_ALIASES[modelId] || modelId;
-
 const TOP_PROGRAMMING_OPENROUTER_IDS = new Set<string>([
   "openrouter/xiaomi/mimo-v2.5",
   "openrouter/minimax/minimax-m3",
@@ -443,8 +419,7 @@ export const getAvailableModels = (): AvailableModelOption[] =>
   }));
 
 export const getModelContextWindow = (modelId: string): string => {
-  const resolvedModelId = resolveModelId(modelId);
-  return MODELS_WITH_ORIGIN.find((m) => m.id === resolvedModelId)?.contextWindow || "Unknown";
+  return MODELS_WITH_ORIGIN.find((m) => m.id === modelId)?.contextWindow || "Unknown";
 };
 
 const ModelSelector = ({
@@ -479,9 +454,8 @@ const ModelSelector = ({
   const searchStatusId = `${selectorIdRef.current}-search-status`;
   const shouldRenderDropdownInPortal = process.env.NODE_ENV !== "test";
 
-  const resolvedSelectedModel = resolveModelId(selectedModel);
   const currentModel =
-    MODELS_WITH_ORIGIN.find((m) => m.id === resolvedSelectedModel) || MODELS_WITH_ORIGIN[0];
+    MODELS_WITH_ORIGIN.find((m) => m.id === selectedModel) || MODELS_WITH_ORIGIN[0];
 
   const filteredModels = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -636,7 +610,7 @@ const ModelSelector = ({
   };
 
   const renderModelOption = (model: ModelOption) => {
-    const isSelected = model.id === resolvedSelectedModel;
+    const isSelected = model.id === selectedModel;
     const isActive = model.id === activeModelId;
     const optionId = `model-selector-option-${model.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const descriptionId = `${optionId}-description`;

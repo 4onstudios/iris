@@ -1,7 +1,6 @@
 import type { TimelineState } from "./chatEditingTimeline";
 import { getWorkspaceRoot } from "./workspaceIdentity";
 
-export const LEGACY_CHAT_HISTORY_KEY = "iris_conversation_history";
 export const CHAT_SESSION_INDEX_KEY = "iris_chat_sessions_index_v1";
 export const CHAT_SESSION_ACTIVE_KEY = "iris_chat_sessions_active_v1";
 export const CHAT_SESSION_ITEM_PREFIX = "iris_chat_session_v1:";
@@ -348,8 +347,6 @@ export const clearLocalChatSessionStorage = (storageScope?: ChatSessionStorageSc
     removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_INDEX_KEY, scope));
     removeLocalStorageItem(getStorageKeyForScope(CHAT_SESSION_ACTIVE_KEY, scope));
   });
-
-  removeLocalStorageItem(LEGACY_CHAT_HISTORY_KEY);
 };
 
 export const createHttpChatSessionRemoteAdapter = (options: {
@@ -445,28 +442,6 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
     return sessions;
   };
 
-  const migrateLegacyHistoryIfNeeded = async () => {
-    const existingSessions = loadIndex(storageScope);
-    if (existingSessions.length > 0) {
-      return existingSessions;
-    }
-
-    const legacyMessages = readJson<StoredChatMessage[] | null>(LEGACY_CHAT_HISTORY_KEY, null);
-    if (!Array.isArray(legacyMessages) || legacyMessages.length === 0) {
-      return existingSessions;
-    }
-
-    const migrated = createEmptySessionDocument();
-    migrated.messages = legacyMessages;
-    migrated.title = deriveSessionTitle(legacyMessages);
-    migrated.updatedAt = now();
-
-    await persistDocument(migrated);
-    writeActiveSessionId(migrated.id, storageScope);
-    removeLocalStorageItem(LEGACY_CHAT_HISTORY_KEY);
-    return loadIndex(storageScope);
-  };
-
   const openLocalDocument = async (sessionId: string): Promise<ChatSessionDocument | null> => {
     const existing = loadSessionDocument(sessionId, storageScope);
     if (existing) {
@@ -478,9 +453,9 @@ export const createChatSessionStore = (options: StoreOptions = {}): ChatSessionS
 
   return {
     async bootstrap() {
-      const sessionsAfterMigration = await migrateLegacyHistoryIfNeeded();
-      const sessions = sessionsAfterMigration.length > 0
-        ? sessionsAfterMigration
+      const existingSessions = loadIndex(storageScope);
+      const sessions = existingSessions.length > 0
+        ? existingSessions
         : (() => {
             const initial = createEmptySessionDocument();
             saveSessionDocument(initial, storageScope);
