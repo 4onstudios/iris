@@ -2362,10 +2362,19 @@ const Settings = ({
               </button>
             ))}
             <div className="settings-divider"></div>
-            <button className="settings-reset-btn" onClick={resetToDefaults}>
+            <button
+              id="settings-reset-command-btn"
+              data-testid="settings-reset-command-btn"
+              data-command="settings.reset"
+              className="settings-reset-btn"
+              onClick={resetToDefaults}
+            >
               Reset to Defaults
             </button>
             <button
+              id="settings-clear-command-btn"
+              data-testid="settings-clear-command-btn"
+              data-command="settings.clearLocalStorage"
               className="settings-danger-btn"
               onClick={clearLocalStorageData}
               disabled={isClearingLocalData}

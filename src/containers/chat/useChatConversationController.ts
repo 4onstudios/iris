@@ -952,6 +952,18 @@ export const useChatConversationController = ({
             resultData.streamRecovery === "partial-recovered"
               ? resultData.streamRecovery
               : undefined;
+          const runId =
+            typeof resultData.runId === "string" && resultData.runId.trim().length > 0
+              ? resultData.runId.trim()
+              : undefined;
+          const lifecycleState =
+            typeof resultData.lifecycleState === "string" && resultData.lifecycleState.trim().length > 0
+              ? resultData.lifecycleState.trim()
+              : undefined;
+          const stopReason =
+            typeof resultData.stopReason === "string" && resultData.stopReason.trim().length > 0
+              ? resultData.stopReason.trim()
+              : undefined;
 
           console.log("✅ AI conversation complete...............");
           console.log("🎯 isWaitingForInput:", isWaitingForInput);
@@ -969,6 +981,9 @@ export const useChatConversationController = ({
                 waitingForUserInput: isWaitingForInput,
                 isMaxStepsPrompt: resultData.isMaxStepsPrompt === true,
                 toolResults: existingToolResults,
+                ...(runId ? { runId } : {}),
+                ...(lifecycleState ? { lifecycleState } : {}),
+                ...(stopReason ? { stopReason } : {}),
                 ...(streamRecovery ? { streamRecovery } : {}),
               },
               continuationMessageId,

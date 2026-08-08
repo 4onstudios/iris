@@ -161,6 +161,9 @@ describe("agent bounded reflection loop", () => {
       expect(response.status).toBe(200);
       expect(response.body.success).toBe(true);
       expect(response.body.response).toBe("repair response");
+      expect(typeof response.body.runId).toBe("string");
+      expect(response.body.lifecycleState).toBe("succeeded");
+      expect(response.body.stopReason).toBe("completed");
       expect(response.body.autoFixAttempted).toBe(true);
       expect(response.body.autoFixFailureCount).toBe(1);
       expect(mockGenerate).toHaveBeenCalledTimes(2);
@@ -205,6 +208,84 @@ describe("agent bounded reflection loop", () => {
       expect(promptArg).toContain("Tool execution results:");
       expect(promptArg).toContain("runTerminalCommand");
       expect(promptArg).toContain("approved");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("stops reflection early when failure signature repeats", async () => {
+    process.env.IRIS_AGENT_REFLECTION_MAX = "3";
+    delete process.env.IRIS_AGENT_REFLECTION_NO_PROGRESS_REPEATS;
+
+    mockGenerate.mockReset();
+    mockGenerate
+      .mockResolvedValueOnce({
+        text: "initial response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: {
+                      enabled: true,
+                      success: false,
+                      error: "lint failed",
+                    },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      })
+      .mockResolvedValueOnce({
+        text: "repair response",
+        steps: [
+          {
+            content: [
+              {
+                type: "tool-result",
+                toolName: "writeFile",
+                result: {
+                  success: true,
+                  validation: {
+                    lint: {
+                      enabled: true,
+                      success: false,
+                      error: "lint failed",
+                    },
+                  },
+                },
+              },
+            ],
+            toolCalls: [],
+          },
+        ],
+        toolCalls: [],
+      });
+
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const response = await postJson(baseUrl, "/api/agent/chat", {
+        message: "please update file",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/reflection-loop",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.autoFixAttempted).toBe(true);
+      expect(response.body.reflectionStopReason).toBe("no_progress");
+      expect(response.body.stopReason).toBe("no_progress");
+      expect(mockGenerate).toHaveBeenCalledTimes(2);
     } finally {
       await stopServer(server);
     }

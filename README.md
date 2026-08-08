@@ -218,12 +218,47 @@ flowchart TD
   M -->|No| D
   M -->|Yes + partial data| N[Return partial completion fallback]
   M -->|Yes + no data| O[Throw timeout error]
-
   K --> P[Render completed assistant message]
   N --> P
   L --> Q[Render failure state]
   O --> Q
 ```
+
+### Storage Layers: Tauri SQL vs SQLite
+
+In this project, Tauri SQL and SQLite are related but not the same thing:
+
+- SQLite is the embedded database engine that stores data in a local file.
+- Tauri SQL is the app-side access layer (plugin/API) used to run SQL from the desktop app.
+
+Current usage in AIRIS:
+
+- Desktop settings/runtime data: accessed via Tauri SQL, stored in SQLite files.
+- Agent run lifecycle and replay durability: persisted by the backend service using a dedicated model layer in `api/data/runStore.ts` (Node sqlite/sqlite3 under the hood).
+
+```mermaid
+flowchart LR
+  A[React UI] --> B[Tauri invoke bridge]
+  B --> C[Tauri SQL plugin/API]
+  C --> D[SQLite file on disk]
+
+  E[Backend agent service] --> F[sqlite and sqlite3 Node libraries]
+  F --> G[agent-runs.sqlite]
+```
+
+Notes:
+
+- Tauri SQL is not a separate database engine.
+- SQLite is the underlying database technology in both paths.
+- Backend run state persistence is local to the machine by default.
+
+### Backend Run Store Model
+
+Run lifecycle persistence is now separated from route handlers into a backend data-model module:
+
+- `api/data/runStore.ts` owns SQLite initialization, migrations, and run lifecycle CRUD/query logic.
+- `api/agent.ts` consumes that module, keeping route code focused on request validation and response shaping.
+- Deleting a remote chat session can also clean up linked run lifecycle rows when `runId` metadata is present in stored session messages.
 
 ### Knowledge Graph
 
@@ -436,6 +471,7 @@ src/
 Additional important paths:
 
 - `api/` - server routes, agent runtime wiring, and backend services
+- `api/data/runStore.ts` - backend run lifecycle model/repository for SQLite persistence
 - `src-tauri/` - desktop shell, capabilities, build settings, and native resources
 - `tests/` - integration and behavioral tests for agent, UI, and platform flows
 

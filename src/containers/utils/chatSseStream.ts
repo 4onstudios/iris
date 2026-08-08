@@ -20,6 +20,8 @@ type SseHandlers = {
   onToolResult?: (payload: AnyRecord) => SseHandlerDirective | void | Promise<SseHandlerDirective | void>;
   // eslint-disable-next-line no-unused-vars
   onToolSuspended?: (payload: AnyRecord) => void | Promise<void>;
+  // eslint-disable-next-line no-unused-vars
+  onLifecycle?: (payload: AnyRecord) => void | Promise<void>;
 };
 
 type SseHandlerDirective = {
@@ -291,9 +293,23 @@ export const consumeAgentChatSse = async (
   const suspendedTools: AnyRecord[] = [];
   const streamedToolCalls: AnyRecord[] = [];
   const streamedExecutedToolResults: AnyRecord[] = [];
+  let latestLifecyclePayload: AnyRecord | null = null;
   const streamStartedAt = Date.now();
   let streamedThought = "";
   let streamedText = "";
+
+  const getLatestLifecycleString = (
+    key: "runId" | "lifecycleState" | "stopReason",
+  ): string | undefined => {
+    if (!latestLifecyclePayload || typeof latestLifecyclePayload !== "object") {
+      return undefined;
+    }
+
+    const value = (latestLifecyclePayload as AnyRecord)[key];
+    return typeof value === "string" && value.trim().length > 0
+      ? value
+      : undefined;
+  };
 
   const consumeRawEvent = async (
     rawEvent: string,
@@ -328,11 +344,32 @@ export const consumeAgentChatSse = async (
     if (event === "done") {
       finalPayload = {
         ...payload,
+        runId:
+          typeof payload?.runId === "string" && payload.runId.trim().length > 0
+            ? payload.runId
+            : getLatestLifecycleString("runId"),
+        lifecycleState:
+          typeof payload?.lifecycleState === "string" && payload.lifecycleState.trim().length > 0
+            ? payload.lifecycleState
+            : getLatestLifecycleString("lifecycleState"),
+        stopReason:
+          typeof payload?.stopReason === "string" && payload.stopReason.trim().length > 0
+            ? payload.stopReason
+            : getLatestLifecycleString("stopReason"),
         suspendedTools:
           Array.isArray(payload?.suspendedTools) && payload.suspendedTools.length > 0
             ? payload.suspendedTools
             : suspendedTools,
       };
+      return undefined;
+    }
+
+    if (event === "lifecycle") {
+      latestLifecyclePayload =
+        payload && typeof payload === "object" ? { ...payload } : null;
+      if (handlers.onLifecycle) {
+        await handlers.onLifecycle(payload || {});
+      }
       return undefined;
     }
 
@@ -491,6 +528,9 @@ export const consumeAgentChatSse = async (
     if (isTimeout && hasPartialStreamData) {
       return {
         success: true,
+        runId: getLatestLifecycleString("runId"),
+        lifecycleState: getLatestLifecycleString("lifecycleState"),
+        stopReason: getLatestLifecycleString("stopReason"),
         response: streamedText,
         thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
         toolCalls: streamedToolCalls,
@@ -514,6 +554,9 @@ export const consumeAgentChatSse = async (
   return (
     finalPayload || {
       success: hasRecoverableStreamData,
+      runId: getLatestLifecycleString("runId"),
+      lifecycleState: getLatestLifecycleString("lifecycleState"),
+      stopReason: getLatestLifecycleString("stopReason"),
       response: streamedText,
       thoughtSteps: streamedThought.trim().length > 0 ? [streamedThought] : [],
       toolCalls: streamedToolCalls,
