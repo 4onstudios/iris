@@ -326,6 +326,53 @@ describe("orchestrateAgentSseStream", () => {
     expect(fetchMock.mock.calls[1][0]).toContain("afterSequence=42");
   });
 
+  it("uses runIdHint to recover replay when the stream payload has no runId", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: done\ndata: {"success":true,"streamEndedWithoutDone":true,"streamRecovery":"partial-recovered"}\n\n',
+    ]);
+
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          run: {
+            runId: "run-replay-hint-only",
+            lifecycleState: "running",
+            stopReason: "none",
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, events: [] }),
+      });
+
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+      runIdHint: "run-replay-hint-only",
+      replayAfterSequenceHint: 9,
+    });
+
+    expect(payload.runId).toBe("run-replay-hint-only");
+    expect(payload.replayRecovered).toBe(true);
+    expect(payload.replayCursorSource).toBe("hint");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toContain("run-replay-hint-only");
+    expect(fetchMock.mock.calls[1][0]).toContain("afterSequence=9");
+  });
+
   it("reports payload cursor source when replayAfterSequence comes from stream payload", async () => {
     const messages: Array<Record<string, unknown>> = [
       { isUserSubmitted: false, message: "", toolResults: [] },

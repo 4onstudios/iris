@@ -219,6 +219,34 @@ flowchart TD
   M -->|Yes + partial data| N[Return partial completion fallback]
   M -->|Yes + no data| O[Throw timeout error]
 
+### Storage Layers: Tauri SQL vs SQLite
+
+In this project, Tauri SQL and SQLite are related but not the same thing:
+
+- SQLite is the embedded database engine that stores data in a local file.
+- Tauri SQL is the app-side access layer (plugin/API) used to run SQL from the desktop app.
+
+Current usage in AIRIS:
+
+- Desktop settings/runtime data: accessed via Tauri SQL, stored in SQLite files.
+- Agent run lifecycle and replay durability: persisted by the backend service using Node sqlite/sqlite3.
+
+```mermaid
+flowchart LR
+  A[React UI] --> B[Tauri invoke bridge]
+  B --> C[Tauri SQL plugin/API]
+  C --> D[SQLite file on disk]
+
+  E[Backend agent service] --> F[sqlite and sqlite3 Node libraries]
+  F --> G[agent-runs.sqlite]
+```
+
+Notes:
+
+- Tauri SQL is not a separate database engine.
+- SQLite is the underlying database technology in both paths.
+- Backend run state persistence is local to the machine by default.
+
   K --> P[Render completed assistant message]
   N --> P
   L --> Q[Render failure state]

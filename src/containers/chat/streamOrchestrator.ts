@@ -123,12 +123,6 @@ const shouldAttemptRunReplayRecovery = (responseData: AnyRecord): boolean => {
     return false;
   }
 
-  const hasRunId =
-    typeof responseData.runId === "string" && responseData.runId.trim().length > 0;
-  if (!hasRunId) {
-    return false;
-  }
-
   return (
     responseData.streamRecovery === "timeout-recovered" ||
     responseData.streamRecovery === "partial-recovered" ||
@@ -254,6 +248,7 @@ const recoverFromRunReplay = async (
 
     return {
       ...responseData,
+      runId,
       lifecycleState:
         typeof snapshot?.run?.lifecycleState === "string" && snapshot.run.lifecycleState.length > 0
           ? snapshot.run.lifecycleState
@@ -279,6 +274,7 @@ const recoverFromRunReplay = async (
     console.warn("[stream] Run replay recovery failed:", error);
     return {
       ...responseData,
+      runId,
       replayCursorSource,
       replayRecovered: false,
     };

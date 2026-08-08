@@ -9,6 +9,7 @@ const mockGenerate = jest.fn();
 
 const runStorePath = path.join(
   os.tmpdir(),
+  `iris-agent-runs-${Date.now()}-${Math.random().toString(36).slice(2)}`,
   `iris-agent-runs-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`,
 );
 process.env.IRIS_AGENT_RUNS_DB_PATH = runStorePath;
@@ -128,9 +129,31 @@ describe("agent run lifecycle APIs", () => {
 
   afterAll(async () => {
     try {
-      await fs.unlink(runStorePath);
+      await fs.rm(path.dirname(runStorePath), { recursive: true, force: true });
     } catch {
       // ignore cleanup failures
+    }
+  });
+
+  it("creates the configured run store parent directory", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const parentDir = path.dirname(runStorePath);
+      await expect(fs.stat(parentDir)).rejects.toThrow();
+
+      const chatResponse = await requestJson(baseUrl, "POST", "/api/agent/chat", {
+        message: "initialize run store",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/run-lifecycle",
+        isTauri: false,
+      });
+
+      expect(chatResponse.status).toBe(200);
+      const stat = await fs.stat(parentDir);
+      expect(stat.isDirectory()).toBe(true);
+    } finally {
+      await stopServer(server);
     }
   });
 
@@ -175,6 +198,30 @@ describe("agent run lifecycle APIs", () => {
       const eventTypes = events.body.events.map((event: { eventType: string }) => event.eventType);
       expect(eventTypes).toContain("request_received");
       expect(eventTypes).toContain("response_ready");
+    } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("rejects invalid client-provided run ids on chat requests", async () => {
+    const { server, baseUrl } = await startServer();
+
+    try {
+      const invalidRunId = "x".repeat(161);
+      const response = await requestJson(baseUrl, "POST", "/api/agent/chat", {
+        runId: invalidRunId,
+        message: "check lifecycle",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/run-lifecycle",
+        isTauri: false,
+      });
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({
+        success: false,
+        error: "Invalid run id",
+      });
+      expect(mockGenerate).not.toHaveBeenCalled();
     } finally {
       await stopServer(server);
     }

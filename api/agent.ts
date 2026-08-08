@@ -469,7 +469,7 @@ const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
 let runStorePromise: Promise<SqliteDatabase> | null = null;
 
 const initializeRunStore = async (): Promise<SqliteDatabase> => {
-  await fs.mkdir(RUN_STORE_DIR, { recursive: true });
+  await fs.mkdir(path.dirname(RUN_STORE_DB_PATH), { recursive: true });
   const db = await open({
     filename: RUN_STORE_DB_PATH,
     driver: sqlite3.Database,
@@ -1464,6 +1464,10 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     } = req.body;
 
     requestedModelId = modelId;
+    if (typeof runId === "string" && runId.trim().length > 0 && !isSafeRunId(runId.trim())) {
+      return res.status(400).json({ success: false, error: "Invalid run id" });
+    }
+
     const resolvedRunId =
       typeof runId === "string" && runId.trim().length > 0
         ? runId.trim()
