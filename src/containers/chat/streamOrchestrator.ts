@@ -1,5 +1,10 @@
 import type { Dispatch, SetStateAction } from "react";
 import { isTauri } from "../../library/tauri";
+import {
+  resolveApiUrl,
+  agentHeaders,
+  initDesktopConnection,
+} from "../../library/agentApi";
 import { consumeAgentChatSse } from "../utils/chatSseStream";
 import type { SseResponseLike } from "../utils/chatSseStream";
 import {
@@ -17,6 +22,8 @@ type StreamRenderableMessage = {
 type OrchestrateAgentSseStreamParams<T extends StreamRenderableMessage> = {
   agentResponse: Response;
   setMessages: Dispatch<SetStateAction<T[]>>;
+  runIdHint?: string;
+  replayAfterSequenceHint?: number;
 };
 
 const hasRecoverableStreamData = (responseData: AnyRecord | null, streamState: AnyRecord): boolean => {
@@ -111,11 +118,180 @@ const buildPendingConfirmationFromToolResult = (payload: AnyRecord): AnyRecord |
   };
 };
 
+const shouldAttemptRunReplayRecovery = (responseData: AnyRecord): boolean => {
+  if (!responseData || typeof responseData !== "object") {
+    return false;
+  }
+
+  const hasRunId =
+    typeof responseData.runId === "string" && responseData.runId.trim().length > 0;
+  if (!hasRunId) {
+    return false;
+  }
+
+  return (
+    responseData.streamRecovery === "timeout-recovered" ||
+    responseData.streamRecovery === "partial-recovered" ||
+    responseData.streamEndedWithoutDone === true
+  );
+};
+
+const buildToolCallReplayEntry = (eventPayload: AnyRecord): AnyRecord => ({
+  name:
+    typeof eventPayload?.toolName === "string"
+      ? eventPayload.toolName
+      : "tool",
+  args:
+    eventPayload?.args && typeof eventPayload.args === "object"
+      ? eventPayload.args
+      : {},
+  toolCallId:
+    typeof eventPayload?.toolCallId === "string"
+      ? eventPayload.toolCallId
+      : undefined,
+  status: "pending",
+});
+
+const buildToolResultReplayEntry = (eventPayload: AnyRecord): AnyRecord => ({
+  name:
+    typeof eventPayload?.toolName === "string"
+      ? eventPayload.toolName
+      : "tool",
+  args:
+    eventPayload?.args && typeof eventPayload.args === "object"
+      ? eventPayload.args
+      : {},
+  toolCallId:
+    typeof eventPayload?.toolCallId === "string"
+      ? eventPayload.toolCallId
+      : undefined,
+  status: toToolStatus(eventPayload?.status || COMPLETED_TOOL_STATUS),
+  result:
+    eventPayload?.result && typeof eventPayload.result === "object"
+      ? eventPayload.result
+      : {
+          value: {
+            status: toToolStatus(eventPayload?.status || COMPLETED_TOOL_STATUS),
+          },
+        },
+});
+
+const recoverFromRunReplay = async (
+  responseData: AnyRecord,
+  options: {
+    runIdHint?: string;
+    replayAfterSequenceHint?: number;
+  } = {},
+): Promise<AnyRecord> => {
+  if (!shouldAttemptRunReplayRecovery(responseData)) {
+    return responseData;
+  }
+
+  const runId = String(responseData.runId || options.runIdHint || "").trim();
+  if (!runId) {
+    return responseData;
+  }
+
+  const cursorFromPayload =
+    typeof responseData.replayAfterSequence === "number" &&
+    Number.isFinite(responseData.replayAfterSequence);
+  const cursorFromHint =
+    typeof options.replayAfterSequenceHint === "number" &&
+    Number.isFinite(options.replayAfterSequenceHint);
+  const replayAfterSequence = cursorFromPayload
+    ? Math.max(0, Math.floor(responseData.replayAfterSequence))
+    : cursorFromHint
+      ? Math.max(0, Math.floor(options.replayAfterSequenceHint as number))
+      : 0;
+  const replayCursorSource: "payload" | "hint" | "default" = cursorFromPayload
+    ? "payload"
+    : cursorFromHint
+      ? "hint"
+      : "default";
+
+  try {
+    if (isTauri()) {
+      await initDesktopConnection();
+    }
+
+    const snapshotResponse = await fetch(
+      resolveApiUrl(`/api/agent/runs/${encodeURIComponent(runId)}`),
+      {
+        headers: agentHeaders(),
+      },
+    );
+
+    const snapshot = snapshotResponse.ok
+      ? await snapshotResponse.json().catch(() => null)
+      : null;
+
+    const eventsResponse = await fetch(
+      resolveApiUrl(
+        `/api/agent/runs/${encodeURIComponent(runId)}/events?afterSequence=${replayAfterSequence}&limit=500`,
+      ),
+      {
+        headers: agentHeaders(),
+      },
+    );
+
+    const eventsPayload = eventsResponse.ok
+      ? await eventsResponse.json().catch(() => null)
+      : null;
+    const events = Array.isArray(eventsPayload?.events) ? eventsPayload.events : [];
+
+    const replayToolCalls = events
+      .filter((event: AnyRecord) => event?.eventType === "tool_call")
+      .map((event: AnyRecord) => buildToolCallReplayEntry(event?.payload || {}));
+    const replayExecutedResults = events
+      .filter((event: AnyRecord) => event?.eventType === "tool_result")
+      .map((event: AnyRecord) => buildToolResultReplayEntry(event?.payload || {}));
+
+    const nextAfterSequence = events.reduce((maxValue: number, event: AnyRecord) => {
+      const sequence = Number(event?.sequence);
+      if (!Number.isFinite(sequence)) return maxValue;
+      return Math.max(maxValue, sequence);
+    }, replayAfterSequence);
+
+    return {
+      ...responseData,
+      lifecycleState:
+        typeof snapshot?.run?.lifecycleState === "string" && snapshot.run.lifecycleState.length > 0
+          ? snapshot.run.lifecycleState
+          : responseData.lifecycleState,
+      stopReason:
+        typeof snapshot?.run?.stopReason === "string" && snapshot.run.stopReason.length > 0
+          ? snapshot.run.stopReason
+          : responseData.stopReason,
+      toolCalls:
+        Array.isArray(responseData.toolCalls) && responseData.toolCalls.length > 0
+          ? responseData.toolCalls
+          : replayToolCalls,
+      executedToolResults:
+        Array.isArray(responseData.executedToolResults) && responseData.executedToolResults.length > 0
+          ? responseData.executedToolResults
+          : replayExecutedResults,
+      replayAfterSequence: nextAfterSequence,
+      replayCursorSource,
+      replayRecovered: true,
+      replayEventCount: events.length,
+    };
+  } catch (error) {
+    console.warn("[stream] Run replay recovery failed:", error);
+    return {
+      ...responseData,
+      replayCursorSource,
+      replayRecovered: false,
+    };
+  }
+};
+
 export const orchestrateAgentSseStream = async <
   T extends StreamRenderableMessage,
 >({
   agentResponse,
   setMessages,
+  runIdHint,
+  replayAfterSequenceHint,
 }: OrchestrateAgentSseStreamParams<T>): Promise<AnyRecord> => {
   let streamState = createInitialStreamReducerState();
   let streamRenderTimer: number | null = null;
@@ -193,7 +369,7 @@ export const orchestrateAgentSseStream = async <
   const SSE_READ_TIMEOUT_WEB_MS = 45_000;
   const SSE_MAX_TOTAL_DURATION_MS = 900_000;
 
-  const responseData = (await consumeAgentChatSse(agentResponse as SseResponseLike, {
+  let responseData = (await consumeAgentChatSse(agentResponse as SseResponseLike, {
     onThoughtDelta: async (delta: string) => {
       await streamDeltaChunk(delta, true);
     },
@@ -239,6 +415,11 @@ export const orchestrateAgentSseStream = async <
     readTimeoutMs: isTauri() ? SSE_READ_TIMEOUT_DESKTOP_MS : SSE_READ_TIMEOUT_WEB_MS,
     maxTotalDurationMs: SSE_MAX_TOTAL_DURATION_MS,
   })) as AnyRecord;
+
+  responseData = await recoverFromRunReplay(responseData, {
+    runIdHint,
+    replayAfterSequenceHint,
+  });
 
   if (Array.isArray(responseData?.executedToolResults)) {
     responseData.executedToolResults = responseData.executedToolResults.map(

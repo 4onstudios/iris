@@ -25,10 +25,17 @@ const createMockSseResponse = (chunks: string[]): Response => {
 };
 
 describe("orchestrateAgentSseStream", () => {
+  let originalFetch: typeof globalThis.fetch | undefined;
+
   beforeAll(() => {
     if (typeof (globalThis as any).TextDecoder === "undefined") {
       (globalThis as any).TextDecoder = NodeTextDecoder;
     }
+    originalFetch = globalThis.fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch as typeof globalThis.fetch;
   });
 
   it("surfaces pending confirmations as soon as a tool_result requests approval", async () => {
@@ -198,5 +205,170 @@ describe("orchestrateAgentSseStream", () => {
       streamEndedWithoutDone: true,
       streamRecovery: "partial-recovered",
     });
+  });
+
+  it("hydrates lifecycle and tool state from run replay when stream is partially recovered", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: lifecycle\ndata: {"runId":"run-replay-1","lifecycleState":"running","stopReason":"none"}\n\n',
+      'event: text_delta\ndata: {"text":"Working..."}\n\n',
+    ]);
+
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          run: {
+            runId: "run-replay-1",
+            lifecycleState: "waiting_confirmation",
+            stopReason: "awaiting_approval",
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          events: [
+            {
+              sequence: 3,
+              eventType: "tool_call",
+              payload: {
+                toolName: "runTerminalCommand",
+                args: { command: "git status -sb" },
+                toolCallId: "tool-1",
+              },
+            },
+            {
+              sequence: 4,
+              eventType: "tool_result",
+              payload: {
+                toolName: "runTerminalCommand",
+                toolCallId: "tool-1",
+                status: "pending_confirmation",
+              },
+            },
+          ],
+        }),
+      });
+
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+    });
+
+    expect(payload.runId).toBe("run-replay-1");
+    expect(payload.replayRecovered).toBe(true);
+    expect(payload.lifecycleState).toBe("waiting_confirmation");
+    expect(payload.stopReason).toBe("awaiting_approval");
+    expect(payload.toolCalls).toHaveLength(1);
+    expect(payload.executedToolResults).toHaveLength(1);
+    expect(payload.replayAfterSequence).toBe(4);
+    expect(payload.replayCursorSource).toBe("default");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("afterSequence=0");
+  });
+
+  it("uses replay cursor hint for afterSequence when stream payload lacks one", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: lifecycle\ndata: {"runId":"run-replay-2","lifecycleState":"running","stopReason":"none"}\n\n',
+      'event: text_delta\ndata: {"text":"Continuing..."}\n\n',
+    ]);
+
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          run: {
+            runId: "run-replay-2",
+            lifecycleState: "running",
+            stopReason: "none",
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, events: [] }),
+      });
+
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+      runIdHint: "run-replay-2",
+      replayAfterSequenceHint: 42,
+    });
+
+    expect(payload.runId).toBe("run-replay-2");
+    expect(payload.replayRecovered).toBe(true);
+    expect(payload.replayCursorSource).toBe("hint");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("afterSequence=42");
+  });
+
+  it("reports payload cursor source when replayAfterSequence comes from stream payload", async () => {
+    const messages: Array<Record<string, unknown>> = [
+      { isUserSubmitted: false, message: "", toolResults: [] },
+    ];
+
+    const response = createMockSseResponse([
+      'event: done\ndata: {"success":true,"runId":"run-replay-3","streamEndedWithoutDone":true,"streamRecovery":"partial-recovered","replayAfterSequence":7}\n\n',
+    ]);
+
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          run: {
+            runId: "run-replay-3",
+            lifecycleState: "running",
+            stopReason: "none",
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, events: [] }),
+      });
+
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
+
+    const payload = await orchestrateAgentSseStream({
+      agentResponse: response,
+      setMessages: (updater) => {
+        const next = typeof updater === "function" ? updater(messages) : updater;
+        messages.splice(0, messages.length, ...next);
+      },
+      runIdHint: "run-replay-3",
+      replayAfterSequenceHint: 42,
+    });
+
+    expect(payload.runId).toBe("run-replay-3");
+    expect(payload.replayRecovered).toBe(true);
+    expect(payload.replayCursorSource).toBe("payload");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("afterSequence=7");
   });
 });

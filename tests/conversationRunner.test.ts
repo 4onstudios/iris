@@ -215,6 +215,42 @@ describe("runConversationLoop", () => {
     });
   });
 
+  it("fails fast when backend returns pending tool calls", async () => {
+    (global.fetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: {
+        get: jest.fn(() => "application/json"),
+      },
+      json: jest.fn().mockResolvedValue({
+        success: true,
+        response: "Attempting to continue",
+        toolCalls: [
+          {
+            name: "readFile",
+            args: { filePath: "README.md" },
+          },
+        ],
+        executedToolResults: [],
+      }),
+    });
+
+    const { params } = createParams();
+
+    const result = await runConversationLoop(params as any);
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("Backend-only tool execution is enabled"),
+    });
+    expect(result.pendingToolCalls).toEqual([
+      {
+        name: "readFile",
+        args: { filePath: "README.md" },
+      },
+    ]);
+  });
+
   it("preserves UNC paths in workspace mutation events", async () => {
     const uncPath = "\\\\server\\share\\project\\src\\updated.ts";
     const emitSpy = jest.spyOn(eventBus, "emit");

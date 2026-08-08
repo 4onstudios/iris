@@ -1,6 +1,9 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import os from "os";
+import sqlite3 from "sqlite3";
+import { open, type Database as SqliteDatabase } from "sqlite";
+import { randomUUID } from "node:crypto";
 import { createCodingAgent, createAgentRequestContext, getSkillsList } from "./core/agent/index";
 import fs from "fs/promises";
 import path from "path";
@@ -93,6 +96,7 @@ type WorkspaceTreeNode = {
 
 type AgentChatRequestBody = {
   message: string;
+  runId?: string;
   conversationHistory?: ConversationMessage[];
   toolResults?: Array<Record<string, unknown>>;
   modelId?: string;
@@ -333,6 +337,53 @@ type ToolExecutionFailure = {
   status: ToolExecutionStatus;
 };
 
+type ReflectionStopReason = "none" | "resolved" | "max_attempts" | "no_progress";
+
+type RunLifecycleState =
+  | "queued"
+  | "running"
+  | "waiting_tool"
+  | "waiting_confirmation"
+  | "waiting_user_input"
+  | "paused"
+  | "succeeded"
+  | "failed"
+  | "cancelled";
+
+type RunStopReason =
+  | "none"
+  | "completed"
+  | "awaiting_approval"
+  | "awaiting_user_input"
+  | "max_steps_reached"
+  | "no_progress"
+  | "max_attempts"
+  | "error"
+  | "cancelled";
+
+type AgentRunRow = {
+  run_id: string;
+  status: string;
+  stop_reason: string;
+  objective: string | null;
+  workspace_path: string | null;
+  model_id: string | null;
+  cancel_requested?: number | null;
+  cancel_requested_at?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type AgentRunCheckpointRow = {
+  run_id: string;
+  sequence: number;
+  lifecycle_state: string;
+  stop_reason: string;
+  event_type: string;
+  payload_json: string | null;
+  created_at: string;
+};
+
 type ModelExecutionProfile = {
   generateRetryAttempts: number;
   reflectionMaxAttempts: number;
@@ -409,8 +460,328 @@ const MIN_PROMPT_TOKEN_BUDGET = 4096;
 const PROMPT_TOKEN_RESERVE = 6144;
 const agentCache = new Map<string, GeneratedAgent>();
 const REMOTE_CHAT_SESSIONS_DIR = path.join(os.homedir(), ".iris", "chat-sessions");
+const RUN_STORE_DIR = path.join(os.homedir(), ".iris");
+const RUN_STORE_DB_PATH =
+  process.env.IRIS_AGENT_RUNS_DB_PATH || path.join(RUN_STORE_DIR, "agent-runs.sqlite");
 
 const EDIT_TOOL_NAMES = new Set(["writeFile", "editFile", "applyDiff"]);
+
+let runStorePromise: Promise<SqliteDatabase> | null = null;
+
+const initializeRunStore = async (): Promise<SqliteDatabase> => {
+  await fs.mkdir(RUN_STORE_DIR, { recursive: true });
+  const db = await open({
+    filename: RUN_STORE_DB_PATH,
+    driver: sqlite3.Database,
+  });
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_runs (
+      run_id TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      stop_reason TEXT NOT NULL,
+      objective TEXT,
+      workspace_path TEXT,
+      model_id TEXT,
+      cancel_requested INTEGER NOT NULL DEFAULT 0,
+      cancel_requested_at TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const runColumns = (await db.all(
+    "PRAGMA table_info(agent_runs)",
+  )) as Array<{ name?: string }>;
+  const hasCancelRequested = runColumns.some((column) => column.name === "cancel_requested");
+  const hasCancelRequestedAt = runColumns.some(
+    (column) => column.name === "cancel_requested_at",
+  );
+
+  if (!hasCancelRequested) {
+    await db.exec(
+      "ALTER TABLE agent_runs ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0;",
+    );
+  }
+
+  if (!hasCancelRequestedAt) {
+    await db.exec("ALTER TABLE agent_runs ADD COLUMN cancel_requested_at TEXT;");
+  }
+
+  await db.exec(`
+    CREATE TABLE IF NOT EXISTS agent_run_checkpoints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL,
+      sequence INTEGER NOT NULL,
+      lifecycle_state TEXT NOT NULL,
+      stop_reason TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      payload_json TEXT,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(run_id, sequence)
+    );
+  `);
+
+  await db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_agent_run_checkpoints_run_id ON agent_run_checkpoints(run_id, sequence);",
+  );
+
+  return db;
+};
+
+const requestRunCancellation = async (runId: string): Promise<boolean> => {
+  const db = await getRunStore();
+  const result = await db.run(
+    `
+      UPDATE agent_runs
+      SET cancel_requested = 1,
+          cancel_requested_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE run_id = ?
+    `,
+    runId,
+  );
+
+  return typeof result?.changes === "number" && result.changes > 0;
+};
+
+const isRunCancellationRequested = async (runId: string): Promise<boolean> => {
+  const db = await getRunStore();
+  const row = (await db.get(
+    "SELECT cancel_requested FROM agent_runs WHERE run_id = ?",
+    runId,
+  )) as { cancel_requested?: number | null } | undefined;
+
+  return Number(row?.cancel_requested || 0) === 1;
+};
+
+const clearRunCancellationRequest = async (runId: string): Promise<void> => {
+  const db = await getRunStore();
+  await db.run(
+    `
+      UPDATE agent_runs
+      SET cancel_requested = 0,
+          cancel_requested_at = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE run_id = ?
+    `,
+    runId,
+  );
+};
+
+const getRunSnapshot = async (runId: string): Promise<{
+  run: AgentRunRow;
+  latestCheckpoint: AgentRunCheckpointRow | null;
+} | null> => {
+  const db = await getRunStore();
+  const run = (await db.get(
+    `
+      SELECT
+        run_id,
+        status,
+        stop_reason,
+        objective,
+        workspace_path,
+        model_id,
+        cancel_requested,
+        cancel_requested_at,
+        created_at,
+        updated_at
+      FROM agent_runs
+      WHERE run_id = ?
+    `,
+    runId,
+  )) as AgentRunRow | undefined;
+
+  if (!run) return null;
+
+  const latestCheckpoint = (await db.get(
+    `
+      SELECT
+        run_id,
+        sequence,
+        lifecycle_state,
+        stop_reason,
+        event_type,
+        payload_json,
+        created_at
+      FROM agent_run_checkpoints
+      WHERE run_id = ?
+      ORDER BY sequence DESC
+      LIMIT 1
+    `,
+    runId,
+  )) as AgentRunCheckpointRow | undefined;
+
+  return {
+    run,
+    latestCheckpoint: latestCheckpoint || null,
+  };
+};
+
+const listRunEvents = async (
+  runId: string,
+  afterSequence: number,
+  limit: number,
+): Promise<AgentRunCheckpointRow[]> => {
+  const db = await getRunStore();
+  return (await db.all(
+    `
+      SELECT
+        run_id,
+        sequence,
+        lifecycle_state,
+        stop_reason,
+        event_type,
+        payload_json,
+        created_at
+      FROM agent_run_checkpoints
+      WHERE run_id = ? AND sequence > ?
+      ORDER BY sequence ASC
+      LIMIT ?
+    `,
+    runId,
+    Math.max(0, afterSequence),
+    Math.max(1, Math.min(500, limit)),
+  )) as AgentRunCheckpointRow[];
+};
+
+const getRunStore = async (): Promise<SqliteDatabase> => {
+  if (!runStorePromise) {
+    runStorePromise = initializeRunStore().catch((error) => {
+      runStorePromise = null;
+      throw error;
+    });
+  }
+
+  return runStorePromise;
+};
+
+const persistRunLifecycleEvent = async (params: {
+  runId: string;
+  lifecycleState: RunLifecycleState;
+  stopReason: RunStopReason;
+  eventType: string;
+  payload?: Record<string, unknown>;
+  objective?: string;
+  workspacePath?: string;
+  modelId?: string;
+}): Promise<void> => {
+  const db = await getRunStore();
+
+  await db.exec("BEGIN IMMEDIATE TRANSACTION;");
+  try {
+    await db.run(
+      `
+        INSERT INTO agent_runs(run_id, status, stop_reason, objective, workspace_path, model_id, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT(run_id) DO UPDATE SET
+          status=excluded.status,
+          stop_reason=excluded.stop_reason,
+          objective=COALESCE(excluded.objective, agent_runs.objective),
+          workspace_path=COALESCE(excluded.workspace_path, agent_runs.workspace_path),
+          model_id=COALESCE(excluded.model_id, agent_runs.model_id),
+          updated_at=CURRENT_TIMESTAMP
+      `,
+      params.runId,
+      params.lifecycleState,
+      params.stopReason,
+      params.objective || null,
+      params.workspacePath || null,
+      params.modelId || null,
+    );
+
+    const sequenceRow = (await db.get(
+      "SELECT COALESCE(MAX(sequence), 0) AS maxSequence FROM agent_run_checkpoints WHERE run_id = ?",
+      params.runId,
+    )) as { maxSequence: number } | undefined;
+    const nextSequence = (sequenceRow?.maxSequence || 0) + 1;
+
+    await db.run(
+      `
+        INSERT INTO agent_run_checkpoints(
+          run_id,
+          sequence,
+          lifecycle_state,
+          stop_reason,
+          event_type,
+          payload_json,
+          created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+      `,
+      params.runId,
+      nextSequence,
+      params.lifecycleState,
+      params.stopReason,
+      params.eventType,
+      params.payload ? JSON.stringify(params.payload) : null,
+    );
+
+    await db.exec("COMMIT;");
+  } catch (error) {
+    await db.exec("ROLLBACK;");
+    throw error;
+  }
+};
+
+const safePersistRunLifecycleEvent = async (params: Parameters<typeof persistRunLifecycleEvent>[0]): Promise<void> => {
+  try {
+    await persistRunLifecycleEvent(params);
+  } catch (error) {
+    const err = error as Error;
+    console.warn("[agent] Failed to persist run lifecycle event:", err.message);
+  }
+};
+
+const toRunStopReasonFromReflection = (
+  reflectionStopReason: ReflectionStopReason,
+): RunStopReason => {
+  if (reflectionStopReason === "resolved") return "completed";
+  if (reflectionStopReason === "no_progress") return "no_progress";
+  if (reflectionStopReason === "max_attempts") return "max_attempts";
+  return "none";
+};
+
+const isSafeRunId = (runId: string) => /^[A-Za-z0-9._:-]{1,160}$/.test(runId);
+
+const parsePositiveIntQuery = (
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+): number => {
+  const first = Array.isArray(value) ? value[0] : value;
+  if (typeof first !== "string") {
+    return fallback;
+  }
+
+  const parsed = Number.parseInt(first, 10);
+  if (!Number.isFinite(parsed)) {
+    return fallback;
+  }
+
+  return Math.max(min, Math.min(max, parsed));
+};
+
+const asRunLifecycleState = (value: string | undefined): RunLifecycleState => {
+  const valid: RunLifecycleState[] = [
+    "queued",
+    "running",
+    "waiting_tool",
+    "waiting_confirmation",
+    "waiting_user_input",
+    "paused",
+    "succeeded",
+    "failed",
+    "cancelled",
+  ];
+
+  if (value && (valid as string[]).includes(value)) {
+    return value as RunLifecycleState;
+  }
+
+  return "running";
+};
 
 const isSafeSessionId = (sessionId: string) =>
   /^[A-Za-z0-9._:-]+$/.test(sessionId);
@@ -968,12 +1339,44 @@ const extractToolExecutionFailures = (
   return failures;
 };
 
+const buildFailureSignature = (
+  validationFailures: ValidationFailure[],
+  toolFailures: ToolExecutionFailure[],
+): string => {
+  const validation = validationFailures
+    .map((failure) => ({
+      phase: failure.phase,
+      command: failure.command || "",
+      error: failure.error || "",
+      stderr: failure.stderr || "",
+    }))
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  const tools = toolFailures
+    .map((failure) => ({
+      toolName: failure.toolName,
+      status: failure.status,
+      error: failure.error || "",
+    }))
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+
+  return JSON.stringify({ validation, tools });
+};
+
 const resolveGitSafetyMode = (): "off" | "suggest" | "enforce" => {
   const raw = (process.env.IRIS_AGENT_GIT_SAFETY_MODE || "suggest").trim().toLowerCase();
   if (raw === "off") return "off";
   if (raw === "enforce") return "enforce";
   return "suggest";
 };
+
+const getReflectionNoProgressRepeatThreshold = (): number =>
+  asPositiveInt(
+    process.env.IRIS_AGENT_REFLECTION_NO_PROGRESS_REPEATS,
+    1,
+    1,
+    5,
+  );
 
 const detectGitRepo = async (workspacePath: string): Promise<boolean> => {
   try {
@@ -1032,6 +1435,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   console.log("FilesInContext:", req.body.filesInContext);
 
   let requestedModelId = "gpt-4o";
+  let activeRunId: string | undefined;
 
   // Set longer timeout for this specific route (5 minutes)
   req.setTimeout(5 * 60 * 1000);
@@ -1040,6 +1444,7 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
   try {
     const {
       message,
+      runId,
       conversationHistory,
       toolResults,
       modelId = "gpt-4o",
@@ -1059,6 +1464,46 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
     } = req.body;
 
     requestedModelId = modelId;
+    const resolvedRunId =
+      typeof runId === "string" && runId.trim().length > 0
+        ? runId.trim()
+        : `run_${randomUUID()}`;
+    activeRunId = resolvedRunId;
+    let lifecycleState: RunLifecycleState = "queued";
+    let stopReason: RunStopReason = "none";
+
+    const persistLifecycle = async (
+      nextState: RunLifecycleState,
+      nextStopReason: RunStopReason,
+      eventType: string,
+      payload?: Record<string, unknown>,
+    ): Promise<void> => {
+      lifecycleState = nextState;
+      stopReason = nextStopReason;
+      await safePersistRunLifecycleEvent({
+        runId: resolvedRunId,
+        lifecycleState: nextState,
+        stopReason: nextStopReason,
+        eventType,
+        payload,
+        objective: typeof message === "string" ? message.slice(0, 2000) : "",
+        workspacePath: workspaceRoot || process.cwd(),
+        modelId,
+      });
+    };
+
+    const transitionToCancelled = async (phase: string): Promise<void> => {
+      await persistLifecycle("cancelled", "cancelled", "cancelled", { phase });
+    };
+
+    const isCancelled = async (): Promise<boolean> =>
+      await isRunCancellationRequested(resolvedRunId);
+
+    await persistLifecycle("queued", "none", "request_received", {
+      hasConversationHistory: Array.isArray(conversationHistory) && conversationHistory.length > 0,
+      hasToolResults: Array.isArray(toolResults) && toolResults.length > 0,
+    });
+
     const enabledSkills = normalizeEnabledSkills(rawEnabledSkills);
 
     if (isTauri && approvalMode && approvalMode !== "Default Approvals") {
@@ -1131,6 +1576,22 @@ router.post("/chat", async (req: Request<{}, {}, AgentChatRequestBody>, res: Res
 
     // Use provided workspace root or default to current directory
     const workspacePath = workspaceRoot || process.cwd();
+    await persistLifecycle("running", "none", "run_started", {
+      workspacePath,
+      modelId,
+    });
+
+    if (await isCancelled()) {
+      await transitionToCancelled("run_started");
+      return res.status(409).json({
+        success: false,
+        runId: resolvedRunId,
+        lifecycleState,
+        stopReason,
+        error: "Run was cancelled",
+      });
+    }
+
     const modelProfile = getModelExecutionProfile(modelId);
     const gitSafetyMode = resolveGitSafetyMode();
     const gitDetected = await detectGitRepo(workspacePath);
@@ -1653,6 +2114,46 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       };
 
       try {
+        if (await isCancelled()) {
+          await transitionToCancelled("before_stream_start");
+          writeEvent("lifecycle", {
+            runId: resolvedRunId,
+            lifecycleState,
+            stopReason,
+          });
+          writeEvent("done", {
+            success: false,
+            runId: resolvedRunId,
+            lifecycleState,
+            stopReason,
+            cancelled: true,
+            response: "Run cancelled",
+            toolCalls: [],
+            executedToolResults: [],
+            suspendedTools: [],
+            thoughtSteps: [],
+            model: modelId,
+            autoFixAttempted: false,
+            autoFixFailureCount: 0,
+            maxStepsReached: false,
+            stepsUsed: 0,
+            maxSteps,
+          });
+          stopKeepAlive();
+          res.end();
+          return;
+        }
+
+        await persistLifecycle("running", "none", "model_stream_started", {
+          maxSteps,
+          maxOutputTokens,
+        });
+        writeEvent("lifecycle", {
+          runId: resolvedRunId,
+          lifecycleState,
+          stopReason,
+        });
+
         const streamResult = await (agent as unknown as {
           stream: (...args: [string | MultimodalMessage[], Record<string, unknown>]) => Promise<{
             fullStream: ReadableStream<any>;
@@ -1678,6 +2179,36 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         while (true) {
           const { value, done } = await reader.read();
           if (done) break;
+
+          if (await isCancelled()) {
+            await transitionToCancelled("stream_iteration");
+            writeEvent("lifecycle", {
+              runId: resolvedRunId,
+              lifecycleState,
+              stopReason,
+            });
+            writeEvent("done", {
+              success: false,
+              runId: resolvedRunId,
+              lifecycleState,
+              stopReason,
+              cancelled: true,
+              response: "Run cancelled",
+              toolCalls: [],
+              executedToolResults: [],
+              suspendedTools: streamedSuspendedTools,
+              thoughtSteps: thoughtBuffer.length > 0 ? [thoughtBuffer.join("")] : [],
+              model: modelId,
+              autoFixAttempted: false,
+              autoFixFailureCount: 0,
+              maxStepsReached: false,
+              stepsUsed: 0,
+              maxSteps,
+            });
+            stopKeepAlive();
+            res.end();
+            return;
+          }
 
           const chunk = value as { type?: string; payload?: Record<string, unknown> };
           if (!chunk?.type) continue;
@@ -1726,6 +2257,16 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             };
 
             streamedPendingToolCalls.push(pendingCall);
+            void safePersistRunLifecycleEvent({
+              runId: resolvedRunId,
+              lifecycleState: "waiting_tool",
+              stopReason: "none",
+              eventType: "tool_call",
+              payload: {
+                toolName,
+                toolCallId: pendingCall.toolCallId,
+              },
+            });
 
             const normalized = normalizeToolLifecycle(
               streamedPendingToolCalls,
@@ -1780,6 +2321,21 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               status: resolveToolExecutionStatus(toolResult),
             });
 
+            void safePersistRunLifecycleEvent({
+              runId: resolvedRunId,
+              lifecycleState: "running",
+              stopReason: "none",
+              eventType: "tool_result",
+              payload: {
+                toolName,
+                toolCallId:
+                  typeof chunk.payload?.toolCallId === "string"
+                    ? (chunk.payload.toolCallId as string)
+                    : undefined,
+                status: resolveToolExecutionStatus(toolResult),
+              },
+            });
+
             continue;
           }
 
@@ -1808,6 +2364,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               name: suspended.name,
               toolCallId: suspended.toolCallId,
               suspendPayload: suspended.suspendPayload,
+            });
+
+            void safePersistRunLifecycleEvent({
+              runId: resolvedRunId,
+              lifecycleState: "waiting_user_input",
+              stopReason: "awaiting_user_input",
+              eventType: "tool_suspended",
+              payload: {
+                toolName: suspended.name,
+                toolCallId: suspended.toolCallId,
+              },
             });
           }
         }
@@ -1870,8 +2437,45 @@ _You have discovered the following in earlier interactions. Use this to avoid re
             status: resolveToolExecutionStatus(toolResult.result),
           }));
 
+        const streamPendingConfirmations = normalizedStreamExecutedResults.filter(
+          (toolResult) =>
+            resolveToolExecutionStatus(toolResult.result) === "pending_confirmation",
+        );
+
+        let streamLifecycleState: RunLifecycleState = "succeeded";
+        let streamStopReason: RunStopReason = "completed";
+        if (streamedSuspendedTools.length > 0) {
+          streamLifecycleState = "waiting_user_input";
+          streamStopReason = "awaiting_user_input";
+        } else if (streamPendingConfirmations.length > 0) {
+          streamLifecycleState = "waiting_confirmation";
+          streamStopReason = "awaiting_approval";
+        } else if (normalizedStreamToolCalls.length > 0) {
+          streamLifecycleState = "waiting_tool";
+          streamStopReason = "none";
+        }
+
+        await persistLifecycle(
+          streamLifecycleState,
+          streamStopReason,
+          "stream_completed",
+          {
+            pendingToolCalls: normalizedStreamToolCalls.length,
+            suspendedTools: streamedSuspendedTools.length,
+            pendingConfirmations: streamPendingConfirmations.length,
+          },
+        );
+        writeEvent("lifecycle", {
+          runId: resolvedRunId,
+          lifecycleState,
+          stopReason,
+        });
+
         writeEvent("done", {
           success: true,
+          runId: resolvedRunId,
+          lifecycleState,
+          stopReason,
           response: finalText,
           toolCalls: normalizedStreamToolCalls,
           executedToolResults: normalizedStreamExecutedResults,
@@ -1905,8 +2509,20 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           | undefined;
         const code = providerError?.code || providerError?.type;
         const providerMessage = providerError?.message || err.message || "";
+        await persistLifecycle("failed", "error", "stream_error", {
+          message: providerMessage,
+          code,
+        });
+        writeEvent("lifecycle", {
+          runId: resolvedRunId,
+          lifecycleState,
+          stopReason,
+        });
         writeEvent("error", {
           success: false,
+          runId: resolvedRunId,
+          lifecycleState,
+          stopReason,
           error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
         });
         stopKeepAlive();
@@ -1915,12 +2531,45 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       }
     }
 
+    await persistLifecycle("running", "none", "model_request_started", {
+      stream: false,
+      maxSteps,
+      maxOutputTokens,
+    });
+
+    if (await isCancelled()) {
+      await transitionToCancelled("before_model_request");
+      return res.status(409).json({
+        success: false,
+        runId: resolvedRunId,
+        lifecycleState,
+        stopReason,
+        error: "Run was cancelled",
+      });
+    }
+
     const result = await generateWithRetry(
       agent,
       modelInput,
       generateOptions,
       modelProfile.generateRetryAttempts,
     );
+
+    if (await isCancelled()) {
+      await transitionToCancelled("after_model_response");
+      return res.status(409).json({
+        success: false,
+        runId: resolvedRunId,
+        lifecycleState,
+        stopReason,
+        error: "Run was cancelled",
+      });
+    }
+
+    await persistLifecycle("running", "none", "model_response_received", {
+      stepsCount: result.steps?.length || 0,
+      toolCallsCount: result.toolCalls?.length || 0,
+    });
 
     let usageSummary = normalizeTokenUsage(result.usage);
     let usageSeenFromFinal = Boolean(usageSummary);
@@ -2160,6 +2809,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     let autoFixAttempted = false;
     let autoFixFailureCount = 0;
     let reflectionAttemptCount = 0;
+    let reflectionStopReason: ReflectionStopReason = "none";
 
     // Bounded reflection loop: target failed validation/tool execution with explicit retry context.
     if (
@@ -2169,14 +2819,45 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     ) {
       let reflectionAttempt = 0;
       const reflectionCap = modelProfile.reflectionMaxAttempts;
+      const noProgressRepeatThreshold = getReflectionNoProgressRepeatThreshold();
+      let previousFailureSignature: string | null = null;
+      let repeatedFailureSignatures = 0;
 
       while (reflectionAttempt < reflectionCap) {
+        if (await isCancelled()) {
+          await transitionToCancelled("reflection_loop");
+          return res.status(409).json({
+            success: false,
+            runId: resolvedRunId,
+            lifecycleState,
+            stopReason,
+            error: "Run was cancelled",
+          });
+        }
+
         const validationFailures = extractValidationFailures(normalizedExecutedToolResults);
         const toolFailures = extractToolExecutionFailures(normalizedExecutedToolResults);
         const detectedFailureCount = validationFailures.length + toolFailures.length;
         autoFixFailureCount = Math.max(autoFixFailureCount, detectedFailureCount);
 
         if (detectedFailureCount === 0) {
+          reflectionStopReason = "resolved";
+          break;
+        }
+
+        const failureSignature = buildFailureSignature(validationFailures, toolFailures);
+        if (previousFailureSignature === failureSignature) {
+          repeatedFailureSignatures += 1;
+        } else {
+          repeatedFailureSignatures = 0;
+        }
+        previousFailureSignature = failureSignature;
+
+        if (repeatedFailureSignatures >= noProgressRepeatThreshold) {
+          reflectionStopReason = "no_progress";
+          console.warn(
+            `[agent] reflection halted due to repeated failure signature (${repeatedFailureSignatures}/${noProgressRepeatThreshold})`,
+          );
           break;
         }
 
@@ -2231,6 +2912,17 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           autoFixOptions,
           modelProfile.reflectionRetryAttempts,
         );
+
+        if (await isCancelled()) {
+          await transitionToCancelled("after_reflection_response");
+          return res.status(409).json({
+            success: false,
+            runId: resolvedRunId,
+            lifecycleState,
+            stopReason,
+            error: "Run was cancelled",
+          });
+        }
 
         usageSummary = mergeTokenUsage(
           usageSummary,
@@ -2392,6 +3084,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
           break;
         }
       }
+
+      if (autoFixAttempted && reflectionStopReason === "none") {
+        const remainingValidationFailures = extractValidationFailures(normalizedExecutedToolResults);
+        const remainingToolFailures = extractToolExecutionFailures(normalizedExecutedToolResults);
+        reflectionStopReason =
+          remainingValidationFailures.length + remainingToolFailures.length === 0
+            ? "resolved"
+            : "max_attempts";
+      }
     }
 
     const gitSafety: GitSafetyMetadata = {
@@ -2426,13 +3127,20 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     }
 
     if (pendingConfirmations.length > 0) {
+      await persistLifecycle("waiting_confirmation", "awaiting_approval", "awaiting_confirmation", {
+        pendingConfirmations: pendingConfirmations.length,
+      });
       // Return special response for command confirmation
       return res.json({
         success: true,
+        runId: resolvedRunId,
+        lifecycleState,
+        stopReason,
         requiresConfirmation: true,
         autoFixAttempted,
         autoFixFailureCount,
         reflectionAttemptCount,
+        reflectionStopReason,
         gitSafety,
         usage: usageSummary,
         ...(nonStreamTokenUsageDebug
@@ -2478,8 +3186,15 @@ _You have discovered the following in earlier interactions. Use this to avoid re
               ? "A plan requires your review. Please approve, reject, or provide feedback."
               : "Additional input is required to continue. Please provide your response.";
 
+      await persistLifecycle("waiting_user_input", "awaiting_user_input", "awaiting_user_input", {
+        suspendedTools: suspendedTools.length,
+      });
+
       return res.json({
         success: true,
+        runId: resolvedRunId,
+        lifecycleState,
+        stopReason,
         response: question,
         waitingForUserInput: true,
         suspendedTools,
@@ -2490,6 +3205,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
         autoFixAttempted,
         autoFixFailureCount,
         reflectionAttemptCount,
+        reflectionStopReason,
         gitSafety,
         usage: usageSummary,
         ...(nonStreamTokenUsageDebug
@@ -2505,6 +3221,22 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     const maxStepsReached =
       stepsCount >= effectiveMaxSteps && normalizedToolCalls.length > 0;
 
+    let completionState: RunLifecycleState = "succeeded";
+    let completionStopReason: RunStopReason = "completed";
+    if (normalizedToolCalls.length > 0) {
+      completionState = "waiting_tool";
+      completionStopReason = maxStepsReached ? "max_steps_reached" : "none";
+    } else if (reflectionStopReason !== "none") {
+      completionStopReason = toRunStopReasonFromReflection(reflectionStopReason);
+    }
+
+    await persistLifecycle(completionState, completionStopReason, "response_ready", {
+      stepsUsed: stepsCount,
+      maxSteps: effectiveMaxSteps,
+      pendingToolCalls: normalizedToolCalls.length,
+      reflectionStopReason,
+    });
+
     console.log(
       `📊 Steps used: ${stepsCount}/${effectiveMaxSteps} - Max reached: ${maxStepsReached}`,
     );
@@ -2512,6 +3244,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     // ✅ FIX: Return the correct response object
     res.json({
       success: true,
+      runId: resolvedRunId,
+      lifecycleState,
+      stopReason,
       response: responseText, // Use result.text, not aiResponse.content
       toolCalls: normalizedToolCalls, // Pending tool calls that need client execution
       executedToolResults: normalizedExecutedToolResults, // Tools that were already executed with results
@@ -2521,6 +3256,7 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       autoFixAttempted,
       autoFixFailureCount,
       reflectionAttemptCount,
+      reflectionStopReason,
       gitSafety,
       usage: usageSummary,
       ...(nonStreamTokenUsageDebug
@@ -2545,6 +3281,18 @@ _You have discovered the following in earlier interactions. Use this to avoid re
       | undefined;
     const code = providerError?.code || providerError?.type;
     const providerMessage = providerError?.message || err.message || "";
+    if (activeRunId) {
+      await safePersistRunLifecycleEvent({
+        runId: activeRunId,
+        lifecycleState: "failed",
+        stopReason: "error",
+        eventType: "route_error",
+        payload: {
+          message: providerMessage,
+          code,
+        },
+      });
+    }
     const message = providerMessage.toLowerCase();
     const isInsufficientQuota =
       code === "insufficient_quota" || message.includes("insufficient_quota");
@@ -2552,6 +3300,9 @@ _You have discovered the following in earlier interactions. Use this to avoid re
     if (isInsufficientQuota) {
       return res.status(429).json({
         success: false,
+        runId: activeRunId,
+        lifecycleState: "failed",
+        stopReason: "error",
         error: "API quota exceeded. Please check your plan and billing details.",
         errorCode: "insufficient_quota",
       });
@@ -2559,11 +3310,143 @@ _You have discovered the following in earlier interactions. Use this to avoid re
 
     res.status(500).json({
       success: false,
+      runId: activeRunId,
+      lifecycleState: "failed",
+      stopReason: "error",
       error: normalizeProviderRequestError(requestedModelId, providerMessage, code),
       errorDetails:
         process.env.NODE_ENV === "development" ? err.stack : undefined,
     });
   }
+});
+
+router.get("/runs/:runId", async (req: Request<{ runId: string }>, res: Response) => {
+  const runId = req.params.runId?.trim();
+  if (!runId || !isSafeRunId(runId)) {
+    return res.status(400).json({ success: false, error: "Invalid run id" });
+  }
+
+  const snapshot = await getRunSnapshot(runId);
+  if (!snapshot) {
+    return res.status(404).json({ success: false, error: "Run not found" });
+  }
+
+  const parsePayload = (raw: string | null): Record<string, unknown> | null => {
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  return res.json({
+    success: true,
+    run: {
+      runId: snapshot.run.run_id,
+      lifecycleState: snapshot.run.status,
+      stopReason: snapshot.run.stop_reason,
+      objective: snapshot.run.objective,
+      workspacePath: snapshot.run.workspace_path,
+      modelId: snapshot.run.model_id,
+      cancelRequested: Number(snapshot.run.cancel_requested || 0) === 1,
+      cancelRequestedAt: snapshot.run.cancel_requested_at || null,
+      createdAt: snapshot.run.created_at,
+      updatedAt: snapshot.run.updated_at,
+    },
+    latestCheckpoint: snapshot.latestCheckpoint
+      ? {
+          sequence: snapshot.latestCheckpoint.sequence,
+          lifecycleState: snapshot.latestCheckpoint.lifecycle_state,
+          stopReason: snapshot.latestCheckpoint.stop_reason,
+          eventType: snapshot.latestCheckpoint.event_type,
+          payload: parsePayload(snapshot.latestCheckpoint.payload_json),
+          createdAt: snapshot.latestCheckpoint.created_at,
+        }
+      : null,
+  });
+});
+
+router.get("/runs/:runId/events", async (req: Request<{ runId: string }>, res: Response) => {
+  const runId = req.params.runId?.trim();
+  if (!runId || !isSafeRunId(runId)) {
+    return res.status(400).json({ success: false, error: "Invalid run id" });
+  }
+
+  const afterSequence = parsePositiveIntQuery(req.query.afterSequence, 0, 0, 10_000_000);
+  const limit = parsePositiveIntQuery(req.query.limit, 200, 1, 500);
+  const events = await listRunEvents(runId, afterSequence, limit);
+
+  const serialized = events.map((event) => {
+    let payload: Record<string, unknown> | null = null;
+    if (event.payload_json) {
+      try {
+        const parsed = JSON.parse(event.payload_json);
+        payload = parsed && typeof parsed === "object"
+          ? (parsed as Record<string, unknown>)
+          : null;
+      } catch {
+        payload = null;
+      }
+    }
+
+    return {
+      runId: event.run_id,
+      sequence: event.sequence,
+      lifecycleState: event.lifecycle_state,
+      stopReason: event.stop_reason,
+      eventType: event.event_type,
+      payload,
+      createdAt: event.created_at,
+    };
+  });
+
+  return res.json({
+    success: true,
+    runId,
+    afterSequence,
+    count: serialized.length,
+    events: serialized,
+  });
+});
+
+router.post("/runs/:runId/cancel", async (req: Request<{ runId: string }>, res: Response) => {
+  const runId = req.params.runId?.trim();
+  if (!runId || !isSafeRunId(runId)) {
+    return res.status(400).json({ success: false, error: "Invalid run id" });
+  }
+
+  const exists = await getRunSnapshot(runId);
+  if (!exists) {
+    return res.status(404).json({ success: false, error: "Run not found" });
+  }
+
+  const updated = await requestRunCancellation(runId);
+  if (!updated) {
+    return res.status(409).json({ success: false, error: "Unable to request cancellation" });
+  }
+
+  const currentState = asRunLifecycleState(exists.run.status);
+  await safePersistRunLifecycleEvent({
+    runId,
+    lifecycleState: currentState,
+    stopReason: "cancelled",
+    eventType: "cancel_requested",
+    payload: {
+      requestedAt: new Date().toISOString(),
+    },
+  });
+
+  return res.json({
+    success: true,
+    runId,
+    cancelRequested: true,
+    lifecycleState: currentState,
+    stopReason: "cancelled",
+  });
 });
 
 // POST /api/agent/command-confirmation - Handle user approval/skip for command execution
