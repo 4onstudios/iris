@@ -569,6 +569,30 @@ const clearRunCancellationRequest = async (runId: string): Promise<void> => {
   );
 };
 
+const deleteRunData = async (runId: string): Promise<void> => {
+  const db = await getRunStore();
+  await db.exec("BEGIN IMMEDIATE TRANSACTION;");
+
+  try {
+    await db.run("DELETE FROM agent_run_checkpoints WHERE run_id = ?", runId);
+    await db.run("DELETE FROM agent_runs WHERE run_id = ?", runId);
+    await db.exec("COMMIT;");
+  } catch (error) {
+    await db.exec("ROLLBACK;");
+    throw error;
+  }
+};
+
+const deleteRunDataBatch = async (runIds: string[]): Promise<void> => {
+  const uniqueSafeRunIds = Array.from(
+    new Set(runIds.map((value) => value.trim()).filter((value) => isSafeRunId(value))),
+  );
+
+  for (const runId of uniqueSafeRunIds) {
+    await deleteRunData(runId);
+  }
+};
+
 const getRunSnapshot = async (runId: string): Promise<{
   run: AgentRunRow;
   latestCheckpoint: AgentRunCheckpointRow | null;
@@ -788,6 +812,52 @@ const isSafeSessionId = (sessionId: string) =>
 
 const getRemoteChatSessionPath = (sessionId: string) =>
   path.join(REMOTE_CHAT_SESSIONS_DIR, `${sessionId}.json`);
+
+const extractRunIdsFromRemoteSession = (
+  session: RemoteChatSessionBody | null | undefined,
+): string[] => {
+  if (!session || !Array.isArray(session.messages)) {
+    return [];
+  }
+
+  const collected = new Set<string>();
+
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 12 || value === null || value === undefined) {
+      return;
+    }
+
+    if (typeof value === "string") {
+      return;
+    }
+
+    if (Array.isArray(value)) {
+      value.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+
+    if (typeof value !== "object") {
+      return;
+    }
+
+    const record = value as Record<string, unknown>;
+    const candidateRunId =
+      typeof record.runId === "string"
+        ? record.runId.trim()
+        : typeof record.run_id === "string"
+          ? record.run_id.trim()
+          : "";
+
+    if (candidateRunId && isSafeRunId(candidateRunId)) {
+      collected.add(candidateRunId);
+    }
+
+    Object.values(record).forEach((entry) => visit(entry, depth + 1));
+  };
+
+  session.messages.forEach((message) => visit(message, 0));
+  return Array.from(collected);
+};
 
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -3725,12 +3795,25 @@ router.delete(
     }
 
     try {
-      await fs.unlink(getRemoteChatSessionPath(sessionId));
+      const sessionPath = getRemoteChatSessionPath(sessionId);
+      const rawSession = await fs.readFile(sessionPath, "utf8");
+      const parsed = JSON.parse(rawSession) as RemoteChatSessionBody;
+      const runIds = extractRunIdsFromRemoteSession(parsed);
+
+      if (runIds.length > 0) {
+        await deleteRunDataBatch(runIds);
+      }
+
+      await fs.unlink(sessionPath);
       return res.json({ success: true });
     } catch (error) {
       const err = error as NodeJS.ErrnoException;
       if (err.code === "ENOENT") {
         return res.json({ success: true });
+      }
+
+      if (error instanceof SyntaxError) {
+        return res.status(500).json({ success: false, error: "Failed to parse session" });
       }
 
       return res.status(500).json({ success: false, error: "Failed to delete session" });

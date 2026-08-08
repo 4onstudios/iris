@@ -32,9 +32,10 @@ type RequestResult = { status: number; body: any };
 
 const requestJson = async (
   baseUrl: string,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   apiPath: string,
   payload?: Record<string, unknown>,
+  headers?: Record<string, string>,
 ): Promise<RequestResult> => {
   const url = new URL(`${baseUrl}${apiPath}`);
   const body = payload ? JSON.stringify(payload) : "";
@@ -50,8 +51,9 @@ const requestJson = async (
           ? {
               "Content-Type": "application/json",
               "Content-Length": Buffer.byteLength(body).toString(),
+              ...(headers || {}),
             }
-          : undefined,
+          : headers,
       },
       (res) => {
         let text = "";
@@ -279,6 +281,90 @@ describe("agent run lifecycle APIs", () => {
         cancelRequested: true,
       });
     } finally {
+      await stopServer(server);
+    }
+  });
+
+  it("deleting a chat session also deletes related run lifecycle data", async () => {
+    const { server, baseUrl } = await startServer();
+    const previousTauriBundled = process.env.TAURI_BUNDLED;
+    const previousDesktopToken = process.env.IRIS_DESKTOP_TOKEN;
+
+    try {
+      const chatResponse = await requestJson(baseUrl, "POST", "/api/agent/chat", {
+        message: "session-linked run",
+        modelId: "gpt-4o",
+        workspaceRoot: "/tmp/run-lifecycle",
+        isTauri: false,
+      });
+
+      expect(chatResponse.status).toBe(200);
+      expect(chatResponse.body.success).toBe(true);
+      const runId = String(chatResponse.body.runId || "");
+      expect(runId.length).toBeGreaterThan(0);
+
+      const sessionId = "session-linked-run-cleanup";
+      process.env.TAURI_BUNDLED = "1";
+      process.env.IRIS_DESKTOP_TOKEN = "test-desktop-token";
+      const desktopHeaders = {
+        "x-desktop-token": "test-desktop-token",
+      };
+
+      const putSession = await requestJson(
+        baseUrl,
+        "PUT",
+        `/api/agent/chat-sessions/${sessionId}`,
+        {
+          id: sessionId,
+          title: "Session with run",
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [
+            {
+              role: "assistant",
+              message: "stored",
+              runId,
+            },
+          ],
+        },
+        desktopHeaders,
+      );
+      expect(putSession.status).toBe(200);
+      expect(putSession.body.success).toBe(true);
+
+      const deleteSession = await requestJson(
+        baseUrl,
+        "DELETE",
+        `/api/agent/chat-sessions/${sessionId}`,
+        undefined,
+        desktopHeaders,
+      );
+      expect(deleteSession.status).toBe(200);
+      expect(deleteSession.body.success).toBe(true);
+
+      const runSnapshotAfterDelete = await requestJson(
+        baseUrl,
+        "GET",
+        `/api/agent/runs/${runId}`,
+      );
+      expect(runSnapshotAfterDelete.status).toBe(404);
+      expect(runSnapshotAfterDelete.body).toMatchObject({
+        success: false,
+        error: "Run not found",
+      });
+    } finally {
+      if (previousTauriBundled === undefined) {
+        delete process.env.TAURI_BUNDLED;
+      } else {
+        process.env.TAURI_BUNDLED = previousTauriBundled;
+      }
+
+      if (previousDesktopToken === undefined) {
+        delete process.env.IRIS_DESKTOP_TOKEN;
+      } else {
+        process.env.IRIS_DESKTOP_TOKEN = previousDesktopToken;
+      }
+
       await stopServer(server);
     }
   });
