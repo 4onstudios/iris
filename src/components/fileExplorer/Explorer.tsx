@@ -1863,7 +1863,7 @@ const Explorer = () => {
           key={node.path || node.name}
           className={`file-item ${selectedFile === node.path ? "selected" : ""
             }`}
-          style={{ paddingLeft: `${level * 12 + 8}px` }}
+          style={{ paddingLeft: `${level * 10 + 4}px` }}
           onClick={() => {
             handleFileClick(node);
           }}
@@ -1923,7 +1923,7 @@ const Explorer = () => {
       <div key={node.path} className="folder-container">
         <div
           className="folder-item"
-          style={{ paddingLeft: `${level * 12 + 8}px` }}
+          style={{ paddingLeft: `${level * 10 + 4}px` }}
           onClick={() => {
             toggleFolder(node.path);
           }}
@@ -2009,7 +2009,7 @@ const Explorer = () => {
             {node.children.length === 0 &&
               node.path !== newFileParentPath &&
               node.path !== newFolderParentPath && (
-                <div style={{ paddingLeft: `${12 + 8}px` }}>
+                <div style={{ paddingLeft: `${10 + 4}px` }}>
                   <span className="empty-folder-text"></span>
                 </div>
               )}
@@ -2032,7 +2032,7 @@ const Explorer = () => {
           !node._needsLoad && (
             <div
               className="empty-folder"
-              style={{ paddingLeft: `${(level + 1) * 12 + 8}px` }}
+              style={{ paddingLeft: `${(level + 1) * 10 + 4}px` }}
             >
               <span className="empty-folder-text"></span>
             </div>

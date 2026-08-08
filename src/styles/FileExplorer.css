@@ -9,7 +9,13 @@
 }
 
 .file-explorer-header {
-  padding: 8px 16px;
+  padding: 0 10px;
+  height: 30px;
+  min-height: 30px;
+  max-height: 30px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  margin: 0;
   background-color: var(--color-bg-secondary);
   position: sticky;
   top: 0;
@@ -34,7 +40,7 @@
   background: var(--color-bg-primary);
   color: var(--color-text-secondary);
   cursor: pointer;
-  padding: 4px 8px;
+  padding: 2px 6px;
   border-radius: 4px;
   font-size: var(--app-ui-body-font-size);
 }
@@ -67,7 +73,7 @@
   color: var(--color-text-primary);
   font-size: var(--app-ui-body-font-size);
   border-radius: 4px;
-  padding: 7px 8px;
+  padding: 4px 8px;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -110,7 +116,7 @@
   border: none;
   color: var(--color-text-secondary);
   cursor: pointer;
-  padding: 4px;
+  padding: 2px;
   border-radius: 3px;
   display: flex;
   align-items: center;
@@ -136,10 +142,10 @@
   color: var(--color-text-tertiary);
   font-family: var(--app-mono-font-family);
   letter-spacing: 0.5px;
-  margin-right: 10px;
+  margin-right: 6px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .file-tree {
@@ -147,7 +153,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 0;
+  padding: 2px 0;
   position: relative;
 }
 
@@ -190,14 +196,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 0 8px;
   cursor: pointer;
   user-select: none;
   transition: background-color 0.15s ease;
   font-size: var(--app-sidebar-font-size);
   font-family: var(--app-mono-font-family);
   white-space: nowrap;
-  min-height: 22px;
+  min-height: 14px;
+  line-height: 1.2;
 }
 
 .file-item[draggable="true"] {
@@ -234,7 +241,7 @@
   flex-shrink: 0;
   font-size: var(--app-ui-medium-font-size);
   display: inline-block;
-  width: 16px;
+  width: 14px;
   text-align: center;
 }
 
@@ -280,7 +287,7 @@
 
 /* Scrollbar styling */
 .file-tree::-webkit-scrollbar {
-  width: 10px;
+  width: 6px;
 }
 
 .file-tree::-webkit-scrollbar-track {
@@ -369,7 +376,7 @@
 }
 
 .context-menu-item {
-  padding: 8px 12px;
+  padding: 5px 10px;
   cursor: pointer;
   user-select: none;
   font-size: var(--app-ui-body-font-size);

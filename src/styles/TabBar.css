@@ -1,7 +1,7 @@
 .tab-bar-wrapper {
   --tab-divider-width: 1px;
   --tab-active-indicator-height: 2px;
-  --tab-header-height: 40px;
+  --tab-header-height: 30px;
   --tab-divider-color: color-mix(in srgb, var(--color-border) 76%, transparent);
   --tab-divider-accent: color-mix(in srgb, var(--color-accent, #0078d4) 68%, var(--color-border) 32%);
   --tab-divider-focus: color-mix(in srgb, var(--color-accent, #0078d4) 75%, var(--color-border) 25%);
@@ -9,7 +9,10 @@
   align-items: stretch;
   background-color: var(--color-bg-secondary);
   height: var(--tab-header-height);
+  min-height: var(--tab-header-height);
+  max-height: var(--tab-header-height);
   flex-shrink: 0;
+  margin: 0;
   position: relative;
 }
 
@@ -31,7 +34,7 @@
   background: transparent;
   color: var(--color-text-primary);
   font-size: var(--app-ui-body-font-size);
-  padding: 7px 10px;
+  padding: 4px 10px;
   border-radius: 4px;
   cursor: pointer;
 }
@@ -111,8 +114,8 @@
 .tab {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 6px;
+  padding: 0 10px;
   height: 100%;
   background-color: var(--color-bg-secondary);
   border-right: var(--tab-divider-width) solid var(--tab-divider-color);
