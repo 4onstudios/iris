@@ -277,7 +277,7 @@ describe("TerminalPanel workspace changes", () => {
   });
 
   it("keeps the latest workspace path when switch events race", async () => {
-    let resolveDelayedAbsolute: ((value: boolean) => void) | null = null;
+    let resolveDelayedAbsolute: (value: boolean) => void = () => {};
     const delayedAbsoluteCheck = new Promise<boolean>((resolve) => {
       resolveDelayedAbsolute = resolve;
     });
@@ -320,9 +320,7 @@ describe("TerminalPanel workspace changes", () => {
     await flushPromises();
 
     // Resolve the stale async validation after the latest path already won.
-    if (resolveDelayedAbsolute) {
-      resolveDelayedAbsolute(true);
-    }
+    resolveDelayedAbsolute(true);
     await flushPromises();
 
     const createTerminalCalls = mockFns.invoke.mock.calls.filter(
@@ -424,7 +422,7 @@ describe("TerminalPanel workspace changes", () => {
   });
 
   it("reopens correctly when hidden before backend init finishes", async () => {
-    let resolveCreateTerminal: ((value: string) => void) | null = null;
+    let resolveCreateTerminal: (value: string) => void = () => {};
     const delayedCreateTerminal = new Promise<string>((resolve) => {
       resolveCreateTerminal = resolve;
     });
@@ -473,9 +471,7 @@ describe("TerminalPanel workspace changes", () => {
       );
     });
 
-    if (resolveCreateTerminal) {
-      resolveCreateTerminal("terminal:/workspace/one");
-    }
+    resolveCreateTerminal("terminal:/workspace/one");
     await flushPromises();
 
     await act(async () => {
