@@ -467,7 +467,7 @@ const getGitIndicatorColor = (
 };
 
 export const getActiveLineIndicatorColor = (themeMode: string): string =>
-  withAlpha(getTheme(normalizeThemeMode(themeMode)).primary, 0.5);
+  withAlpha(getTheme(normalizeThemeMode(themeMode)).text.secondary, 0.45);
 
 export const getScrollThumbLine = (
   scrollTop: number,
@@ -1489,10 +1489,6 @@ const CodeEditor = ({ language, code, onChange, onSelectLanguage, isRateLimited,
             overviewRuler: {
               color: activeLineIndicatorColor,
               position: monacoNs.editor.OverviewRulerLane.Full,
-            },
-            minimap: {
-              color: activeLineIndicatorColor,
-              position: monacoNs.editor.MinimapPosition.Inline,
             },
           },
         },
