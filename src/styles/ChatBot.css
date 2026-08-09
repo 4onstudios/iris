@@ -99,7 +99,7 @@
     box-sizing: border-box;
     flex-shrink: 0;
     margin: 0;
-    border-bottom: var(--chat-divider-width) solid var(--chat-divider-color);
+    border-bottom: none;
 }
 
 .chatbot-session-sidebar-header .chatbot-header-channel {
@@ -323,7 +323,6 @@
     height: 30px;
     min-height: 30px;
     box-sizing: border-box;
-    border-bottom: var(--chat-divider-width) solid var(--chat-divider-color);
 }
 
 .chatbot-header-channel {
@@ -363,7 +362,7 @@
     display: flex;
     align-items: center;
     gap: 7px;
-    height: 28px;
+    height: 25px;
     padding: 0 10px;
     flex-shrink: 0;
 }
