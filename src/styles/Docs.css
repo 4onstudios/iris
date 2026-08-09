@@ -1623,6 +1623,68 @@ html {
   color: var(--text3);
 }
 
+.docs-page-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.9rem 1.25rem;
+  margin-top: 1.5rem;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg2);
+  font-size: 0.8rem;
+}
+
+.docs-page-meta {
+  display: flex;
+  gap: 0.45rem;
+  color: var(--text3);
+}
+
+.docs-page-tools-actions {
+  display: flex;
+  gap: 0.85rem;
+}
+
+.docs-page-tools a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.docs-page-tools a:hover {
+  text-decoration: underline;
+}
+
+.docs-feedback {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-left: auto;
+  color: var(--text2);
+}
+
+.docs-feedback button {
+  padding: 0.22rem 0.55rem;
+  border: 1px solid var(--border2);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.docs-feedback button:hover,
+.docs-feedback button.active {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.docs-feedback-thanks {
+  color: var(--green);
+}
+
 
 .docs-footer {
   margin-top: 5rem;
@@ -1786,6 +1848,19 @@ html {
 
   .docs-pagination-btn:only-child {
     grid-column: 1;
+  }
+
+  .docs-image-placeholder {
+    grid-template-columns: 1fr;
+  }
+
+  .docs-image-placeholder-art {
+    min-height: 84px;
+  }
+
+  .docs-feedback {
+    width: 100%;
+    margin-left: 0;
   }
 }
 

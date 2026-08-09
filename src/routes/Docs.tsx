@@ -20,6 +20,7 @@ import {
 
 export {
   DocVideo,
+  DocImagePlaceholder,
   DocKeyTable,
   FeatureGrid,
   StepList,
@@ -57,6 +58,17 @@ import ReleaseNotesDoc from "../docs/18.release-notes.mdx";
 import "../styles/Docs.css";
 
 const GET_STARTED_IMG = "/images/theModel.png";
+const DOCS_VERSION = "0.23.2";
+const DOC_SOURCE_FILES: Record<string, string> = {
+  overview: "0.overview.mdx", "getting-started": "1.getting-started.mdx", features: "2.features.mdx",
+  troubleshooting: "3.troubleshooting.mdx", tutorial: "4.tutorial.mdx", "intro-videos": "5.intro-videos.mdx",
+  "how-to-use-agents": "6.how-to-use-agents.mdx", "keyboard-shortcuts": "7.keyboard-shortcuts.mdx",
+  "privacy-security": "8.privacy-security.mdx", "about-airis": "9.about-airis.mdx", installation: "10.installation.mdx",
+  "providers-and-models": "11.providers-and-models.mdx", "workspaces-and-files": "12.workspaces-and-files.mdx",
+  "plans-and-review": "13.plans-and-review.mdx", "terminal-and-commands": "14.terminal-and-commands.mdx",
+  "settings-reference": "15.settings-reference.mdx", extensions: "16.extensions.mdx", faq: "17.faq.mdx",
+  "release-notes": "18.release-notes.mdx",
+};
 
 type DocMeta = { title: string; description: string };
 
@@ -678,6 +690,32 @@ function DocsFooter() {
   );
 }
 
+function DocsPageTools({ activeSection }: { activeSection: string }) {
+  const [vote, setVote] = useState<"yes" | "no" | null>(null);
+  const sourceUrl = `https://github.com/osimuka/iris/edit/main/src/docs/${DOC_SOURCE_FILES[activeSection]}`;
+  const reportUrl = `https://github.com/osimuka/iris/issues/new?title=${encodeURIComponent(`Docs: ${activeSection}`)}&labels=documentation`;
+
+  return (
+    <section className="docs-page-tools" aria-label="Documentation page tools">
+      <div className="docs-page-meta">
+        <span>AIRIS {DOCS_VERSION}</span>
+        <span>·</span>
+        <span>Last reviewed Aug 9, 2026</span>
+      </div>
+      <div className="docs-page-tools-actions">
+        <a href={sourceUrl} target="_blank" rel="noopener noreferrer">Edit this page</a>
+        <a href={reportUrl} target="_blank" rel="noopener noreferrer">Report a docs issue</a>
+      </div>
+      <div className="docs-feedback">
+        <span>Was this page helpful?</span>
+        <button type="button" className={vote === "yes" ? "active" : ""} onClick={() => setVote("yes")}>Yes</button>
+        <button type="button" className={vote === "no" ? "active" : ""} onClick={() => setVote("no")}>No</button>
+        {vote && <span className="docs-feedback-thanks">Thanks for the feedback.</span>}
+      </div>
+    </section>
+  );
+}
+
 /* ── Pagination ──────────────────────────────────────────────────────────── */
 function DocsPagination({ activeSection }: { activeSection: string }) {
   const currentIndex = NAV_ORDER.indexOf(activeSection);
@@ -797,6 +835,7 @@ export default function Docs() {
             </MDXProvider>
 
             <DocsPagination activeSection={activeSection} />
+            <DocsPageTools activeSection={activeSection} />
           </div>
 
           <TableOfContents activeSection={activeSection} />
