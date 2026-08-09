@@ -155,13 +155,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 30px;
-  padding: 0 10px;
+  height: 26px;
+  padding: 0 8px;
   background-color: var(--color-bg-secondary);
   border-top: 1px solid color-mix(in srgb, var(--color-border) 76%, transparent);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
-  gap: 12px;
+  gap: 8px;
   overflow: hidden;
 }
 
@@ -178,7 +178,7 @@
 }
 
 .editor-breadcrumb::-webkit-scrollbar {
-  height: 6px;
+  height: 4px;
 }
 
 .breadcrumb-segment {
@@ -189,24 +189,24 @@
 
 .breadcrumb-dir {
   color: var(--color-text-tertiary);
-  font-size: var(--app-ui-body-font-size);
+  font-size: var(--app-ui-small-font-size);
   cursor: default;
 }
 
 .breadcrumb-sep {
   color: var(--color-text-tertiary);
   font-size: var(--app-ui-small-font-size);
-  padding: 0 3px;
+  padding: 0 2px;
   opacity: 0.6;
 }
 
 .breadcrumb-file {
   color: var(--color-text-primary);
-  font-size: var(--app-ui-body-font-size);
+  font-size: var(--app-ui-small-font-size);
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .breadcrumb-dot {
@@ -226,14 +226,15 @@
 .diff-nav-btn {
   background: transparent;
   border: none;
-  padding: 1px 5px;
+  padding: 0 4px;
   border-radius: 4px;
   color: var(--color-text-secondary);
   font-size: var(--app-ui-small-font-size);
   font-weight: 500;
   cursor: pointer;
-  line-height: calc(18px * var(--app-ui-zoom));
-  min-width: 20px;
+  line-height: calc(16px * var(--app-ui-zoom));
+  min-width: 18px;
+  min-height: calc(18px * var(--app-ui-zoom));
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -288,11 +289,11 @@
 .diff-nav-accepted {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   color: var(--color-git-added);
   font-size: var(--app-ui-small-font-size);
   font-weight: 600;
-  padding: 0 4px;
+  padding: 0 3px;
 }
 
 .diff-nav-pos {
@@ -310,7 +311,7 @@
 .diff-review-toolbar {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex-wrap: wrap;
 }
 
@@ -318,8 +319,8 @@
   display: flex;
   align-items: center;
   gap: 1px;
-  padding: 0 6px;
-  margin-right: 4px;
+  padding: 0 4px;
+  margin-right: 2px;
   border: none;
   border-right: 1px solid var(--color-border-light);
   border-radius: 0;
@@ -334,9 +335,9 @@
 
 .diff-toolbar-sep {
   width: 1px;
-  height: 18px;
+  height: 16px;
   background: var(--color-border-light);
-  margin: 0 2px;
+  margin: 0 1px;
 }
 
 .diff-toolbar-actions {
