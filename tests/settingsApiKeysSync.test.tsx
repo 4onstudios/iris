@@ -200,9 +200,7 @@ describe("Settings API key sync UX", () => {
           isOpen
           onClose={jest.fn()}
           uiZoom={0}
-          editorZoom={0}
           onUiZoomChange={jest.fn()}
-          onEditorZoomChange={jest.fn()}
         />,
       );
     });
@@ -259,9 +257,7 @@ describe("Settings API key sync UX", () => {
           isOpen
           onClose={jest.fn()}
           uiZoom={0}
-          editorZoom={0}
           onUiZoomChange={jest.fn()}
-          onEditorZoomChange={jest.fn()}
         />,
       );
     });
@@ -291,9 +287,7 @@ describe("Settings API key sync UX", () => {
           isOpen
           onClose={jest.fn()}
           uiZoom={0}
-          editorZoom={0}
           onUiZoomChange={jest.fn()}
-          onEditorZoomChange={jest.fn()}
         />,
       );
     });
@@ -326,9 +320,7 @@ describe("Settings API key sync UX", () => {
           isOpen
           onClose={jest.fn()}
           uiZoom={0}
-          editorZoom={0}
           onUiZoomChange={jest.fn()}
-          onEditorZoomChange={jest.fn()}
         />,
       );
     });
@@ -496,9 +488,7 @@ describe("Settings API key sync UX", () => {
           isOpen
           onClose={jest.fn()}
           uiZoom={0}
-          editorZoom={0}
           onUiZoomChange={jest.fn()}
-          onEditorZoomChange={jest.fn()}
         />,
       );
     });

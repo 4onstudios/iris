@@ -759,7 +759,12 @@ body {
 }
 
 .cm-editor .cm-activeLineGutter {
-  background-color: var(--color-bg-hover) !important;
+  background-color: color-mix(
+    in srgb,
+    var(--color-bg-selected) 48%,
+    var(--color-bg-primary)
+  ) !important;
+  color: var(--color-text-primary) !important;
 }
 
 .cm-editor .cm-foldGutter {
@@ -815,8 +820,11 @@ body {
 
 /* Active line */
 .cm-activeLine {
-  background-color: var(--color-bg-hover) !important;
-  opacity: 0.9;
+  background-color: color-mix(
+    in srgb,
+    var(--color-bg-selected) 48%,
+    var(--color-bg-primary)
+  ) !important;
 }
 
 /* Search match highlighting */
