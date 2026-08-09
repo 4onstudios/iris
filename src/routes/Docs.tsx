@@ -20,7 +20,6 @@ import {
 
 export {
   DocVideo,
-  DocImagePlaceholder,
   DocKeyTable,
   FeatureGrid,
   StepList,
