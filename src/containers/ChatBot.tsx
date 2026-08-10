@@ -31,6 +31,7 @@ import {
   TrashBin,
   Refresh,
   ChevronRight,
+  DiffCollapse,
 } from "../components/icons";
 import TodoPanel, {
   type TodoPanelItem,
@@ -119,6 +120,10 @@ import {
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
+import {
+  groupSessionsByRecency,
+  type GroupedSessionSummary,
+} from "./chat/sessionRecency";
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -173,6 +178,26 @@ function formatRelativeTime(timestamp: number): string {
   const value = Math.floor(seconds / year);
   return `${value} yr${value === 1 ? "" : "s"} ago`;
 }
+
+const getLocalDayBoundaryKey = (timestamp: number = Date.now()): string => {
+  const value = new Date(timestamp);
+  return `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
+};
+
+const getMsUntilNextLocalMidnight = (timestamp: number = Date.now()): number => {
+  const now = new Date(timestamp);
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    80,
+  );
+
+  return Math.max(80, nextMidnight.getTime() - now.getTime());
+};
 
 type FileChange = ChatEditingModifiedDocumentEntry;
 
@@ -1398,7 +1423,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   useEffect(() => {
-    if (!composerValue.startsWith("/") || slashCommands !== null) {
+    if (slashCommands !== null) {
       return;
     }
 
@@ -1443,7 +1468,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       cancelled = true;
     };
-  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
+  }, [getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -2201,13 +2226,40 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     setReserveTurnStartSpace(false);
   }, [activeChatSessionId]);
 
+  const latestUserQueryForRegeneration = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const messagePayload = messages[index];
+      if (messagePayload?.isUserSubmitted !== true) {
+        for (let userIndex = index - 1; userIndex >= 0; userIndex -= 1) {
+          const candidate = messages[userIndex];
+          if (candidate?.isUserSubmitted !== true) {
+            continue;
+          }
+
+          if (typeof candidate.message === "string" && candidate.message.trim().length > 0) {
+            return candidate.message;
+          }
+        }
+
+        break;
+      }
+    }
+
+    return null;
+  }, [messages]);
+
+  const canRegenerateLatestResponse =
+    !composerSessionActive &&
+    typeof latestUserQueryForRegeneration === "string" &&
+    latestUserQueryForRegeneration.trim().length > 0;
+
   const onRegenerateResponse = useCallback(() => {
-    const lastQuery = messages[messages.length - 2].message;
-    if (typeof lastQuery !== "string") {
+    if (!canRegenerateLatestResponse || !latestUserQueryForRegeneration) {
       return;
     }
-    onSendMessage(lastQuery, true);
-  }, [messages, onSendMessage]); // onSendMessage is now stable with useCallback
+
+    onSendMessage(latestUserQueryForRegeneration, true);
+  }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, onSendMessage]); // onSendMessage is stable via useCallback
 
   const onClearChat = useCallback(async () => {
     try {
@@ -3248,6 +3300,40 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const slashPrefixMatch = composerValue.match(/^\/([a-zA-Z0-9-]*)$/);
   const slashPrefix = slashPrefixMatch ? slashPrefixMatch[1].toLowerCase() : null;
   const availableSlashCommands = slashCommands || [];
+  const compactSlashCommand = useMemo(
+    () =>
+      availableSlashCommands.find(
+        (command) =>
+          command.executeImmediately === true &&
+          (command.name.toLowerCase() === "compact" ||
+            command.aliases.some((alias) => alias.toLowerCase() === "compact")),
+      ) || null,
+    [availableSlashCommands],
+  );
+  const compactCommandName = compactSlashCommand?.name || null;
+  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
+  const handleCompactConversation = useCallback(() => {
+    if (!canCompactConversation || !compactCommandName) {
+      return;
+    }
+
+    if (userScrollIntentTimeoutRef.current !== null) {
+      window.clearTimeout(userScrollIntentTimeoutRef.current);
+      userScrollIntentTimeoutRef.current = null;
+    }
+
+    userScrollIntentRef.current = "none";
+    pendingTurnStartBottomFollowRef.current = true;
+    setReserveTurnStartSpace(true);
+    requestScrollToLatest({
+      behavior: "smooth",
+      align: "start",
+      lock: false,
+      target: "last-user",
+    });
+
+    void onSendMessage(`/${compactCommandName}`);
+  }, [canCompactConversation, compactCommandName, onSendMessage, requestScrollToLatest]);
   const slashSuggestions =
     slashPrefix === null
       ? []
@@ -3488,6 +3574,20 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
         }
       }
 
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey) {
+        if (event.key.toLowerCase() === "r" && canRegenerateLatestResponse) {
+          event.preventDefault();
+          onRegenerateResponse();
+          return true;
+        }
+
+        if (event.key.toLowerCase() === "k" && canCompactConversation) {
+          event.preventDefault();
+          handleCompactConversation();
+          return true;
+        }
+      }
+
       if (!showSlashSuggestions) {
         return false;
       }
@@ -3524,6 +3624,10 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
       activeQueuedPromptIndex,
       handleSlashSuggestionSelect,
       handleQueuedPromptSelect,
+      canRegenerateLatestResponse,
+      onRegenerateResponse,
+      canCompactConversation,
+      handleCompactConversation,
       queuedPrompts,
       showSlashSuggestions,
       slashSuggestions,
@@ -3572,6 +3676,39 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
 
   const selectedSessionSummary = chatSessionSummaries.find(
     (session) => session.id === (selectedChatSessionId || activeChatSessionId),
+  );
+  const [sessionRecencyDayKey, setSessionRecencyDayKey] = useState<string>(() =>
+    getLocalDayBoundaryKey(),
+  );
+  useEffect(() => {
+    let timeoutId: number | null = null;
+
+    const scheduleDayBoundaryTick = () => {
+      timeoutId = window.setTimeout(() => {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+        scheduleDayBoundaryTick();
+      }, getMsUntilNextLocalMidnight());
+    };
+
+    scheduleDayBoundaryTick();
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+  const groupedSessionSummaries = useMemo(
+    () => groupSessionsByRecency(chatSessionSummaries),
+    [chatSessionSummaries, sessionRecencyDayKey],
   );
   const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
   const [dismissedTodoPanelKey, setDismissedTodoPanelKey] = useState<string | null>(null);
@@ -3695,53 +3832,77 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   </button>
                 </li>
               ) : null}
-              {chatSessionSummaries.map((session) => {
-                const isActiveSession =
-                  session.id === (selectedChatSessionId || activeChatSessionId);
-                return (
-                  <li
-                    key={session.id}
-                    className={`chatbot-session-list-item ${
-                      isActiveSession ? "active" : ""
-                    }`}
-                    role="option"
-                    aria-selected={isActiveSession}
-                    tabIndex={0}
-                    onClick={() => {
-                      void handleOpenChatSessionFromList(session.id);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        void handleOpenChatSessionFromList(session.id);
-                      }
-                    }}
-                    title={session.title}
-                  >
-                    <span className="chatbot-session-list-row">
-                      <span className="chatbot-session-list-title">
-                        {session.title}
-                      </span>
-                      <button
-                        type="button"
-                        className="chatbot-session-list-delete-button"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          void handleDeleteChatSessionById(session.id);
-                        }}
-                        title={`Delete ${session.title}`}
-                        aria-label={`Delete ${session.title}`}
-                      >
-                        <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
-                      </button>
-                    </span>
-                    <span className="chatbot-session-list-time">
-                      {formatRelativeTime(session.updatedAt)}
-                    </span>
+              {groupedSessionSummaries.map((group) => (
+                <React.Fragment key={group.key}>
+                  <li className="chatbot-session-group-label" role="presentation" aria-hidden="true">
+                    {group.label}
                   </li>
-                );
-              })}
+                  {group.sessions.map((session) => {
+                    const isActiveSession =
+                      session.id === (selectedChatSessionId || activeChatSessionId);
+                    const isNewSession = session.messageCount <= 0;
+                    return (
+                      <li
+                        key={session.id}
+                        className={`chatbot-session-list-item ${
+                          isActiveSession ? "active" : ""
+                        }`}
+                        role="option"
+                        aria-selected={isActiveSession}
+                        tabIndex={0}
+                        onClick={() => {
+                          void handleOpenChatSessionFromList(session.id);
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            void handleOpenChatSessionFromList(session.id);
+                          }
+                        }}
+                        title={session.title}
+                      >
+                        <span className="chatbot-session-list-row">
+                          <span className="chatbot-session-list-title">
+                            {session.title}
+                          </span>
+                          <span className="chatbot-session-list-meta" aria-hidden="true">
+                            {isActiveSession ? (
+                              <span className="chatbot-session-list-badge chatbot-session-list-badge--active">
+                                Active
+                              </span>
+                            ) : null}
+                            {isNewSession ? (
+                              <span className="chatbot-session-list-badge chatbot-session-list-badge--new">
+                                New
+                              </span>
+                            ) : (
+                              <span className="chatbot-session-list-count">
+                                {session.messageCount} msg{session.messageCount === 1 ? "" : "s"}
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            className="chatbot-session-list-delete-button"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              void handleDeleteChatSessionById(session.id);
+                            }}
+                            title={`Delete ${session.title}`}
+                            aria-label={`Delete ${session.title}`}
+                          >
+                            <TrashBin width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                          </button>
+                        </span>
+                        <span className="chatbot-session-list-time">
+                          {formatRelativeTime(session.updatedAt)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </React.Fragment>
+              ))}
             </ul>
           </div>
 
@@ -3911,6 +4072,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       <span className="chatbot-slash-suggestion-name">
                         /{command.name}
                       </span>
+                      <span className="chatbot-slash-suggestion-tags" aria-hidden="true">
+                        {command.executeImmediately ? (
+                          <span className="chatbot-slash-suggestion-tag chatbot-slash-suggestion-tag--run">
+                            Enter inserts
+                          </span>
+                        ) : null}
+                        <span className="chatbot-slash-suggestion-tag">
+                          {command.kind === "shell" ? "Shell" : "Built-in"}
+                        </span>
+                      </span>
                       {command.aliases.length > 0 ? (
                         <span className="chatbot-slash-suggestion-aliases">
                           {command.aliases.map((alias) => `/${alias}`).join(" ")}
@@ -3921,6 +4092,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       </span>
                     </button>
                   ))}
+                  <div className="chatbot-slash-suggestions-help" role="note">
+                    ↑↓ select, Enter or Tab insert
+                  </div>
                 </div>
               ) : null}
 
@@ -4223,6 +4397,24 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </button>
                   </div>
                 ) : null}
+                <button
+                  className="chatbot-toolbar-icon-button chatbot-toolbar-quick-action-button chatbot-toolbar-compact-button"
+                  onClick={handleCompactConversation}
+                  type="button"
+                  disabled={!canCompactConversation}
+                  title={
+                    !canCompactConversation
+                      ? !compactCommandName
+                        ? "Compact is unavailable because the command capability is not available"
+                        : "Compact is available once the conversation has at least two messages"
+                      : composerSessionActive
+                        ? `Queue /${compactCommandName} to run after the current response (Cmd/Ctrl+Shift+K)`
+                        : `Run /${compactCommandName} to compress conversation history (Cmd/Ctrl+Shift+K)`
+                  }
+                  aria-label="Compact conversation history"
+                >
+                  <DiffCollapse width={ICON_SIZE.compact} height={ICON_SIZE.compact} />
+                </button>
                 <button
                   className={`chatbot-toolbar-send-button chatbot-toolbar-pinned-button ${getSendButtonModifier(composerSessionActive, hasValue && !disabled, hasQueuedAction)}`}
                   onClick={sendAction}

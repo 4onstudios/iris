@@ -592,6 +592,54 @@
     margin-left: -2px;
 }
 
+.chat-message-actions--streaming {
+    gap: 8px;
+}
+
+.chat-message-streaming-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 9px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--color-primary) 40%, var(--color-border) 60%);
+    background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+    color: var(--color-text-secondary);
+    font-size: var(--app-ui-small-font-size);
+    font-weight: 600;
+    line-height: 1;
+}
+
+.chat-message-streaming-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--color-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 25%, transparent);
+    animation: chat-streaming-dot-pulse 1.2s ease-in-out infinite;
+}
+
+.chat-message-streaming-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@keyframes chat-streaming-dot-pulse {
+    0%,
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+
+    50% {
+        opacity: 0.65;
+        transform: scale(0.88);
+    }
+}
+
 .chat-message-model-used {
     margin-left: auto;
     color: var(--color-text-secondary);
@@ -652,14 +700,34 @@
     border-radius: 999px;
     background: var(--color-overlay-muted);
     color: var(--color-text-secondary);
+    line-height: 0;
     cursor: pointer;
     transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.chat-message-action-button--labeled {
+    width: auto;
+    min-width: 28px;
+    gap: 5px;
+    padding: 0 9px;
+    border-radius: 999px;
+}
+
+.chat-message-action-label {
+    font-size: var(--app-ui-small-font-size);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
 }
 
 .chat-message-action-button:hover {
     background: var(--color-overlay-muted);
     color: var(--color-text-primary);
     border-color: var(--color-border-light);
+}
+
+.chat-message-action-button:not(:disabled):active {
+    transform: scale(0.94);
 }
 
 .chat-message-action-button.active {
@@ -677,6 +745,21 @@
 .chat-message-action-button svg {
     width: 14px;
     height: 14px;
+}
+
+@media (max-width: 760px) {
+    .chat-message-action-button--labeled {
+        padding: 0;
+        width: 28px;
+    }
+
+    .chat-message-action-label {
+        display: none;
+    }
+
+    .chat-message-streaming-indicator {
+        max-width: min(56vw, 220px);
+    }
 }
 
 .chatMessageOptions {
