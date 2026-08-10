@@ -120,6 +120,10 @@ import {
 import { useApprovalModeMenu } from "./chat/useApprovalModeMenu";
 import { usePendingConfirmationRegistry } from "./chat/usePendingConfirmationRegistry";
 import { useChatConversationController } from "./chat/useChatConversationController";
+import {
+  groupSessionsByRecency,
+  type GroupedSessionSummary,
+} from "./chat/sessionRecency";
 import type { ChatMessagePayload } from "./chat/chatMessagePayload";
 // Only enable verbose logging in development mode
 const isDevelopment = process.env.NODE_ENV !== "production";
@@ -175,88 +179,24 @@ function formatRelativeTime(timestamp: number): string {
   return `${value} yr${value === 1 ? "" : "s"} ago`;
 }
 
-type SessionRecencyBucket =
-  | "today"
-  | "yesterday"
-  | "last7"
-  | "last30"
-  | "older";
-
-type GroupedSessionSummary = {
-  key: SessionRecencyBucket;
-  label: string;
-  sessions: ChatSessionSummary[];
+const getLocalDayBoundaryKey = (timestamp: number = Date.now()): string => {
+  const value = new Date(timestamp);
+  return `${value.getFullYear()}-${value.getMonth()}-${value.getDate()}`;
 };
 
-const getSessionRecencyBucket = (updatedAt: number): SessionRecencyBucket => {
-  const sessionDate = new Date(updatedAt);
-  const nowDate = new Date();
-
-  const startOfToday = new Date(
-    nowDate.getFullYear(),
-    nowDate.getMonth(),
-    nowDate.getDate(),
-  );
-  const startOfSessionDay = new Date(
-    sessionDate.getFullYear(),
-    sessionDate.getMonth(),
-    sessionDate.getDate(),
+const getMsUntilNextLocalMidnight = (timestamp: number = Date.now()): number => {
+  const now = new Date(timestamp);
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    80,
   );
 
-  const msPerDay = 24 * 60 * 60 * 1000;
-  const dayDiff = Math.floor(
-    (startOfToday.getTime() - startOfSessionDay.getTime()) / msPerDay,
-  );
-
-  if (dayDiff <= 0) {
-    return "today";
-  }
-  if (dayDiff === 1) {
-    return "yesterday";
-  }
-  if (dayDiff <= 7) {
-    return "last7";
-  }
-  if (dayDiff <= 30) {
-    return "last30";
-  }
-  return "older";
-};
-
-const groupSessionsByRecency = (
-  sessions: ChatSessionSummary[],
-): GroupedSessionSummary[] => {
-  const labels: Record<SessionRecencyBucket, string> = {
-    today: "Today",
-    yesterday: "Yesterday",
-    last7: "Last 7 Days",
-    last30: "Last 30 Days",
-    older: "Older",
-  };
-
-  const order: SessionRecencyBucket[] = [
-    "today",
-    "yesterday",
-    "last7",
-    "last30",
-    "older",
-  ];
-
-  const grouped = new Map<SessionRecencyBucket, ChatSessionSummary[]>();
-  for (const session of sessions) {
-    const bucket = getSessionRecencyBucket(session.updatedAt);
-    const existing = grouped.get(bucket) || [];
-    existing.push(session);
-    grouped.set(bucket, existing);
-  }
-
-  return order
-    .map((key) => ({
-      key,
-      label: labels[key],
-      sessions: grouped.get(key) || [],
-    }))
-    .filter((group) => group.sessions.length > 0);
+  return Math.max(80, nextMidnight.getTime() - now.getTime());
 };
 
 type FileChange = ChatEditingModifiedDocumentEntry;
@@ -1483,7 +1423,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   }, []);
 
   useEffect(() => {
-    if (!composerValue.startsWith("/") || slashCommands !== null) {
+    if (slashCommands !== null) {
       return;
     }
 
@@ -1528,7 +1468,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     return () => {
       cancelled = true;
     };
-  }, [composerValue, getClientSlashCommandsEnabled, slashCommands]);
+  }, [getClientSlashCommandsEnabled, slashCommands]);
   // Collect file changes from the latest assistant message for footer panel
   useEffect(() => {
     const lastMessage = messages[messages.length - 1];
@@ -2314,12 +2254,12 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     latestUserQueryForRegeneration.trim().length > 0;
 
   const onRegenerateResponse = useCallback(() => {
-    if (!latestUserQueryForRegeneration) {
+    if (!canRegenerateLatestResponse || !latestUserQueryForRegeneration) {
       return;
     }
 
     onSendMessage(latestUserQueryForRegeneration, true);
-  }, [latestUserQueryForRegeneration, onSendMessage]); // onSendMessage is stable via useCallback
+  }, [canRegenerateLatestResponse, latestUserQueryForRegeneration, onSendMessage]); // onSendMessage is stable via useCallback
 
   const onClearChat = useCallback(async () => {
     try {
@@ -3364,15 +3304,16 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
     () =>
       availableSlashCommands.find(
         (command) =>
-          command.name.toLowerCase() === "compact" ||
-          command.aliases.some((alias) => alias.toLowerCase() === "compact"),
+          command.executeImmediately === true &&
+          (command.name.toLowerCase() === "compact" ||
+            command.aliases.some((alias) => alias.toLowerCase() === "compact")),
       ) || null,
     [availableSlashCommands],
   );
-  const compactCommandName = compactSlashCommand?.name || "compact";
-  const canCompactConversation = messages.length > 1;
+  const compactCommandName = compactSlashCommand?.name || null;
+  const canCompactConversation = messages.length > 1 && typeof compactCommandName === "string";
   const handleCompactConversation = useCallback(() => {
-    if (!canCompactConversation) {
+    if (!canCompactConversation || !compactCommandName) {
       return;
     }
 
@@ -3736,9 +3677,38 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
   const selectedSessionSummary = chatSessionSummaries.find(
     (session) => session.id === (selectedChatSessionId || activeChatSessionId),
   );
+  const [sessionRecencyDayKey, setSessionRecencyDayKey] = useState<string>(() =>
+    getLocalDayBoundaryKey(),
+  );
+  useEffect(() => {
+    let timeoutId: number | null = null;
+
+    const scheduleDayBoundaryTick = () => {
+      timeoutId = window.setTimeout(() => {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+        scheduleDayBoundaryTick();
+      }, getMsUntilNextLocalMidnight());
+    };
+
+    scheduleDayBoundaryTick();
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        setSessionRecencyDayKey(getLocalDayBoundaryKey());
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
   const groupedSessionSummaries = useMemo(
     () => groupSessionsByRecency(chatSessionSummaries),
-    [chatSessionSummaries],
+    [chatSessionSummaries, sessionRecencyDayKey],
   );
   const selectedSessionTitle = selectedSessionSummary?.title || "New Chat";
   const [dismissedTodoPanelKey, setDismissedTodoPanelKey] = useState<string | null>(null);
@@ -4105,7 +4075,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                       <span className="chatbot-slash-suggestion-tags" aria-hidden="true">
                         {command.executeImmediately ? (
                           <span className="chatbot-slash-suggestion-tag chatbot-slash-suggestion-tag--run">
-                            Enter runs
+                            Enter inserts
                           </span>
                         ) : null}
                         <span className="chatbot-slash-suggestion-tag">
@@ -4123,7 +4093,7 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                     </button>
                   ))}
                   <div className="chatbot-slash-suggestions-help" role="note">
-                    ↑↓ select, Enter or Tab apply
+                    ↑↓ select, Enter or Tab insert
                   </div>
                 </div>
               ) : null}
@@ -4434,7 +4404,9 @@ const ChatBot = ({ auth, isExpanded, terminalRef, onOpenTerminal, onHide }: Chat
                   disabled={!canCompactConversation}
                   title={
                     !canCompactConversation
-                      ? "Compact is available once the conversation has at least two messages"
+                      ? !compactCommandName
+                        ? "Compact is unavailable because the command capability is not available"
+                        : "Compact is available once the conversation has at least two messages"
                       : composerSessionActive
                         ? `Queue /${compactCommandName} to run after the current response (Cmd/Ctrl+Shift+K)`
                         : `Run /${compactCommandName} to compress conversation history (Cmd/Ctrl+Shift+K)`
